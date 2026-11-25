@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -19,7 +18,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -337,16 +335,18 @@ fun ResultsScreen(
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("数据报告") })
             Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("云端任务") })
         }
-        // 内容树始终组合（保住 WebView 常驻）；loading 只做顶层覆盖层，不再销毁子树。
+        // 按需组合当前页：不再用 alpha 叠放多个滚动容器/原生 WebView，
+        // 否则非活动页会争抢滑动手势，导致"手指在动、页面不随动"的偶发失灵。
+        // 报告改 file:// 本地直读后，重建 WebView 的成本已很低，可以接受。
         Box(Modifier.fillMaxSize()) {
-            TabPage(active = tab == 0) {
-                NoticeList(notices, onDismiss = onDismissNotice, onOpen = { selectedNotice = it }, onClear = onClearNotices)
+            when (tab) {
+                0 -> NoticeList(notices, onDismiss = onDismissNotice, onOpen = { selectedNotice = it }, onClear = onClearNotices)
+                1 -> ReportPanel(reports, reportTab) { reportTab = it }
+                2 -> CloudTaskList(tasks, onEditCloud, { pendingDelete = it }, onAddCloud)
             }
-            TabPage(active = tab == 1) { ReportPanel(reports, reportTab) { reportTab = it } }
-            TabPage(active = tab == 2) { CloudTaskList(tasks, onEditCloud, { pendingDelete = it }, onAddCloud) }
             if (loading) {
                 Box(
-                    Modifier.fillMaxSize().zIndex(5f).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)),
+                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)),
                     contentAlignment = Alignment.Center
                 ) { CircularProgressIndicator() }
             }
@@ -438,23 +438,17 @@ private fun SwipeableNoticeCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val threshold = with(density) { 120.dp.toPx() }
+    // 阈值降到 64dp：约一个拇指轻推的距离即可甩出，接近系统通知栏手感。
+    val threshold = with(density) { 64.dp.toPx() }
+    // 快速甩动判定：速度超过阈值（px/ms）时，即使距离不足也删除。
+    val velocityThreshold = 0.35f
     val offsetX = remember { Animatable(0f) }
     val alpha = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    var dismissed by remember { mutableStateOf(false) }
 
     // 首次出现弹出动画：按 id 只触发一次，重组不会重播。
     LaunchedEffect(n.id) {
         alpha.animateTo(1f, tween(220))
-    }
-    LaunchedEffect(dismissed) {
-        if (dismissed) {
-            val dir = if (offsetX.value >= 0f) 1f else -1f
-            val target = with(density) { 1000.dp.toPx() } * dir
-            offsetX.animateTo(target, tween(180))
-            onDismiss(n)
-        }
     }
 
     Box(
@@ -464,15 +458,33 @@ private fun SwipeableNoticeCard(
             .offset { IntOffset(offsetX.value.roundToInt(), 0) }
             .alpha(alpha.value)
             .pointerInput(n.id) {
+                // 速度状态保存在手势协程内，跨回调共享且重组不丢失。
+                var lastTime = 0L
+                var lastVelocity = 0f
                 detectHorizontalDragGestures(
+                    onDragStart = { lastTime = 0L; lastVelocity = 0f },
                     onDragEnd = {
-                        scope.launch {
-                            if (kotlin.math.abs(offsetX.value) > threshold) dismissed = true
-                            else offsetX.animateTo(0f, tween(150))
+                        val fastFlick = kotlin.math.abs(lastVelocity) > velocityThreshold
+                        if (kotlin.math.abs(offsetX.value) > threshold || fastFlick) {
+                            scope.launch {
+                                val dir = if (offsetX.value >= 0f) 1f else -1f
+                                val target = with(density) { 1000.dp.toPx() } * dir
+                                offsetX.animateTo(target, tween(150))
+                                onDismiss(n)
+                            }
+                        } else {
+                            scope.launch { offsetX.animateTo(0f, tween(150)) }
                         }
                     }
                 ) { _, dragAmount ->
-                    scope.launch { offsetX.snapTo(offsetX.value + dragAmount) }
+                    val now = System.currentTimeMillis()
+                    if (lastTime > 0L) {
+                        val dt = (now - lastTime).coerceAtLeast(1)
+                        lastVelocity = dragAmount / dt
+                    }
+                    lastTime = now
+                    // 直接在手势协程里更新位移，避免每次 launch 协程造成的跟手延迟。
+                    offsetX.snapTo(offsetX.value + dragAmount)
                 }
             }
     ) {
@@ -495,36 +507,13 @@ private fun SwipeableNoticeCard(
     }
 }
 
-/**
- * 屏蔽手势：消费掉落在非活动页上的拖拽事件，阻止其传给内部滚动容器/WebView。
- * 非活动页用它退出手势竞争，否则三个叠放的滚动容器会争抢同一次滑动，
- * 导致"滑不动/时灵时不灵"。detectDragGestures 是 Compose 基础 API，稳定可用。
- */
-private fun Modifier.consumePointerInput(): Modifier = pointerInput(Unit) {
-    detectDragGestures { change, _ -> change.consume() }
-}
-
-/**
- * 常驻页面容器：非活动页透明且置于底层，保留内部 WebView/DOM，切换瞬时。
- * 非活动页消费掉手势，避免与活动页争抢滑动。
- */
-@Composable
-private fun TabPage(active: Boolean, content: @Composable () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .zIndex(if (active) 1f else 0f)
-            .alpha(if (active) 1f else 0f)
-            .then(if (active) Modifier else Modifier.consumePointerInput())
-    ) { content() }
-}
-
 private val REPORT_KEYS = arrayOf("weather", "etf", "flight")
 private val REPORT_LABELS = arrayOf("天气日报", "ETF 看板", "机票监控")
 
 /**
- * 报告面板：三个 WebView 常驻组合，切标签只改可见性，不销毁重建。
- * 首次加载后 Chart.js 与 DOM 都留在内存里，再切回来是瞬时的。
+ * 报告面板：单个 WebView 按需加载当前标签。
+ * 用单 WebView 而非三个叠放，彻底消除多个原生 WebView 争抢滑动手势的问题。
+ * 切标签时 loadUrl 换到对应 file:// 文件；file:// 本地直读成本低，可接受的重建代价。
  */
 @Composable
 private fun ReportPanel(reports: Map<String, String>, current: Int, onSelect: (Int) -> Unit) {
@@ -534,20 +523,8 @@ private fun ReportPanel(reports: Map<String, String>, current: Int, onSelect: (I
                 Tab(selected = current == idx, onClick = { onSelect(idx) }, text = { Text(label) })
             }
         }
-        Box(Modifier.fillMaxSize()) {
-            REPORT_KEYS.forEachIndexed { idx, key ->
-                val uri = reports[key].orEmpty()
-                val active = idx == current
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .zIndex(if (active) 1f else 0f)
-                        .then(if (active) Modifier else Modifier.alpha(0f).consumePointerInput())
-                ) {
-                    ReportView(uri, REPORT_LABELS[idx])
-                }
-            }
-        }
+        val key = REPORT_KEYS[current.coerceIn(REPORT_KEYS.indices)]
+        ReportView(reports[key].orEmpty(), REPORT_LABELS[current.coerceIn(REPORT_LABELS.indices)])
     }
 }
 

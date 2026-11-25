@@ -1,34 +1,76 @@
 package com.example.butler
 
 import android.Manifest
+import android.app.AlarmManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.example.butler.data.CloudData
+import com.example.butler.data.CloudSync
+import com.example.butler.data.LocalTask
+import com.example.butler.data.LocalTaskStore
+import com.example.butler.data.NoticeRow
 import com.example.butler.data.Preferences
+import com.example.butler.data.TaskRow
+import com.example.butler.notify.LocalReminder
 import com.example.butler.notify.Notifier
 import com.example.butler.notify.PollWorker
-import com.example.butler.ui.ChatScreen
+import com.example.butler.ui.HomeScreen
 import com.example.butler.ui.ResultsScreen
-import com.example.butler.ui.TaskRow
-import com.example.butler.ui.loadReportUrl
-import com.example.butler.ui.loadTasks
+import com.example.butler.ui.TaskEditScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** 护眼配色：浅色=豆绿柔光，深色=夜读深灰，跟随系统。 */
+private val LightColors = lightColorScheme(
+    primary = Color(0xFF4A6B57),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFDCE9DD),
+    onPrimaryContainer = Color(0xFF2C3630),
+    background = Color(0xFFF7FAF5),
+    onBackground = Color(0xFF2C3630),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF2C3630),
+    surfaceVariant = Color(0xFFEDF2EA),
+    onSurfaceVariant = Color(0xFF5A665E),
+    error = Color(0xFFC0554A)
+)
+
+private val DarkColors = darkColorScheme(
+    primary = Color(0xFF7FB89A),
+    onPrimary = Color(0xFF1B2024),
+    primaryContainer = Color(0xFF2E3B33),
+    onPrimaryContainer = Color(0xFFE2DDD2),
+    background = Color(0xFF1B2024),
+    onBackground = Color(0xFFE2DDD2),
+    surface = Color(0xFF252B30),
+    onSurface = Color(0xFFE2DDD2),
+    surfaceVariant = Color(0xFF2E353B),
+    onSurfaceVariant = Color(0xFFB6B0A3),
+    error = Color(0xFFD98A7A)
+)
 
 class MainActivity : ComponentActivity() {
-    private val requestNotif = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { /* 用户选择后无需额外处理 */ }
+    private val requestNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 把构建期注入的 token 作为默认值落到本地（用户后续可在设置里覆盖）
         Preferences.seedFromBuildConfig(this, BuildConfig.GITHUB_TOKEN, BuildConfig.GITHUB_REPO)
         Notifier.ensureChannel(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -37,27 +79,145 @@ class MainActivity : ComponentActivity() {
                 requestNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+        // 初始化精确闹钟权限 + 重排本地任务 + 云端轮询
+        ensureExactAlarm()
+        LocalReminder.rescheduleAll(this)
         PollWorker.schedule(this)
 
         setContent {
-            MaterialTheme {
-                var showResults by remember { mutableStateOf(false) }
-                var tasks by remember { mutableStateOf<List<TaskRow>>(emptyList()) }
-                var reportUrl by remember { mutableStateOf("") }
-                val scope = rememberCoroutineScope()
+            val dark = isSystemInDarkTheme()
+            MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) {
+                AppRoot()
+            }
+        }
+    }
 
-                if (showResults) {
-                    ResultsScreen(tasks = tasks, reportUrl = reportUrl, onBack = { showResults = false })
-                } else {
-                    ChatScreen(onOpenResults = {
-                        scope.launch {
-                            tasks = loadTasks(this@MainActivity)
-                            reportUrl = loadReportUrl(this@MainActivity)
-                            showResults = true
-                        }
-                    })
+    /** Android 12+ 精确闹钟需用户授权，跳系统设置页一次即可。 */
+    private fun ensureExactAlarm() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val am = getSystemService(ALARM_SERVICE) as AlarmManager
+            if (!am.canScheduleExactAlarms()) {
+                try {
+                    startActivity(android.content.Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+                } catch (e: Exception) {
+                    Toast.makeText(this, "请在设置中允许「昊动」使用精确闹钟，以保证到点提醒", Toast.LENGTH_LONG).show()
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun AppRoot() {
+        val scope = rememberCoroutineScope()
+        var localTasks by remember { mutableStateOf(LocalTaskStore.load(this@MainActivity)) }
+        var editing by remember { mutableStateOf<LocalTask?>(null) }
+        var showEdit by remember { mutableStateOf(false) }
+        var showResults by remember { mutableStateOf(false) }
+
+        var cloudTasks by remember { mutableStateOf<List<TaskRow>>(emptyList()) }
+        var notices by remember { mutableStateOf<List<NoticeRow>>(emptyList()) }
+        var reportHtml by remember { mutableStateOf("") }
+        var loading by remember { mutableStateOf(false) }
+        var loaded by remember { mutableStateOf(false) }
+
+        // 首次进入结果页并行加载三份数据，之后缓存复用。
+        LaunchedEffect(showResults, loaded) {
+            if (showResults && !loaded) {
+                loaded = true
+                loadCloudData(
+                    onStart = { loading = true },
+                    onDone = { t, n, h ->
+                        cloudTasks = t; notices = n; reportHtml = h; loading = false
+                    }
+                )
+            }
+        }
+
+        when {
+            showEdit -> TaskEditScreen(
+                editing = editing,
+                onSave = { task ->
+                    LocalTaskStore.upsert(this@MainActivity, task)
+                    LocalReminder.rescheduleAll(this@MainActivity)
+                    localTasks = LocalTaskStore.load(this@MainActivity)
+                    showEdit = false
+                    if (task.syncToCloud) {
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                CloudSync.push(this@MainActivity, LocalTaskStore.load(this@MainActivity))
+                            }
+                            Toast.makeText(this@MainActivity, if (ok) "已同步到云端" else "云端同步失败，提醒仍在本机生效", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onCancel = { showEdit = false }
+            )
+            showResults -> ResultsScreen(
+                tasks = cloudTasks,
+                notices = notices,
+                reportHtml = reportHtml,
+                loading = loading,
+                onBack = { showResults = false },
+                onReload = {
+                    loadCloudData(
+                        onStart = { loading = true },
+                        onDone = { t, n, h ->
+                            cloudTasks = t; notices = n; reportHtml = h; loading = false
+                        }
+                    )
+                }
+            )
+            else -> HomeScreen(
+                localTasks = localTasks,
+                onOpenResults = { showResults = true },
+                onAdd = { editing = null; showEdit = true },
+                onEdit = { editing = it; showEdit = true },
+                onDelete = { task ->
+                    LocalTaskStore.delete(this@MainActivity, task.id)
+                    LocalReminder.cancel(this@MainActivity, task)
+                    localTasks = LocalTaskStore.load(this@MainActivity)
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            CloudSync.push(this@MainActivity, LocalTaskStore.load(this@MainActivity))
+                        }
+                    }
+                },
+                onToggle = { task ->
+                    val updated = task.copy(enabled = !task.enabled)
+                    LocalTaskStore.upsert(this@MainActivity, updated)
+                    LocalReminder.rescheduleAll(this@MainActivity)
+                    localTasks = LocalTaskStore.load(this@MainActivity)
+                },
+                onSync = { task ->
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            val all = LocalTaskStore.load(this@MainActivity)
+                            val updated = all.map { if (it.id == task.id) it.copy(syncToCloud = !it.syncToCloud) else it }
+                            LocalTaskStore.save(this@MainActivity, updated)
+                            CloudSync.push(this@MainActivity, updated)
+                        }
+                        localTasks = LocalTaskStore.load(this@MainActivity)
+                        Toast.makeText(this@MainActivity, if (ok) "云端备份已更新" else "同步失败，请检查网络", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+        }
+    }
+
+    /** 并行拉取三份云端数据，全部在 IO 线程，避免点击卡顿。 */
+    private fun loadCloudData(
+        onStart: () -> Unit,
+        onDone: (List<TaskRow>, List<NoticeRow>, String) -> Unit
+    ) {
+        onStart()
+        lifecycleScope.launch {
+            val result = coroutineScope {
+                val t = async(Dispatchers.IO) { CloudData.loadTasks(this@MainActivity) }
+                val n = async(Dispatchers.IO) { CloudData.loadNotices(this@MainActivity) }
+                val h = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity) }
+                Triple(t.await(), n.await(), h.await())
+            }
+            onDone(result.first, result.second, result.third)
         }
     }
 }

@@ -41,15 +41,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme {
-                var configured by remember { mutableStateOf(Preferences.isConfigured(this@MainActivity)) }
                 var showResults by remember { mutableStateOf(false) }
                 var tasks by remember { mutableStateOf<List<TaskRow>>(emptyList()) }
                 var reportUrl by remember { mutableStateOf("") }
                 val scope = rememberCoroutineScope()
 
-                if (!configured) {
-                    com.example.butler.ui.SetupScreen(onSaved = { configured = true })
-                } else if (showResults) {
+                if (showResults) {
                     ResultsScreen(tasks = tasks, reportUrl = reportUrl, onBack = { showResults = false })
                 } else {
                     ChatScreen(onOpenResults = {

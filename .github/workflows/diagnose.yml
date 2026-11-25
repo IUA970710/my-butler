@@ -1,0 +1,38 @@
+name: Data Source Diagnostics
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Probe all upstream endpoints from GitHub cloud
+        env:
+          FLIGHT_TOKEN: ${{ secrets.FLIGHT_TOKEN }}
+        run: |
+          probe() {
+            label="$1"; url="$2"
+            code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 20 -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" "$url" 2>/dev/null || echo "000")
+            printf '%-24s HTTP %s\n' "$label" "$code"
+          }
+          echo "=== Weather ==="
+          probe "Open-Meteo forecast" "https://api.open-meteo.com/v1/forecast?latitude=22.7&longitude=114.6&current=temperature_2m"
+          probe "Open-Meteo air" "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=22.7&longitude=114.6&current=pm2_5"
+          probe "NMC China" "http://www.nmc.cn/rest/weather?stationid=VixPE"
+          probe "GD weather" "https://wxc.gd121.cn/gdecloud/servlet/servletcityweatherall4"
+          echo "=== ETF ==="
+          probe "Tencent Finance" "https://qt.gtimg.cn/q=sh510300"
+          echo "=== Flight API ==="
+          probe "TravelPayouts" "https://api.travelpayouts.com/aviasales/v3/prices_for_dates?origin=SZX&destination=HRB&token=$FLIGHT_TOKEN"
+          echo "=== OTA ==="
+          probe "Ctrip mobile" "https://m.ctrip.com/html5/flight/pages/first?dcity=SZX&acity=HRB"
+          probe "Ly.com mobile" "https://m.ly.com/ft/touch/book1?fromCode=SZX&toCode=HRB"
+          probe "Qunar mobile" "https://touch.qunar.com/h5/flight/flightlist?startCity=SZX"
+          echo "=== Airlines ==="
+          probe "Longjiang" "https://www.longjianghk.com/"
+          probe "9Air" "https://www.9air.com/"
+          probe "China Southern" "https://www.csair.com/cn/"
+          probe "Spring Airlines" "https://www.ch.com/"
+          echo "=== done ==="

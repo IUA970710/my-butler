@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Butler" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- 中性无 ActionBar 主题，配色完全由 Compose 接管并跟随系统深浅模式 -->
+    <style name="Theme.Butler" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_bg_light</item>
+        <item name="android:statusBarColor">@color/window_bg_light</item>
+    </style>
 </resources>

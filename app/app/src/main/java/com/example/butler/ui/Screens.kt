@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -529,9 +530,10 @@ private fun ReportPanel(reports: Map<String, String>, current: Int, onSelect: (I
     }
 }
 
-/** 单个报告视图：file:// 本地文件直读；仅在 URI 变化时 loadUrl。 */
+/** 单个报告视图：file:// 本地文件直读 + 统一护眼主题注入；仅在 URI 变化时 loadUrl。 */
 @Composable
 private fun ReportView(reportUri: String, label: String = "报告") {
+    val dark = isSystemInDarkTheme()
     if (reportUri.isBlank()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("$label 报告尚未生成，等待云端任务执行后自动出现", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -544,11 +546,33 @@ private fun ReportView(reportUri: String, label: String = "报告") {
                     settings.javaScriptEnabled = true
                     settings.allowFileAccess = true
                     settings.domStorageEnabled = true
+                    // 闭环：所有报告 WebView 在页面加载完成后统一注入护眼主题，
+                    // 禁止裸加载浅色邮件模板。注入逻辑集中在 ReportTheme，新增报告自动生效。
+                    webViewClient = object : android.webkit.WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            // 主题状态由 update/factory 写入 tag，保证注入值与当前组合一致
+                            view?.let { ReportTheme.inject(it, it.tag as? Boolean ?: false) }
+                        }
+                    }
+                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    setTag(dark) // factory 首次加载：记录初始主题，onPageFinished 据此注入
                     loadUrl(reportUri)
                 }
             },
             modifier = Modifier.fillMaxSize(),
-            update = { web -> if (web.url != reportUri) web.loadUrl(reportUri) }
+            update = { web ->
+                if (web.url != reportUri) {
+                    web.setTag(dark) // 记录当前注入的主题，供 onPageFinished 使用
+                    web.loadUrl(reportUri) // loadUrl 会在 onPageFinished 里注入主题
+                } else {
+                    // URI 未变但系统深浅色变了：直接重新注入主题，无需重载页面/联网
+                    if (web.tag as? Boolean != dark) {
+                        web.setTag(dark)
+                        ReportTheme.inject(web, dark)
+                    }
+                }
+            }
         )
     }
 }

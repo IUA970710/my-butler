@@ -18,8 +18,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.pointerEvents
-import androidx.compose.ui.input.pointer.PointerEvents
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.awaitPointerEventScope
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -497,9 +497,22 @@ private fun SwipeableNoticeCard(
 }
 
 /**
+ * 屏蔽手势：在初始阶段消费掉指针事件，阻止其传给孩子（滚动容器/WebView）。
+ * 非活动页用它退出手势竞争，否则三个叠放的滚动容器会争抢同一次滑动，
+ * 导致"滑不动/时灵时不灵"。用 Compose 1.0 起就稳定的 API，兼容当前版本。
+ */
+private fun Modifier.consumePointerInput(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            event.changes.forEach { it.consume() }
+        }
+    }
+}
+
+/**
  * 常驻页面容器：非活动页透明且置于底层，保留内部 WebView/DOM，切换瞬时。
- * 关键：非活动页用 pointerEvents(None) 彻底退出命中测试，
- * 否则三个叠放的滚动容器/WebView 会争抢同一次滑动，导致"滑不动/时灵时不灵"。
+ * 非活动页消费掉手势，避免与活动页争抢滑动。
  */
 @Composable
 private fun TabPage(active: Boolean, content: @Composable () -> Unit) {
@@ -508,7 +521,7 @@ private fun TabPage(active: Boolean, content: @Composable () -> Unit) {
             .fillMaxSize()
             .zIndex(if (active) 1f else 0f)
             .alpha(if (active) 1f else 0f)
-            .pointerEvents(if (active) PointerEvents.Auto else PointerEvents.None)
+            .then(if (active) Modifier else Modifier.consumePointerInput())
     ) { content() }
 }
 
@@ -535,7 +548,7 @@ private fun ReportPanel(reports: Map<String, String>, current: Int, onSelect: (I
                     Modifier
                         .fillMaxSize()
                         .zIndex(if (active) 1f else 0f)
-                        .then(if (active) Modifier else Modifier.alpha(0f))
+                        .then(if (active) Modifier else Modifier.alpha(0f).consumePointerInput())
                 ) {
                     ReportView(uri, REPORT_LABELS[idx])
                 }

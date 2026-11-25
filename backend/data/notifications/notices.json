@@ -158,5 +158,15 @@
     "level": "warn",
     "created_at": "2026-11-25T21:22:53+08:00",
     "consumed": false
+  },
+  {
+    "id": "local-20261125212256-6d88d0",
+    "decision_id": "LOCAL-20261125212256-6d88d0",
+    "task_id": "watchdog",
+    "title": "任务巡检告警",
+    "body": "【测试2】检测到 1 项任务延迟，已自动补跑；此为测试告警，无需处理。点通知看详情。",
+    "level": "error",
+    "created_at": "2026-11-25T21:22:56+08:00",
+    "consumed": false
   }
 ]

@@ -43,6 +43,7 @@ jobs:
       - name: Generate Gradle wrapper in temp dir
         run: |
           mkdir -p /tmp/wrapgen && cd /tmp/wrapgen
+          echo "rootProject.name='wrapgen'" > settings.gradle
           gradle wrapper --gradle-version 8.7 --distribution-type bin
           cp -r /tmp/wrapgen/gradlew /tmp/wrapgen/gradlew.bat /tmp/wrapgen/gradle "$GITHUB_WORKSPACE/app/"
 

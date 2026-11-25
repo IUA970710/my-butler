@@ -4,8 +4,9 @@
 **/*auth_code*
 **/*secret*
 
-# 运行数据（由 CI 生成，不提交源码时带上）
-backend/data/
+# 运行数据：结果 JSON 必须提交（APP 轮询依赖），只排除日志和临时文件
+backend/data/*.log
+backend/data/tmp/
 
 # Python
 __pycache__/

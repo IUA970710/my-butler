@@ -63,11 +63,12 @@ jobs:
           echo "WB_GUARD_DIR=$BASE/scripts/rebuild/guard" >> $GITHUB_ENV
           echo "WB_GUARD_STATE=$BASE/scripts/rebuild/guard/state.json" >> $GITHUB_ENV
           echo "WB_MONITOR_STATE=$BASE/data/monitor-state.json" >> $GITHUB_ENV
+          echo "WB_TMP_DIR=$BASE/data/tmp" >> $GITHUB_ENV
           echo "STORAGE_BACKEND=github" >> $GITHUB_ENV
           echo "GITHUB_REPO=${{ github.repository }}" >> $GITHUB_ENV
           echo "GITHUB_BRANCH=${{ github.ref_name }}" >> $GITHUB_ENV
           echo "GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}" >> $GITHUB_ENV
-          mkdir -p "$BASE/data" "$BASE/scripts/rebuild/guard/logs" "$BASE/scripts/rebuild/flight" "$BASE/scripts/weather"
+          mkdir -p "$BASE/data" "$BASE/data/tmp" "$BASE/scripts/rebuild/guard/logs" "$BASE/scripts/rebuild/flight" "$BASE/scripts/weather"
 
       - name: Generate mail config from secret
         env:

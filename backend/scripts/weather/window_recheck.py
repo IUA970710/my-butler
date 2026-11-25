@@ -259,7 +259,7 @@ def build_body(kind, date, status, note, diff, plan, fresh, now_dt):
         "",
         "数据来源：广东应急气象（gd121.cn）为基准，Open-Meteo 六模式交叉验证。",
         "复核时刻：%s" % now_dt.strftime("%Y-%m-%d %H:%M"),
-        "（本邮件由窗口到点复核任务自动发出）",
+        "（窗口到点自动复核，结果同步到昊动 APP）",
     ]
     return "\n".join(lines)
 

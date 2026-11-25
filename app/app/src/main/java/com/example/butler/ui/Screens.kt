@@ -11,8 +11,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -326,19 +328,13 @@ fun ResultsScreen(
         }
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        } else when (tab) {
-            0 -> NoticeList(notices) { selectedNotice = it }
-            1 -> Column(Modifier.fillMaxSize()) {
-                TabRow(selectedTabIndex = reportTab) {
-                    Tab(selected = reportTab == 0, onClick = { reportTab = 0 }, text = { Text("天气") })
-                    Tab(selected = reportTab == 1, onClick = { reportTab = 1 }, text = { Text("ETF") })
-                    Tab(selected = reportTab == 2, onClick = { reportTab = 2 }, text = { Text("机票") })
-                }
-                val key = arrayOf("weather", "etf", "flight")[reportTab]
-                val label = arrayOf("天气日报", "ETF 看板", "机票监控")[reportTab]
-                ReportView(reports[key].orEmpty(), label)
+        } else {
+            // 三个页面常驻组合：切标签只改可见性，报告 WebView 不再销毁重建。
+            Box(Modifier.fillMaxSize()) {
+                TabPage(active = tab == 0) { NoticeList(notices) { selectedNotice = it } }
+                TabPage(active = tab == 1) { ReportPanel(reports, reportTab) { reportTab = it } }
+                TabPage(active = tab == 2) { CloudTaskList(tasks, onEditCloud, { pendingDelete = it }, onAddCloud) }
             }
-            2 -> CloudTaskList(tasks, onEditCloud, { pendingDelete = it }, onAddCloud)
         }
     }
     pendingDelete?.let { task ->
@@ -413,18 +409,69 @@ private fun NoticeList(notices: List<NoticeRow>, onOpen: (NoticeRow) -> Unit) {
     }
 }
 
+/** 常驻页面容器：非活动页透明且置于底层，保留内部 WebView/DOM，切换瞬时。 */
 @Composable
-private fun ReportView(reportHtml: String, label: String = "报告") {
-    if (reportHtml.isBlank()) {
+private fun TabPage(active: Boolean, content: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .zIndex(if (active) 1f else 0f)
+            .alpha(if (active) 1f else 0f)
+    ) { content() }
+}
+
+private val REPORT_KEYS = arrayOf("weather", "etf", "flight")
+private val REPORT_LABELS = arrayOf("天气日报", "ETF 看板", "机票监控")
+
+/**
+ * 报告面板：三个 WebView 常驻组合，切标签只改可见性，不销毁重建。
+ * 首次加载后 Chart.js 与 DOM 都留在内存里，再切回来是瞬时的。
+ */
+@Composable
+private fun ReportPanel(reports: Map<String, String>, current: Int, onSelect: (Int) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        TabRow(selectedTabIndex = current) {
+            REPORT_LABELS.forEachIndexed { idx, label ->
+                Tab(selected = current == idx, onClick = { onSelect(idx) }, text = { Text(label) })
+            }
+        }
+        Box(Modifier.fillMaxSize()) {
+            REPORT_KEYS.forEachIndexed { idx, key ->
+                val uri = reports[key].orEmpty()
+                val active = idx == current
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .zIndex(if (active) 1f else 0f)
+                        .then(if (active) Modifier else Modifier.alpha(0f))
+                ) {
+                    ReportView(uri, REPORT_LABELS[idx])
+                }
+            }
+        }
+    }
+}
+
+/** 单个报告视图：file:// 本地文件直读；仅在 URI 变化时 loadUrl。 */
+@Composable
+private fun ReportView(reportUri: String, label: String = "报告") {
+    if (reportUri.isBlank()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("$label 报告尚未生成，等待云端任务执行后自动出现", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     } else {
         AndroidView(
-            // ETF 看板内嵌 Chart.js，需开启 JS 才能渲染图表。
-            factory = { ctx -> WebView(ctx).apply { settings.javaScriptEnabled = true; loadUrl(reportHtml) } },
+            // file:// 比 data URI 快很多：无需编码/跨进程传大字符串。ETF 内嵌 Chart.js 需开 JS。
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.allowFileAccess = true
+                    settings.domStorageEnabled = true
+                    loadUrl(reportUri)
+                }
+            },
             modifier = Modifier.fillMaxSize(),
-            update = { web -> if (web.url != reportHtml) web.loadUrl(reportHtml) }
+            update = { web -> if (web.url != reportUri) web.loadUrl(reportUri) }
         )
     }
 }

@@ -93,27 +93,23 @@ object CloudData {
     private fun reportCacheFile(ctx: Context, name: String) =
         File(ctx.filesDir, "report_${name}.html")
 
-    private fun toDataUri(html: String): String {
-        if (html.isBlank()) return ""
-        val b64 = Base64.encodeToString(html.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-        return "data:text/html;base64,$b64"
-    }
-
-    /** 读取本地缓存的报告，转成 WebView 可直接加载的 data URI（不联网），用于秒开。 */
-    fun cachedReportUri(ctx: Context, name: String): String = try {
+    /** 报告统一用 file:// 加载：WebView 直接读本地文件，避免把几百 KB HTML 编码成
+     *  data URI 再跨进程传递/解析（这是切标签卡顿的主因）。无缓存返回空串。 */
+    private fun reportFileUri(ctx: Context, name: String): String {
         val f = reportCacheFile(ctx, name)
-        toDataUri(if (f.exists()) f.readText(Charsets.UTF_8) else "")
-    } catch (e: Exception) {
-        ""
+        return if (f.exists() && f.length() > 0) "file://${f.absolutePath}" else ""
     }
 
-    /** 读取统一报告目录里的 HTML，转成 WebView 可直接加载的 data URI，并写入本地缓存。 */
+    /** 本地缓存报告 URI（不联网），用于秒开。 */
+    fun cachedReportUri(ctx: Context, name: String): String = reportFileUri(ctx, name)
+
     private fun readRawSafe(ctx: Context, path: String): String? = try {
         readRaw(ctx, path)
     } catch (e: Exception) {
         null
     }
 
+    /** 拉取最新报告写入本地文件，返回 file:// URI；失败时回退到已有缓存文件。 */
     fun loadReportHtml(ctx: Context, name: String = "weather"): String {
         // 兼容旧路径：新目录读不到（含 404 抛错）时回退到历史文件。
         val candidates = if (name == "weather") {
@@ -121,16 +117,13 @@ object CloudData {
         } else {
             listOf("backend/data/reports/$name.html")
         }
-        var html: String? = null
         for (path in candidates) {
-            html = readRawSafe(ctx, path)
-            if (!html.isNullOrBlank()) break
+            val html = readRawSafe(ctx, path)
+            if (!html.isNullOrBlank()) {
+                try { reportCacheFile(ctx, name).writeText(html, Charsets.UTF_8) } catch (_: Exception) {}
+                break
+            }
         }
-        if (!html.isNullOrBlank()) {
-            try { reportCacheFile(ctx, name).writeText(html, Charsets.UTF_8) } catch (_: Exception) {}
-        }
-        return toDataUri(if (html.isNullOrBlank()) {
-            try { reportCacheFile(ctx, name).readText(Charsets.UTF_8) } catch (_: Exception) { "" }
-        } else html)
+        return reportFileUri(ctx, name)
     }
 }

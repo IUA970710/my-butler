@@ -116,15 +116,16 @@ class MainActivity : ComponentActivity() {
                 requestNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-        // 初始化精确闹钟权限 + 重排本地任务 + 云端轮询
+        // 权限请求必须主线程；闹钟重排/轮询注册移到后台，避免阻塞首帧渲染。
         ensureExactAlarm()
-        LocalReminder.rescheduleAll(this)
-        PollWorker.schedule(this)
-        PollWorker.triggerNow(this)
-        // 启动时后台排窗口核准闹钟（读仓库里的天气窗口计划）。
         lifecycleScope.launch {
-            val plan = withContext(Dispatchers.IO) { CloudData.loadWeatherPlan(this@MainActivity) }
-            WeatherRecheckScheduler.schedule(this@MainActivity, plan)
+            withContext(Dispatchers.IO) {
+                LocalReminder.rescheduleAll(this@MainActivity)
+                PollWorker.schedule(this@MainActivity)
+                PollWorker.triggerNow(this@MainActivity)
+                val plan = CloudData.loadWeatherPlan(this@MainActivity)
+                WeatherRecheckScheduler.schedule(this@MainActivity, plan)
+            }
         }
 
         setContent {

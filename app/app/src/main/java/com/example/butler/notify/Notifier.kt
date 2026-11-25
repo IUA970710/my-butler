@@ -17,6 +17,7 @@ object Notifier {
     const val EXTRA_TITLE = "notice_title"
     const val EXTRA_BODY = "notice_body"
     const val EXTRA_CREATED_AT = "notice_created_at"
+    const val EXTRA_TARGET = "notice_target"   // 目标报告标签：weather/etf/flight
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -38,7 +39,8 @@ object Notifier {
         id: Int,
         title: String,
         body: String,
-        createdAt: String = ""
+        createdAt: String = "",
+        target: String = ""
     ) {
         ensureChannel(context)
 
@@ -51,6 +53,7 @@ object Notifier {
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_BODY, body)
             putExtra(EXTRA_CREATED_AT, createdAt)
+            putExtra(EXTRA_TARGET, target)
         }
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0

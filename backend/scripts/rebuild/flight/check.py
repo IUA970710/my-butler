@@ -688,6 +688,33 @@ def main(argv):
             print('FLIGHT_MAIL_FAILED')
             return 2
         sent = True
+        # 命中时写一条 APP 通知（电脑端/云端统一在此写，避免重复）。
+        try:
+            import json as _json
+            notices = os.environ.get('NOTICES_FILE') or os.path.normpath(
+                os.path.join(HERE, '..', '..', '..', 'data', 'notifications', 'notices.json'))
+            os.makedirs(os.path.dirname(notices), exist_ok=True)
+            try:
+                with open(notices, encoding='utf-8') as f:
+                    arr = _json.load(f)
+            except Exception:
+                arr = []
+            n = datetime.datetime.now()
+            txt = '最低含税 ¥%d（%s %s）%s，已达出手基准，建议查看。' % (
+                lo_r['total'], airlines.info(lo_r.get('airline'))[0], lo_r['date'][5:],
+                lo_r.get('flight_no') or '')
+            arr.append({
+                'id': 'flight-hit-%s' % n.strftime('%Y%m%d%H%M%S'),
+                'decision_id': n.strftime('%Y%m%d%H%M%S') + '-flighthit',
+                'task_id': 'flight_hit', 'title': subject[:60], 'body': txt[:400],
+                'level': 'warn' if any(r['level'] == 'buy' for _, r in fresh) else 'info',
+                'created_at': n.isoformat(timespec='seconds'), 'consumed': False,
+            })
+            with open(notices, 'w', encoding='utf-8') as f:
+                _json.dump(arr[-500:], f, ensure_ascii=False, indent=2)
+            log('APP 命中通知已写入')
+        except Exception as e:
+            log('APP 命中通知写入失败（不影响主流程）：%s' % str(e)[-160:])
         if not send_all:
             st.setdefault('alert_px', {})
             for key, r in fresh:

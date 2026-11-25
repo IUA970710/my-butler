@@ -25,9 +25,14 @@
         "${RUN_DIR}/report_mail.html"
       ],
       "cwd": "${WEATHER_DIR}",
-      "expect": ["SENT"],
+      "expect": [
+        "SENT"
+      ],
       "timeout_sec": 420,
-      "tags": ["weather", "daily"],
+      "tags": [
+        "weather",
+        "daily"
+      ],
       "notify_title": "天气日报已生成"
     },
     {
@@ -41,9 +46,15 @@
         "${REBUILD_DIR}/daily_update.py"
       ],
       "cwd": "${REBUILD_DIR}",
-      "expect": ["=== 每日更新完成", "静默结束"],
+      "expect": [
+        "=== 每日更新完成",
+        "静默结束"
+      ],
       "timeout_sec": 480,
-      "tags": ["etf", "daily"],
+      "tags": [
+        "etf",
+        "daily"
+      ],
       "notify_title": "ETF看板已更新"
     },
     {
@@ -52,12 +63,22 @@
       "enabled": true,
       "cron": "0 14 * * *",
       "kind": "script",
-      "command": ["${PYTHON}", "${REBUILD_DIR}/flight/check.py"],
+      "command": [
+        "${PYTHON}",
+        "${REBUILD_DIR}/flight/check.py"
+      ],
       "cwd": "${REBUILD_DIR}/flight",
-      "expect": ["FLIGHT_OK", "FLIGHT_NO_SOURCE"],
+      "expect": [
+        "FLIGHT_OK",
+        "FLIGHT_NO_SOURCE"
+      ],
       "timeout_sec": 300,
-      "tags": ["flight", "daily"],
-      "notify_title": "机票监控·日间"
+      "tags": [
+        "flight",
+        "daily"
+      ],
+      "notify_title": "机票监控·日间",
+      "notify_level": "fail"
     },
     {
       "id": "flight_2330",
@@ -65,12 +86,22 @@
       "enabled": true,
       "cron": "30 23 * * *",
       "kind": "script",
-      "command": ["${PYTHON}", "${REBUILD_DIR}/flight/check.py"],
+      "command": [
+        "${PYTHON}",
+        "${REBUILD_DIR}/flight/check.py"
+      ],
       "cwd": "${REBUILD_DIR}/flight",
-      "expect": ["FLIGHT_OK", "FLIGHT_NO_SOURCE"],
+      "expect": [
+        "FLIGHT_OK",
+        "FLIGHT_NO_SOURCE"
+      ],
       "timeout_sec": 300,
-      "tags": ["flight", "daily"],
-      "notify_title": "机票监控·夜间"
+      "tags": [
+        "flight",
+        "daily"
+      ],
+      "notify_title": "机票监控·夜间",
+      "notify_level": "fail"
     },
     {
       "id": "flight_0100",
@@ -78,12 +109,22 @@
       "enabled": true,
       "cron": "0 1 * * *",
       "kind": "script",
-      "command": ["${PYTHON}", "${REBUILD_DIR}/flight/check.py"],
+      "command": [
+        "${PYTHON}",
+        "${REBUILD_DIR}/flight/check.py"
+      ],
       "cwd": "${REBUILD_DIR}/flight",
-      "expect": ["FLIGHT_OK", "FLIGHT_NO_SOURCE"],
+      "expect": [
+        "FLIGHT_OK",
+        "FLIGHT_NO_SOURCE"
+      ],
       "timeout_sec": 300,
-      "tags": ["flight", "daily"],
-      "notify_title": "机票监控·凌晨"
+      "tags": [
+        "flight",
+        "daily"
+      ],
+      "notify_title": "机票监控·凌晨",
+      "notify_level": "fail"
     },
     {
       "id": "watchdog",
@@ -91,11 +132,21 @@
       "enabled": true,
       "cron": "0 20 * * *",
       "kind": "script",
-      "command": ["${PYTHON}", "${SHARED_DIR}/task_watchdog.py"],
+      "command": [
+        "${PYTHON}",
+        "${SHARED_DIR}/task_watchdog.py"
+      ],
       "cwd": "${SHARED_DIR}",
-      "expect": ["ALL_OK", "ALERT_SENT", "ALERT_SKIP"],
+      "expect": [
+        "ALL_OK",
+        "ALERT_SENT",
+        "ALERT_SKIP"
+      ],
       "timeout_sec": 300,
-      "tags": ["watchdog", "daily"],
+      "tags": [
+        "watchdog",
+        "daily"
+      ],
       "notify_title": "任务巡检"
     }
   ]

@@ -62,6 +62,31 @@ object CloudData {
         }
     }
 
+    /** 读取天气窗口计划（三类窗口起点，小时浮点），用于本地核准闹钟。 */
+    fun loadWeatherPlan(ctx: Context): Map<String, Double> {
+        return try {
+            val raw = readRaw(ctx, "backend/data/reports/weather_plan.json") ?: return emptyMap()
+            val obj = gson.fromJson(raw, Map::class.java) ?: return emptyMap()
+            val out = mutableMapOf<String, Double>()
+            // ride.best.start；vent/dry.windows[0].start
+            @Suppress("UNCHECKED_CAST")
+            val ride = obj["ride"] as? Map<String, Any>
+            @Suppress("UNCHECKED_CAST")
+            val best = ride?.get("best") as? Map<String, Any>
+            (best?.get("start") as? Double)?.let { out["ride"] = it }
+            for (key in listOf("vent", "dry")) {
+                @Suppress("UNCHECKED_CAST")
+                val sec = obj[key] as? Map<String, Any>
+                @Suppress("UNCHECKED_CAST")
+                val wins = sec?.get("windows") as? List<Map<String, Any>>
+                (wins?.firstOrNull()?.get("start") as? Double)?.let { out[key] = it }
+            }
+            out
+        } catch (e: Exception) {
+            emptyMap()
+        }
+    }
+
     /** 读取统一报告目录里的 HTML，转成 WebView 可直接加载的 data URI。 */
     fun loadReportHtml(ctx: Context, name: String = "weather"): String {
         return try {

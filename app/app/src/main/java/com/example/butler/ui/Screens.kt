@@ -307,11 +307,12 @@ fun ResultsScreen(
     onEditCloud: (CloudTask) -> Unit,
     onDeleteCloud: (CloudTask) -> Unit,
     onAddCloud: () -> Unit,
-    onTestNotice: () -> Unit
+    onTestNotice: () -> Unit,
+    initialReportTab: Int = -1
 ) {
     val cs = MaterialTheme.colorScheme
-    var tab by remember { mutableStateOf(0) }
-    var reportTab by remember { mutableStateOf(0) }
+    var tab by remember { mutableStateOf(if (initialReportTab >= 0) 1 else 0) }
+    var reportTab by remember { mutableStateOf(if (initialReportTab >= 0) initialReportTab else 0) }
     var pendingDelete by remember { mutableStateOf<CloudTask?>(null) }
     var selectedNotice by remember { mutableStateOf<NoticeRow?>(null) }
     Column(Modifier.fillMaxSize()) {

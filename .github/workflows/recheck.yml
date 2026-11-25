@@ -1,0 +1,67 @@
+name: Weather Window Recheck
+
+# 由昊动 APP 在本地闹钟到点（窗口前 1 小时）通过 GitHub API dispatch 触发。
+# 用最新天气数据复核早晨给的骑行/开窗/晾晒窗口，结论写入 notices.json，
+# APP 下次轮询即可弹「窗口核准」通知。
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: '复核类别：ride/vent/dry（留空=全部）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: weather-recheck
+  cancel-in-progress: false
+
+jobs:
+  recheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install dependencies
+        run: pip install -q requests aiohttp
+
+      - name: Prepare runtime paths
+        run: |
+          BASE="$(pwd)/backend"
+          echo "WB_TMP_DIR=$BASE/data/tmp" >> $GITHUB_ENV
+          echo "WB_WEATHER=$BASE/scripts/weather" >> $GITHUB_ENV
+          echo "WB_SHARED=$BASE/scripts/shared" >> $GITHUB_ENV
+          echo "NOTICES_FILE=$BASE/data/notifications/notices.json" >> $GITHUB_ENV
+          echo "REPORTS_DIR=$BASE/data/reports" >> $GITHUB_ENV
+          mkdir -p "$BASE/data/tmp" "$BASE/data/reports" "$BASE/data/notifications"
+
+      - name: Run recheck
+        working-directory: backend/scripts/weather
+        env:
+          KIND: ${{ github.event.inputs.kind }}
+        run: |
+          args="--force --app-notice"
+          if [ -n "$KIND" ]; then args="$args --kind $KIND"; fi
+          python window_recheck.py $args
+
+      - name: Commit notices
+        continue-on-error: true
+        run: |
+          git config user.name "butler-bot"
+          git config user.email "butler-bot@users.noreply.github.com"
+          git add backend/data/notifications/notices.json
+          if git diff --staged --quiet; then
+            echo "No new notices"
+          else
+            git commit -m "chore: weather recheck notice $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git push
+          fi

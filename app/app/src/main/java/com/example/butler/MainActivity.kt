@@ -40,6 +40,7 @@ import com.example.butler.data.Preferences
 import com.example.butler.notify.LocalReminder
 import com.example.butler.notify.Notifier
 import com.example.butler.notify.PollWorker
+import com.example.butler.notify.WeatherRecheckScheduler
 import com.example.butler.ui.CloudTaskEditScreen
 import com.example.butler.ui.HomeScreen
 import com.example.butler.ui.ResultsScreen
@@ -80,7 +81,7 @@ private val DarkColors = darkColorScheme(
 )
 
 /** 从通知栏点进来的那条推送内容，用于打开 APP 后直接弹详情。 */
-private data class IncomingNotice(val title: String, val body: String, val createdAt: String)
+private data class IncomingNotice(val title: String, val body: String, val createdAt: String, val target: String = "")
 
 class MainActivity : ComponentActivity() {
     private val requestNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -93,7 +94,8 @@ class MainActivity : ComponentActivity() {
         return IncomingNotice(
             title = title,
             body = intent.getStringExtra(Notifier.EXTRA_BODY).orEmpty(),
-            createdAt = intent.getStringExtra(Notifier.EXTRA_CREATED_AT).orEmpty()
+            createdAt = intent.getStringExtra(Notifier.EXTRA_CREATED_AT).orEmpty(),
+            target = intent.getStringExtra(Notifier.EXTRA_TARGET).orEmpty()
         )
     }
 
@@ -119,6 +121,11 @@ class MainActivity : ComponentActivity() {
         LocalReminder.rescheduleAll(this)
         PollWorker.schedule(this)
         PollWorker.triggerNow(this)
+        // 启动时后台排窗口核准闹钟（读仓库里的天气窗口计划）。
+        lifecycleScope.launch {
+            val plan = withContext(Dispatchers.IO) { CloudData.loadWeatherPlan(this@MainActivity) }
+            WeatherRecheckScheduler.schedule(this@MainActivity, plan)
+        }
 
         setContent {
             val dark = isSystemInDarkTheme()
@@ -145,7 +152,9 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         confirmButton = {
-                            TextButton(onClick = { incomingNotice.value = null }) { Text("知道了") }
+                            TextButton(onClick = { incomingNotice.value = null }) {
+                                Text(if (detail.target.isNotBlank()) "查看报告" else "知道了")
+                            }
                         }
                     )
                 }
@@ -182,6 +191,19 @@ class MainActivity : ComponentActivity() {
         var loaded by remember { mutableStateOf(false) }
         var cloudEditing by remember { mutableStateOf<CloudTask?>(null) }
         var showCloudEdit by remember { mutableStateOf(false) }
+        var jumpReport by remember { mutableStateOf(-1) }  // 通知点击跳转目标：-1=不跳
+
+        // 从通知栏点进来：直接打开结果页并跳到对应报告标签。
+        LaunchedEffect(incomingNotice.value) {
+            incomingNotice.value?.let { d ->
+                if (d.target.isNotBlank()) {
+                    jumpReport = when (d.target) {
+                        "etf" -> 1; "flight" -> 2; else -> 0  // weather 或未知 → 天气
+                    }
+                    showResults = true
+                }
+            }
+        }
 
         // 首次进入结果页并行加载三份数据，之后缓存复用。
         LaunchedEffect(showResults, loaded) {
@@ -241,7 +263,8 @@ class MainActivity : ComponentActivity() {
                 notices = notices,
                 reports = reports,
                 loading = loading,
-                onBack = { showResults = false },
+                initialReportTab = jumpReport,
+                onBack = { showResults = false; jumpReport = -1 },
                 onReload = {
                     loadCloudData(
                         onStart = { loading = true },
@@ -328,7 +351,10 @@ class MainActivity : ComponentActivity() {
                 val w = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "weather") }
                 val e = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "etf") }
                 val f = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "flight") }
+                val plan = async(Dispatchers.IO) { CloudData.loadWeatherPlan(this@MainActivity) }
                 val reports = mapOf("weather" to w.await(), "etf" to e.await(), "flight" to f.await())
+                // 用早晨窗口计划排"窗口前 1 小时"本地核准闹钟（完全不依赖电脑）。
+                WeatherRecheckScheduler.schedule(this@MainActivity, plan.await())
                 Triple(t.await(), n.await(), reports)
             }
             onDone(result.first, result.second, result.third)

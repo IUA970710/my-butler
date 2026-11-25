@@ -44,6 +44,39 @@ FLAG = os.path.join(_TMP, "recheck_{date}_{kind}.flag")
 LEAD_HOURS = 0.75             # 窗口起点前 45 分钟内算"临近，可复核"
 KINDS = ("ride", "vent", "dry")
 KIND_NAME = {"ride": "骑行", "vent": "开窗通风", "dry": "晾晒被褥"}
+# APP 通知落地文件（云端由 workflow 指向 backend/data/notifications/notices.json）
+NOTICES = os.environ.get("NOTICES_FILE") or os.path.normpath(
+    os.path.join(os.path.dirname(BASE), "..", "data", "notifications", "notices.json"))
+
+
+def append_app_notice(kind, subject, body, date):
+    """把复核结论写成 APP 可轮询的通知，格式与 butler.models.Notice 一致。"""
+    try:
+        os.makedirs(os.path.dirname(NOTICES), exist_ok=True)
+        try:
+            with open(NOTICES, encoding="utf-8") as f:
+                arr = json.load(f)
+        except Exception:
+            arr = []
+        now = datetime.datetime.now(CST)
+        did = now.strftime("%Y%m%d%H%M%S") + "-recheck" + kind[:2]
+        arr.append({
+            "id": "recheck-%s-%s-%s" % (date, kind, now.strftime("%H%M%S")),
+            "decision_id": did,
+            "task_id": "weather_recheck",
+            "title": subject,
+            "body": body.replace("\n", " ")[:400],
+            "level": "warn" if ("有变" in subject or "取消" in subject) else "info",
+            "created_at": now.isoformat(timespec="seconds"),
+            "consumed": False,
+        })
+        with open(NOTICES, "w", encoding="utf-8") as f:
+            json.dump(arr[-500:], f, ensure_ascii=False, indent=2)
+        print("APP notice written:", NOTICES)
+        return True
+    except Exception as e:
+        print("APP notice skip:", str(e)[:160])
+        return False
 
 
 def now_float():
@@ -56,16 +89,23 @@ def fmt(h):
 
 
 def load_plan(date):
-    """读早晨快照；缺失/损坏返回 None。"""
-    path = PLAN.format(date=date)
-    if not os.path.exists(path):
-        return None
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            p = json.load(f)
-        return p if p.get("date") == date else None
-    except Exception:
-        return None
+    """读早晨快照：优先仓库 reports 目录（云端复核用），回退本地临时文件。"""
+    reports = os.environ.get("REPORTS_DIR")
+    candidates = []
+    if reports:
+        candidates.append(os.path.join(reports, "weather_plan.json"))
+    candidates.append(PLAN.format(date=date))
+    for path in candidates:
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                p = json.load(f)
+            if p.get("date") == date:
+                return p
+        except Exception:
+            continue
+    return None
 
 
 def recompute(date, offline=False):
@@ -231,6 +271,8 @@ def main():
     ap.add_argument("--offline", action="store_true", help="读本地缓存，不取实时")
     ap.add_argument("--dry", action="store_true", help="只打印不发送")
     ap.add_argument("--force", action="store_true", help="忽略时点与去重，强制复核全部三类")
+    ap.add_argument("--app-notice", action="store_true", help="结论写 APP 通知而非发邮件（云端复核用）")
+    ap.add_argument("--kind", default=None, help="只复核指定类别：ride/vent/dry")
     args = ap.parse_args()
 
     real_now_f, real_now = now_float()
@@ -257,6 +299,8 @@ def main():
     # 判定哪些类此刻需要复核
     targets = []
     for k in KINDS:
+        if args.kind and k != args.kind:
+            continue
         if args.force:
             targets.append((k, None))
             continue
@@ -289,6 +333,9 @@ def main():
         if args.dry:
             print("\n===== [DRY] %s =====" % subject)
             print(body)
+        elif args.app_notice:
+            append_app_notice(k, subject, body, date)
+            print("APP NOTICE", subject)
         else:
             send_mail.send(subject, body)
             flag = FLAG.format(date=date, kind=k)
@@ -301,7 +348,7 @@ def main():
         sent += 1
 
     if not args.dry:
-        print("DONE %d 封复核邮件" % sent)
+        print("DONE %d 条复核结论" % sent)
     return 0
 
 

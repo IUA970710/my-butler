@@ -19,7 +19,14 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
             val repo = NoticeRepository(applicationContext)
             val fresh = repo.fetchNew()
             for (n in fresh) {
-                Notifier.show(applicationContext, n.id.hashCode(), n.title, n.body, createdAt = n.created_at)
+                val target = when {
+                    n.title.contains("ETF") -> "etf"
+                    n.title.contains("机票") -> "flight"
+                    n.title.contains("天气") || n.title.contains("窗口复核") || n.title.contains("窗口核准") -> "weather"
+                    else -> ""
+                }
+                Notifier.show(applicationContext, n.id.hashCode(), n.title, n.body,
+                    createdAt = n.created_at, target = target)
             }
             repo.markProcessed(fresh)
             Result.success()

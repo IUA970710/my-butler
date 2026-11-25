@@ -58,6 +58,7 @@ jobs:
           echo "RUN_DIR=$BASE/data" >> $GITHUB_ENV
           echo "DATA_DIR=$BASE/data" >> $GITHUB_ENV
           echo "REPORTS_DIR=$BASE/data/reports" >> $GITHUB_ENV
+          echo "NOTICES_FILE=$BASE/data/notifications/notices.json" >> $GITHUB_ENV
           echo "WB_SHARED=$BASE/scripts/shared" >> $GITHUB_ENV
           echo "WB_REBUILD=$BASE/scripts/rebuild" >> $GITHUB_ENV
           echo "WB_WEATHER=$BASE/scripts/weather" >> $GITHUB_ENV

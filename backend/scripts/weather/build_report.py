@@ -1548,6 +1548,16 @@ def save_plan(date, ride_h, home_h, gd=None):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(plan, f, ensure_ascii=False, indent=1)
         print("plan saved:", path)
+        # 同步一份到仓库供 APP 读取，用于设置"窗口临近核准"本地闹钟。
+        try:
+            reports = os.environ.get("REPORTS_DIR")
+            if reports:
+                os.makedirs(reports, exist_ok=True)
+                with open(os.path.join(reports, "weather_plan.json"), "w", encoding="utf-8") as f:
+                    json.dump(plan, f, ensure_ascii=False, indent=1)
+                print("APP plan written:", os.path.join(reports, "weather_plan.json"))
+        except Exception as e:
+            print("APP plan skip:", str(e)[:120])
         return plan
     except Exception as e:
         print("plan save skipped:", e)

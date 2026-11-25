@@ -40,12 +40,11 @@ jobs:
           echo "SDK ready at $ANDROID_HOME"
           ls "$ANDROID_HOME/platforms" | tail -5
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Generate Gradle wrapper
-        working-directory: app
-        run: gradle wrapper --gradle-version 8.7 --distribution-type bin
+      - name: Generate Gradle wrapper in temp dir
+        run: |
+          mkdir -p /tmp/wrapgen && cd /tmp/wrapgen
+          gradle wrapper --gradle-version 8.7 --distribution-type bin
+          cp -r /tmp/wrapgen/gradlew /tmp/wrapgen/gradlew.bat /tmp/wrapgen/gradle "$GITHUB_WORKSPACE/app/"
 
       - name: Build debug APK
         working-directory: app

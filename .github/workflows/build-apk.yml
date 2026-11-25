@@ -1,0 +1,61 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      github_token:
+        description: 'APP 内置 GitHub 只读 Token（留空则 APP 首次启动手动填）'
+        required: false
+        default: ''
+      github_repo:
+        description: '私有仓库 owner/repo'
+        required: false
+        default: 'IUA970710/my-butler'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install build tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Generate Gradle wrapper
+        working-directory: app
+        run: gradle wrapper --gradle-version 8.7 --distribution-type bin
+
+      - name: Build debug APK
+        working-directory: app
+        env:
+          GH_TOKEN_INPUT: ${{ inputs.github_token }}
+          GH_REPO_INPUT: ${{ inputs.github_repo }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon \
+            -PgithubToken="$GH_TOKEN_INPUT" \
+            -PgithubRepo="$GH_REPO_INPUT"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: butler-apk
+          path: app/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

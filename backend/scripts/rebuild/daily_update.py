@@ -47,6 +47,22 @@ KEYS = ('hs300', 'sse50', 'chinext')
 DATA_PATH = os.path.join(OUT, 'dashboard_data.json')
 
 
+def export_app_report():
+    """把已生成的 ETF 看板复制到 APP 报告目录，供 WebView 查看。失败不影响主流程。"""
+    try:
+        reports = os.environ.get('REPORTS_DIR') or os.path.normpath(
+            os.path.join(os.path.dirname(os.path.dirname(ROOT)), 'data', 'reports'))
+        src = os.path.join(OUT, 'ETF合计看板.html')
+        if not os.path.exists(src):
+            return
+        os.makedirs(reports, exist_ok=True)
+        import shutil
+        shutil.copyfile(src, os.path.join(reports, 'etf.html'))
+        log('APP ETF 报告已写入 %s' % reports)
+    except Exception as e:
+        log('APP ETF 报告写入失败（不影响主流程）: %s' % str(e)[-160:])
+
+
 def log(msg):
     line = '[%s] %s' % (datetime.datetime.now().strftime('%m-%d %H:%M:%S'), msg)
     try:
@@ -228,6 +244,7 @@ def _run(force):
     # 静默条件：缓存没变化，且数据源没有出现"尚未推送过"的新交易日
     if not changed and (not src or src == sent):
         log('无新数据（最新交易日 %s，已推送过），静默结束，不重建、不发邮件。' % (src or '-'))
+        export_app_report()  # 无新数据时也保证 APP 能看到已有看板
         return 0
 
     why = '强制' if force else ('缓存有更新' if changed else '新交易日 %s 未推送' % src)
@@ -236,6 +253,7 @@ def _run(force):
         run('build_dashboard.py')
         run('excel_from_dashboard.py')
         run('make_html.py')
+        export_app_report()
     except Exception as e:
         log('重建阶段失败: %s\n%s' % (e, traceback.format_exc()[-500:]))
         return 1

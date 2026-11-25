@@ -300,7 +300,7 @@ fun TaskEditScreen(
 fun ResultsScreen(
     tasks: List<CloudTask>,
     notices: List<NoticeRow>,
-    reportHtml: String,
+    reports: Map<String, String>,
     loading: Boolean,
     onBack: () -> Unit,
     onReload: () -> Unit,
@@ -311,6 +311,7 @@ fun ResultsScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     var tab by remember { mutableStateOf(0) }
+    var reportTab by remember { mutableStateOf(0) }
     var pendingDelete by remember { mutableStateOf<CloudTask?>(null) }
     var selectedNotice by remember { mutableStateOf<NoticeRow?>(null) }
     Column(Modifier.fillMaxSize()) {
@@ -322,14 +323,23 @@ fun ResultsScreen(
         }
         TabRow(selectedTabIndex = tab) {
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("执行动态") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("天气报告") })
+            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("数据报告") })
             Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("云端任务") })
         }
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         } else when (tab) {
             0 -> NoticeList(notices) { selectedNotice = it }
-            1 -> ReportView(reportHtml)
+            1 -> Column(Modifier.fillMaxSize()) {
+                TabRow(selectedTabIndex = reportTab) {
+                    Tab(selected = reportTab == 0, onClick = { reportTab = 0 }, text = { Text("天气") })
+                    Tab(selected = reportTab == 1, onClick = { reportTab = 1 }, text = { Text("ETF") })
+                    Tab(selected = reportTab == 2, onClick = { reportTab = 2 }, text = { Text("机票") })
+                }
+                val key = arrayOf("weather", "etf", "flight")[reportTab]
+                val label = arrayOf("天气日报", "ETF 看板", "机票监控")[reportTab]
+                ReportView(reports[key].orEmpty(), label)
+            }
             2 -> CloudTaskList(tasks, onEditCloud, { pendingDelete = it }, onAddCloud)
         }
     }
@@ -357,9 +367,18 @@ fun ResultsScreen(
                     Text(n.body, style = MaterialTheme.typography.bodyMedium, color = cs.onSurface)
                     Spacer(Modifier.height(8.dp))
                     Text(n.created_at, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                    if (n.title.contains("天气")) {
+                    val reportTabHint = when {
+                        n.title.contains("天气") -> "天气"
+                        n.title.contains("ETF") -> "ETF"
+                        n.title.contains("机票") -> "机票"
+                        else -> ""
+                    }
+                    if (reportTabHint.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
-                        Text("完整报告请切到「天气报告」页查看", style = MaterialTheme.typography.bodySmall, color = cs.primary)
+                        Text(
+                            "完整数据请到「数据报告 → $reportTabHint」页查看",
+                            style = MaterialTheme.typography.bodySmall, color = cs.primary
+                        )
                     }
                 }
             },
@@ -397,13 +416,17 @@ private fun NoticeList(notices: List<NoticeRow>, onOpen: (NoticeRow) -> Unit) {
 }
 
 @Composable
-private fun ReportView(reportHtml: String) {
+private fun ReportView(reportHtml: String, label: String = "报告") {
     if (reportHtml.isBlank()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("报告尚未生成") }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("$label 报告尚未生成，等待云端任务执行后自动出现", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     } else {
         AndroidView(
-            factory = { ctx -> WebView(ctx).apply { settings.javaScriptEnabled = false; loadUrl(reportHtml) } },
-            modifier = Modifier.fillMaxSize()
+            // ETF 看板内嵌 Chart.js，需开启 JS 才能渲染图表。
+            factory = { ctx -> WebView(ctx).apply { settings.javaScriptEnabled = true; loadUrl(reportHtml) } },
+            modifier = Modifier.fillMaxSize(),
+            update = { web -> if (web.url != reportHtml) web.loadUrl(reportHtml) }
         )
     }
 }

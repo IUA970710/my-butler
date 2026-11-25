@@ -62,10 +62,17 @@ object CloudData {
         }
     }
 
-    fun loadReportHtml(ctx: Context): String {
+    /** 读取统一报告目录里的 HTML，转成 WebView 可直接加载的 data URI。 */
+    fun loadReportHtml(ctx: Context, name: String = "weather"): String {
         return try {
-            val raw = readRaw(ctx, "backend/data/report_mail.html") ?: return ""
-            val b64 = Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            val path = if (name == "weather") {
+                // 兼容旧路径：优先新目录，回退到历史文件。
+                readRaw(ctx, "backend/data/reports/weather.html")
+                    ?: readRaw(ctx, "backend/data/report_mail.html")
+            } else {
+                readRaw(ctx, "backend/data/reports/$name.html")
+            } ?: return ""
+            val b64 = Base64.encodeToString(path.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
             "data:text/html;base64,$b64"
         } catch (e: Exception) {
             ""

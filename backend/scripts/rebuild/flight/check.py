@@ -48,11 +48,41 @@ import airlines                                 # noqa: E402
 
 CFG_PATH = os.environ.get('FLIGHT_CFG') or os.path.join(HERE, 'config.json')
 STATE_PATH = os.environ.get('FLIGHT_STATE') or os.path.join(HERE, 'state.json')
+# APP 报告落地目录：云端由 workflow 设为 backend/data/reports，本地默认仓库内同名目录。
+REPORTS_DIR = os.environ.get('REPORTS_DIR') or os.path.normpath(
+    os.path.join(HERE, '..', '..', '..', 'data', 'reports'))
 WEEK = '一二三四五六日'
 
 
 def log(msg):
     print('[%s] %s' % (datetime.datetime.now().strftime('%m-%d %H:%M:%S'), msg), flush=True)
+
+
+def export_app_report(cfg, rows, status, gap_note, dyn_note, note=''):
+    """把本轮全部报价渲染成自包含 HTML，供 APP WebView 直接查看。
+
+    与邮件解耦：无论是否命中阈值、发信成功与否，都落盘，APP 始终看得到最新数据。
+    """
+    try:
+        os.makedirs(REPORTS_DIR, exist_ok=True)
+        stamp = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+        if rows:
+            content = body_html(cfg, rows, status, gap_note or note, dyn_note)
+        else:
+            content = ('<div style="font:14px/1.7 -apple-system,sans-serif;color:#555;padding:16px">'
+                       '本轮窗口内没有目标航司报价。%s</div>' % (note or gap_note))
+        html = ('<!doctype html><html><head><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                '<title>机票监控</title></head><body style="margin:0;background:#fafafa">'
+                '<div style="max-width:760px;margin:0 auto;padding:12px 4px 40px">'
+                '<div style="font-size:13px;color:#888;margin:4px 8px 12px">更新时间：%s · 深圳 → 哈尔滨</div>'
+                '%s</div></body></html>' % (stamp, content))
+        out = os.path.join(REPORTS_DIR, 'flight.html')
+        with open(out, 'w', encoding='utf-8') as f:
+            f.write(html)
+        log('APP 机票报告已写入 %s（%d KB）' % (out, len(html.encode('utf-8')) // 1024))
+    except Exception as e:
+        log('APP 机票报告写入失败（不影响主流程）：%s' % str(e)[-160:])
 
 
 def load(path, default):
@@ -461,6 +491,7 @@ def main(argv):
         if not active:
             log('没有任何可用渠道（未配置 token/key），本次不判定、不发信。'
                 '配置好 config.json 的 sources 后自动生效。')
+            export_app_report(cfg, [], status, gap_note, '', '本轮没有可用的报价渠道。')
             mark_run(st, dry)
             st.update({'degraded': True, 'source_status': status,
                        'no_source_at': datetime.datetime.now().isoformat(timespec='seconds')})
@@ -473,6 +504,8 @@ def main(argv):
             log('窗口内只有其他航司有价（%d 天），目标航司暂无报价；本次不判定、不发信。'
                 % len(off_best))
             off_rows = light_rows(cfg, off_best)
+            export_app_report(cfg, off_rows, status, gap_note, '',
+                              '目标航司暂无报价，以下为其他航司参考价（不作为提醒依据）。')
             if maybe_budget_alert(cfg, st, [], off_rows, status, dry) == 'FAIL':
                 print('FLIGHT_MAIL_FAILED')
                 return 2
@@ -539,6 +572,9 @@ def main(argv):
         log('本轮 %d 天报价全部未达标（预算 ¥%d）；最低含税 ¥%d，差 ¥%d'
             % (len(rows), budget['total_max'], rows[0]['total'],
                rows[0]['total'] - budget['total_max']))
+
+    # 先落盘 APP 报告，再走发信流程；发信失败也不影响 APP 查看。
+    export_app_report(cfg, rows, status, gap_note, dyn_note)
 
     st['learn'].update({'anchor': anchor, 'week': pricing.week_index(st),
                         'ratio': round(pricing.ratio_of(cfg, pricing.week_index(st), 999), 3),

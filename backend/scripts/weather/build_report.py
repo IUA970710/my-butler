@@ -1588,6 +1588,16 @@ def main():
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(html)
     print("HTML written:", args.out, len(html), "bytes")
+    # 同步一份到 APP 报告目录，供昊动 WebView 查看（失败不影响主流程）。
+    try:
+        reports = os.environ.get("REPORTS_DIR")
+        if reports:
+            os.makedirs(reports, exist_ok=True)
+            with open(os.path.join(reports, "weather.html"), "w", encoding="utf-8") as f:
+                f.write(html)
+            print("APP report written:", os.path.join(reports, "weather.html"))
+    except Exception as e:
+        print("APP report skip:", str(e)[:120])
     plan = save_plan(date, ride_h, home_h, gd=gd)   # 窗口计划快照（到点复核用）
     if plan and not args.offline:
         register_wake(date)                          # 真实取数时才注册一次性唤醒

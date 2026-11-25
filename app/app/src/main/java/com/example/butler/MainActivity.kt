@@ -177,7 +177,7 @@ class MainActivity : ComponentActivity() {
 
         var cloudTasks by remember { mutableStateOf<List<CloudTask>>(emptyList()) }
         var notices by remember { mutableStateOf<List<NoticeRow>>(emptyList()) }
-        var reportHtml by remember { mutableStateOf("") }
+        var reports by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
         var loading by remember { mutableStateOf(false) }
         var loaded by remember { mutableStateOf(false) }
         var cloudEditing by remember { mutableStateOf<CloudTask?>(null) }
@@ -189,8 +189,8 @@ class MainActivity : ComponentActivity() {
                 loaded = true
                 loadCloudData(
                     onStart = { loading = true },
-                    onDone = { t, n, h ->
-                        cloudTasks = t; notices = n; reportHtml = h; loading = false
+                    onDone = { t, n, r ->
+                        cloudTasks = t; notices = n; reports = r; loading = false
                     }
                 )
             }
@@ -211,8 +211,8 @@ class MainActivity : ComponentActivity() {
                             if (ok) "云端任务已保存，下次触发生效" else "保存失败，请检查网络后重试",
                             Toast.LENGTH_SHORT
                         ).show()
-                        if (ok) loadCloudData(onStart = {}, onDone = { t, n, h ->
-                            cloudTasks = t; notices = n; reportHtml = h
+                        if (ok) loadCloudData(onStart = {}, onDone = { t, n, r ->
+                            cloudTasks = t; notices = n; reports = r
                         })
                     }
                 },
@@ -239,14 +239,14 @@ class MainActivity : ComponentActivity() {
             showResults -> ResultsScreen(
                 tasks = cloudTasks,
                 notices = notices,
-                reportHtml = reportHtml,
+                reports = reports,
                 loading = loading,
                 onBack = { showResults = false },
                 onReload = {
                     loadCloudData(
                         onStart = { loading = true },
-                        onDone = { t, n, h ->
-                            cloudTasks = t; notices = n; reportHtml = h; loading = false
+                        onDone = { t, n, r ->
+                            cloudTasks = t; notices = n; reports = r; loading = false
                         }
                     )
                 },
@@ -315,18 +315,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 并行拉取三份云端数据，全部在 IO 线程，避免点击卡顿。 */
+    /** 并行拉取云端数据与三份报告，全部在 IO 线程，避免点击卡顿。 */
     private fun loadCloudData(
         onStart: () -> Unit,
-        onDone: (List<CloudTask>, List<NoticeRow>, String) -> Unit
+        onDone: (List<CloudTask>, List<NoticeRow>, Map<String, String>) -> Unit
     ) {
         onStart()
         lifecycleScope.launch {
             val result = coroutineScope {
                 val t = async(Dispatchers.IO) { CloudTaskStore.load(this@MainActivity) }
                 val n = async(Dispatchers.IO) { CloudData.loadNotices(this@MainActivity) }
-                val h = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity) }
-                Triple(t.await(), n.await(), h.await())
+                val w = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "weather") }
+                val e = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "etf") }
+                val f = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "flight") }
+                val reports = mapOf("weather" to w.await(), "etf" to e.await(), "flight" to f.await())
+                Triple(t.await(), n.await(), reports)
             }
             onDone(result.first, result.second, result.third)
         }

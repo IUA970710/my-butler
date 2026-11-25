@@ -8,5 +8,35 @@
     "level": "info",
     "created_at": "2026-11-25T18:35:56+08:00",
     "consumed": false
+  },
+  {
+    "id": "sim-20261125-001",
+    "decision_id": "SIM-TEST-001",
+    "task_id": "weather_daily",
+    "title": "天气日报已生成",
+    "body": "【模拟测试】云端执行成功：小桂绿道骑行+居家天气摘要已生成，报告可在「天气报告」页查看。",
+    "level": "info",
+    "created_at": "2026-11-25T20:27:57+08:00",
+    "consumed": false
+  },
+  {
+    "id": "sim-20261125-002",
+    "decision_id": "SIM-TEST-002",
+    "task_id": "etf_daily",
+    "title": "ETF看板已更新",
+    "body": "【模拟测试】ETF 合计看板每日更新完成，数据已同步，可在「执行动态」查看记录。",
+    "level": "info",
+    "created_at": "2026-11-25T20:27:58+08:00",
+    "consumed": false
+  },
+  {
+    "id": "sim-20261125-003",
+    "decision_id": "SIM-TEST-003",
+    "task_id": "watchdog",
+    "title": "任务巡检·测试告警",
+    "body": "【模拟测试】检测到 1 项任务延迟，已自动补跑；此为测试告警，无需处理。",
+    "level": "error",
+    "created_at": "2026-11-25T20:27:59+08:00",
+    "consumed": false
   }
 ]

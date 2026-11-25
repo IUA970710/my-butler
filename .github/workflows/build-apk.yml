@@ -2,15 +2,6 @@ name: Build Android APK
 
 on:
   workflow_dispatch:
-    inputs:
-      github_token:
-        description: 'APP 内置 GitHub 只读 Token（留空则 APP 首次启动手动填）'
-        required: false
-        default: ''
-      github_repo:
-        description: '私有仓库 owner/repo'
-        required: false
-        default: 'IUA970710/my-butler'
 
 permissions:
   contents: read
@@ -47,11 +38,11 @@ jobs:
           gradle wrapper --gradle-version 8.7 --distribution-type bin
           cp -r /tmp/wrapgen/gradlew /tmp/wrapgen/gradlew.bat /tmp/wrapgen/gradle "$GITHUB_WORKSPACE/app/"
 
-      - name: Build debug APK
+      - name: Build debug APK (with embedded token)
         working-directory: app
         env:
-          GH_TOKEN_INPUT: ${{ inputs.github_token }}
-          GH_REPO_INPUT: ${{ inputs.github_repo }}
+          GH_TOKEN_INPUT: ${{ secrets.APP_GITHUB_TOKEN }}
+          GH_REPO_INPUT: 'IUA970710/my-butler'
         run: |
           chmod +x ./gradlew
           ./gradlew assembleDebug --no-daemon \
@@ -61,6 +52,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: butler-apk
+          name: haodong-apk
           path: app/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30

@@ -64,9 +64,10 @@ VENT_DZ = HOME_VENT_ELEV - RIDE["elev"]     # 9 楼窗口 27m（开窗用）
 VENT_DZ_TEMP = -LAPSE * VENT_DZ             # ≈ -0.176℃
 VENT_DZ_PRESS = -8.4 * VENT_DZ / HOME_DZ    # 约 -3.2 hPa
 
-CACHE = "C:/tmp/wx_cache.json"
+_TMP = os.environ.get("WB_TMP_DIR") or "C:/tmp"
+CACHE = os.path.join(_TMP, "wx_cache.json")
 # 到点复核：早报生成后落一份"窗口计划快照"，复核脚本据此对比计划是否有变
-PLAN_PATH = "C:/tmp/window_plan_{date}.json"
+PLAN_PATH = os.path.join(_TMP, "window_plan_{date}.json")
 
 MEALS = [(11.0, 12.0), (18.0, 19.0)]
 BUFFER = 1.0
@@ -1575,7 +1576,7 @@ def main():
     ap.add_argument("--date", default=None)
     ap.add_argument("--offline", action="store_true")
     ap.add_argument("--send", action="store_true")
-    ap.add_argument("--out", default="C:/tmp/report_preview.html")
+    ap.add_argument("--out", default=os.path.join(_TMP, "report_preview.html"))
     args = ap.parse_args()
     CST = datetime.timezone(datetime.timedelta(hours=8))
     date = args.date or datetime.datetime.now(CST).date().isoformat()

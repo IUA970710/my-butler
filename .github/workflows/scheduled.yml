@@ -122,6 +122,46 @@ jobs:
             python -m butler.cli run --window 6
           fi
 
+      # 本地 WorkBuddy 任务会通过 GitHub API 直接往 notices.json 追加通知。
+      # 若其在 Actions checkout 之后写入，直接 commit 会把那条通知覆盖掉；
+      # 这里在提交前按 id 合并远程最新版本，保证两条链路的通知都不丢。
+      - name: Merge remote notices
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python - <<'PY'
+          import base64, json, os, requests
+          path = "backend/data/notifications/notices.json"
+          with open(path, encoding="utf-8") as f:
+              local = json.load(f)
+          repo = os.environ.get("GITHUB_REPO", "")
+          branch = os.environ.get("GITHUB_BRANCH", "master")
+          token = os.environ.get("GH_TOKEN", "")
+          if not repo or not token:
+              print("merge skipped: no repo or token")
+              raise SystemExit(0)
+          url = f"https://api.github.com/repos/{repo}/contents/{path}"
+          headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+          try:
+              r = requests.get(url, headers=headers, params={"ref": branch}, timeout=20)
+              if r.status_code != 200:
+                  print("merge skipped: remote read", r.status_code)
+                  raise SystemExit(0)
+              remote = json.loads(base64.b64decode(r.json()["content"].replace("\n", "")).decode("utf-8"))
+          except Exception as exc:
+              print("merge skipped:", type(exc).__name__, str(exc)[:120])
+              raise SystemExit(0)
+          known = {n.get("id") for n in local}
+          merged = [n for n in remote if n.get("id") not in known] + local
+          merged.sort(key=lambda n: n.get("created_at", ""))
+          merged = merged[-500:]
+          with open(path, "w", encoding="utf-8", newline="\n") as f:
+              json.dump(merged, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          print("notices merged:", len(local), "local +", len(merged) - len(local), "remote =", len(merged))
+          PY
+
       - name: Commit results
         continue-on-error: true
         run: |

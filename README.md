@@ -37,9 +37,11 @@ python -m butler.cli run --task weather_daily --dry   # 冒烟
 
 - ✅ 后端核心引擎（调度/执行/存储/通知/API）
 - ✅ 单元测试 + 冒烟验证
-- ✅ GitHub Actions 配置
+- ✅ GitHub Actions 配置（仓库 https://github.com/IUA970710/my-butler，私有）
+- ✅ 云端回归测试验证通过（2 次 run 均 success）
 - ✅ Android APP 骨架（需在 Android Studio 构建）
-- ⏳ 云端部署（需用户提供 GitHub 仓库 + 脚本迁移）
+- ⏳ 脚本迁移到 backend/scripts/（需把现有脚本搬入并改绝对路径）
+- ⏳ 数据源连通性验证（机票/ETF/天气脚本上云实测）
 - ⏳ 运动/饮食/身体数据模块（后续升级，已预留扩展点）
 
 详见 `docs/DEPLOYMENT.md`。

@@ -53,6 +53,13 @@ class WeatherRecheckReceiver : BroadcastReceiver() {
             "已请求云端用最新天气复核「${kindName(kind)}」窗口，稍后会推送复核结论。",
             createdAt = ""
         )
+        // 云端复核约需 1-3 分钟，用 WorkManager 延迟 90 秒拉一次结果（进程被杀也会执行）。
+        if (code in 200..299) {
+            val delay = androidx.work.OneTimeWorkRequestBuilder<PollWorker>()
+                .setInitialDelay(90, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            androidx.work.WorkManager.getInstance(context).enqueue(delay)
+        }
         android.util.Log.d("WeatherRecheck", "dispatch $kind -> HTTP $code")
     }
 

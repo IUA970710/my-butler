@@ -8,29 +8,20 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
-import com.example.butler.data.ButlerApi
+import com.example.butler.data.NoticeRepository
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.TimeUnit
 
-/** 每 15 分钟轮询一次后端通知，有新结果就发本地通知。 */
+/** 每 15 分钟直读 GitHub 私有仓库的通知文件，有新结果就发系统通知。 */
 class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
     override fun doWork(): Result = runBlocking {
         try {
-            val api = ButlerApi.create()
-            val prefs = applicationContext.getSharedPreferences("butler", Context.MODE_PRIVATE)
-            val since = prefs.getString("last_poll", null)
-            val resp = api.updates(since)
-            var maxTime = since ?: ""
-            for (n in resp.notices) {
-                if (n.created_at > maxTime) maxTime = n.created_at
-                if (!n.consumed) {
-                    Notifier.show(applicationContext, n.id.hashCode(), n.title, n.body)
-                }
+            val repo = NoticeRepository(applicationContext)
+            val fresh = repo.fetchNew()
+            for (n in fresh) {
+                Notifier.show(applicationContext, n.id.hashCode(), n.title, n.body)
             }
-            prefs.edit().putString("last_poll", maxTime).apply()
-            if (resp.notices.isNotEmpty()) {
-                runCatching { api.consume(resp.notices.map { it.id }) }
-            }
+            repo.markProcessed(fresh)
             Result.success()
         } catch (e: Exception) {
             Result.retry()

@@ -98,5 +98,15 @@
     "level": "info",
     "created_at": "2026-11-25T21:19:43+08:00",
     "consumed": false
+  },
+  {
+    "id": "local-20261125211945-f7971b",
+    "decision_id": "LOCAL-20261125211945-f7971b",
+    "task_id": "etf_daily",
+    "title": "ETF看板已更新",
+    "body": "【测试推送】ETF 合计看板已更新至最新交易日，三组净申赎与融资余额已重算，日报邮件已发送。点此通知可查看详情。",
+    "level": "info",
+    "created_at": "2026-11-25T21:19:45+08:00",
+    "consumed": false
   }
 ]

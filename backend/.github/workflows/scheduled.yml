@@ -1,0 +1,96 @@
+name: Butler Scheduled Tasks
+
+# GitHub Actions cron 使用 UTC。北京时间(CST)=UTC+8，已换算：
+#   ETF 08:30 CST  -> 00:30 UTC
+#   天气 08:35 CST -> 00:35 UTC
+#   机票① 14:00 CST -> 06:00 UTC
+#   巡检 20:00 CST -> 12:00 UTC
+#   机票② 23:30 CST -> 15:30 UTC
+#   机票③ 01:00 CST -> 17:00 UTC (前一日)
+# 每次触发后由调度器按 CST 窗口判定具体到期任务，避免硬编码。
+
+on:
+  schedule:
+    - cron: '30 0 * * *'
+    - cron: '35 0 * * *'
+    - cron: '0 6 * * *'
+    - cron: '0 12 * * *'
+    - cron: '30 15 * * *'
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: '手动指定任务ID（留空则跑所有到期任务）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: butler-scheduled
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Prepare runtime paths
+        run: |
+          echo "PYTHON=python" >> $GITHUB_ENV
+          echo "REBUILD_DIR=$(pwd)/backend/scripts/rebuild" >> $GITHUB_ENV
+          echo "WEATHER_DIR=$(pwd)/backend/scripts/weather" >> $GITHUB_ENV
+          echo "SHARED_DIR=$(pwd)/backend/scripts/shared" >> $GITHUB_ENV
+          echo "RUN_DIR=$(pwd)/backend/data" >> $GITHUB_ENV
+          echo "DATA_DIR=$(pwd)/backend/data" >> $GITHUB_ENV
+          echo "STORAGE_BACKEND=github" >> $GITHUB_ENV
+          echo "GITHUB_REPO=${{ github.repository }}" >> $GITHUB_ENV
+          echo "GITHUB_BRANCH=${{ github.ref_name }}" >> $GITHUB_ENV
+          echo "GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}" >> $GITHUB_ENV
+          mkdir -p backend/data backend/scripts/rebuild backend/scripts/weather backend/scripts/shared
+
+      - name: Run due tasks
+        env:
+          TASK_ID: ${{ github.event.inputs.task_id }}
+        working-directory: backend
+        run: |
+          export PYTHONPATH=src:$PYTHONPATH
+          if [ -n "$TASK_ID" ]; then
+            python -m butler.cli run --task "$TASK_ID" --force
+          else
+            python -m butler.cli run --window 6
+          fi
+
+      - name: Commit results
+        continue-on-error: true
+        run: |
+          git config user.name "butler-bot"
+          git config user.email "butler-bot@users.noreply.github.com"
+          git add backend/data/
+          if git diff --staged --quiet; then
+            echo "No new results to commit"
+          else
+            git commit -m "chore: task results $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git push
+          fi
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: butler-results-${{ github.run_number }}
+          path: backend/data/
+          retention-days: 7

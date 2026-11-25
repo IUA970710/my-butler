@@ -1,0 +1,102 @@
+{
+  "version": 2,
+  "_note": "任务注册表：新增定时任务只需加一项，调度器自动接管。环境变量用 ${VAR} 语法，运行时注入。",
+  "defaults": {
+    "timezone": "Asia/Shanghai",
+    "timeout_sec": 600,
+    "retry": 1,
+    "retry_delay_sec": 20,
+    "grace_min": 150,
+    "notify": true,
+    "notify_level": "all"
+  },
+  "tasks": [
+    {
+      "id": "weather_daily",
+      "name": "小桂绿道骑行+居家天气日报",
+      "enabled": true,
+      "cron": "35 8 * * *",
+      "kind": "script",
+      "command": [
+        "${PYTHON}",
+        "${WEATHER_DIR}/build_report.py",
+        "--send",
+        "--out",
+        "${RUN_DIR}/report_mail.html"
+      ],
+      "cwd": "${WEATHER_DIR}",
+      "expect": ["SENT"],
+      "timeout_sec": 420,
+      "tags": ["weather", "daily"],
+      "notify_title": "天气日报已生成"
+    },
+    {
+      "id": "etf_daily",
+      "name": "ETF合计看板每日更新",
+      "enabled": true,
+      "cron": "30 8 * * *",
+      "kind": "script",
+      "command": [
+        "${PYTHON}",
+        "${REBUILD_DIR}/daily_update.py"
+      ],
+      "cwd": "${REBUILD_DIR}",
+      "expect": ["=== 每日更新完成", "静默结束"],
+      "timeout_sec": 480,
+      "tags": ["etf", "daily"],
+      "notify_title": "ETF看板已更新"
+    },
+    {
+      "id": "flight_1400",
+      "name": "机票监控·日间（三航司横评）",
+      "enabled": true,
+      "cron": "0 14 * * *",
+      "kind": "script",
+      "command": ["${PYTHON}", "${REBUILD_DIR}/flight/check.py"],
+      "cwd": "${REBUILD_DIR}/flight",
+      "expect": ["FLIGHT_OK", "FLIGHT_NO_SOURCE"],
+      "timeout_sec": 300,
+      "tags": ["flight", "daily"],
+      "notify_title": "机票监控·日间"
+    },
+    {
+      "id": "flight_2330",
+      "name": "机票监控·夜间（三航司横评）",
+      "enabled": true,
+      "cron": "30 23 * * *",
+      "kind": "script",
+      "command": ["${PYTHON}", "${REBUILD_DIR}/flight/check.py"],
+      "cwd": "${REBUILD_DIR}/flight",
+      "expect": ["FLIGHT_OK", "FLIGHT_NO_SOURCE"],
+      "timeout_sec": 300,
+      "tags": ["flight", "daily"],
+      "notify_title": "机票监控·夜间"
+    },
+    {
+      "id": "flight_0100",
+      "name": "机票监控·凌晨（三航司横评）",
+      "enabled": true,
+      "cron": "0 1 * * *",
+      "kind": "script",
+      "command": ["${PYTHON}", "${REBUILD_DIR}/flight/check.py"],
+      "cwd": "${REBUILD_DIR}/flight",
+      "expect": ["FLIGHT_OK", "FLIGHT_NO_SOURCE"],
+      "timeout_sec": 300,
+      "tags": ["flight", "daily"],
+      "notify_title": "机票监控·凌晨"
+    },
+    {
+      "id": "watchdog",
+      "name": "定时任务失联巡检",
+      "enabled": true,
+      "cron": "0 20 * * *",
+      "kind": "script",
+      "command": ["${PYTHON}", "${SHARED_DIR}/task_watchdog.py"],
+      "cwd": "${SHARED_DIR}",
+      "expect": ["ALL_OK", "ALERT_SENT", "ALERT_SKIP"],
+      "timeout_sec": 300,
+      "tags": ["watchdog", "daily"],
+      "notify_title": "任务巡检"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "personal-butler"
+version = "0.1.0"
+description = "云端定时任务调度与手机提醒后端"
+requires-python = ">=3.11"
+dependencies = [
+    "python-dotenv>=1.0.0",
+    "requests>=2.31.0",
+    "fastapi>=0.110.0",
+    "uvicorn>=0.27.0",
+    "pydantic>=2.6.0",
+    "croniter>=2.0.0",
+]
+
+[project.scripts]
+butler = "butler.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

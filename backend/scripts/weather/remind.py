@@ -21,7 +21,7 @@ sys.path.insert(0, BASE)
 import build_report as br  # noqa: E402
 import send_mail  # noqa: E402
 
-FLAG = "C:/tmp/remind_{date}_{slot}.flag"
+FLAG = os.path.join(os.environ.get("WB_TMP_DIR") or "C:/tmp", "remind_{date}_{slot}.flag")
 HORIZON = 2.6   # 只看起点在 2.6 小时内的窗口
 LEAD = 0.4      # 起点刚过 0.4 小时内仍可提醒
 

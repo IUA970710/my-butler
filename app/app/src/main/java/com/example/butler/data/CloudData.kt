@@ -33,36 +33,42 @@ object CloudData {
         return String(Base64.decode(c.content.replace("\n", ""), Base64.DEFAULT))
     }
 
-    fun loadTasks(ctx: Context): List<TaskRow> = try {
-        val raw = readRaw(ctx, "backend/config/tasks.json") ?: return emptyList()
-        val map = gson.fromJson(raw, Map::class.java)
-        @Suppress("UNCHECKED_CAST")
-        val arr = (map?.get("tasks") as? List<Map<String, Any>>) ?: emptyList()
-        arr.map {
-            TaskRow(
-                id = it["id"]?.toString().orEmpty(),
-                name = it["name"]?.toString().orEmpty(),
-                enabled = it["enabled"] == true,
-                cron = it["cron"]?.toString().orEmpty()
-            )
+    fun loadTasks(ctx: Context): List<TaskRow> {
+        return try {
+            val raw = readRaw(ctx, "backend/config/tasks.json") ?: return emptyList()
+            val map = gson.fromJson(raw, Map::class.java)
+            @Suppress("UNCHECKED_CAST")
+            val arr = (map?.get("tasks") as? List<Map<String, Any>>) ?: emptyList()
+            arr.map {
+                TaskRow(
+                    id = it["id"]?.toString().orEmpty(),
+                    name = it["name"]?.toString().orEmpty(),
+                    enabled = it["enabled"] == true,
+                    cron = it["cron"]?.toString().orEmpty()
+                )
+            }
+        } catch (e: Exception) {
+            emptyList()
         }
-    } catch (e: Exception) {
-        emptyList()
     }
 
-    fun loadNotices(ctx: Context): List<NoticeRow> = try {
-        val raw = readRaw(ctx, "backend/data/notifications/notices.json") ?: return emptyList()
-        val list: List<NoticeRow> = gson.fromJson(raw, noticeType) ?: emptyList()
-        list.sortedByDescending { it.created_at }.take(30)
-    } catch (e: Exception) {
-        emptyList()
+    fun loadNotices(ctx: Context): List<NoticeRow> {
+        return try {
+            val raw = readRaw(ctx, "backend/data/notifications/notices.json") ?: return emptyList()
+            val list: List<NoticeRow> = gson.fromJson(raw, noticeType) ?: emptyList()
+            list.sortedByDescending { it.created_at }.take(30)
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 
-    fun loadReportHtml(ctx: Context): String = try {
-        val raw = readRaw(ctx, "backend/data/report_mail.html") ?: return ""
-        val b64 = Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-        "data:text/html;base64,$b64"
-    } catch (e: Exception) {
-        ""
+    fun loadReportHtml(ctx: Context): String {
+        return try {
+            val raw = readRaw(ctx, "backend/data/report_mail.html") ?: return ""
+            val b64 = Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            "data:text/html;base64,$b64"
+        } catch (e: Exception) {
+            ""
+        }
     }
 }

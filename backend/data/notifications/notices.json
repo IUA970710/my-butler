@@ -68,5 +68,15 @@
     "level": "info",
     "created_at": "2026-11-25T20:59:12+08:00",
     "consumed": false
+  },
+  {
+    "id": "local-20261125210433-4dba88",
+    "decision_id": "LOCAL-20261125210433-4dba88",
+    "task_id": "weather_daily",
+    "title": "【点击测试】昊动通知详情验收",
+    "body": "这是一条专门用来验收的推送。看到通知栏弹窗后，直接点这条通知，APP 会打开并弹出这个详情框：标题、正文、时间都会完整显示。如果点开只进首页没弹详情，说明装的还是旧版 APK。",
+    "level": "info",
+    "created_at": "2026-11-25T21:04:33+08:00",
+    "consumed": false
   }
 ]

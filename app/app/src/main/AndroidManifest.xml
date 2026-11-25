@@ -7,7 +7,9 @@
 
     <application
         android:allowBackup="true"
-        android:label="Butler"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="昊动"
         android:supportsRtl="true"
         android:theme="@style/Theme.Butler"
         android:usesCleartextTraffic="true">
@@ -15,7 +17,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="Butler"
+            android:label="昊动"
             android:theme="@style/Theme.Butler">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

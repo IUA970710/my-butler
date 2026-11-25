@@ -108,5 +108,15 @@
     "level": "info",
     "created_at": "2026-11-25T21:19:45+08:00",
     "consumed": false
+  },
+  {
+    "id": "local-20261125211948-278dd8",
+    "decision_id": "LOCAL-20261125211948-278dd8",
+    "task_id": "flight_1400",
+    "title": "机票监控·日间提醒",
+    "body": "【测试推送】深圳-哈尔滨直飞出现低价票，已达到出手基准，建议尽快下单。点此通知可查看详情。",
+    "level": "warn",
+    "created_at": "2026-11-25T21:19:48+08:00",
+    "consumed": false
   }
 ]

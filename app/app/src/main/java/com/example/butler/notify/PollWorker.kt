@@ -1,9 +1,7 @@
 package com.example.butler.notify
 
 import android.content.Context
-import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
@@ -12,9 +10,10 @@ import com.example.butler.data.NoticeRepository
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.TimeUnit
 
-/** 每 15 分钟直读 GitHub 私有仓库的通知文件，有新结果就发系统通知。 */
+/** 每 15 分钟轮询：① 云端执行结果通知 ② 本地任务到点提醒。两条链路独立，互不影响。 */
 class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
     override fun doWork(): Result = runBlocking {
+        // 云端执行结果通知（本地任务提醒由 AlarmManager 独立负责）
         try {
             val repo = NoticeRepository(applicationContext)
             val fresh = repo.fetchNew()
@@ -32,12 +31,8 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
         private const val WORK_NAME = "butler_poll"
 
         fun schedule(context: Context) {
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-            val request = PeriodicWorkRequestBuilder<PollWorker>(15, TimeUnit.MINUTES)
-                .setConstraints(constraints)
-                .build()
+            // 不设网络约束：本地提醒在无网时也要照常触发；云端拉取失败会自行 retry。
+            val request = PeriodicWorkRequestBuilder<PollWorker>(15, TimeUnit.MINUTES).build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request
             )

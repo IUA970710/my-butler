@@ -128,5 +128,15 @@
     "level": "error",
     "created_at": "2026-11-25T21:19:52+08:00",
     "consumed": false
+  },
+  {
+    "id": "local-20261125212248-866128",
+    "decision_id": "LOCAL-20261125212248-866128",
+    "task_id": "weather_daily",
+    "title": "天气日报已生成",
+    "body": "【测试2】小桂绿道骑行+居家天气日报已生成：今日 18-26℃，最佳骑行窗口 13:00-14:30，邮件已发送。点通知看详情。",
+    "level": "info",
+    "created_at": "2026-11-25T21:22:48+08:00",
+    "consumed": false
   }
 ]

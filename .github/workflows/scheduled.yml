@@ -50,17 +50,47 @@ jobs:
 
       - name: Prepare runtime paths
         run: |
+          BASE="$(pwd)/backend"
           echo "PYTHON=python" >> $GITHUB_ENV
-          echo "REBUILD_DIR=$(pwd)/backend/scripts/rebuild" >> $GITHUB_ENV
-          echo "WEATHER_DIR=$(pwd)/backend/scripts/weather" >> $GITHUB_ENV
-          echo "SHARED_DIR=$(pwd)/backend/scripts/shared" >> $GITHUB_ENV
-          echo "RUN_DIR=$(pwd)/backend/data" >> $GITHUB_ENV
-          echo "DATA_DIR=$(pwd)/backend/data" >> $GITHUB_ENV
+          echo "REBUILD_DIR=$BASE/scripts/rebuild" >> $GITHUB_ENV
+          echo "WEATHER_DIR=$BASE/scripts/weather" >> $GITHUB_ENV
+          echo "SHARED_DIR=$BASE/scripts/shared" >> $GITHUB_ENV
+          echo "RUN_DIR=$BASE/data" >> $GITHUB_ENV
+          echo "DATA_DIR=$BASE/data" >> $GITHUB_ENV
+          echo "WB_SHARED=$BASE/scripts/shared" >> $GITHUB_ENV
+          echo "WB_REBUILD=$BASE/scripts/rebuild" >> $GITHUB_ENV
+          echo "WB_WEATHER=$BASE/scripts/weather" >> $GITHUB_ENV
+          echo "WB_GUARD_DIR=$BASE/scripts/rebuild/guard" >> $GITHUB_ENV
+          echo "WB_GUARD_STATE=$BASE/scripts/rebuild/guard/state.json" >> $GITHUB_ENV
+          echo "WB_MONITOR_STATE=$BASE/data/monitor-state.json" >> $GITHUB_ENV
           echo "STORAGE_BACKEND=github" >> $GITHUB_ENV
           echo "GITHUB_REPO=${{ github.repository }}" >> $GITHUB_ENV
           echo "GITHUB_BRANCH=${{ github.ref_name }}" >> $GITHUB_ENV
           echo "GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}" >> $GITHUB_ENV
-          mkdir -p backend/data backend/scripts/rebuild backend/scripts/weather backend/scripts/shared
+          mkdir -p "$BASE/data" "$BASE/scripts/rebuild/guard/logs" "$BASE/scripts/rebuild/flight" "$BASE/scripts/weather"
+
+      - name: Generate mail config from secret
+        env:
+          MAIL_AUTH_CODE: ${{ secrets.MAIL_AUTH_CODE }}
+        run: |
+          python - <<'PY'
+          import json, os
+          cfg = {
+              "smtp_host": "smtp.qq.com",
+              "smtp_port": 465,
+              "use_ssl": True,
+              "sender": "1073135424@qq.com",
+              "auth_code": os.environ.get("MAIL_AUTH_CODE", ""),
+              "to": ["1073135424@qq.com"],
+          }
+          for d in ["backend/scripts/shared", "backend/scripts/rebuild", "backend/scripts/weather"]:
+              with open(os.path.join(d, "mail_config.json"), "w", encoding="utf-8") as f:
+                  json.dump(cfg, f, ensure_ascii=False, indent=2)
+          print("mail_config.json generated:", "OK" if cfg["auth_code"] else "NO AUTH CODE (mail skipped)")
+          PY
+
+      - name: Install script dependencies
+        run: pip install -q requests aiohttp
 
       - name: Run due tasks
         env:

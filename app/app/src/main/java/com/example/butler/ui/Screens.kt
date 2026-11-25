@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -18,8 +19,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.awaitPointerEventScope
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -497,17 +496,12 @@ private fun SwipeableNoticeCard(
 }
 
 /**
- * 屏蔽手势：在初始阶段消费掉指针事件，阻止其传给孩子（滚动容器/WebView）。
+ * 屏蔽手势：消费掉落在非活动页上的拖拽事件，阻止其传给内部滚动容器/WebView。
  * 非活动页用它退出手势竞争，否则三个叠放的滚动容器会争抢同一次滑动，
- * 导致"滑不动/时灵时不灵"。用 Compose 1.0 起就稳定的 API，兼容当前版本。
+ * 导致"滑不动/时灵时不灵"。detectDragGestures 是 Compose 基础 API，稳定可用。
  */
 private fun Modifier.consumePointerInput(): Modifier = pointerInput(Unit) {
-    awaitPointerEventScope {
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            event.changes.forEach { it.consume() }
-        }
-    }
+    detectDragGestures { change, _ -> change.consume() }
 }
 
 /**

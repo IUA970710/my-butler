@@ -8,16 +8,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
-import com.example.butler.data.ButlerApi
-import com.example.butler.data.TaskInfo
+import androidx.lifecycle.lifecycleScope
+import com.example.butler.data.Preferences
 import com.example.butler.notify.Notifier
 import com.example.butler.notify.PollWorker
 import com.example.butler.ui.ChatScreen
 import com.example.butler.ui.ResultsScreen
-import androidx.compose.runtime.*
+import com.example.butler.ui.TaskRow
+import com.example.butler.ui.loadReportUrl
+import com.example.butler.ui.loadTasks
 import kotlinx.coroutines.launch
-import androidx.lifecycle.lifecycleScope
 
 class MainActivity : ComponentActivity() {
     private val requestNotif = registerForActivityResult(
@@ -26,6 +28,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 把构建期注入的 token 作为默认值落到本地（用户后续可在设置里覆盖）
+        Preferences.seedFromBuildConfig(this, BuildConfig.GITHUB_TOKEN, BuildConfig.GITHUB_REPO)
         Notifier.ensureChannel(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -37,21 +41,21 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme {
+                var configured by remember { mutableStateOf(Preferences.isConfigured(this@MainActivity)) }
                 var showResults by remember { mutableStateOf(false) }
-                var tasks by remember { mutableStateOf<List<TaskInfo>>(emptyList()) }
+                var tasks by remember { mutableStateOf<List<TaskRow>>(emptyList()) }
+                var reportUrl by remember { mutableStateOf("") }
                 val scope = rememberCoroutineScope()
 
-                if (showResults) {
-                    ResultsScreen(
-                        tasks = tasks,
-                        reportUrl = BuildConfig.API_BASE_URL + "/api/tasks",
-                        onBack = { showResults = false }
-                    )
+                if (!configured) {
+                    com.example.butler.ui.SetupScreen(onSaved = { configured = true })
+                } else if (showResults) {
+                    ResultsScreen(tasks = tasks, reportUrl = reportUrl, onBack = { showResults = false })
                 } else {
                     ChatScreen(onOpenResults = {
                         scope.launch {
-                            runCatching { ButlerApi.create().tasks() }
-                                .onSuccess { tasks = it }
+                            tasks = loadTasks(this@MainActivity)
+                            reportUrl = loadReportUrl(this@MainActivity)
                             showResults = true
                         }
                     })

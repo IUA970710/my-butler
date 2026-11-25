@@ -211,6 +211,7 @@ class MainActivity : ComponentActivity() {
                 loaded = true
                 loadCloudData(
                     onStart = { loading = true },
+                    onCache = { t, n, r -> cloudTasks = t; notices = n; reports = r; loading = false },
                     onDone = { t, n, r ->
                         cloudTasks = t; notices = n; reports = r; loading = false
                     }
@@ -233,7 +234,7 @@ class MainActivity : ComponentActivity() {
                             if (ok) "云端任务已保存，下次触发生效" else "保存失败，请检查网络后重试",
                             Toast.LENGTH_SHORT
                         ).show()
-                        if (ok) loadCloudData(onStart = {}, onDone = { t, n, r ->
+                        if (ok) loadCloudData(onStart = {}, onCache = { _, _, _ -> }, onDone = { t, n, r ->
                             cloudTasks = t; notices = n; reports = r
                         })
                     }
@@ -268,6 +269,7 @@ class MainActivity : ComponentActivity() {
                 onReload = {
                     loadCloudData(
                         onStart = { loading = true },
+                        onCache = { t, n, r -> cloudTasks = t; notices = n; reports = r; loading = false },
                         onDone = { t, n, r ->
                             cloudTasks = t; notices = n; reports = r; loading = false
                         }
@@ -338,13 +340,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** 缓存里的报告 URI（不联网），供结果页秒开。 */
+    private fun cachedReports(): Map<String, String> = mapOf(
+        "weather" to CloudData.cachedReportUri(this, "weather"),
+        "etf" to CloudData.cachedReportUri(this, "etf"),
+        "flight" to CloudData.cachedReportUri(this, "flight")
+    )
+
     /** 并行拉取云端数据与三份报告，全部在 IO 线程，避免点击卡顿。 */
     private fun loadCloudData(
         onStart: () -> Unit,
+        onCache: (List<CloudTask>, List<NoticeRow>, Map<String, String>) -> Unit,
         onDone: (List<CloudTask>, List<NoticeRow>, Map<String, String>) -> Unit
     ) {
         onStart()
         lifecycleScope.launch {
+            // 第一阶段：本地缓存立即上屏，避免等待网络时的空白/转圈。
+            val snap = withContext(Dispatchers.IO) { CloudData.cachedSnapshot(this@MainActivity) }
+            if (snap != null && (snap.tasks.isNotEmpty() || snap.notices.isNotEmpty())) {
+                onCache(snap.tasks, snap.notices, cachedReports())
+            }
+            // 第二阶段：后台并行拉取最新数据并刷新缓存。
             val result = coroutineScope {
                 val t = async(Dispatchers.IO) { CloudTaskStore.load(this@MainActivity) }
                 val n = async(Dispatchers.IO) { CloudData.loadNotices(this@MainActivity) }
@@ -352,10 +368,12 @@ class MainActivity : ComponentActivity() {
                 val e = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "etf") }
                 val f = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "flight") }
                 val plan = async(Dispatchers.IO) { CloudData.loadWeatherPlan(this@MainActivity) }
+                val tasks = t.await(); val notices = n.await()
                 val reports = mapOf("weather" to w.await(), "etf" to e.await(), "flight" to f.await())
+                withContext(Dispatchers.IO) { CloudData.saveSnapshot(this@MainActivity, tasks, notices) }
                 // 用早晨窗口计划排"窗口前 1 小时"本地核准闹钟（完全不依赖电脑）。
                 WeatherRecheckScheduler.schedule(this@MainActivity, plan.await())
-                Triple(t.await(), n.await(), reports)
+                Triple(tasks, notices, reports)
             }
             onDone(result.first, result.second, result.third)
         }

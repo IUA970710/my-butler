@@ -4,9 +4,9 @@ import android.content.Context
 import android.util.Base64
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import java.io.File
 
 /** 云端只读数据模型（供结果页展示）。 */
-data class TaskRow(val id: String, val name: String, val enabled: Boolean, val cron: String)
 data class NoticeRow(
     val id: String,
     val title: String,
@@ -15,10 +15,32 @@ data class NoticeRow(
     val created_at: String
 )
 
-/** 云端只读数据加载：任务列表、执行动态、天气报告。全部在 IO 线程。 */
+/** 结果页轻量缓存快照：任务列表 + 执行动态（报告单独按文件缓存）。 */
+data class CloudSnapshot(val tasks: List<CloudTask>, val notices: List<NoticeRow>)
+
+/** 云端只读数据加载：执行动态、天气窗口计划、报告。全部在 IO 线程。 */
 object CloudData {
     private val gson = Gson()
     private val noticeType = object : TypeToken<List<NoticeRow>>() {}.type
+    private val snapshotType = object : TypeToken<CloudSnapshot>() {}.type
+    private const val SNAPSHOT_FILE = "cloud_snapshot.json"
+
+    /** 读取上次成功的任务+通知快照，无缓存返回 null。 */
+    fun cachedSnapshot(ctx: Context): CloudSnapshot? = try {
+        val f = File(ctx.filesDir, SNAPSHOT_FILE)
+        if (f.exists()) gson.fromJson<CloudSnapshot>(f.readText(Charsets.UTF_8), snapshotType) else null
+    } catch (e: Exception) {
+        null
+    }
+
+    /** 保存最新任务+通知快照，供下次秒开。 */
+    fun saveSnapshot(ctx: Context, tasks: List<CloudTask>, notices: List<NoticeRow>) {
+        try {
+            File(ctx.filesDir, SNAPSHOT_FILE).writeText(
+                gson.toJson(CloudSnapshot(tasks, notices)), Charsets.UTF_8
+            )
+        } catch (_: Exception) {}
+    }
 
     private fun repoParts(ctx: Context): Pair<String, String>? {
         val parts = Preferences.getRepo(ctx).split("/")
@@ -31,25 +53,6 @@ object CloudData {
         if (token.isBlank()) return null
         val c = GitHubApi.readContentBlocking(token, "${p.first}/${p.second}", path)
         return String(Base64.decode(c.content.replace("\n", ""), Base64.DEFAULT))
-    }
-
-    fun loadTasks(ctx: Context): List<TaskRow> {
-        return try {
-            val raw = readRaw(ctx, "backend/config/tasks.json") ?: return emptyList()
-            val map = gson.fromJson(raw, Map::class.java)
-            @Suppress("UNCHECKED_CAST")
-            val arr = (map?.get("tasks") as? List<Map<String, Any>>) ?: emptyList()
-            arr.map {
-                TaskRow(
-                    id = it["id"]?.toString().orEmpty(),
-                    name = it["name"]?.toString().orEmpty(),
-                    enabled = it["enabled"] == true,
-                    cron = it["cron"]?.toString().orEmpty()
-                )
-            }
-        } catch (e: Exception) {
-            emptyList()
-        }
     }
 
     fun loadNotices(ctx: Context): List<NoticeRow> {
@@ -87,20 +90,47 @@ object CloudData {
         }
     }
 
-    /** 读取统一报告目录里的 HTML，转成 WebView 可直接加载的 data URI。 */
+    private fun reportCacheFile(ctx: Context, name: String) =
+        File(ctx.filesDir, "report_${name}.html")
+
+    private fun toDataUri(html: String): String {
+        if (html.isBlank()) return ""
+        val b64 = Base64.encodeToString(html.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        return "data:text/html;base64,$b64"
+    }
+
+    /** 读取本地缓存的报告，转成 WebView 可直接加载的 data URI（不联网），用于秒开。 */
+    fun cachedReportUri(ctx: Context, name: String): String = try {
+        val f = reportCacheFile(ctx, name)
+        toDataUri(if (f.exists()) f.readText(Charsets.UTF_8) else "")
+    } catch (e: Exception) {
+        ""
+    }
+
+    /** 读取统一报告目录里的 HTML，转成 WebView 可直接加载的 data URI，并写入本地缓存。 */
+    private fun readRawSafe(ctx: Context, path: String): String? = try {
+        readRaw(ctx, path)
+    } catch (e: Exception) {
+        null
+    }
+
     fun loadReportHtml(ctx: Context, name: String = "weather"): String {
-        return try {
-            val path = if (name == "weather") {
-                // 兼容旧路径：优先新目录，回退到历史文件。
-                readRaw(ctx, "backend/data/reports/weather.html")
-                    ?: readRaw(ctx, "backend/data/report_mail.html")
-            } else {
-                readRaw(ctx, "backend/data/reports/$name.html")
-            } ?: return ""
-            val b64 = Base64.encodeToString(path.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-            "data:text/html;base64,$b64"
-        } catch (e: Exception) {
-            ""
+        // 兼容旧路径：新目录读不到（含 404 抛错）时回退到历史文件。
+        val candidates = if (name == "weather") {
+            listOf("backend/data/reports/weather.html", "backend/data/report_mail.html")
+        } else {
+            listOf("backend/data/reports/$name.html")
         }
+        var html: String? = null
+        for (path in candidates) {
+            html = readRawSafe(ctx, path)
+            if (!html.isNullOrBlank()) break
+        }
+        if (!html.isNullOrBlank()) {
+            try { reportCacheFile(ctx, name).writeText(html, Charsets.UTF_8) } catch (_: Exception) {}
+        }
+        return toDataUri(if (html.isNullOrBlank()) {
+            try { reportCacheFile(ctx, name).readText(Charsets.UTF_8) } catch (_: Exception) { "" }
+        } else html)
     }
 }

@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from .executor import execute
-from .models import RunResult, TaskSpec, new_decision_id, now_cst
+from .models import RunResult, TaskSpec, now_cst
 from .observability import info, warn
 from .registry import Registry
 from .scheduler import due_tasks_with_slot, is_missed

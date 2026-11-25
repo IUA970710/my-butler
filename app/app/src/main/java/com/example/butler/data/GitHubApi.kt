@@ -49,11 +49,16 @@ interface GitHubApi {
         private const val ACCEPT = "application/vnd.github+json"
         private const val VERSION = "2022-11-28"
 
-        fun create(): GitHubApi = Retrofit.Builder()
-            .baseUrl("https://api.github.com/")
-            .addConverterFactory(GsonConverterFactory.create())
-            .build()
-            .create(GitHubApi::class.java)
+        /** 全局单例：复用 OkHttp 连接池与线程池，避免每次请求重建 Retrofit 带来的握手开销。 */
+        private val instance: GitHubApi by lazy {
+            Retrofit.Builder()
+                .baseUrl("https://api.github.com/")
+                .addConverterFactory(GsonConverterFactory.create())
+                .build()
+                .create(GitHubApi::class.java)
+        }
+
+        fun create(): GitHubApi = instance
 
         suspend fun readContent(token: String, repo: String, path: String): GithubContent {
             val parts = repo.split("/")

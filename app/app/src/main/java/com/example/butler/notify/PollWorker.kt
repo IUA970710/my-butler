@@ -2,6 +2,7 @@ package com.example.butler.notify
 
 import android.content.Context
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -37,6 +38,7 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
 
     companion object {
         private const val WORK_NAME = "butler_poll"
+        private const val WORK_NOW = "butler_poll_now"
 
         fun schedule(context: Context) {
             // 不设网络约束：本地提醒在无网时也要照常触发；云端拉取失败会自行 retry。
@@ -46,10 +48,13 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
             )
         }
 
-        /** 立即执行一次轮询（APP 启动时调用，避免等 15 分钟）。 */
+        /** 立即执行一次轮询（APP 启动时调用，避免等 15 分钟）。
+         *  用唯一工作 + REPLACE：多次冷启动只保留最新一次，避免请求排队累积。 */
         fun triggerNow(context: Context) {
-            WorkManager.getInstance(context)
-                .enqueue(OneTimeWorkRequestBuilder<PollWorker>().build())
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                WORK_NOW, ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<PollWorker>().build()
+            )
         }
     }
 }

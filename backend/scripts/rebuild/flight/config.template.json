@@ -1,0 +1,113 @@
+{
+  "version": 2,
+  "_note": "机票监控配置。改动后无需重装计划任务，下一次运行即生效。",
+  "route": {
+    "from": "SZX",
+    "to": "HRB",
+    "from_city": "深圳",
+    "to_city": "哈尔滨"
+  },
+  "_window_note": "硬约束是「过年前回到哈尔滨」（2027 除夕 02-05）。出发日期可酌情提前，所以起点放宽到 12-10，终点卡在除夕当天。",
+  "window": {
+    "start": "2026-12-10",
+    "end": "2027-02-05"
+  },
+  "pax": 1,
+  "baggage": false,
+  "_fees_note": "基建+燃油按 190 元/人计（联程只收一次，中转不再翻倍）。这是用户口径，也是下面所有预算换算的基准。",
+  "fees": {
+    "direct": 190,
+    "transfer": 190
+  },
+  "_budget_note": "硬底线：票价 + 基建燃油 > total_max 一律不考虑，任何阶梯、任何『最后机会』都不突破。票价上限 = total_max - 190。",
+  "budget": {
+    "total_max": 1000
+  },
+  "_airlines_note": "只看这三家。数组顺序 = 低价票放出概率高低（龙江 > 春秋 > 南航），用于同价时的取舍与邮件标注。空数组表示不限制航司。",
+  "airlines": {
+    "only": [
+      "LT",
+      "9C",
+      "CZ"
+    ]
+  },
+  "_seasonality_note": "2026-11-25 查证的规律：春运返乡线在出发前 1~2 周会释放未付款/改期的『回流票』，常比前期低 20~30%；腊月廿八前后是价格高峰，错峰提前几天均价约降 10%。所以远期静默是正常现象，越临近才是真正的捡漏窗口。这里只标注窗口，不因为没票而发信。",
+  "seasonality": {
+    "refund_window_days": 14
+  },
+  "_ladder_note": "阶梯值是【票面价】（不含 190 燃油基建），且全部落在预算内。它不再是硬阈值：实际触发线由 dynamic 在它附近浮动，并被预算顶夹住。",
+  "ladder": [
+    {
+      "days_max": 15,
+      "ideal": 700,
+      "watch": 810,
+      "label": "临近出发，预算内就走"
+    },
+    {
+      "days_max": 21,
+      "ideal": 690,
+      "watch": 800,
+      "label": "兜底区间"
+    },
+    {
+      "days_max": 30,
+      "ideal": 670,
+      "watch": 780,
+      "label": "放宽出手"
+    },
+    {
+      "days_max": 45,
+      "ideal": 640,
+      "watch": 750,
+      "label": "特价高发"
+    },
+    {
+      "days_max": 9999,
+      "ideal": 590,
+      "watch": 720,
+      "label": "耐心等特价"
+    }
+  ],
+  "_dynamic_note": "触发线 = clamp(max(阶梯关注线, 市场底部×系数), 阶梯关注线×cap_ratio, 预算票价上限)。系数从 start_ratio 起每周 +week_step（上限 max_ratio），距出发≤21天/+0.10、≤10天/+0.10。",
+  "dynamic": {
+    "enabled": true,
+    "start_ratio": 0.85,
+    "week_step": 0.05,
+    "max_ratio": 1.15,
+    "cap_ratio": 1.35,
+    "buy_discount": 0.9,
+    "last_chance_days": 7,
+    "near_boost": {
+      "21": 0.1,
+      "10": 0.1
+    }
+  },
+  "notify": {
+    "min_level": "watch",
+    "repeat_hours": 12,
+    "max_rows": 12,
+    "subject_prefix": "【机票低价】",
+    "_budget_alert_note": "2026-11-25 用户定：只在有符合要求的票时提醒，其余一律静默。默认关闭；函数保留供以后需要时手动开启。",
+    "budget_alert": {
+      "enabled": false,
+      "days_before": 14,
+      "repeat_hours": 72
+    }
+  },
+  "sources": {
+    "travelpayouts": {
+      "enabled": true,
+      "token": "",
+      "currency": "CNY",
+      "market": "",
+      "note": "免费注册 https://www.travelpayouts.com/ 后，个人资料页可拿到 API token，填到 token 字段即可启用"
+    },
+    "amadeus": {
+      "enabled": false,
+      "client_id": "",
+      "client_secret": "",
+      "note": "官方自助 API，免费 test 环境；本机网络暂时不可达，留作备用"
+    }
+  },
+  "state_keep_snapshots": 240
+}

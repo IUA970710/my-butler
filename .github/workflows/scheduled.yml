@@ -89,6 +89,23 @@ jobs:
           print("mail_config.json generated:", "OK" if cfg["auth_code"] else "NO AUTH CODE (mail skipped)")
           PY
 
+      - name: Generate flight config from secret
+        env:
+          FLIGHT_TOKEN: ${{ secrets.FLIGHT_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json, os
+          src = "backend/scripts/rebuild/flight/config.template.json"
+          dst = "backend/scripts/rebuild/flight/config.json"
+          with open(src, encoding="utf-8") as f:
+              cfg = json.load(f)
+          token = os.environ.get("FLIGHT_TOKEN", "")
+          cfg.setdefault("sources", {}).setdefault("travelpayouts", {})["token"] = token
+          with open(dst, "w", encoding="utf-8") as f:
+              json.dump(cfg, f, ensure_ascii=False, indent=2)
+          print("flight config generated:", "OK" if token else "NO TOKEN (flight will skip)")
+          PY
+
       - name: Install script dependencies
         run: pip install -q requests aiohttp
 

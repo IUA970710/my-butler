@@ -29,3 +29,11 @@ app/app/build/
 app/local.properties
 app/.idea/
 *.apk
+
+# 敏感：机票 API token 与运行状态
+backend/scripts/rebuild/flight/config.json
+backend/scripts/rebuild/flight/state.json
+backend/scripts/rebuild/guard/state.json
+backend/scripts/rebuild/state.json
+backend/scripts/rebuild/morning_state.json
+backend/scripts/shared/auto_sleep_state.json

@@ -13,10 +13,15 @@ from .models import CST, TaskSpec, iso, now_cst
 from .observability import info, warn
 
 
-def due_tasks(registry, now: datetime | None = None, window_min: int = 15) -> list[TaskSpec]:
-    """返回当前时间窗口内应该执行的任务（CronTrigger 风格）。"""
+def due_tasks_with_slot(
+    registry, now: datetime | None = None, window_min: int = 15
+) -> list[tuple[TaskSpec, datetime]]:
+    """返回当前窗口内到期任务及其对应的 cron 时间槽。
+
+    时间槽用于幂等判定：相邻两次 Actions 触发落在同一时间槽时只执行一次。
+    """
     now = (now or now_cst()).astimezone(CST)
-    due: list[TaskSpec] = []
+    due: list[tuple[TaskSpec, datetime]] = []
     for spec in registry.enabled():
         try:
             prev = croniter(spec.cron, now).get_prev(datetime)
@@ -25,8 +30,13 @@ def due_tasks(registry, now: datetime | None = None, window_min: int = 15) -> li
             continue
         delta = (now - prev).total_seconds() / 60.0
         if 0 <= delta <= window_min:
-            due.append(spec)
+            due.append((spec, prev))
     return due
+
+
+def due_tasks(registry, now: datetime | None = None, window_min: int = 15) -> list[TaskSpec]:
+    """兼容旧调用：只返回任务列表。"""
+    return [spec for spec, _ in due_tasks_with_slot(registry, now, window_min)]
 
 
 def is_missed(spec: TaskSpec, last_run: datetime | None, now: datetime | None = None) -> tuple[bool, float]:

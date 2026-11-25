@@ -12,6 +12,7 @@ from butler.config import expand
 from butler.executor import execute
 from butler.models import CST, Notice, RunResult, new_decision_id
 from butler.registry import Registry
+from butler.runner import run_due
 from butler.scheduler import due_tasks, is_missed, schedule_report
 from butler.storage import LocalStorage
 
@@ -76,6 +77,15 @@ def test_due_tasks(registry):
 
     at_1500 = datetime(2026, 11, 25, 15, 0, tzinfo=CST)
     assert due_tasks(registry, now=at_1500) == []
+
+
+def test_run_due_skips_duplicate_slot(registry, storage):
+    """相邻触发窗口落在同一 cron 时间槽时，只执行一次。"""
+    first = run_due(registry, storage, now=datetime(2026, 11, 25, 14, 1, tzinfo=CST), window_min=15)
+    assert [r.task_id for r in first] == ["test_job"]
+    second = run_due(registry, storage, now=datetime(2026, 11, 25, 14, 5, tzinfo=CST), window_min=15)
+    assert second == []
+    assert len(storage.read_results("test_job")) == 1
 
 
 def test_is_missed(registry):

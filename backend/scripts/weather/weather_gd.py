@@ -29,7 +29,7 @@ import urllib.request
 
 BASE_URL = "https://wxc.gd121.cn/gdecloud/servlet/servletcityweatherall4"
 DISTRICT = "441300"
-CACHE = "C:/tmp/gd121_cache.json"
+CACHE = os.path.join(os.environ.get("WB_TMP_DIR") or "C:/tmp", "gd121_cache.json")
 
 # 站点：与 build_report.py 保持一致
 POINTS = {

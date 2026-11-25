@@ -1,0 +1,1 @@
+{"task_id": "smoke", "decision_id": "smoke-001", "status": "ok", "started_at": "2026-11-25T17:58:41+08:00", "finished_at": "2026-11-25T17:58:41+08:00", "duration_sec": 0.11, "exit_code": 0, "expect_ok": true, "stdout_tail": "SMOKE_OK", "stderr_tail": "", "error": "", "attempt": 1, "missed": false, "note": ""}

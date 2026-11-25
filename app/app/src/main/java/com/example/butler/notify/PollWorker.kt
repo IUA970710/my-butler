@@ -1,36 +1,27 @@
 package com.example.butler.notify
 
 import android.content.Context
-import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
-import com.example.butler.data.ButlerApi
+import com.example.butler.data.NoticeRepository
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.TimeUnit
 
-/** 每 15 分钟轮询一次后端通知，有新结果就发本地通知。 */
+/** 每 15 分钟轮询：① 云端执行结果通知 ② 本地任务到点提醒。两条链路独立，互不影响。 */
 class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
     override fun doWork(): Result = runBlocking {
+        // 云端执行结果通知（本地任务提醒由 AlarmManager 独立负责）
         try {
-            val api = ButlerApi.create()
-            val prefs = applicationContext.getSharedPreferences("butler", Context.MODE_PRIVATE)
-            val since = prefs.getString("last_poll", null)
-            val resp = api.updates(since)
-            var maxTime = since ?: ""
-            for (n in resp.notices) {
-                if (n.created_at > maxTime) maxTime = n.created_at
-                if (!n.consumed) {
-                    Notifier.show(applicationContext, n.id.hashCode(), n.title, n.body)
-                }
+            val repo = NoticeRepository(applicationContext)
+            val fresh = repo.fetchNew()
+            for (n in fresh) {
+                Notifier.show(applicationContext, n.id.hashCode(), n.title, n.body)
             }
-            prefs.edit().putString("last_poll", maxTime).apply()
-            if (resp.notices.isNotEmpty()) {
-                runCatching { api.consume(resp.notices.map { it.id }) }
-            }
+            repo.markProcessed(fresh)
             Result.success()
         } catch (e: Exception) {
             Result.retry()
@@ -41,15 +32,17 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
         private const val WORK_NAME = "butler_poll"
 
         fun schedule(context: Context) {
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-            val request = PeriodicWorkRequestBuilder<PollWorker>(15, TimeUnit.MINUTES)
-                .setConstraints(constraints)
-                .build()
+            // 不设网络约束：本地提醒在无网时也要照常触发；云端拉取失败会自行 retry。
+            val request = PeriodicWorkRequestBuilder<PollWorker>(15, TimeUnit.MINUTES).build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request
+                WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request
             )
+        }
+
+        /** 立即执行一次轮询（APP 启动时调用，避免等 15 分钟）。 */
+        fun triggerNow(context: Context) {
+            WorkManager.getInstance(context)
+                .enqueue(OneTimeWorkRequestBuilder<PollWorker>().build())
         }
     }
 }

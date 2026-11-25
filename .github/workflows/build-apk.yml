@@ -1,0 +1,57 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Accept SDK licenses and install components
+        run: |
+          SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
+          echo "SDK ready at $ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" | tail -5
+
+      - name: Generate Gradle wrapper in temp dir
+        run: |
+          mkdir -p /tmp/wrapgen && cd /tmp/wrapgen
+          echo "rootProject.name='wrapgen'" > settings.gradle
+          gradle wrapper --gradle-version 8.7 --distribution-type bin
+          cp -r /tmp/wrapgen/gradlew /tmp/wrapgen/gradlew.bat /tmp/wrapgen/gradle "$GITHUB_WORKSPACE/app/"
+
+      - name: Build debug APK (with embedded token)
+        working-directory: app
+        env:
+          GH_TOKEN_INPUT: ${{ secrets.APP_GITHUB_TOKEN }}
+          GH_REPO_INPUT: 'IUA970710/my-butler'
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon \
+            -PgithubToken="$GH_TOKEN_INPUT" \
+            -PgithubRepo="$GH_REPO_INPUT"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: haodong-apk
+          path: app/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

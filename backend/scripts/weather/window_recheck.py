@@ -38,8 +38,9 @@ import build_report as br     # noqa: E402
 import send_mail              # noqa: E402
 
 CST = datetime.timezone(datetime.timedelta(hours=8))
-PLAN = "C:/tmp/window_plan_{date}.json"
-FLAG = "C:/tmp/recheck_{date}_{kind}.flag"
+_TMP = os.environ.get("WB_TMP_DIR") or "C:/tmp"
+PLAN = os.path.join(_TMP, "window_plan_{date}.json")
+FLAG = os.path.join(_TMP, "recheck_{date}_{kind}.flag")
 LEAD_HOURS = 0.75             # 窗口起点前 45 分钟内算"临近，可复核"
 KINDS = ("ride", "vent", "dry")
 KIND_NAME = {"ride": "骑行", "vent": "开窗通风", "dry": "晾晒被褥"}

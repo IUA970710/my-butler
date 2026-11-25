@@ -1,0 +1,1 @@
+{"task_id": "weather_daily", "decision_id": "20261125175837-182e2664", "status": "skipped", "started_at": "2026-11-25T17:58:37+08:00", "finished_at": "", "duration_sec": 0.0, "exit_code": null, "expect_ok": null, "stdout_tail": "", "stderr_tail": "", "error": "", "attempt": 1, "missed": false, "note": "dry_run"}

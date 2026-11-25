@@ -45,10 +45,11 @@ def _make_notice(spec: TaskSpec, result: RunResult) -> Notice:
 
 
 def execute(spec: TaskSpec, storage: Storage, decision_id: str | None = None,
-            missed: bool = False, dry_run: bool = False) -> RunResult:
-    """执行命令，带重试。返回结果并落盘。"""
+            missed: bool = False, dry_run: bool = False,
+            now: datetime | None = None) -> RunResult:
+    """执行命令，带重试。返回结果并落盘。now 用于调度器传入统一时间点。"""
     did = decision_id or new_decision_id()
-    started = now_cst()
+    started = now or now_cst()
     info("execute_start", task_id=spec.id, decision_id=did, command=spec.command, dry_run=dry_run)
 
     if dry_run:

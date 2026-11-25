@@ -4,10 +4,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Android 12+ 精确闹钟权限：本地任务到点精准提醒 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application
         android:allowBackup="true"
-        android:label="Butler"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="昊动"
         android:supportsRtl="true"
         android:theme="@style/Theme.Butler"
         android:usesCleartextTraffic="true">
@@ -15,7 +19,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="Butler"
+            android:label="昊动"
             android:theme="@style/Theme.Butler">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -29,7 +33,13 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".notify.LocalAlarmReceiver"
+            android:enabled="true"
+            android:exported="false" />
     </application>
 </manifest>

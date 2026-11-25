@@ -442,7 +442,9 @@ private fun SwipeableNoticeCard(
     val threshold = with(density) { 64.dp.toPx() }
     // 快速甩动判定：速度超过阈值（px/ms）时，即使距离不足也删除。
     val velocityThreshold = 0.35f
-    val offsetX = remember { Animatable(0f) }
+    // 拖动位移用普通 State 直接更新（非 suspend、零协程延迟，最跟手）；
+    // 回弹/飞出动画才用 Animatable 驱动这个 State。
+    var offsetX by remember { mutableStateOf(0f) }
     val alpha = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
 
@@ -455,7 +457,7 @@ private fun SwipeableNoticeCard(
         Modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp)
-            .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+            .offset { IntOffset(offsetX.roundToInt(), 0) }
             .alpha(alpha.value)
             .pointerInput(n.id) {
                 // 速度状态保存在手势协程内，跨回调共享且重组不丢失。
@@ -465,15 +467,14 @@ private fun SwipeableNoticeCard(
                     onDragStart = { lastTime = 0L; lastVelocity = 0f },
                     onDragEnd = {
                         val fastFlick = kotlin.math.abs(lastVelocity) > velocityThreshold
-                        if (kotlin.math.abs(offsetX.value) > threshold || fastFlick) {
-                            scope.launch {
-                                val dir = if (offsetX.value >= 0f) 1f else -1f
-                                val target = with(density) { 1000.dp.toPx() } * dir
-                                offsetX.animateTo(target, tween(150))
-                                onDismiss(n)
-                            }
-                        } else {
-                            scope.launch { offsetX.animateTo(0f, tween(150)) }
+                        val shouldDismiss = kotlin.math.abs(offsetX) > threshold || fastFlick
+                        scope.launch {
+                            val target = if (shouldDismiss) {
+                                val dir = if (offsetX >= 0f) 1f else -1f
+                                with(density) { 1000.dp.toPx() } * dir
+                            } else 0f
+                            Animatable(offsetX).animateTo(target, tween(150)) { offsetX = value }
+                            if (shouldDismiss) onDismiss(n)
                         }
                     }
                 ) { _, dragAmount ->
@@ -483,8 +484,8 @@ private fun SwipeableNoticeCard(
                         lastVelocity = dragAmount / dt
                     }
                     lastTime = now
-                    // 直接在手势协程里更新位移，避免每次 launch 协程造成的跟手延迟。
-                    offsetX.snapTo(offsetX.value + dragAmount)
+                    // 直接改 State，手势协程内立即可见，拖动完全跟手。
+                    offsetX += dragAmount
                 }
             }
     ) {

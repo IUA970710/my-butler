@@ -52,7 +52,9 @@ class NoticeRepository(private val ctx: Context) {
         val sorted = readAll().sortedBy { it.created_at }
         val lastId = Preferences.getLastNoticeId(ctx)
         val cutoff = System.currentTimeMillis() - 30 * 60 * 1000L
-        // 首次配置、或水位已被截断移出数组时，只推送近 30 分钟内的通知，避免历史消息刷屏。
+        // 首次配置、或水位已被 500 条上限截断移出数组时，只推送近 30 分钟内的通知。
+        // 这是刻意设计：超过 30 分钟的历史积压按"已过期"丢弃并推进水位，换取不刷屏；
+        // 完整历史仍可在「执行动态」列表查看，不受推送水位影响。
         val fresh = if (lastId.isBlank() || sorted.none { it.id == lastId }) {
             val recent = sorted.filter { parseCreatedAt(it.created_at) >= cutoff }
             sorted.lastOrNull()?.let { Preferences.setLastNoticeId(ctx, it.id) }

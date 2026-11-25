@@ -1,6 +1,7 @@
 package com.example.butler.data
 
 import android.content.Context
+import android.net.Uri
 import android.util.Base64
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -15,6 +16,12 @@ data class NoticeRow(
     val created_at: String
 )
 
+/** 云端拉取结果：失败时不返回空数据覆盖本地缓存。 */
+sealed class CloudResult<out T> {
+    data class Success<T>(val data: T) : CloudResult<T>()
+    data class Failure(val error: Exception) : CloudResult<Nothing>()
+}
+
 /** 结果页轻量缓存快照：任务列表 + 执行动态（报告单独按文件缓存）。 */
 data class CloudSnapshot(val tasks: List<CloudTask>, val notices: List<NoticeRow>)
 
@@ -24,6 +31,8 @@ object CloudData {
     private val noticeType = object : TypeToken<List<NoticeRow>>() {}.type
     private val snapshotType = object : TypeToken<CloudSnapshot>() {}.type
     private const val SNAPSHOT_FILE = "cloud_snapshot.json"
+    // 天气计划一次冷启动只拉一次，避免 onCreate 与结果页并发抢带宽。
+    @Volatile private var planCache: Map<String, Double>? = null
 
     /** 读取上次成功的任务+通知快照，无缓存返回 null。 */
     fun cachedSnapshot(ctx: Context): CloudSnapshot? = try {
@@ -33,13 +42,21 @@ object CloudData {
         null
     }
 
-    /** 保存最新任务+通知快照，供下次秒开。 */
+    /** 保存最新任务+通知快照，供下次秒开。原子写避免读到半截 JSON。 */
     fun saveSnapshot(ctx: Context, tasks: List<CloudTask>, notices: List<NoticeRow>) {
+        atomicWrite(File(ctx.filesDir, SNAPSHOT_FILE), gson.toJson(CloudSnapshot(tasks, notices)))
+    }
+
+    /** 临时文件写成功后 rename，避免读者看到写了一半的文件。 */
+    private fun atomicWrite(target: File, content: String) {
+        val tmp = File(target.parentFile, target.name + ".tmp")
         try {
-            File(ctx.filesDir, SNAPSHOT_FILE).writeText(
-                gson.toJson(CloudSnapshot(tasks, notices)), Charsets.UTF_8
-            )
-        } catch (_: Exception) {}
+            tmp.writeText(content, Charsets.UTF_8)
+            if (target.exists()) target.delete()
+            tmp.renameTo(target)
+        } catch (_: Exception) {
+            try { tmp.delete() } catch (_: Exception) {}
+        }
     }
 
     private fun repoParts(ctx: Context): Pair<String, String>? {
@@ -55,18 +72,32 @@ object CloudData {
         return String(Base64.decode(c.content.replace("\n", ""), Base64.DEFAULT))
     }
 
-    fun loadNotices(ctx: Context): List<NoticeRow> {
+    /** 拉取通知：失败返回 Failure，调用方据此保留本地缓存而非写空。 */
+    fun loadNotices(ctx: Context): CloudResult<List<NoticeRow>> {
         return try {
-            val raw = readRaw(ctx, "backend/data/notifications/notices.json") ?: return emptyList()
+            val raw = readRaw(ctx, "backend/data/notifications/notices.json")
+                ?: return CloudResult.Failure(Exception("仓库或 token 未配置"))
             val list: List<NoticeRow> = gson.fromJson(raw, noticeType) ?: emptyList()
-            list.sortedByDescending { it.created_at }.take(30)
+            CloudResult.Success(list.sortedByDescending { it.created_at }.take(30))
         } catch (e: Exception) {
-            emptyList()
+            CloudResult.Failure(e)
         }
     }
 
-    /** 读取天气窗口计划（三类窗口起点，小时浮点），用于本地核准闹钟。 */
+    /** 读取天气窗口计划（三类窗口起点，小时浮点），用于本地核准闹钟。
+     *  进程内缓存：冷启动时的 onCreate 与结果页共用，避免重复网络请求。 */
     fun loadWeatherPlan(ctx: Context): Map<String, Double> {
+        planCache?.let { return it }
+        val result = try {
+            parseWeatherPlan(ctx)
+        } catch (e: Exception) {
+            emptyMap()
+        }
+        if (result.isNotEmpty()) planCache = result
+        return result
+    }
+
+    private fun parseWeatherPlan(ctx: Context): Map<String, Double> {
         return try {
             val raw = readRaw(ctx, "backend/data/reports/weather_plan.json") ?: return emptyMap()
             val obj = gson.fromJson(raw, Map::class.java) ?: return emptyMap()
@@ -94,10 +125,13 @@ object CloudData {
         File(ctx.filesDir, "report_${name}.html")
 
     /** 报告统一用 file:// 加载：WebView 直接读本地文件，避免把几百 KB HTML 编码成
-     *  data URI 再跨进程传递/解析（这是切标签卡顿的主因）。无缓存返回空串。 */
+     *  data URI 再跨进程传递/解析（这是切标签卡顿的主因）。无缓存返回空串。
+     *  URI 带 lastModified 版本号，文件被云端更新覆写后 WebView 才会重新加载。 */
     private fun reportFileUri(ctx: Context, name: String): String {
         val f = reportCacheFile(ctx, name)
-        return if (f.exists() && f.length() > 0) "file://${f.absolutePath}" else ""
+        if (!f.exists() || f.length() == 0L) return ""
+        return Uri.fromFile(f).buildUpon()
+            .appendQueryParameter("v", f.lastModified().toString()).build().toString()
     }
 
     /** 本地缓存报告 URI（不联网），用于秒开。 */
@@ -120,7 +154,11 @@ object CloudData {
         for (path in candidates) {
             val html = readRawSafe(ctx, path)
             if (!html.isNullOrBlank()) {
-                try { reportCacheFile(ctx, name).writeText(html, Charsets.UTF_8) } catch (_: Exception) {}
+                // 只在内容变化时写文件，避免每次刷新都更新 mtime 导致 WebView 重载。
+                val f = reportCacheFile(ctx, name)
+                if (!f.exists() || f.readText(Charsets.UTF_8) != html) {
+                    atomicWrite(f, html)
+                }
                 break
             }
         }

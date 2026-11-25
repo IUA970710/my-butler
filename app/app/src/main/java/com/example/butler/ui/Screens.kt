@@ -1,8 +1,11 @@
 package com.example.butler.ui
 
 import android.webkit.WebView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,10 +17,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.pointerEvents
+import androidx.compose.ui.input.pointer.PointerEvents
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import com.example.butler.data.CloudData
 import com.example.butler.data.CloudTask
 import com.example.butler.data.CloudTaskStore
@@ -303,6 +313,8 @@ fun ResultsScreen(
     loading: Boolean,
     onBack: () -> Unit,
     onReload: () -> Unit,
+    onDismissNotice: (NoticeRow) -> Unit,
+    onClearNotices: () -> Unit,
     onEditCloud: (CloudTask) -> Unit,
     onDeleteCloud: (CloudTask) -> Unit,
     onAddCloud: () -> Unit,
@@ -326,14 +338,18 @@ fun ResultsScreen(
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("数据报告") })
             Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("云端任务") })
         }
-        if (loading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        } else {
-            // 三个页面常驻组合：切标签只改可见性，报告 WebView 不再销毁重建。
-            Box(Modifier.fillMaxSize()) {
-                TabPage(active = tab == 0) { NoticeList(notices) { selectedNotice = it } }
-                TabPage(active = tab == 1) { ReportPanel(reports, reportTab) { reportTab = it } }
-                TabPage(active = tab == 2) { CloudTaskList(tasks, onEditCloud, { pendingDelete = it }, onAddCloud) }
+        // 内容树始终组合（保住 WebView 常驻）；loading 只做顶层覆盖层，不再销毁子树。
+        Box(Modifier.fillMaxSize()) {
+            TabPage(active = tab == 0) {
+                NoticeList(notices, onDismiss = onDismissNotice, onOpen = { selectedNotice = it }, onClear = onClearNotices)
+            }
+            TabPage(active = tab == 1) { ReportPanel(reports, reportTab) { reportTab = it } }
+            TabPage(active = tab == 2) { CloudTaskList(tasks, onEditCloud, { pendingDelete = it }, onAddCloud) }
+            if (loading) {
+                Box(
+                    Modifier.fillMaxSize().zIndex(5f).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)),
+                    contentAlignment = Alignment.Center
+                ) { CircularProgressIndicator() }
             }
         }
     }
@@ -382,34 +398,109 @@ fun ResultsScreen(
 }
 
 @Composable
-private fun NoticeList(notices: List<NoticeRow>, onOpen: (NoticeRow) -> Unit) {
+private fun NoticeList(
+    notices: List<NoticeRow>,
+    onDismiss: (NoticeRow) -> Unit,
+    onOpen: (NoticeRow) -> Unit,
+    onClear: () -> Unit
+) {
     val cs = MaterialTheme.colorScheme
-    if (notices.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("暂无执行记录", color = cs.onSurfaceVariant)
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("共 ${notices.size} 条", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
+            if (notices.isNotEmpty()) {
+                Text("一键清空", color = cs.error, modifier = Modifier.clickable { onClear() }.padding(8.dp))
+            }
         }
-        return
-    }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        notices.forEach { n ->
-            Card(Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable { onOpen(n) },
-                colors = CardDefaults.cardColors(containerColor = cs.surface), shape = RoundedCornerShape(12.dp)) {
-                Column(Modifier.padding(14.dp)) {
-                    Row {
-                        Text(if (n.level == "error") "⚠ " else "• ", color = if (n.level == "error") cs.error else cs.primary)
-                        Text(n.title, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(n.body, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                    Spacer(Modifier.height(4.dp))
-                    Text(n.created_at, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+        if (notices.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("暂无执行记录", color = cs.onSurfaceVariant)
+            }
+        } else {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                notices.forEach { n ->
+                    key(n.id) { SwipeableNoticeCard(n, onDismiss, onOpen) }
                 }
             }
         }
     }
 }
 
-/** 常驻页面容器：非活动页透明且置于底层，保留内部 WebView/DOM，切换瞬时。 */
+/** 可左右甩出删除的通知卡片 + 首次出现弹出动画。 */
+@Composable
+private fun SwipeableNoticeCard(
+    n: NoticeRow,
+    onDismiss: (NoticeRow) -> Unit,
+    onOpen: (NoticeRow) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val threshold = with(density) { 120.dp.toPx() }
+    val offsetX = remember { Animatable(0f) }
+    val alpha = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    var dismissed by remember { mutableStateOf(false) }
+
+    // 首次出现弹出动画：按 id 只触发一次，重组不会重播。
+    LaunchedEffect(n.id) {
+        alpha.animateTo(1f, tween(220))
+    }
+    LaunchedEffect(dismissed) {
+        if (dismissed) {
+            val dir = if (offsetX.value >= 0f) 1f else -1f
+            val target = with(density) { 1000.dp.toPx() } * dir
+            offsetX.animateTo(target, tween(180))
+            onDismiss(n)
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp)
+            .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+            .alpha(alpha.value)
+            .pointerInput(n.id) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        scope.launch {
+                            if (kotlin.math.abs(offsetX.value) > threshold) dismissed = true
+                            else offsetX.animateTo(0f, tween(150))
+                        }
+                    }
+                ) { _, dragAmount ->
+                    scope.launch { offsetX.snapTo(offsetX.value + dragAmount) }
+                }
+            }
+    ) {
+        Card(
+            Modifier.fillMaxWidth().clickable { onOpen(n) },
+            colors = CardDefaults.cardColors(containerColor = cs.surface),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Column(Modifier.padding(14.dp)) {
+                Row {
+                    Text(if (n.level == "error") "⚠ " else "• ", color = if (n.level == "error") cs.error else cs.primary)
+                    Text(n.title, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(n.body, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                Text(n.created_at, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/**
+ * 常驻页面容器：非活动页透明且置于底层，保留内部 WebView/DOM，切换瞬时。
+ * 关键：非活动页用 pointerEvents(None) 彻底退出命中测试，
+ * 否则三个叠放的滚动容器/WebView 会争抢同一次滑动，导致"滑不动/时灵时不灵"。
+ */
 @Composable
 private fun TabPage(active: Boolean, content: @Composable () -> Unit) {
     Box(
@@ -417,6 +508,7 @@ private fun TabPage(active: Boolean, content: @Composable () -> Unit) {
             .fillMaxSize()
             .zIndex(if (active) 1f else 0f)
             .alpha(if (active) 1f else 0f)
+            .pointerEvents(if (active) PointerEvents.Auto else PointerEvents.None)
     ) { content() }
 }
 

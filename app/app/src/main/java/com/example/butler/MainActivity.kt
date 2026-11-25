@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.butler.data.CloudData
+import com.example.butler.data.CloudResult
 import com.example.butler.data.CloudSync
 import com.example.butler.data.CloudTask
 import com.example.butler.data.CloudTaskStore
@@ -110,24 +111,7 @@ class MainActivity : ComponentActivity() {
         Preferences.seedFromBuildConfig(this, BuildConfig.GITHUB_TOKEN, BuildConfig.GITHUB_REPO)
         Notifier.ensureChannel(this)
         incomingNotice.value = noticeFrom(intent)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) {
-                requestNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        // 权限请求必须主线程；闹钟重排/轮询注册移到后台，避免阻塞首帧渲染。
-        ensureExactAlarm()
-        lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                LocalReminder.rescheduleAll(this@MainActivity)
-                PollWorker.schedule(this@MainActivity)
-                PollWorker.triggerNow(this@MainActivity)
-                val plan = CloudData.loadWeatherPlan(this@MainActivity)
-                WeatherRecheckScheduler.schedule(this@MainActivity, plan)
-            }
-        }
-
+        // 权限请求延后到首帧渲染后，避免冷启动第一眼是系统弹窗/设置页（观感卡顿）。
         setContent {
             val dark = isSystemInDarkTheme()
             MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) {
@@ -161,19 +145,39 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // 首帧完成后再请求权限与排后台任务，避免阻塞首屏。
+        window.decorView.post {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    requestNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            ensureExactAlarm()
+        }
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                LocalReminder.rescheduleAll(this@MainActivity)
+                PollWorker.schedule(this@MainActivity)
+                PollWorker.triggerNow(this@MainActivity)
+                val plan = CloudData.loadWeatherPlan(this@MainActivity)
+                WeatherRecheckScheduler.schedule(this@MainActivity, plan)
+            }
+        }
     }
 
     /** Android 12+ 精确闹钟需用户授权，跳系统设置页一次即可。 */
     private fun ensureExactAlarm() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val am = getSystemService(ALARM_SERVICE) as AlarmManager
-            if (!am.canScheduleExactAlarms()) {
-                try {
-                    startActivity(android.content.Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
-                } catch (e: Exception) {
-                    Toast.makeText(this, "请在设置中允许「昊动」使用精确闹钟，以保证到点提醒", Toast.LENGTH_LONG).show()
-                }
-            }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val am = getSystemService(ALARM_SERVICE) as AlarmManager
+        if (am.canScheduleExactAlarms()) return
+        // 只主动引导一次；用户拒绝后不再每次冷启动都跳设置页打扰。
+        if (Preferences.isExactAlarmAsked(this)) return
+        Preferences.markExactAlarmAsked(this)
+        try {
+            startActivity(android.content.Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+        } catch (e: Exception) {
+            Toast.makeText(this, "请在设置中允许「昊动」使用精确闹钟，以保证到点提醒", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -276,6 +280,15 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 },
+                onDismissNotice = { row ->
+                    notices = notices.filterNot { it.id == row.id }
+                    Preferences.addHiddenNoticeIds(this@MainActivity, listOf(row.id))
+                },
+                onClearNotices = {
+                    Preferences.addHiddenNoticeIds(this@MainActivity, notices.map { it.id })
+                    notices = emptyList()
+                    Toast.makeText(this@MainActivity, "已清空当前动态，云端记录保留", Toast.LENGTH_SHORT).show()
+                },
                 onEditCloud = { cloudEditing = it; showCloudEdit = true },
                 onAddCloud = { cloudEditing = null; showCloudEdit = true },
                 onDeleteCloud = { task ->
@@ -348,6 +361,12 @@ class MainActivity : ComponentActivity() {
         "flight" to CloudData.cachedReportUri(this, "flight")
     )
 
+    /** 过滤本地已隐藏的通知（滑走/清空的卡片），云端数据不动。 */
+    private fun visibleNotices(all: List<NoticeRow>): List<NoticeRow> {
+        val hidden = Preferences.getHiddenNoticeIds(this)
+        return if (hidden.isEmpty()) all else all.filterNot { it.id in hidden }
+    }
+
     /** 并行拉取云端数据与三份报告，全部在 IO 线程，避免点击卡顿。 */
     private fun loadCloudData(
         onStart: () -> Unit,
@@ -359,7 +378,7 @@ class MainActivity : ComponentActivity() {
             // 第一阶段：本地缓存立即上屏，避免等待网络时的空白/转圈。
             val snap = withContext(Dispatchers.IO) { CloudData.cachedSnapshot(this@MainActivity) }
             if (snap != null && (snap.tasks.isNotEmpty() || snap.notices.isNotEmpty())) {
-                onCache(snap.tasks, snap.notices, cachedReports())
+                onCache(snap.tasks, visibleNotices(snap.notices), cachedReports())
             }
             // 第二阶段：后台并行拉取最新数据并刷新缓存。
             val result = coroutineScope {
@@ -369,12 +388,17 @@ class MainActivity : ComponentActivity() {
                 val e = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "etf") }
                 val f = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "flight") }
                 val plan = async(Dispatchers.IO) { CloudData.loadWeatherPlan(this@MainActivity) }
-                val tasks = t.await(); val notices = n.await()
+                val tasks = t.await()
+                // 拉取失败时保留上次成功的通知缓存，绝不写空快照覆盖本地数据。
+                val notices = when (val nr = n.await()) {
+                    is CloudResult.Success -> nr.data
+                    is CloudResult.Failure -> snap?.notices ?: emptyList()
+                }
                 val reports = mapOf("weather" to w.await(), "etf" to e.await(), "flight" to f.await())
                 withContext(Dispatchers.IO) { CloudData.saveSnapshot(this@MainActivity, tasks, notices) }
                 // 用早晨窗口计划排"窗口前 1 小时"本地核准闹钟（完全不依赖电脑）。
                 WeatherRecheckScheduler.schedule(this@MainActivity, plan.await())
-                Triple(tasks, notices, reports)
+                Triple(tasks, visibleNotices(notices), reports)
             }
             onDone(result.first, result.second, result.third)
         }

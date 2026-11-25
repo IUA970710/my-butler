@@ -8,7 +8,10 @@ object Preferences {
     private const val KEY_TOKEN = "github_token"
     private const val KEY_REPO = "github_repo"
     private const val KEY_LAST_NOTICE = "last_notice_id"
+    private const val KEY_HIDDEN_NOTICES = "hidden_notice_ids"
+    private const val KEY_EXACT_ALARM_ASKED = "exact_alarm_asked"
     private const val DEFAULT_REPO = "IUA970710/my-butler"
+    private const val MAX_HIDDEN = 200
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
 
@@ -20,6 +23,20 @@ object Preferences {
 
     fun getLastNoticeId(ctx: Context): String = prefs(ctx).getString(KEY_LAST_NOTICE, "").orEmpty()
     fun setLastNoticeId(ctx: Context, id: String) = prefs(ctx).edit().putString(KEY_LAST_NOTICE, id).apply()
+
+    /** 本地隐藏的通知 ID 集合：用户滑走/清空的卡片，云端数据不动。 */
+    fun getHiddenNoticeIds(ctx: Context): Set<String> =
+        prefs(ctx).getStringSet(KEY_HIDDEN_NOTICES, emptySet()) ?: emptySet()
+
+    /** 追加隐藏 ID，超过上限时丢弃最早的一批，避免集合无限膨胀。 */
+    fun addHiddenNoticeIds(ctx: Context, ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val next = (getHiddenNoticeIds(ctx) + ids).toList().takeLast(MAX_HIDDEN).toSet()
+        prefs(ctx).edit().putStringSet(KEY_HIDDEN_NOTICES, next).apply()
+    }
+
+    fun isExactAlarmAsked(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_EXACT_ALARM_ASKED, false)
+    fun markExactAlarmAsked(ctx: Context) = prefs(ctx).edit().putBoolean(KEY_EXACT_ALARM_ASKED, true).apply()
 
     fun isConfigured(ctx: Context): Boolean = getToken(ctx).isNotBlank()
 

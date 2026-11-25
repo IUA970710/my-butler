@@ -19,7 +19,7 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
             val repo = NoticeRepository(applicationContext)
             val fresh = repo.fetchNew()
             for (n in fresh) {
-                Notifier.show(applicationContext, n.id.hashCode(), n.title, n.body)
+                Notifier.show(applicationContext, n.id.hashCode(), n.title, n.body, createdAt = n.created_at)
             }
             repo.markProcessed(fresh)
             Result.success()

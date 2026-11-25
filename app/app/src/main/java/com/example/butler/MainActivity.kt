@@ -2,6 +2,7 @@ package com.example.butler
 
 import android.Manifest
 import android.app.AlarmManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -11,11 +12,20 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.butler.data.CloudData
@@ -69,13 +79,35 @@ private val DarkColors = darkColorScheme(
     error = Color(0xFFD98A7A)
 )
 
+/** 从通知栏点进来的那条推送内容，用于打开 APP 后直接弹详情。 */
+private data class IncomingNotice(val title: String, val body: String, val createdAt: String)
+
 class MainActivity : ComponentActivity() {
     private val requestNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val incomingNotice = mutableStateOf<IncomingNotice?>(null)
+
+    private fun noticeFrom(intent: Intent?): IncomingNotice? {
+        if (intent?.getBooleanExtra(Notifier.EXTRA_FROM_NOTIFICATION, false) != true) return null
+        val title = intent.getStringExtra(Notifier.EXTRA_TITLE).orEmpty()
+        if (title.isBlank() && intent.getStringExtra(Notifier.EXTRA_BODY).orEmpty().isBlank()) return null
+        return IncomingNotice(
+            title = title,
+            body = intent.getStringExtra(Notifier.EXTRA_BODY).orEmpty(),
+            createdAt = intent.getStringExtra(Notifier.EXTRA_CREATED_AT).orEmpty()
+        )
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        incomingNotice.value = noticeFrom(intent)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Preferences.seedFromBuildConfig(this, BuildConfig.GITHUB_TOKEN, BuildConfig.GITHUB_REPO)
         Notifier.ensureChannel(this)
+        incomingNotice.value = noticeFrom(intent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -92,6 +124,31 @@ class MainActivity : ComponentActivity() {
             val dark = isSystemInDarkTheme()
             MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) {
                 AppRoot()
+                incomingNotice.value?.let { detail ->
+                    AlertDialog(
+                        onDismissRequest = { incomingNotice.value = null },
+                        title = { Text(detail.title, fontWeight = FontWeight.SemiBold) },
+                        text = {
+                            Column {
+                                if (detail.createdAt.isNotBlank()) {
+                                    Text(
+                                        detail.createdAt,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    detail.body,
+                                    modifier = Modifier.padding(top = 8.dp),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { incomingNotice.value = null }) { Text("知道了") }
+                        }
+                    )
+                }
             }
         }
     }
@@ -214,7 +271,7 @@ class MainActivity : ComponentActivity() {
                         if (n == null) {
                             Toast.makeText(this@MainActivity, "读取通知失败，请检查网络", Toast.LENGTH_SHORT).show()
                         } else {
-                            Notifier.show(this@MainActivity, n.id.hashCode() + 9999, n.title, n.body)
+                            Notifier.show(this@MainActivity, n.id.hashCode() + 9999, n.title, n.body, createdAt = n.created_at)
                             Toast.makeText(this@MainActivity, "已推送一条测试通知", Toast.LENGTH_SHORT).show()
                         }
                     }

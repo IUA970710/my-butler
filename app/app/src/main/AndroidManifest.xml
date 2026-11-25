@@ -19,6 +19,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:label="昊动"
             android:theme="@style/Theme.Butler">
             <intent-filter>

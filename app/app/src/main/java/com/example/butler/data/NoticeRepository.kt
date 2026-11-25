@@ -53,8 +53,8 @@ class NoticeRepository(private val ctx: Context) {
         0L
     }
 
-    /** 测试用：直接展示最新一条通知，不改动水位。 */
-    fun latest(): Notice? {
+    /** 测试用：读取最新一条通知，不改动水位。 */
+    suspend fun latest(): Notice? {
         val token = Preferences.getToken(ctx)
         val parts = Preferences.getRepo(ctx).split("/")
         if (token.isBlank() || parts.size != 2) return null

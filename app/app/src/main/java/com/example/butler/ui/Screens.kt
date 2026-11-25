@@ -66,7 +66,7 @@ fun ChatScreen(onOpenResults: () -> Unit) {
     val messages = remember { mutableStateListOf("管家已就绪，试试问我：'今天天气怎么样？'") }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("私人管家", style = MaterialTheme.typography.headlineMedium)
+        Text("昊动 · 私人管家", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
         Button(onClick = onOpenResults, modifier = Modifier.fillMaxWidth()) {
             Text("查看任务与报告")

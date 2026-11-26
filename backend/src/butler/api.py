@@ -5,6 +5,7 @@ from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import load_env
+from .models import iso, now_cst
 from .observability import info
 from .registry import Registry
 from .scheduler import schedule_report
@@ -57,7 +58,7 @@ def updates(since: str | None = None, limit: int = Query(100, le=200)) -> dict:
     """APP 轮询入口：返回 since 之后未消费的通知。"""
     notices = _get_storage().read_notices(since=since, limit=limit)
     info("api_updates", since=since, count=len(notices))
-    return {"notices": [n.to_dict() for n in notices], "server_time": __import__("datetime").datetime.now().isoformat()}
+    return {"notices": [n.to_dict() for n in notices], "server_time": iso(now_cst())}
 
 
 @app.post("/api/updates/consume")

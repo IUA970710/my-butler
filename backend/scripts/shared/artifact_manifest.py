@@ -39,8 +39,14 @@ GENERATORS = {
 
 
 def sha256(path):
+    """内容 hash，统一把 CRLF 规范成 LF——跨平台（Windows 本地 / Linux CI）一致。
+
+    Windows core.autocrlf=true 会把 LF 转 CRLF，git 提交时又转回 LF；若直接对原始
+    字节算 hash，本地与 CI checkout 结果不同，新鲜度守卫会误报 fail。
+    """
     with open(path, 'rb') as f:
-        return hashlib.sha256(f.read()).hexdigest()
+        data = f.read()
+    return hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
 
 
 def data_date(name, text):

@@ -845,22 +845,45 @@ def bar_chart(pairs, vmin, vmax, colorfn, hmax=96, show_every=2):
 
 
 def card(state, icon, title, main_txt, sub_txt):
-    """state: True=适宜 / "warn"=谨慎 / False=不建议。"""
+    """单列两栏建议卡（邮件客户端唯一可靠布局：inline style + table）。
+
+    2026-11-26 事故根因：旧版把三张卡做成 <td width="33.33%"> 三等分并排，
+    手机窄屏上图标/标题/徽章全挤在左侧 1/3、右侧大片空白。昨天所谓"修好"
+    只是往 <style> 里写了 grid 两栏规则 —— 但 QQ 邮箱/微信会整段剥离 <style>，
+    所以邮件里从未生效，用户今天再次反馈。治本：模板本身用内联样式直接输出
+    "整行卡片 + 左图标列 + 右内容列"，不依赖任何 <style>/媒体查询，邮件必现。
+    返回 <tr>，三张卡由调用方逐行拼装，各自占满宽度。
+    """
     if state == "warn":
         bg, tx, badge = "#fff7e6", "#b45309", "谨慎"
     elif state:
         bg, tx, badge = "#e7f8f0", "#0b9d6d", "适宜"
     else:
         bg, tx, badge = "#fdecec", "#d94848", "不建议"
-    return ('<td width="33.33%" valign="top" style="padding:0 5px;">'
-            '<div style="border:1px solid #edf1f6;border-radius:12px;padding:13px 11px;background:#fbfdff;">'
-            f'<div style="font-size:19px;line-height:1;">{icon}</div>'
-            f'<div style="font-size:13px;font-weight:700;color:#1f2a37;margin-top:7px;">{title}</div>'
-            f'<div style="display:inline-block;margin-top:7px;padding:2px 8px;border-radius:999px;'
-            f'background:{bg};color:{tx};font-size:11px;font-weight:700;">{badge}</div>'
-            f'<div style="font-size:13px;font-weight:700;color:#0f172a;margin-top:9px;line-height:1.4;">{main_txt}</div>'
-            f'<div style="font-size:11px;color:#7b8794;margin-top:3px;line-height:1.45;">{sub_txt}</div>'
-            '</div></td>')
+    return (
+        '<tr><td style="padding:0 0 10px;">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        'style="border-collapse:separate;border:1px solid #edf1f6;border-radius:12px;'
+        'background:#fbfdff;">'
+        '<tr>'
+        # 左列：图标（固定窄列，避免内容被挤）
+        '<td width="46" valign="top" style="padding:14px 0 14px 14px;">'
+        f'<div style="font-size:22px;line-height:1.1;">{icon}</div>'
+        '</td>'
+        # 右列：标题+徽章一行，主文案、说明依次往下，铺满整行右侧
+        '<td valign="top" style="padding:13px 14px 14px 0;">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>'
+        f'<td align="left" style="font-size:13px;font-weight:700;color:#1f2a37;">{title}</td>'
+        f'<td align="right" style="text-align:right;">'
+        f'<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:{bg};'
+        f'color:{tx};font-size:11px;font-weight:700;white-space:nowrap;">{badge}</span>'
+        '</td></tr></table>'
+        f'<div style="font-size:14px;font-weight:700;color:#0f172a;margin-top:8px;'
+        f'line-height:1.4;word-break:break-word;">{main_txt}</div>'
+        f'<div style="font-size:11px;color:#7b8794;margin-top:4px;line-height:1.5;'
+        f'word-break:break-word;">{sub_txt}</div>'
+        '</td></tr></table></td></tr>'
+    )
 
 
 def wind_chill_offset(wind):
@@ -1484,11 +1507,11 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
     </table>
   </td></tr>
   <tr><td style="padding:16px 25px 0;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
       {card(ride_ok, "🚴", "骑行", ride_main, ride_sub)}
       {card(open_ok, "🪟", "开窗通风", open_main, open_sub)}
       {card(dry_ok, "☀️", "晾晒被子", dry_main, dry_sub)}
-    </tr></table>
+    </table>
   </td></tr>
   {points_html}
   {gd_html}

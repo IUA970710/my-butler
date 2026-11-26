@@ -120,69 +120,63 @@ def _img(charts, cid, caption):
     return '<img class="chart" src="cid:%s" alt="%s">' % (cid, caption)
 
 
-def _mobile_card(title, rows, foot=''):
-    """手机端单列卡片：内部两列键值，屏幕再窄也不会横向溢出。
+def _compact_matrix(rows, detail):
+    """2026-11-26 用户拍板 L-06：把「最新交易日」3 张卡 + 「最近3日」3 张卡
+    合成一张 3×3 净申赎矩阵，一屏看完；ETF成交额/指数成交额按用户要求删除。
 
-    邮件客户端里 <style> 常被剥离，所以全部用内联样式；
-    颜色用老模板语义色，retheme() 会统一换成当前护眼主题。
+    布局：每个日期一行标题（colspan=3），下面一行三个指数格 —— 等价 3 列 ×
+    3 日期的矩阵，右下角不再留空；单行最多 3 个 td，满足 mailkit H1 门禁。
+    邮件客户端会剥离 <style>，所以字号/对齐/底色全部 inline；红涨绿跌由
+    pos/neg class 保留，retheme() 统一换成方案2深墨青绿。
     """
     import sys as _sys
     _sys.path.insert(0, __import__('os').path.join(__import__('os').path.dirname(
         __import__('os').path.abspath(__file__)), 'guard'))
     import mailkit as _MK
-    # 移动端可读字号（WCAG/Material：正文≥16px）：标题 17px、标签 15px、数值 17px 加粗。
-    # 标签列改自适应宽度，数值右对齐——原 44% 固定列 + 短数值导致中间大片空白。
-    kv = ''.join(
-        '<tr><td style="padding:9px 12px 9px 0;color:#5f6368;font-size:15px;'
-        'vertical-align:middle;border-bottom:1px solid #f1f3f4;white-space:nowrap">%s</td>'
-        '<td align="right" style="padding:9px 0;font-size:17px;font-weight:700;color:#202124;'
-        'vertical-align:middle;border-bottom:1px solid #f1f3f4;word-break:break-word">%s</td></tr>'
-        % (_MK.esc(k), v) for k, v in rows)
-    return ('<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" '
-            'style="border-collapse:separate;margin:0 0 10px;background:#ffffff;'
-            'border:1px solid #e8eaed;border-radius:10px">'
-            '<tr><td style="padding:14px 16px">'
-            '<div style="font-size:17px;font-weight:700;color:#202124;line-height:1.4;'
-            'margin-bottom:8px">%s</div>'
-            '<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" '
-            'style="border-collapse:collapse">%s</table>%s'
-            '</td></tr></table>'
-            % (_MK.esc(title), kv, foot))
-
-
-def build_daily_html(latest, rows, alerts, detail, charts=None, chart_latest=''):
-    # 手机上不摆 5 列宽表（nowrap 会撑破卡片，右侧溢出到客户端白底），
-    # 改成每个标的一张卡片，键值两列。
-    cards = []
-    for r in rows:
-        cls = 'pos' if r['flow'] >= 0 else 'neg'
-        pct_cls = 'hi' if (r['flow_pct'] or 0) > ALERT_PCT else 'mid'
-        cards.append(_mobile_card(r['name'], [
-            ('净申赎(亿元)', '<span class="%s">%s%s</span>'
-             % (cls, '+' if r['flow'] >= 0 else '', fmt(r['flow']))),
-            ('历史分位', '<span class="%s">%s%%</span>' % (pct_cls, fmt(r['flow_pct'], 1))),
-            ('ETF成交额(亿)', fmt(r['turnover'], 1)),
-            ('指数成交额(亿)', fmt(r['idx_turnover'], 0)),
-        ]))
-
-    # 文字明细只留最近 3 个交易日：更长的趋势由下方柱状图（12 日）承载，避免重复刷屏。
     base = detail.get(KEYS[0]) or []
     dates = [x['date'] for x in base][-3:]
     dmap = {k: {x['date']: x for x in detail[k]} for k in KEYS if detail.get(k)}
-    nm0 = {r.get('_key'): r.get('name') for r in rows}
-    drows = []
-    for dt in reversed(dates):
-        kv = []
-        for k in KEYS:
+    nm = {r.get('_key'): r.get('name') for r in rows}
+    labels = [(nm.get(k) or k).replace('合计', '') for k in KEYS]
+    parts = []
+    for di, dt in enumerate(reversed(dates)):
+        tag = '（最新）' if di == 0 else ''
+        parts.append(
+            '<tr><td colspan="3" style="padding:10px 2px 5px;font-size:14px;'
+            'font-weight:500;color:#202124;text-align:center;opacity:.9">%s%s</td></tr>'
+            % (_MK.esc(dt), tag))
+        cells = []
+        for k, label in zip(KEYS, labels):
             x = dmap[k].get(dt)
             if not x:
-                kv.append((nm0.get(k) or k, '-'))
-                continue
-            cls = 'pos' if x['flow'] >= 0 else 'neg'
-            kv.append((nm0.get(k) or k,
-                       '<span class="%s">%s%s</span>'
-                       % (cls, '+' if x['flow'] >= 0 else '', fmt(x['flow']))))
-        drows.append(_mobile_card(dt, kv))
+                val, pct = '-', ''
+            else:
+                cls = 'pos' if x['flow'] >= 0 else 'neg'
+                val = '<span class="%s" style="font-weight:500">%s%s</span>' % (
+                    cls, '+' if x['flow'] >= 0 else '', fmt(x['flow']))
+                # 用户反馈：分位只在最新日显示不完整，且 18px/700 字重太锐利。
+                # 三个日期都标分位；数值放大到 20px、字重降到 500、opacity 降饱和感。
+                pct = ('<div style="font-size:12px;color:#5f6368;line-height:1.4;'
+                       'margin-top:3px;opacity:.92">分位 %s%%</div>' % fmt(x['flow_pct'], 1))
+            cells.append(
+                '<td width="33%%" valign="top" style="width:33%%;padding:11px 4px;'
+                'background:#f8f9fa;border-radius:8px;vertical-align:top;'
+                'text-align:center;word-break:break-word">'
+                '<div style="font-size:14px;color:#5f6368;line-height:1.5;'
+                'text-align:center">%s</div>'
+                '<div style="font-size:20px;font-weight:500;color:#202124;'
+                'line-height:1.45;text-align:center;margin-top:4px;opacity:.92">%s</div>%s</td>'
+                % (_MK.esc(label), val, pct))
+        parts.append('<tr>%s</tr>' % ''.join(cells))
+    return ('<table role="presentation" width="100%%" cellpadding="0" cellspacing="4" '
+            'style="border-collapse:separate;margin:0;background:#ffffff">%s</table>'
+            % ''.join(parts))
+
+
+def build_daily_html(latest, rows, alerts, detail, charts=None, chart_latest=''):
+    # L-06：最新交易日 + 最近 3 日合成一张 3×3 矩阵；成交额两列按用户要求移除。
+    # 更长的趋势仍由下方 12 日柱状图承载，文字与图表互补、不重复刷屏。
+    matrix = _compact_matrix(rows, detail)
 
     alert_html = ''
     if alerts:
@@ -219,16 +213,14 @@ def build_daily_html(latest, rows, alerts, detail, charts=None, chart_latest='')
       <div style="font-size:20px;font-weight:700;color:#202124;margin:0 0 4px">ETF 合计看板 · 每日报告</div>
       <div style="color:#65748b;font-size:12px;margin-bottom:18px">数据日期 %s%s　|　口径：ETF 合计（组内全部 ETF 加总）</div>
       %s
-      <div style="font-size:15px;font-weight:700;color:#202124;margin:22px 0 10px;padding-left:9px;border-left:3px solid #2563eb">最新交易日</div>
-      %s
-      <div style="font-size:15px;font-weight:700;color:#202124;margin:22px 0 10px;padding-left:9px;border-left:3px solid #2563eb">最近 3 个交易日净申赎（亿元）</div>
+      <div style="font-size:15px;font-weight:700;color:#202124;margin:22px 0 10px;padding-left:9px;border-left:3px solid #2563eb">净申赎速览 · 近 3 个交易日（亿元）</div>
       %s
       %s
       %s
       %s
       <div style="color:#8a97a8;font-size:12px;margin-top:20px;border-top:1px solid #e4e9f0;padding-top:12px;line-height:1.7">历史分位按 2024-01-01 以来日度序列计算；净申赎为份额变化 × ETF 均价估算，非官方披露数据。
       长序列图表已按保留峰谷的方式降采样绘制，交互版（点击放大、滚轮缩放）见本地看板 HTML，全量明细见 Excel。</div>
-    </div></body></html>""" % (_style(), latest, date_note, alert_html, ''.join(cards), ''.join(drows),
+    </div></body></html>""" % (_style(), latest, date_note, alert_html, matrix,
                             chart_flow, fusion_block, margin_block)
 
 

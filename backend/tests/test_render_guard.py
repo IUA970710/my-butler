@@ -57,8 +57,9 @@ def test_etf_first_frame_has_core_values():
         page = browser.new_page(viewport={'width': 390, 'height': 844})
         page.goto(path.as_uri(), wait_until='domcontentloaded')  # 不等 load/JS 执行完
         text = page.evaluate("document.getElementById('summary')?.innerText || ''")
-        assert '沪深300合计' in text, '首帧缺沪深300合计（又退回 JS 填充）'
-        assert '净申赎历史分位' in text, '首帧缺历史分位核心数据'
+        assert '沪深300' in text, '首帧缺沪深300标的标签（又退回 JS 填充）'
+        assert '分位' in text, '首帧缺历史分位核心数据（L-06：三个日期都要有）'
+        assert '2026-' in text, '首帧缺交易日'
         assert re.search(r'\d+\.\d+', text), '首帧缺净申赎数值'
     finally:
         browser.close()

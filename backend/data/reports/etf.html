@@ -57,6 +57,31 @@
   .sumcard .n{font-size:13px;opacity:.82}
   .sumcard .v{font-size:23px;font-weight:750;margin-top:2px}
   .sumcard .p{font-size:12px;opacity:.85;margin-top:3px}
+  /* L-06：3×3 速览矩阵。窄屏也能一屏看完，替代原 3 卡+3 日卡+12 行表。 */
+  .quickmatrix{background:var(--card);border:1px solid var(--line);border-radius:14px;
+      padding:12px;overflow:hidden}
+  .quickmatrix table{width:100%;table-layout:fixed;border-collapse:separate;
+      border-spacing:6px;margin:0;font-size:14px}
+  .quickmatrix th,.quickmatrix td{text-align:center!important;white-space:normal!important;
+      word-break:break-word!important;border-bottom:none!important;padding:11px 4px}
+  .quickmatrix th{font-size:12px;color:var(--sub);background:#242C32;border-radius:6px}
+  .quickmatrix td{background:#242C32;border-radius:9px}
+  .quickmatrix td.dt{text-align:left!important;font-size:13px;font-weight:500;
+      color:var(--sub);background:transparent;padding:10px 4px 2px}
+  /* 用户反馈字体锐利：字重 700→500、字号 18→20、行高放宽、透明度降饱和感。 */
+  .quickmatrix .lb{font-size:13px;color:var(--sub);line-height:1.5;opacity:.9}
+  .quickmatrix .v{font-size:20px;font-weight:500;line-height:1.45;opacity:.92}
+  .quickmatrix .v.pos{color:var(--red)}
+  .quickmatrix .v.neg{color:var(--green)}
+  .quickmatrix .pct{font-size:12px;color:var(--sub);margin-top:3px;opacity:.92}
+  /* 6 张长序列图默认折叠：点了才展开，页面不再越滚越长。 */
+  details.fold{margin-top:10px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+  details.fold>summary{cursor:pointer;padding:12px 16px;font-size:14px;color:var(--sub);
+      list-style:none;-webkit-tap-highlight-color:transparent}
+  details.fold>summary::-webkit-details-marker{display:none}
+  details.fold>summary::after{content:'+';float:right;font-size:16px;color:var(--ink)}
+  details.fold[open]>summary::after{content:'-'}
+  details.fold .grid3{padding:0 14px 14px}
   footer{margin-top:38px;color:var(--sub);font-size:12px;border-top:1px solid var(--line);padding-top:14px}
   footer li{margin:3px 0}
   .legend-note{font-size:11.5px;color:var(--sub);margin-top:8px}
@@ -131,21 +156,23 @@ td[width="33.33%"]>div[style*="border"]>div:nth-child(5){grid-column:2;grid-row:
     <h1>ETF 合计看板数据报告</h1>
     <div class="sub"><span class="badge">行情/份额截至 2026-11-25</span><span class="badge">净申赎截至 2026-11-25</span>沪深300合计 · 上证50合计 · 创业板合计　|　数据源：公开数据独立重构（腾讯/搜狐/沪深交易所/中证指数）</div>
   </header>
-  <div class="summary" id="summary"><div class="sumcard"><div class="n">沪深300合计 · 2026-11-25</div><div class="v">+251.57 亿</div><div class="p">净申赎历史分位 97.1% · ETF成交额 308.2 亿</div></div><div class="sumcard"><div class="n">上证50合计 · 2026-11-25</div><div class="v">+36.58 亿</div><div class="p">净申赎历史分位 96.3% · ETF成交额 72.8 亿</div></div><div class="sumcard"><div class="n">创业板合计 · 2026-11-25</div><div class="v">+39.84 亿</div><div class="p">净申赎历史分位 95.9% · ETF成交额 150.0 亿</div></div></div>
+  <div id="summary"><div class="quickmatrix"><table><tr><td class="dt" colspan="3">2026-11-25（最新）</td></tr><tr><td><div class="lb">沪深300</div><div class="v pos">+251.57</div><div class="pct">分位 97.1%</div></td><td><div class="lb">上证50</div><div class="v pos">+36.58</div><div class="pct">分位 96.3%</div></td><td><div class="lb">创业板</div><div class="v pos">+39.84</div><div class="pct">分位 95.9%</div></td></tr><tr><td class="dt" colspan="3">2026-11-24</td></tr><tr><td><div class="lb">沪深300</div><div class="v neg">-31.81</div><div class="pct">分位 72.3%</div></td><td><div class="lb">上证50</div><div class="v neg">-6.80</div><div class="pct">分位 63.3%</div></td><td><div class="lb">创业板</div><div class="v neg">-9.14</div><div class="pct">分位 69.0%</div></td></tr><tr><td class="dt" colspan="3">2026-11-23</td></tr><tr><td><div class="lb">沪深300</div><div class="v pos">+35.95</div><div class="pct">分位 75.3%</div></td><td><div class="lb">上证50</div><div class="v pos">+7.04</div><div class="pct">分位 64.1%</div></td><td><div class="lb">创业板</div><div class="v pos">+17.42</div><div class="pct">分位 86.4%</div></td></tr></table></div></div>
   <section>
     <h2><span class="num">1</span>净申赎净额与历史分位</h2>
     <p class="desc">最近 15 个交易日，ETF 合计口径。柱高为净申赎净额（亿元），橙线为当日净申赎金额在 2024-01-01 以来的历史分位（%）。红色为流入、绿色为流出。下方融合图与融资余额图覆盖 2020 年至今。</p>
-    <div class="grid3" id="flowGrid"><div class="card zoomable" data-kind="flow" data-key="hs300"><h3>沪深300合计</h3><div class="hint">最近 15 个交易日 · 净申赎净额（亿元）</div><div class="chartbox"><canvas id="flow_hs300"></canvas></div><table><thead><tr><th>日期</th><th>净申赎(亿)</th><th>历史分位</th><th>成交额(亿)</th><th>指数成交额</th></tr></thead><tbody><tr><td>11-05</td><td class="pos">+11.35</td><td><span class="chip mid">40.5%</span></td><td>115.1</td><td>6,221</td></tr><tr><td>11-06</td><td class="pos">+18.42</td><td><span class="chip mid">57.5%</span></td><td>83.3</td><td>4,788</td></tr><tr><td>11-09</td><td class="neg">-0.43</td><td><span class="chip lo">1.1%</span></td><td>70.9</td><td>3,952</td></tr><tr><td>11-10</td><td class="neg">-18.44</td><td><span class="chip mid">57.6%</span></td><td>79.3</td><td>3,801</td></tr><tr><td>11-11</td><td class="neg">-26.65</td><td><span class="chip mid">68.0%</span></td><td>81.4</td><td>4,421</td></tr><tr><td>11-12</td><td class="neg">-24.13</td><td><span class="chip mid">66.2%</span></td><td>77.4</td><td>5,082</td></tr><tr><td>11-13</td><td class="neg">-17.53</td><td><span class="chip mid">55.9%</span></td><td>63.2</td><td>4,602</td></tr><tr><td>11-16</td><td class="pos">+103.48</td><td><span class="chip hi">92.6%</span></td><td>146.0</td><td>4,306</td></tr><tr><td>11-17</td><td class="pos">+115.72</td><td><span class="chip hi">93.3%</span></td><td>169.5</td><td>4,095</td></tr><tr><td>11-18</td><td class="pos">+103.39</td><td><span class="chip hi">92.4%</span></td><td>146.2</td><td>3,899</td></tr><tr><td>11-19</td><td class="pos">+270.67</td><td><span class="chip hi">97.4%</span></td><td>336.1</td><td>3,954</td></tr><tr><td>11-20</td><td class="pos">+423.17</td><td><span class="chip hi">99.0%</span></td><td>482.3</td><td>4,411</td></tr><tr><td>11-23</td><td class="pos">+35.95</td><td><span class="chip mid">75.3%</span></td><td>93.3</td><td>4,583</td></tr><tr><td>11-24</td><td class="neg">-31.81</td><td><span class="chip mid">72.3%</span></td><td>137.8</td><td>5,069</td></tr><tr><td>11-25</td><td class="pos">+251.57</td><td><span class="chip hi">97.1%</span></td><td>308.2</td><td>4,110</td></tr></tbody></table></div><div class="card zoomable" data-kind="flow" data-key="sse50"><h3>上证50合计</h3><div class="hint">最近 15 个交易日 · 净申赎净额（亿元）</div><div class="chartbox"><canvas id="flow_sse50"></canvas></div><table><thead><tr><th>日期</th><th>净申赎(亿)</th><th>历史分位</th><th>成交额(亿)</th><th>指数成交额</th></tr></thead><tbody><tr><td>11-05</td><td class="neg">-4.18</td><td><span class="chip mid">41.8%</span></td><td>19.9</td><td>1,672</td></tr><tr><td>11-06</td><td class="pos">+3.94</td><td><span class="chip mid">40.4%</span></td><td>18.0</td><td>1,395</td></tr><tr><td>11-09</td><td class="pos">+9.19</td><td><span class="chip mid">73.8%</span></td><td>15.6</td><td>1,041</td></tr><tr><td>11-10</td><td class="pos">+5.08</td><td><span class="chip mid">49.1%</span></td><td>13.2</td><td>995</td></tr><tr><td>11-11</td><td class="neg">-3.06</td><td><span class="chip mid">32.7%</span></td><td>14.3</td><td>1,108</td></tr><tr><td>11-12</td><td class="neg">-9.06</td><td><span class="chip mid">72.8%</span></td><td>18.5</td><td>1,366</td></tr><tr><td>11-13</td><td class="neg">-5.72</td><td><span class="chip mid">55.2%</span></td><td>19.8</td><td>1,300</td></tr><tr><td>11-16</td><td class="pos">+9.43</td><td><span class="chip mid">74.5%</span></td><td>24.1</td><td>1,264</td></tr><tr><td>11-17</td><td class="neg">-1.97</td><td><span class="chip mid">21.5%</span></td><td>20.6</td><td>1,231</td></tr><tr><td>11-18</td><td class="pos">+0.62</td><td><span class="chip lo">8.6%</span></td><td>21.1</td><td>1,174</td></tr><tr><td>11-19</td><td class="pos">+5.20</td><td><span class="chip mid">50.9%</span></td><td>25.6</td><td>1,289</td></tr><tr><td>11-20</td><td class="pos">+214.68</td><td><span class="chip hi">100.0%</span></td><td>242.1</td><td>1,572</td></tr><tr><td>11-23</td><td class="pos">+7.04</td><td><span class="chip mid">64.1%</span></td><td>32.5</td><td>1,402</td></tr><tr><td>11-24</td><td class="neg">-6.80</td><td><span class="chip mid">63.3%</span></td><td>24.9</td><td>1,445</td></tr><tr><td>11-25</td><td class="pos">+36.58</td><td><span class="chip hi">96.3%</span></td><td>72.8</td><td>1,241</td></tr></tbody></table></div><div class="card zoomable" data-kind="flow" data-key="chinext"><h3>创业板合计</h3><div class="hint">最近 15 个交易日 · 净申赎净额（亿元）</div><div class="chartbox"><canvas id="flow_chinext"></canvas></div><table><thead><tr><th>日期</th><th>净申赎(亿)</th><th>历史分位</th><th>成交额(亿)</th><th>指数成交额</th></tr></thead><tbody><tr><td>11-05</td><td class="pos">+5.39</td><td><span class="chip mid">51.1%</span></td><td>192.6</td><td>5,786</td></tr><tr><td>11-06</td><td class="pos">+12.35</td><td><span class="chip mid">79.0%</span></td><td>163.9</td><td>4,440</td></tr><tr><td>11-09</td><td class="pos">+13.47</td><td><span class="chip mid">81.2%</span></td><td>94.3</td><td>4,049</td></tr><tr><td>11-10</td><td class="neg">-9.89</td><td><span class="chip mid">71.6%</span></td><td>104.0</td><td>4,184</td></tr><tr><td>11-11</td><td class="neg">-26.96</td><td><span class="chip hi">92.7%</span></td><td>134.6</td><td>4,805</td></tr><tr><td>11-12</td><td class="pos">+6.07</td><td><span class="chip mid">54.9%</span></td><td>141.9</td><td>5,274</td></tr><tr><td>11-13</td><td class="pos">+12.16</td><td><span class="chip mid">78.3%</span></td><td>136.7</td><td>4,377</td></tr><tr><td>11-16</td><td class="pos">+28.03</td><td><span class="chip hi">93.7%</span></td><td>137.0</td><td>3,734</td></tr><tr><td>11-17</td><td class="pos">+67.33</td><td><span class="chip hi">98.4%</span></td><td>187.2</td><td>3,693</td></tr><tr><td>11-18</td><td class="pos">+50.83</td><td><span class="chip hi">97.0%</span></td><td>164.9</td><td>3,414</td></tr><tr><td>11-19</td><td class="pos">+22.03</td><td><span class="chip hi">90.3%</span></td><td>123.7</td><td>3,144</td></tr><tr><td>11-20</td><td class="pos">+75.21</td><td><span class="chip hi">98.9%</span></td><td>178.9</td><td>3,388</td></tr><tr><td>11-23</td><td class="pos">+17.42</td><td><span class="chip mid">86.4%</span></td><td>163.4</td><td>4,046</td></tr><tr><td>11-24</td><td class="neg">-9.14</td><td><span class="chip mid">69.0%</span></td><td>185.1</td><td>4,539</td></tr><tr><td>11-25</td><td class="pos">+39.84</td><td><span class="chip hi">95.9%</span></td><td>150.0</td><td>3,595</td></tr></tbody></table></div></div>
+    <div class="grid3" id="flowGrid"><div class="card zoomable" data-kind="flow" data-key="hs300"><h3>沪深300合计</h3><div class="hint">最近 15 个交易日 · 净申赎净额（亿元）</div><div class="chartbox"><canvas id="flow_hs300"></canvas></div></div><div class="card zoomable" data-kind="flow" data-key="sse50"><h3>上证50合计</h3><div class="hint">最近 15 个交易日 · 净申赎净额（亿元）</div><div class="chartbox"><canvas id="flow_sse50"></canvas></div></div><div class="card zoomable" data-kind="flow" data-key="chinext"><h3>创业板合计</h3><div class="hint">最近 15 个交易日 · 净申赎净额（亿元）</div><div class="chartbox"><canvas id="flow_chinext"></canvas></div></div></div>
   </section>
   <section>
     <h2><span class="num">2</span>指数走势 × ETF 合计份额（融合图）</h2>
-    <p class="desc">左轴为指数点位（红线），右轴为对应宽基 ETF 合计份额（蓝线，亿份）。份额为组内全部 ETF 当日均有数据时才求和。</p>
-    <div class="grid3" id="fusionGrid"><div class="card zoomable" data-kind="fusion" data-key="hs300"><h3>沪深300合计</h3><div class="hint">沪深300指数点位 × 沪深300相关ETF合计份额  |  最新份额 1,315.2 亿份</div><div class="chartbox tall"><canvas id="fusion_hs300"></canvas></div><div class="legend-note">红：指数点位（左轴）  蓝：ETF合计份额（右轴，亿份）</div></div><div class="card zoomable" data-kind="fusion" data-key="sse50"><h3>上证50合计</h3><div class="hint">上证50指数点位 × 上证50相关ETF合计份额  |  最新份额 254.2 亿份</div><div class="chartbox tall"><canvas id="fusion_sse50"></canvas></div><div class="legend-note">红：指数点位（左轴）  蓝：ETF合计份额（右轴，亿份）</div></div><div class="card zoomable" data-kind="fusion" data-key="chinext"><h3>创业板合计</h3><div class="hint">创业板指数点位 × 创业板相关ETF合计份额  |  最新份额 764.1 亿份</div><div class="chartbox tall"><canvas id="fusion_chinext"></canvas></div><div class="legend-note">红：指数点位（左轴）  蓝：ETF合计份额（右轴，亿份）</div></div></div>
+    <p class="desc">左轴为指数点位（红线），右轴为对应宽基 ETF 合计份额（蓝线，亿份）。默认折叠，展开后再加载图表。</p>
+    <details class="fold" id="fusionFold"><summary>展开查看 3 张融合图</summary>
+    <div class="grid3" id="fusionGrid"><div class="card zoomable" data-kind="fusion" data-key="hs300"><h3>沪深300合计</h3><div class="hint">沪深300指数点位 × 沪深300相关ETF合计份额  |  最新份额 1,315.2 亿份</div><div class="chartbox tall"><canvas id="fusion_hs300"></canvas></div><div class="legend-note">红：指数点位（左轴）  蓝：ETF合计份额（右轴，亿份）</div></div><div class="card zoomable" data-kind="fusion" data-key="sse50"><h3>上证50合计</h3><div class="hint">上证50指数点位 × 上证50相关ETF合计份额  |  最新份额 254.2 亿份</div><div class="chartbox tall"><canvas id="fusion_sse50"></canvas></div><div class="legend-note">红：指数点位（左轴）  蓝：ETF合计份额（右轴，亿份）</div></div><div class="card zoomable" data-kind="fusion" data-key="chinext"><h3>创业板合计</h3><div class="hint">创业板指数点位 × 创业板相关ETF合计份额  |  最新份额 764.1 亿份</div><div class="chartbox tall"><canvas id="fusion_chinext"></canvas></div><div class="legend-note">红：指数点位（左轴）  蓝：ETF合计份额（右轴，亿份）</div></div></div></details>
   </section>
   <section>
     <h2><span class="num">3</span>融资余额同图对比</h2>
-    <p class="desc">左轴为指数成分股融资余额合计（亿元，蓝线），右轴为对应 ETF 合计融资余额（亿元，绿线，不含融券）。</p>
-    <div class="grid3" id="marginGrid"><div class="card zoomable" data-kind="fin" data-key="hs300"><h3>沪深300合计</h3><div class="hint">2026-11-24：成分股融资余额 7,631 亿  ETF合计融资余额 44.1 亿</div><div class="chartbox tall"><canvas id="margin_hs300"></canvas></div><div class="legend-note">蓝：成分股融资余额（左轴，亿元）  绿：ETF合计融资余额（右轴，亿元）</div></div><div class="card zoomable" data-kind="fin" data-key="sse50"><h3>上证50合计</h3><div class="hint">2026-11-24：成分股融资余额 2,491 亿  ETF合计融资余额 14.2 亿</div><div class="chartbox tall"><canvas id="margin_sse50"></canvas></div><div class="legend-note">蓝：成分股融资余额（左轴，亿元）  绿：ETF合计融资余额（右轴，亿元）</div></div><div class="card zoomable" data-kind="fin" data-key="chinext"><h3>创业板合计</h3><div class="hint">2026-11-24：成分股融资余额 2,028 亿  ETF合计融资余额 60.7 亿</div><div class="chartbox tall"><canvas id="margin_chinext"></canvas></div><div class="legend-note">蓝：成分股融资余额（左轴，亿元）  绿：ETF合计融资余额（右轴，亿元）</div></div></div>
+    <p class="desc">左轴为指数成分股融资余额合计（亿元，蓝线），右轴为对应 ETF 合计融资余额（亿元，绿线，不含融券）。默认折叠，展开后再加载图表。</p>
+    <details class="fold" id="marginFold"><summary>展开查看 3 张融资余额图</summary>
+    <div class="grid3" id="marginGrid"><div class="card zoomable" data-kind="fin" data-key="hs300"><h3>沪深300合计</h3><div class="hint">2026-11-24：成分股融资余额 7,631 亿  ETF合计融资余额 44.1 亿</div><div class="chartbox tall"><canvas id="margin_hs300"></canvas></div><div class="legend-note">蓝：成分股融资余额（左轴，亿元）  绿：ETF合计融资余额（右轴，亿元）</div></div><div class="card zoomable" data-kind="fin" data-key="sse50"><h3>上证50合计</h3><div class="hint">2026-11-24：成分股融资余额 2,491 亿  ETF合计融资余额 14.2 亿</div><div class="chartbox tall"><canvas id="margin_sse50"></canvas></div><div class="legend-note">蓝：成分股融资余额（左轴，亿元）  绿：ETF合计融资余额（右轴，亿元）</div></div><div class="card zoomable" data-kind="fin" data-key="chinext"><h3>创业板合计</h3><div class="hint">2026-11-24：成分股融资余额 2,028 亿  ETF合计融资余额 60.7 亿</div><div class="chartbox tall"><canvas id="margin_chinext"></canvas></div><div class="legend-note">蓝：成分股融资余额（左轴，亿元）  绿：ETF合计融资余额（右轴，亿元）</div></div></div></details>
   </section>
   <footer>
     <strong>口径说明</strong>
@@ -281,12 +308,30 @@ function lineSpec(kind,k,interactive){
 
 // 首屏 summary / flowGrid / fusionGrid / marginGrid 已由服务端预渲染写入 HTML，
 // JS 不再用 innerHTML 重建（这是首帧"先纯文字、0.x 秒后才完整"的根因）。
-// 这里只做图表初始化；注意 fin 类图表 canvas 前缀是 margin 而非 fin（保持一致）。
+// L-06：融合图/融资图在默认折叠的 <details> 里，立即 new Chart 会拿到 0×0
+// canvas（与之前弹窗空白同一类根因）。这里按可见性初始化，展开后补建。
+const pendingCharts=[];
+function makeInlineChart(cv,kind,k){
+  try{ new Chart(cv, lineSpec(kind,k).cfg); }catch(e){}
+}
 [['flow','flow'],['fusion','fusion'],['fin','margin']].forEach(pair=>{
   const kind=pair[0], prefix=pair[1];
   KEYS.forEach(k=>{
     const cv=document.getElementById(prefix+'_'+k);
-    if(cv){ new Chart(cv, lineSpec(kind,k).cfg); }
+    if(!cv) return;
+    if(cv.offsetParent===null){ pendingCharts.push([cv,kind,k]); }
+    else{ makeInlineChart(cv,kind,k); }
+  });
+});
+function flushPendingCharts(){
+  for(let i=pendingCharts.length-1;i>=0;i--){
+    const p=pendingCharts[i];
+    if(p[0].offsetParent!==null){ makeInlineChart(p[0],p[1],p[2]); pendingCharts.splice(i,1); }
+  }
+}
+document.querySelectorAll('details.fold').forEach(d=>{
+  d.addEventListener('toggle',()=>{
+    if(d.open) requestAnimationFrame(()=>requestAnimationFrame(flushPendingCharts));
   });
 });
 

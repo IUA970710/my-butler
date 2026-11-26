@@ -22,7 +22,7 @@ def test_text_window_is_last_three_days():
     src = SEND.read_text(encoding="utf-8")
     assert "dates = [x['date'] for x in base][-3:]" in src, \
         "文字明细窗口应为最近 3 个交易日"
-    assert "最近 3 个交易日净申赎（亿元）" in src, "文字区标题未同步为 3 日"
+    assert "净申赎速览 · 近 3 个交易日（亿元）" in src, "矩阵区标题未同步为 3 日（L-06）"
     assert "最近 15 个交易日净申赎（亿元）" not in src, "仍残留 15 日旧标题"
     assert "最近 12 个交易日净申赎" in src, "柱状图说明应标注 12 日"
 
@@ -35,7 +35,7 @@ def test_chart_window_is_last_twelve_days():
 
 
 def test_preview_has_only_three_text_dates():
-    """真实预览：正文只出现最近 3 个交易日日期卡。
+    """真实预览：矩阵只列最近 3 个交易日（短日期），页头完整日期不算明细。
     预览为本地 dry-run 审核产物、不入库，CI 无此文件时跳过（源码断言仍覆盖）。"""
     if not PREVIEW.exists():
         pytest.skip("日报预览为本地审核产物，CI 环境不生成")
@@ -44,11 +44,12 @@ def test_preview_has_only_three_text_dates():
     for d in re.findall(r"20\d\d-\d\d-\d\d", html):
         if d not in dates:
             dates.append(d)
-    # 2024-01-01 是页脚分位起点说明，不是明细日期卡
+    # 2024-01-01 是页脚分位起点说明，不是矩阵日期
     detail_dates = [d for d in dates if d != "2024-01-01"]
     assert len(detail_dates) == 3, \
-        "正文文字明细应只有 3 个交易日日期卡，实际 %s" % detail_dates
-    assert "最近 3 个交易日净申赎" in html
+        "矩阵应只列最近 3 个交易日，实际 %s" % detail_dates
+    assert "净申赎速览 · 近 3 个交易日" in html
+    assert "（最新）" in html, "矩阵首行应标注最新交易日"
 
 
 def test_flow_chart_really_draws_twelve_bars():

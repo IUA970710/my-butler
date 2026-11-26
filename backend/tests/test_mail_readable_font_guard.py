@@ -1,9 +1,12 @@
-"""ETF 日报卡片移动端可读字号守卫（2026-11-26）。
+"""ETF 日报 3×3 速览矩阵守卫（2026-11-26，L-06）。
 
-用户反馈：卡片中间太空、手机端字体太小看不清。
-查证依据：WCAG 2.1 / Material Design / Apple HIG 一致建议移动端正文 >= 16px，
-次要信息 >= 13-14px，行高 1.4-1.6x。原标签 12px / 数值 13px 低于下限。
-修复：标签 15px、数值 17px 加粗右对齐、卡标题 17px、标签列改自适应宽度。
+用户拍板：邮件端把「最新交易日」与「最近 3 日」两屏信息合成一屏，
+删除 ETF成交额 / 指数成交额（用户不关心）。矩阵为 3 日期 × 3 指数，
+每日期一行标题（colspan=3）+ 一行 3 格，右下角不再留空。
+
+移动端可读下限：数值 18px、标签 13px、分位 12px（mailkit H4 >=12px）。
+所有字号/对齐/底色必须 inline：邮件客户端会剥离 <style>，且模板全局 CSS
+有 th,td{text-align:right}，不 inline center 就会预览/邮件两端不一致。
 """
 import re
 from pathlib import Path
@@ -15,40 +18,67 @@ SRC = ROOT / "backend" / "scripts" / "rebuild" / "send_report.py"
 PREVIEW = ROOT / "backend" / "scripts" / "output" / "mail_preview" / "daily.html"
 
 
-def _card_src():
+def _matrix_src():
     src = SRC.read_text(encoding="utf-8")
-    i = src.index("def _mobile_card")
+    i = src.index("def _compact_matrix")
     body = src[i:src.index("\ndef ", i + 10)]
-    # 去掉 docstring：说明文字里提到 "<style>" 和旧字号，不能当代码断言。
     return re.sub(r'"""[\s\S]*?"""', '', body)
 
 
-def test_card_body_font_meets_mobile_minimum():
-    """卡片正文必须达到移动端可读下限：标签 >=15px、数值 >=17px 加粗。"""
-    body = _card_src()
-    code = "".join(re.findall(r"'([^']*)'", body))  # 拼回所有内联样式字面量
+def _inline_styles(body):
+    return "".join(re.findall(r"'([^']*)'", body))
+
+
+def test_matrix_fonts_meet_mobile_minimum():
+    """数值 20px、日期标题 14px、标签 14px、分位 12px，均不低于 12px 下限。"""
+    code = _inline_styles(_matrix_src())
     sizes = [int(x) for x in re.findall(r"font-size:(\d+)px", code)]
-    assert 15 in sizes, "缺少 15px 标签字号，实际 %s" % sizes
-    assert 17 in sizes, "缺少 17px 数值字号，实际 %s" % sizes
-    assert min(s for s in sizes if s >= 15) >= 15, "存在低于 15px 的卡内字号"
+    for need in (20, 14, 12):
+        assert need in sizes, "缺少 %dpx 字号，实际 %s" % (need, sizes)
+    assert min(sizes) >= 12, "邮件端出现低于 12px 的不可读字号"
+    assert "font-weight:500" in code, "数值/日期字重须降到 500，避免字体过锐利"
 
 
-def test_card_title_font_is_readable():
-    """卡片标题 17px，显著大于正文，形成清晰层级。"""
-    body = _card_src()
-    title_px = int(re.search(r"font-size:(\d+)px;font-weight:700;color:#202124;line-height", body).group(1))
-    assert title_px >= 17, "卡片标题字号 %dpx 偏低" % title_px
+def test_matrix_cells_centered_inline_both_ends_consistent():
+    """每格必须 inline text-align:center，杜绝预览左右分叉/邮件端全贴左。"""
+    code = _inline_styles(_matrix_src())
+    assert code.count("text-align:center") >= 4, (
+        "日期标题/标签/数值/分位须内联居中，实际 %d 处"
+        % code.count("text-align:center"))
+    assert "text-align:right" not in code and 'align="right"' not in code
 
 
-def test_card_no_fixed_key_width_and_values_right_aligned():
-    """标签列不得固定 44% 宽（中间留白根因），数值必须右对齐。"""
-    body = _card_src()
-    assert 'width="44%"' not in body, "标签列固定 44% 会拉出中间空白"
-    assert 'align="right"' in body, "数值应右对齐，贴齐卡片右边缘"
+def test_matrix_is_three_columns_not_two_column_spread():
+    """3 列矩阵：每格 33% 宽、日期行 colspan=3；禁止旧 50% 两列或 44% 标签列。"""
+    body = _matrix_src()
+    assert 'width="33%' in body, "矩阵每格须 33% 宽（单行 3 格）"
+    assert 'colspan="3"' in body, "日期标题须跨 3 列，避免第 4 个 td 触发 H1 门禁"
+    assert 'width="50%' not in body and 'width="44%"' not in body
 
 
-def test_card_uses_inline_style_only():
-    """邮件客户端会剥离 style 标签，字号/布局必须内联，不得依赖 CSS。"""
-    body = _card_src()
-    assert "<style" not in body, "卡片不得依赖 style 标签排版"
-    assert "font-size:" in body and "border-bottom:" in body, "字号与分隔线须内联"
+def test_matrix_drops_turnover_columns():
+    """用户明确不关心的两个成交额字段不得再出现在矩阵源码。"""
+    body = _matrix_src()
+    assert "ETF成交额" not in body, "ETF成交额应按用户要求移除"
+    assert "指数成交额" not in body, "指数成交额应按用户要求移除"
+
+
+def test_matrix_uses_inline_style_only():
+    """邮件客户端剥离 style 标签、不支持 CSS grid：只能 inline style + table。"""
+    body = _matrix_src()
+    assert "<style" not in body and "display:grid" not in body
+    code = _inline_styles(body)
+    assert "font-size:" in code and "background:" in code
+
+
+def test_preview_has_three_by_three_matrix():
+    """真实预览：3 个短日期标题 + 3×3 数值，且无成交额字样。"""
+    if not PREVIEW.exists():
+        pytest.skip("日报预览为本地审核产物，CI 环境不生成")
+    html = PREVIEW.read_text(encoding="utf-8")
+    assert "净申赎速览 · 近 3 个交易日（亿元）" in html
+    for d in ("2026-11-25", "2026-11-24", "2026-11-23"):
+        assert d in html, "矩阵缺少日期 %s" % d
+    assert "ETF成交额" not in html and "指数成交额" not in html
+    assert html.count("text-align:center") >= 12, "矩阵格数不足，预览可能未重新生成"
+    assert html.count("分位 ") >= 9, "三个日期都须标历史分位（用户反馈不能只标最新日）"

@@ -100,39 +100,40 @@ def _chip_cls(pct):
 
 
 def prerender_summary():
-    parts = []
-    for k in KEYS:
-        d = raw_data[k]
-        r = d['flow'][-1]
-        parts.append(
-            '<div class="sumcard"><div class="n">%s \u00b7 %s</div>'
-            '<div class="v">%s%s \u4ebf</div>'
-            '<div class="p">\u51c0\u7533\u8d4e\u5386\u53f2\u5206\u4f4d %s%% \u00b7 ETF\u6210\u4ea4\u989d %s \u4ebf</div></div>'
-            % (d['name'], r['date'], '+' if r['flow'] >= 0 else '', _fmt(r['flow']),
-               _fmt(r['flow_pct'], 1), _fmt(r['turnover'], 1)))
-    return ''.join(parts)
+    """L-06：3 张汇总卡 + 3 日卡 + 12 行表合成 3 日期 × 3 指数速览矩阵。
+
+    数值带 pos/neg 语义类（红涨绿跌）——原 .v 无类导致净流入继承浅灰白字。
+    ETF成交额/指数成交额按用户要求不再展示（完整明细仍在 Excel）。
+    """
+    # 日期独占一行（colspan=3），下面 3 个指数等宽单元格 —— 分布均匀，不再有窄日期列。
+    body = []
+    for i in reversed(range(3)):            # -1 / -2 / -3：最新交易日排最上，与邮件一致
+        date = raw_data[KEYS[0]]['flow'][-3 + i]['date']
+        cells = []
+        for k in KEYS:
+            r = raw_data[k]['flow'][-3 + i]
+            cls = _sign(r['flow'])
+            # 用户反馈：三个日期都要有分位，不能只标最新日。
+            pct = '<div class="pct">\u5206\u4f4d %s%%</div>' % _fmt(r['flow_pct'], 1)
+            label = raw_data[k]['name'].replace('\u5408\u8ba1', '')
+            cells.append(
+                '<td><div class="lb">%s</div><div class="v %s">%s%s</div>%s</td>'
+                % (label, cls, '+' if r['flow'] >= 0 else '', _fmt(r['flow']), pct))
+        body.append('<tr><td class="dt" colspan="3">%s%s</td></tr><tr>%s</tr>'
+                    % (date, '\uff08\u6700\u65b0\uff09' if i == 2 else '', ''.join(cells)))
+    return '<div class="quickmatrix"><table>%s</table></div>' % ''.join(body)
 
 
 def prerender_flow_grid():
+    """L-06：12 行明细表删除——上方速览矩阵给近 3 日数值，图给 15 日趋势，互不重复。"""
     cards = []
     for k in KEYS:
         d = raw_data[k]
-        rows = d['flow']
-        tbl = ''.join(
-            '<tr><td>%s</td><td class="%s">%s%s</td>'
-            '<td><span class="chip %s">%s%%</span></td>'
-            '<td>%s</td><td>%s</td></tr>'
-            % (r['date'][5:], _sign(r['flow']), '+' if r['flow'] >= 0 else '', _fmt(r['flow']),
-               _chip_cls(r['flow_pct']), _fmt(r['flow_pct'], 1),
-               _fmt(r['turnover'], 1), _fmt(r['idx_turnover'], 0))
-            for r in rows)
         cards.append(
             '<div class="card zoomable" data-kind="flow" data-key="%s"><h3>%s</h3>'
             '<div class="hint">\u6700\u8fd1 %d \u4e2a\u4ea4\u6613\u65e5 \u00b7 \u51c0\u7533\u8d4e\u51c0\u989d\uff08\u4ebf\u5143\uff09</div>'
-            '<div class="chartbox"><canvas id="flow_%s"></canvas></div>'
-            '<table><thead><tr><th>\u65e5\u671f</th><th>\u51c0\u7533\u8d4e(\u4ebf)</th><th>\u5386\u53f2\u5206\u4f4d</th>'
-            '<th>\u6210\u4ea4\u989d(\u4ebf)</th><th>\u6307\u6570\u6210\u4ea4\u989d</th></tr></thead>'
-            '<tbody>%s</tbody></table></div>' % (k, d['name'], len(rows), k, tbl))
+            '<div class="chartbox"><canvas id="flow_%s"></canvas></div></div>'
+            % (k, d['name'], len(d['flow']), k))
     return ''.join(cards)
 
 
@@ -233,6 +234,31 @@ HTML = r'''<!DOCTYPE html>
   .sumcard .n{font-size:13px;opacity:.82}
   .sumcard .v{font-size:23px;font-weight:750;margin-top:2px}
   .sumcard .p{font-size:12px;opacity:.85;margin-top:3px}
+  /* L-06：3×3 速览矩阵。窄屏也能一屏看完，替代原 3 卡+3 日卡+12 行表。 */
+  .quickmatrix{background:var(--card);border:1px solid var(--line);border-radius:14px;
+      padding:12px;overflow:hidden}
+  .quickmatrix table{width:100%;table-layout:fixed;border-collapse:separate;
+      border-spacing:6px;margin:0;font-size:14px}
+  .quickmatrix th,.quickmatrix td{text-align:center!important;white-space:normal!important;
+      word-break:break-word!important;border-bottom:none!important;padding:11px 4px}
+  .quickmatrix th{font-size:12px;color:var(--sub);background:#f8fafc;border-radius:6px}
+  .quickmatrix td{background:#f8f9fa;border-radius:9px}
+  .quickmatrix td.dt{text-align:left!important;font-size:13px;font-weight:500;
+      color:var(--sub);background:transparent;padding:10px 4px 2px}
+  /* 用户反馈字体锐利：字重 700→500、字号 18→20、行高放宽、透明度降饱和感。 */
+  .quickmatrix .lb{font-size:13px;color:var(--sub);line-height:1.5;opacity:.9}
+  .quickmatrix .v{font-size:20px;font-weight:500;line-height:1.45;opacity:.92}
+  .quickmatrix .v.pos{color:var(--red)}
+  .quickmatrix .v.neg{color:var(--green)}
+  .quickmatrix .pct{font-size:12px;color:var(--sub);margin-top:3px;opacity:.92}
+  /* 6 张长序列图默认折叠：点了才展开，页面不再越滚越长。 */
+  details.fold{margin-top:10px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+  details.fold>summary{cursor:pointer;padding:12px 16px;font-size:14px;color:var(--sub);
+      list-style:none;-webkit-tap-highlight-color:transparent}
+  details.fold>summary::-webkit-details-marker{display:none}
+  details.fold>summary::after{content:'+';float:right;font-size:16px;color:var(--ink)}
+  details.fold[open]>summary::after{content:'-'}
+  details.fold .grid3{padding:0 14px 14px}
   footer{margin-top:38px;color:var(--sub);font-size:12px;border-top:1px solid var(--line);padding-top:14px}
   footer li{margin:3px 0}
   .legend-note{font-size:11.5px;color:var(--sub);margin-top:8px}
@@ -269,7 +295,7 @@ HTML = r'''<!DOCTYPE html>
     <h1>ETF 合计看板数据报告</h1>
     <div class="sub"><span class="badge">行情/份额截至 __DATE__</span><span class="badge">净申赎截至 __FLOWDATE__</span>沪深300合计 · 上证50合计 · 创业板合计　|　数据源：公开数据独立重构（腾讯/搜狐/沪深交易所/中证指数）</div>
   </header>
-  <div class="summary" id="summary">__SUMMARY__</div>
+  <div id="summary">__SUMMARY__</div>
   <section>
     <h2><span class="num">1</span>净申赎净额与历史分位</h2>
     <p class="desc">最近 15 个交易日，ETF 合计口径。柱高为净申赎净额（亿元），橙线为当日净申赎金额在 2024-01-01 以来的历史分位（%）。红色为流入、绿色为流出。下方融合图与融资余额图覆盖 2020 年至今。</p>
@@ -277,13 +303,15 @@ HTML = r'''<!DOCTYPE html>
   </section>
   <section>
     <h2><span class="num">2</span>指数走势 × ETF 合计份额（融合图）</h2>
-    <p class="desc">左轴为指数点位（红线），右轴为对应宽基 ETF 合计份额（蓝线，亿份）。份额为组内全部 ETF 当日均有数据时才求和。</p>
-    <div class="grid3" id="fusionGrid">__FUSIONGRID__</div>
+    <p class="desc">左轴为指数点位（红线），右轴为对应宽基 ETF 合计份额（蓝线，亿份）。默认折叠，展开后再加载图表。</p>
+    <details class="fold" id="fusionFold"><summary>展开查看 3 张融合图</summary>
+    <div class="grid3" id="fusionGrid">__FUSIONGRID__</div></details>
   </section>
   <section>
     <h2><span class="num">3</span>融资余额同图对比</h2>
-    <p class="desc">左轴为指数成分股融资余额合计（亿元，蓝线），右轴为对应 ETF 合计融资余额（亿元，绿线，不含融券）。</p>
-    <div class="grid3" id="marginGrid">__MARGINGRID__</div>
+    <p class="desc">左轴为指数成分股融资余额合计（亿元，蓝线），右轴为对应 ETF 合计融资余额（亿元，绿线，不含融券）。默认折叠，展开后再加载图表。</p>
+    <details class="fold" id="marginFold"><summary>展开查看 3 张融资余额图</summary>
+    <div class="grid3" id="marginGrid">__MARGINGRID__</div></details>
   </section>
   <footer>
     <strong>口径说明</strong>
@@ -386,12 +414,30 @@ function lineSpec(kind,k,interactive){
 
 // 首屏 summary / flowGrid / fusionGrid / marginGrid 已由服务端预渲染写入 HTML，
 // JS 不再用 innerHTML 重建（这是首帧"先纯文字、0.x 秒后才完整"的根因）。
-// 这里只做图表初始化；注意 fin 类图表 canvas 前缀是 margin 而非 fin（保持一致）。
+// L-06：融合图/融资图在默认折叠的 <details> 里，立即 new Chart 会拿到 0×0
+// canvas（与之前弹窗空白同一类根因）。这里按可见性初始化，展开后补建。
+const pendingCharts=[];
+function makeInlineChart(cv,kind,k){
+  try{ new Chart(cv, lineSpec(kind,k).cfg); }catch(e){}
+}
 [['flow','flow'],['fusion','fusion'],['fin','margin']].forEach(pair=>{
   const kind=pair[0], prefix=pair[1];
   KEYS.forEach(k=>{
     const cv=document.getElementById(prefix+'_'+k);
-    if(cv){ new Chart(cv, lineSpec(kind,k).cfg); }
+    if(!cv) return;
+    if(cv.offsetParent===null){ pendingCharts.push([cv,kind,k]); }
+    else{ makeInlineChart(cv,kind,k); }
+  });
+});
+function flushPendingCharts(){
+  for(let i=pendingCharts.length-1;i>=0;i--){
+    const p=pendingCharts[i];
+    if(p[0].offsetParent!==null){ makeInlineChart(p[0],p[1],p[2]); pendingCharts.splice(i,1); }
+  }
+}
+document.querySelectorAll('details.fold').forEach(d=>{
+  d.addEventListener('toggle',()=>{
+    if(d.open) requestAnimationFrame(()=>requestAnimationFrame(flushPendingCharts));
   });
 });
 

@@ -160,12 +160,17 @@ class MainActivity : ComponentActivity() {
             try { ForegroundPollService.start(this@MainActivity) } catch (_: Exception) { }
         }
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                LocalReminder.rescheduleAll(this@MainActivity)
-                PollWorker.schedule(this@MainActivity)
-                PollWorker.triggerNow(this@MainActivity)
-                val plan = CloudData.loadWeatherPlan(this@MainActivity)
-                WeatherRecheckScheduler.schedule(this@MainActivity, plan)
+            // 启动期的排程失败只影响"到点提醒"，绝不能让冷启动闪退。
+            try {
+                withContext(Dispatchers.IO) {
+                    LocalReminder.rescheduleAll(this@MainActivity)
+                    PollWorker.schedule(this@MainActivity)
+                    PollWorker.triggerNow(this@MainActivity)
+                    val plan = CloudData.loadWeatherPlan(this@MainActivity)
+                    WeatherRecheckScheduler.schedule(this@MainActivity, plan)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("ButlerStartup", "schedule init failed: ${e.message}")
             }
         }
     }
@@ -442,6 +447,8 @@ class MainActivity : ComponentActivity() {
     ) {
         onStart()
         lifecycleScope.launch {
+            // 全程兜底：缓存损坏/网络异常只允许退化为"无数据"，绝不能崩到首屏之外。
+            try {
             // 第一阶段：本地缓存立即上屏，避免等待网络时的空白/转圈。
             val snap = withContext(Dispatchers.IO) { CloudData.cachedSnapshot(this@MainActivity) }
             if (snap != null && (snap.tasks.isNotEmpty() || snap.notices.isNotEmpty())) {
@@ -468,6 +475,10 @@ class MainActivity : ComponentActivity() {
                 Triple(tasks, visibleNotices(notices), reports)
             }
             onDone(result.first, result.second, result.third)
+            } catch (e: Exception) {
+                android.util.Log.w("ButlerCloud", "load failed, keep cached UI: ${e.message}")
+                onDone(emptyList(), emptyList(), cachedReports())
+            }
         }
     }
 }

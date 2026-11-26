@@ -64,7 +64,7 @@ def send(subject, html=None, text=None, cfg=None):
     if html:
         try:
             import mailkit
-            html = mailkit.retheme(html)   # 护眼主题：默认 C 夜读深灰，避免纯白底刺眼
+            html = mailkit.retheme(html)   # 护眼主题：默认 ink 方案2深墨青绿，避免纯白底刺眼
             E, W = mailkit.gate(html, 'notify')
             if E:
                 lint = '（排版校验未过：%s）' % '；'.join(E)

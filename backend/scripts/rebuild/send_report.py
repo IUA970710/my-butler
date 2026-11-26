@@ -239,7 +239,7 @@ def send(cfg, subject, html, images=None):
         if guard_dir not in sys.path:
             sys.path.insert(0, guard_dir)
         import mailkit
-        body = mailkit.retheme(body)       # 护眼主题：默认 C 夜读深灰，避免纯白底刺眼
+        body = mailkit.retheme(body)       # 护眼主题：默认 ink 方案2深墨青绿，避免纯白底刺眼
         mailkit.gate(body, 'etf')
         return body
 

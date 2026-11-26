@@ -5,7 +5,11 @@
 > 来源：用户最初《产品核心思路与工程架构规范》第五章「设计体系」——
 > "Tokenized 设计令牌：将字体、颜色、间距、阴影、材质等全部抽象为统一设计 token，
 > 全局组件统一加载，修改规范即可全局生效。"
-> 建立日期：2026-11-26。状态：v0.1（已固化项目启动以来用户认可的方案）。
+> 建立日期：2026-11-26。状态：v0.2（联合评审后补齐令牌→代码落点映射与覆盖表）。
+>
+> **改一处全局生效的正确姿势**：先改本文件的令牌值，再按第 8 节映射表同步到对应代码落点，
+> 重生成产物（`artifact_manifest.py write`）并跑守卫。跨语言无法共享变量，所以「全局生效」
+> 靠的是映射表约束、而非单一变量——映射表就是这次评审补的核心缺口。
 
 ## 1. 使用原则
 
@@ -43,13 +47,17 @@
 | 深色「夜读深灰」 | `#1B2024` | `#252B30` | `#E2DDD2` |
 
 - 禁止紫色（用户明确要求）。
+- 浅色卡片实测为 `#FFFFFF`（`MainActivity.kt`），上表 `#F7FAF5` 是 APP **页面背景**色；
+  两者刻意区分，与报告 WebView 首帧无关。
 - 报告 WebView 首帧即为方案2色，由 `report_theme.finalize()` 落地即换肤，杜绝白闪。
 
 ### 2.3 语义色规则
 
 - 金融数据固定 **红涨绿跌**（中国习惯），不受主题主色影响。
 - ETF 语义色受 `/*hd:keep*/` 哨兵保护，换肤时不被强调色覆盖。
-- 亮色主题色板见 `mailkit.py THEMES`（paper / bean / ink 三套），此处不重复。
+- 邮件换肤色板见 `mailkit.py` 的 `THEMES`，实际为 **warm / sage / night / ink 四套**（旧文档写"paper/bean/ink 三套"已过时）；
+  `DEFAULT_THEME='ink'`（方案2深墨青绿）。老色→语义色的迁移映射在 `mailkit.py ROLE_MAP`，
+  换肤时靠它把历史模板色归位到当前主题，勿在业务代码里另建映射。
 
 ## 3. 字号令牌（移动端基准）
 
@@ -66,6 +74,21 @@
 - 依据：WCAG / Material 正文建议 ≥16px；用户 2026-11-26 反馈方案 C 的 22px/700
   「字体太锐利」，定稿 L-06 把矩阵数值降为 **20px/500**、标签 14px、分位 12px。
   移动端正文不得低于 12px（邮件端 mailkit H4 硬规则）。
+
+覆盖现状（联合评审补，避免"文档只写 7 档、代码却有十余种"的失真）：
+
+| 实际使用的字号 | 出现位置 | 归属 |
+|---|---|---|
+| `11px / 11.5px` | 脚注 / 分位说明 | `font.foot` / `font.caption` |
+| `12px / 12.5px` | 分位、辅助说明（邮件下限） | `font.caption` |
+| `13px` | APP 矩阵标签（`make_html.py`）、表格正文 | `font.body`（APP 矩阵标签为历史值，视觉已验收，暂不强行统一） |
+| `14px` | 邮件矩阵标签（`send_report.py`）、分区标题 | `font.label` / `font.section` |
+| `15.5px / 16px` | 分区标题 | `font.section` |
+| `19px / 20px` | 矩阵数值 | `font.metric` |
+| `22px / 23px / 26px` | 旧版大标题 / 页标题（已被 20px 矩阵取代，勿新增） | 规划中，逐步收敛到 `font.title` |
+
+> 注：`space.*` / `radius.*` 令牌目前由各模板 inline style 直接落地，尚无跨语言共享变量；
+> 保留为**规划中**令牌，新增组件时优先取用，不强制回改已验收页面。
 
 ## 4. 间距 / 圆角 / 材质令牌
 
@@ -101,6 +124,17 @@
 - 单列 block + 内部左右两栏：左 70px 图标列，右侧标题/说明/徽章。
 - 图标 22px，徽章右对齐，禁止三等分 td 竖排（邮件端用 inline style + table）。
 
+组件清单（已落地，供复用时对照）：
+
+| 组件 | 落地位置 | 关键规则 |
+|---|---|---|
+| 净申赎速览矩阵 | `send_report.py:_compact_matrix()` / `make_html.py:prerender_summary()` | 见 5.1 |
+| 异动提示卡 | `send_report.py` `alertbox` | 见 5.2 |
+| 建议卡 | `make_html.py` 建议区 / 邮件 `_suggest_card` | 见 5.3 |
+| 按钮 / 主操作 | `send_report.py` 报告链接按钮 | `color.accent` 底 + `color.accent.text` 字 |
+| 徽章 / chip | `make_html.py` `_chip_cls` | 高低分位用语义色，右对齐 |
+| 键值行（旧，勿新增） | `mailkit.py` 键值 13px | L-00/L-03 已废弃，新页面改用矩阵 |
+
 ## 6. 平台适配矩阵
 
 | 平台 | 交付载体 | 主题来源 | 排版手段 | 禁止项 |
@@ -109,8 +143,40 @@
 | 邮件客户端 | cid 内嵌图 + table HTML | mailkit.retheme(ink) | **全 inline style + table** | `<style>`/媒体查询/CSS grid（会被剥离） |
 | Compose 原生页 | Kotlin 主题 | 跟随系统双主题 | Material3 组件 | 硬编码紫色 |
 
-## 7. 变更记录
+Compose 主题角色映射（`MainActivity.kt` 的 `ColorScheme` → 本库 token）：
+
+| ColorScheme 角色 | 对应 token | 浅色值 | 深色值 |
+|---|---|---|---|
+| `background` | `color.bg.page` | `#F7FAF5` | `#1B2024` |
+| `surface` | `color.bg.card` | `#FFFFFF` | `#252B30` |
+| `onBackground` / `onSurface` | `color.text.primary` | `#2C3630` | `#E2DDD2` |
+| `primary` | `color.accent` | 主题强调色（非紫） | `#2FB89A` |
+
+> 注：`test_app_theme_guard.py::test_app_and_report_palette_aligned` 故意断言 Kotlin 与 JS
+> 两侧都保留色值字面量做交叉校验，**不要为了"抽取常量"删掉任一侧的字面量**（会破坏守卫）。
+
+## 8. 令牌 → 代码落点映射（联合评审补齐，改值必查）
+
+| token | 代码落点（改一处要同步全部） |
+|---|---|
+| `color.bg.page/card/soft/line`、`text.*`、`up/down/accent` | ① `report_theme.py:finalize()` 注入 CSS；② `make_html.py` 的 `:root` CSS 变量；③ `mailkit.py THEMES/ROLE_MAP`；④ `MainActivity.kt ColorScheme`；⑤ `ReportTheme.kt` 字符串常量 |
+| `color.up/down`（红涨绿跌） | `make_html.py`（`/*hd:keep*/` 哨兵保护）、`send_report.py`（`pos`/`neg` class）、`mailkit.py ROLE_MAP` |
+| `font.metric/label/caption`（矩阵） | `make_html.py:prerender_summary()` + 矩阵 CSS；`send_report.py:_compact_matrix()` |
+| `font.section/foot` | `send_report.py` 分区标题；页脚说明 |
+| `radius.card/badge/page` | 各报告模板 inline `border-radius`（无共享变量） |
+
+CSS 变量对照（`make_html.py :root` ↔ `ReportTheme.kt`，JS 注入脚本必须用字面量）：
+
+| CSS 变量 | 含义 | 对应 token |
+|---|---|---|
+| `--bg` / `--card` | 页面 / 卡片底 | `color.bg.page` / `color.bg.card` |
+| `--ink` / `--sub` / `--line` | 主文字 / 次文字 / 分隔线 | `color.text.primary` / `color.text.sub` / `color.line` |
+| `--red` / `--green` | 涨 / 跌 | `color.up` / `color.down` |
+| `--blue` / `--amber` | 多序列区分色 / 警示 | 哨兵色 / `color.warn` |
+
+## 9. 变更记录
 
 | 日期 | 变更 | 依据 |
 |---|---|---|
 | 2026-11-26 | 建立 v0.1，固化方案2色板、移动端字号、键值卡片规则 | 用户认可的配色/字号/排版 |
+| 2026-11-26 | v0.2：补令牌→代码映射表、字号覆盖表、CSS 变量对照、组件清单、Compose 角色映射；修正主题套数（4 套）与浅色卡片值；标注 L-00/L-03/L-05 废弃 | 联合评审（代码质量 + 设计系统两路） |

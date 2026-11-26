@@ -32,7 +32,7 @@ def send(subject, body, to=None, subtype="plain"):
         if GUARD_DIR not in sys.path:
             sys.path.insert(0, GUARD_DIR)
         import mailkit
-        text = mailkit.retheme(text)       # 护眼主题：默认 C 夜读深灰，避免纯白底刺眼
+        text = mailkit.retheme(text)       # 护眼主题：默认 ink 方案2深墨青绿，避免纯白底刺眼
         mailkit.gate(text, "weather")
         return text
 

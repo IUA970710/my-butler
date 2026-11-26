@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-26T20:22:41",
+  "generated_at": "2026-11-26T20:59:23",
   "files": {
     "weather.html": {
       "sha256": "b27aba6ca11a24a20d67111a8433f97cb926d345fe00b72f87e8f54cd5f662ad",
@@ -33,7 +33,7 @@
       "bytes": 25333,
       "data_date": "2026-11-26",
       "generators": {
-        "backend/scripts/rebuild/flight/check.py": "95b0143eadf5ecb676b1d882bf50b8bf5b5669ad22ab70d9aa090446d3a738dd",
+        "backend/scripts/rebuild/flight/check.py": "adbc335154f2bb7028db4f80a810d18cb0b0e68b95116368280271e8e2d4dd62",
         "backend/scripts/shared/report_theme.py": "6376cc0e03e4cf6dd0166b761c36aafbef0dbc71e1f73c4651281ee19d84f253"
       }
     }

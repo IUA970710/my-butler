@@ -43,6 +43,10 @@ for _s in (sys.stdout, sys.stderr):
 
 import sources                                  # noqa: E402
 import notify                                   # noqa: E402  (guard/notify.py)
+
+# 北京时间：CI runner 为 UTC，写 APP 通知的 created_at 必须带 +08:00，
+# 否则 APP NoticeRepository 用 XXX 格式解析失败→返回 0→通知被丢弃。
+CST = datetime.timezone(datetime.timedelta(hours=8))
 import pricing                                  # noqa: E402
 import airlines                                 # noqa: E402
 
@@ -713,7 +717,7 @@ def main(argv):
                     arr = _json.load(f)
             except Exception:
                 arr = []
-            n = datetime.datetime.now()
+            n = datetime.datetime.now(CST)   # 带 +08:00，APP 才能解析（否则通知丢失）
             txt = '最低含税 ¥%d（%s %s）%s，已达出手基准，建议查看。' % (
                 lo_r['total'], airlines.info(lo_r.get('airline'))[0], lo_r['date'][5:],
                 lo_r.get('flight_no') or '')

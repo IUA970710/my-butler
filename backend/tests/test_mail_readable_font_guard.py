@@ -4,7 +4,8 @@
 删除 ETF成交额 / 指数成交额（用户不关心）。矩阵为 3 日期 × 3 指数，
 每日期一行标题（colspan=3）+ 一行 3 格，右下角不再留空。
 
-移动端可读下限：数值 18px、标签 13px、分位 12px（mailkit H4 >=12px）。
+移动端可读下限：数值 20px、标签/日期 14px、分位 12px（mailkit H4 >=12px）。
+（旧版 18/13px 的表述已过时，以本文件断言与 tokens.md 的 L-06 定稿为准。）
 所有字号/对齐/底色必须 inline：邮件客户端会剥离 <style>，且模板全局 CSS
 有 th,td{text-align:right}，不 inline center 就会预览/邮件两端不一致。
 """

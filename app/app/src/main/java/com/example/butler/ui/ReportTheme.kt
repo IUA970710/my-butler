@@ -34,6 +34,22 @@ object ReportTheme {
 (function(){
   var DARK = $dark;
   var BG = '$bg', CARD = '$card', TEXT = '$text';
+  // 红涨绿跌（中国习惯）：流入/上涨红，流出/下跌绿。
+  // 报告末由后端 finalize 注入首帧深色，这里只补语义色，避免整体换肤。
+  var POS = '#FF6B6B', NEG = '#3ED1A8';
+  function colorSigns(){
+    document.querySelectorAll('.sumcard .v').forEach(function(v){
+      var neg = (v.textContent || '').trim().indexOf('-') >= 0;
+      v.style.setProperty('color', neg ? NEG : POS, 'important');
+      v.style.setProperty('font-weight', '800', 'important');
+    });
+    document.querySelectorAll('.pos').forEach(function(el){ el.style.setProperty('color', POS, 'important'); });
+    document.querySelectorAll('.neg').forEach(function(el){ el.style.setProperty('color', NEG, 'important'); });
+  }
+  // 后端已落地方案2终版（inline 深色 + 排版 CSS）：只着色涨跌，不重复换肤，
+  // 否则会把方案2 #14191D 覆盖成外壳色 #1B2024，产生割裂。
+  var finalized = document.querySelector('[data-hd-theme="ink2"]');
+  if(finalized){ colorSigns(); return; }
   function parse(c){
     if(!c) return null;
     var m = c.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
@@ -71,6 +87,7 @@ object ReportTheme {
   rs.setProperty('--ink', TEXT, 'important');
   rs.setProperty('--sub', DARK?'#B6B0A3':'#5A665E', 'important');
   rs.setProperty('--line', DARK?'#3A4249':'#E4E9F0', 'important');
+  colorSigns();
 })()
 """.trimIndent()
     }

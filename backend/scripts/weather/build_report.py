@@ -450,6 +450,26 @@ def band(v, ranges):
     return 20
 
 
+def band_soft(v, ranges, ideal, span=6.0):
+    """分段打分 + 档内连续微调。
+
+    band() 把整个舒适档视为同分（例如 18.9℃ 与 19.1℃ 都是 100），
+    导致真正更优的时段被"同分取早"规则埋没。此函数在命中档位内，
+    按 v 距理想值 ideal 的远近做线性微调：越接近 ideal 越接近满分，
+    档内最多回调 span 分；跨档或空值行为与 band() 完全一致。
+    """
+    if v is None:
+        return 40
+    for lo, hi, s in ranges:
+        if lo <= v <= hi:
+            half = (hi - lo) / 2.0
+            if half <= 0:
+                return s
+            proximity = 1.0 - min(1.0, abs(v - ideal) / half)
+            return s - span * (1.0 - proximity)
+    return 20
+
+
 def score_window(h, date, start_float, scale=None):
     keys = ["temperature_2m", "apparent_temperature", "relative_humidity_2m", "uv_index",
             "wind_speed_10m", "wind_gusts_10m", "precipitation_probability", "surface_pressure"]
@@ -465,14 +485,17 @@ def score_window(h, date, start_float, scale=None):
         vals = [s[key] for s in samples if s[key] is not None]
         avg[key] = sum(vals) / len(vals) if vals else None
 
-    s_temp = band(avg["temperature_2m"], [(18, 26, 100), (15, 18, 65), (26, 30, 65)])
-    s_feel = band(avg["apparent_temperature"], [(15, 28, 100), (12, 15, 55), (28, 32, 55)])
-    s_rh = band(avg["relative_humidity_2m"], [(0, 70, 100), (70, 85, 60), (85, 101, 20)])
-    s_uv = band(avg["uv_index"], [(0, 3, 100), (3, 5, 70), (5, 8, 40)])
-    # 正午只按实际紫外线强弱打折：阴天 UV 1.6 的正午不该和 UV 8 的正午同罚
-    if 10 <= start_float < 16 and avg["uv_index"] is not None and avg["uv_index"] >= 3:
-        s_uv *= 1 - 0.3 * min(1.0, (avg["uv_index"] - 3) / 3.0)
-    s_wind = band(avg["wind_speed_10m"], [(5, 20, 100), (0, 5, 50), (20, 25, 70), (25, 200, 20)])
+    # 档内连续微调：舒适区内也区分"更优"与"够好"，避免整段同分把最优窗口埋没。
+    # ideal 取各档内对骑行最舒适的目标值（气温偏暖、湿度偏低、风偏小）。
+    s_temp = band_soft(avg["temperature_2m"], [(18, 26, 100), (15, 18, 65), (26, 30, 65)], 22.0)
+    s_feel = band_soft(avg["apparent_temperature"], [(15, 28, 100), (12, 15, 55), (28, 32, 55)], 21.0)
+    s_rh = band_soft(avg["relative_humidity_2m"], [(0, 70, 100), (70, 85, 60), (85, 101, 20)], 45.0)
+    # UV 只作防晒提醒、不主导窗口：舒适时段（气温/湿度/风）当天不可复得，
+    # 而紫外线可用防晒霜/帽子/防晒服对冲。故 2026-11-26 取消"正午额外打折"
+    # 与"缺失保守折算"，仅保留极小权重做兜底（强 UV 略有偏好，绝不搬走窗口）。
+    s_uv = band_soft(avg["uv_index"], [(0, 3, 100), (3, 5, 70), (5, 8, 40)], 1.0)
+    # 骑行风阻随风速上升，微风最佳：舒适档(5-20)内理想值取偏低端 6.0
+    s_wind = band_soft(avg["wind_speed_10m"], [(5, 20, 100), (0, 5, 50), (20, 25, 70), (25, 200, 20)], 6.0)
     if avg["wind_gusts_10m"] is not None and avg["wind_gusts_10m"] > 40:
         s_wind = min(s_wind, 35)
     # 概率用连续扣分，避免"19% 和 39% 同分"这种台阶式失真
@@ -482,7 +505,8 @@ def score_window(h, date, start_float, scale=None):
     dp = abs(p1 - p0) if (p0 is not None and p1 is not None) else 0
     s_press = 100 if dp <= 1 else (70 if dp <= 3 else 30)
 
-    weights = {"temp": .20, "feel": .15, "rh": .15, "uv": .15, "wind": .18, "pop": .14, "press": .03}
+    # 舒适度四项（temp/feel/rh/wind）合计 0.81 主导；UV 降至 0.03 仅兜底。
+    weights = {"temp": .24, "feel": .18, "rh": .18, "uv": .03, "wind": .21, "pop": .13, "press": .03}
     comps = {"temp": s_temp, "feel": s_feel, "rh": s_rh, "uv": s_uv,
              "wind": s_wind, "pop": s_pop, "press": s_press}
     return sum(weights[k] * comps[k] for k in weights), avg
@@ -584,7 +608,9 @@ def pick_windows(h, date):
             sc -= RISK_PENALTY[risk["level"]]
             cands.append((sc, start, start + 1.5, avg, risk["wet"], risk))
         start += 0.5
-    cands.sort(key=lambda x: (-x[0], x[1]))   # 同分取更早出发，保证结果可复现
+    # 分数优先；完全同分时取更接近午后体感优选带（14:00）的窗口，而不是一味取更早。
+    #  Secondary key = -|start-14|: 14:00 优先，依次向两侧展开，结果仍可复现。
+    cands.sort(key=lambda x: (-x[0], -abs(x[1] - 14.0), x[1]))
     if not cands:
         return None, None, None
 
@@ -681,41 +707,49 @@ def _pick_segments(pts, ok, score, length, want=2):
 
 
 def _vent_hour_ok(p):
-    return (p[2] is not None and p[2] < 78
+    return (p[2] is not None and p[2] < 85
             and (p[5] is None or p[5] < RAIN_CODE)
-            and (p[4] or 0) < 40 and 8 <= p[0] <= 22)
+            and (p[4] or 0) < 40 and 7 <= p[0] <= 23)
 
 
 def _vent_hour_score(p):
-    rh = p[2] if p[2] is not None else 90
-    wd = p[6] or 0
-    uv = p[3] or 0
-    s = (80 - rh) + 0.5 * min(wd, 15)
-    if 3 <= uv <= 8:
-        s += 3
-    if 14 <= p[0] <= 17:
-        s += 2
-    return s
+    """只按湿度排序：面积小、只需短时换气，取当日湿度最低的那一刻。
+
+    风/UV/时段奖励全部移除——用户明确不需要长时间通风，只要最低湿度 1 小时。
+    """
+    rh = p[2] if p[2] is not None else 100
+    return 100.0 - rh
 
 
 def _dry_hour_ok(p):
+    # 权威：清晨/黄昏湿气大，越晒越潮；只在 10–15 点有日照时晾晒
     return (p[5] in SUNNY_CODES and p[2] is not None and p[2] < 78
-            and (p[4] or 0) < 30 and 9 <= p[0] <= 18)
+            and (p[4] or 0) < 30 and 10 <= p[0] <= 15)
 
 
 def _dry_hour_score(p):
+    """10–15 点内紫外线是杀菌除螨关键，权重高于湿度（该窗口湿度差异很小）。"""
     rh = p[2] if p[2] is not None else 90
-    uv = p[3] or 0
-    return (80 - rh) + 2.0 * min(uv, 8) + (2.0 if 11 <= p[0] <= 15 else 0)
+    uv = p[3] if p[3] is not None else 0
+    return (60 - rh) + 4.0 * min(uv, 9)
 
 
 def vent_runs(pts):
-    """开窗通风：每个合规时段裁出最优 3 小时，取最好的 1-2 段。"""
-    return _pick_segments(pts, _vent_hour_ok, _vent_hour_score, 3, want=2)
+    """开窗通风：只取当日湿度最低的 1 小时（面积小，无需长时间换气）。
+
+    权威共识：通风换气不必长时间，低湿度时段短时开窗即可完成空气交换。
+    返回最多 1 段、每段恰好 1 小时。
+    """
+    return _pick_segments(pts, _vent_hour_ok, _vent_hour_score, 1, want=1)
 
 
 def dry_runs(pts):
-    """晾晒：每个有直射日照的时段裁出最优 3 小时，取最好的一段。"""
+    """晾晒棉被：权威建议 10:30–14:30 阳光足、湿度低时段晒 2–3 小时。
+
+    央视网科普 / 光明网 / 科普中国 / 甘肃疾控共识：清晨黄昏湿气大越晒越潮；
+    时长 2–3 小时为宜，超过 4 小时纤维断裂、保暖性下降；晒完先放凉再收纳。
+    `_dry_hour_ok` 已限 10–15 点有日照，`length=3` 取最优连续 3 小时。
+    """
     return _pick_segments(pts, _dry_hour_ok, _dry_hour_score, 3, want=1)
 
 
@@ -965,6 +999,19 @@ def rain_text(pts):
     return f"{txt}（{label}）" if label else txt
 
 
+def sun_protection_tip(uv):
+    """紫外线只作防晒提醒，不影响窗口选择。缺数据不误报；按强度分级给可行动建议。"""
+    if uv is None:
+        return ""
+    if uv >= 8:
+        return "紫外线很强，涂防晒+遮阳帽，避开直晒"
+    if uv >= 6:
+        return "紫外线强，建议涂防晒"
+    if uv >= 3:
+        return "紫外线中等，可涂防晒"
+    return ""
+
+
 def headline(wdesc, ride_ok, best, drys, vents, conflict=False):
     """置顶一句话结论。"""
     parts = []
@@ -1177,6 +1224,10 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
             if second[5].get("pop") is not None:
                 sec_txt += f"（{second[5]['pop']:.0f}%）"
             parts.append(sec_txt)
+        # UV 只作提醒：取最佳窗口内的紫外线均值，按强度给防晒建议，不参与选窗口
+        sun_tip = sun_protection_tip(bavg.get("uv_index"))
+        if sun_tip:
+            parts.append(sun_tip)
         ride_sub = " · ".join(parts)
         night = be >= 17.7
         b_feel = bavg["apparent_temperature"]
@@ -1193,7 +1244,7 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         vw = avg_range(hpts, v[0][0], v[0][1], 6) or 0
         vpop = avg_range(hpts, v[0][0], v[0][1], 4) or 0
         open_main = " · ".join(run_label(r) for r in v)
-        open_sub = f"湿度 {vr:.0f}%、降水概率 {vpop:.0f}%，风 {vw:.0f} km/h 流通好"
+        open_sub = f"全天湿度最低的 1 小时 · 湿度 {vr:.0f}%、降水概率 {vpop:.0f}%，短时换气即可"
         open_ok = True
     else:
         open_ok = False
@@ -1215,7 +1266,7 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         drh = avg_range(hpts, r[0], r[1], 2) or 0
         dpop = avg_range(hpts, r[0], r[1], 4) or 0
         dry_main = run_label(r)
-        dry_sub = f"有日照、湿度 {drh:.0f}%、降水概率 {dpop:.0f}%"
+        dry_sub = f"有日照、湿度 {drh:.0f}%、降水概率 {dpop:.0f}% · 晒完放凉再收，别马上叠"
         if conflict:      # 台站报雨时晾在外面的风险是实打实的，不能给"适宜"
             dry_ok = "warn"
             dry_sub += "，台站报雨，留意突然转雨"
@@ -1598,13 +1649,22 @@ def main():
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(html)
     print("HTML written:", args.out, len(html), "bytes")
+    # 方案2终版：APP 落地 + 邮件正文同源，首帧即深墨青绿（治本白闪/白边/隐形字）。
+    # 复用 shared/report_theme.finalize：inline 换色（首帧生效）+ 手机排版 CSS 固化。
+    sys.path.insert(0, os.path.join(os.path.dirname(BASE), "shared"))
+    try:
+        import report_theme
+        final_html = report_theme.finalize(html)
+    except Exception as e:
+        print("finalize skip (fallback raw):", str(e)[:120])
+        final_html = html
     # 同步一份到 APP 报告目录，供昊动 WebView 查看（失败不影响主流程）。
     try:
         reports = os.environ.get("REPORTS_DIR")
         if reports:
             os.makedirs(reports, exist_ok=True)
             with open(os.path.join(reports, "weather.html"), "w", encoding="utf-8") as f:
-                f.write(html)
+                f.write(final_html)
             print("APP report written:", os.path.join(reports, "weather.html"))
     except Exception as e:
         print("APP report skip:", str(e)[:120])
@@ -1612,7 +1672,7 @@ def main():
     if plan and not args.offline:
         register_wake(date)                          # 真实取数时才注册一次性唤醒
     if args.send:
-        rcpt = send_mail.send(f"小桂绿道骑行+居家天气 {date}", html, subtype="html")
+        rcpt = send_mail.send(f"小桂绿道骑行+居家天气 {date}", final_html, subtype="html")
         print("SENT to", ", ".join(rcpt))
 
 

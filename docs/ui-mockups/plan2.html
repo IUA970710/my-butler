@@ -1,0 +1,155 @@
+<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
+<style>
+*{{box-sizing:border-box;margin:0;padding:0}}
+body{{background:#101418;font-family:"Microsoft YaHei","PingFang SC",sans-serif;
+  color:#cfd6d4;padding:20px 24px 26px;-webkit-font-smoothing:antialiased}}
+.stage-title{{font-size:17px;font-weight:700;color:#e8eeeb;margin-bottom:3px;letter-spacing:.5px}}
+.stage-tag{{font-size:12px;color:#85918d;margin-bottom:18px}}
+.row{{display:flex;gap:20px}}
+.phone{{width:390px;height:880px;background:#05090b;border:6px solid #0a0f12;border-radius:46px;
+  overflow:hidden;position:relative;box-shadow:0 18px 40px rgba(0,0,0,.5)}}
+.screen{{width:100%;height:100%;background:#14191D;color:#E6EBE9;display:flex;flex-direction:column;
+  font-size:13px;position:relative}}
+.status{{height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 22px;
+  font-size:12px;font-weight:700;color:#E6EBE9}}
+.status .icons{{font-size:11px;letter-spacing:1px}}
+.topbar{{height:46px;display:flex;align-items:center;justify-content:center;font-size:15px;
+  font-weight:700;border-bottom:1px solid #2B363C}}
+.tabs{{height:40px;display:flex;border-bottom:1px solid #2B363C}}
+.tabs div{{flex:1;display:flex;align-items:center;justify-content:center;font-size:12px;color:#98A5A6}}
+.tabs div.on{{color:#2FB89A;font-weight:700;border-bottom:2px solid #2FB89A}}
+.scroll{{flex:1;overflow:hidden;padding:12px 12px 24px}}
+.hero{{border-radius:12px;background:linear-gradient(135deg,#173A33,#14191D);padding:16px 16px 15px;margin-bottom:12px;
+  box-shadow:none}}
+.hero .date{{font-size:11px;color:#98A5A6;margin-bottom:7px}}
+.hero h1{{font-size:21px;line-height:1.25;margin-bottom:5px}}
+.hero .sub{{font-size:12px;color:#98A5A6}}
+.card{{background:#1D2429;border:none;border-radius:12px;padding:13px 14px;
+  margin-bottom:11px;box-shadow:none}}
+.sec-t{{font-size:12px;font-weight:700;color:#98A5A6;letter-spacing:.5px;margin:2px 0 8px}}
+.concl{{border-left:3px solid #2FB89A;background:#1D2429;border-radius:12px;
+  padding:12px 14px;margin-bottom:12px;box-shadow:none}}
+.concl b{{font-size:13px}}
+.concl p{{font-size:12px;color:#98A5A6;line-height:1.6;margin-top:5px}}
+.metrics{{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}}
+.metric{{background:#1D2429;border:none;border-radius:12px;padding:11px 6px;
+  text-align:center;box-shadow:none}}
+.metric .k{{font-size:11px;color:#98A5A6;margin-bottom:5px}}
+.metric .v{{font-size:19px;font-weight:800;color:#E6EBE9}}
+.metric .v small{{font-size:11px;font-weight:500;color:#98A5A6;margin-left:1px}}
+.advice{{display:flex;align-items:center;gap:11px;background:#1D2429;border:none;
+  border-radius:12px;padding:12px;margin-bottom:9px;box-shadow:none}}
+.advice .ic{{width:38px;height:38px;border-radius:11px;background:#242C32;display:flex;
+  align-items:center;justify-content:center;font-size:19px}}
+.advice .bd{{flex:1}}
+.advice .bd b{{font-size:13px}}
+.advice .bd p{{font-size:11px;color:#98A5A6;margin-top:3px;line-height:1.45}}
+.badge{{font-size:10px;padding:3px 8px;border-radius:9px;font-weight:700;white-space:nowrap}}
+.b-ok{{background:rgba(63,193,155,.16);color:#3ED1A8}}
+.b-warn{{background:rgba(232,161,58,.18);color:#E8A13A}}
+.b-hot{{background:rgba(255,107,107,.16);color:#FF6B6B}}
+.summary{{display:grid;grid-template-columns:repeat(2,1fr);gap:9px;margin-bottom:12px}}
+.sumcard{{border-radius:12px;padding:13px;box-shadow:none;color:#fff}}
+.sumcard .k{{font-size:11px;opacity:.85}}
+.sumcard .v{{font-size:20px;font-weight:800;margin-top:3px}}
+.sumcard .p{{font-size:10px;opacity:.85;margin-top:2px}}
+.s1{{background:linear-gradient(135deg,#2C4A6B,#1B3B57)}}
+.s2{{background:linear-gradient(135deg,#3A3357,#24203D)}}
+.s3{{background:linear-gradient(135deg,#2C4A3F,#1B352C)}}
+.chart{{height:118px;display:flex;align-items:flex-end;gap:5px;padding:6px 2px 0;
+  border-bottom:1px solid #2B363C}}
+.chart .bar{{flex:1;border-radius:3px 3px 0 0;min-height:6px}}
+.rowline{{display:flex;justify-content:space-between;align-items:center;padding:9px 0;
+  border-bottom:1px solid #2B363C}}
+.rowline:last-child{{border-bottom:none}}
+.rowline .l b{{font-size:12px}}
+.rowline .l p{{font-size:10px;color:#98A5A6;margin-top:2px}}
+.rowline .r{{text-align:right;font-size:13px;font-weight:700}}
+.price{{font-size:25px;font-weight:800;color:#2FB89A}}
+.price small{{font-size:11px;color:#98A5A6;font-weight:500}}
+.btns{{display:flex;gap:8px;margin-top:12px}}
+.btn{{flex:1;text-align:center;padding:9px 0;border-radius:10px;font-size:12px;font-weight:700}}
+.btn-primary{{background:#2FB89A;color:#08221B}}
+.btn-ghost{{background:transparent;color:#E6EBE9;border:1px solid #2B363C}}
+.route{{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;margin:9px 0}}
+.route .arw{{color:#98A5A6;font-size:12px}}
+.meta{{font-size:10px;color:#98A5A6;line-height:1.5;margin-top:6px}}
+.dot{{display:inline-block;width:5px;height:5px;border-radius:50%;background:#2FB89A;margin-right:5px}}
+</style></head><body>
+<div class="stage-title">方案二 · 深墨青绿（紧凑）</div><div class="stage-tag">圆角12 · 沉浸暗卡 · 冷青绿 · 指标3×2</div>
+<div class="row">
+  <!-- 天气 -->
+  <div class="phone"><div class="screen">
+    <div class="status"><span>9:41</span><span class="icons">▮▮▮ ⌁ ▰</span></div>
+    <div class="topbar">数据报告</div>
+    <div class="tabs"><div class="on">天气日报</div><div>ETF 看板</div><div>机票监控</div></div>
+    <div class="scroll">
+      <div class="hero"><div class="date">2026年11月25日 周三 · 澳头小桂 / 启航新时代</div>
+        <h1>多云转晴，午后适宜通风</h1><div class="sub">体感舒适 · 昼夜温差较大，注意添衣</div></div>
+      <div class="concl"><b>一句话结论</b><p>13:00–16:00 有稳定通风窗口，骑行与晾晒条件良好；夜间转凉，敏感人群注意保暖。</p></div>
+      <div class="metrics">
+        <div class="metric"><div class="k">气温</div><div class="v">26<small>°C</small></div></div><div class="metric"><div class="k">湿度</div><div class="v">68<small>%</small></div></div><div class="metric"><div class="k">紫外线</div><div class="v">中等<small></small></div></div><div class="metric"><div class="k">风力</div><div class="v">2<small>级</small></div></div><div class="metric"><div class="k">空气</div><div class="v">优<small></small></div></div><div class="metric"><div class="k">降水概率</div><div class="v">10<small>%</small></div></div>
+      </div>
+      <div class="sec-t">今日建议</div>
+      <div class="advice"><div class="ic">🚴</div><div class="bd"><b>骑行</b><p>14 点前后风力温和，路线干燥</p></div><span class="badge b-ok">适宜</span></div>
+      <div class="advice"><div class="ic">🪟</div><div class="bd"><b>开窗通风</b><p>13–16 点窗口最佳，避开早晚高峰</p></div><span class="badge b-ok">适宜</span></div>
+      <div class="advice"><div class="ic">🧺</div><div class="bd"><b>晾晒被子</b><p>紫外线中等，午后日照充足</p></div><span class="badge b-warn">谨慎</span></div>
+    </div>
+  </div></div>
+  <!-- ETF -->
+  <div class="phone"><div class="screen">
+    <div class="status"><span>9:41</span><span class="icons">▮▮▮ ⌁ ▰</span></div>
+    <div class="topbar">数据报告</div>
+    <div class="tabs"><div>天气日报</div><div class="on">ETF 看板</div><div>机票监控</div></div>
+    <div class="scroll">
+      <div class="hero"><div class="date">行情/份额截至 11-24 · 数据已居中单列</div>
+        <h1>ETF 合计看板</h1><div class="sub">沪深300合计 · 净申赎 / 融资余额 / 份额变化</div></div>
+      <div class="summary">
+        <div class="sumcard s1"><div class="k">近一周净申赎</div><div class="v">+77.36 亿</div><div class="p">红=流入</div></div>
+        <div class="sumcard s2"><div class="k">近一月净申赎</div><div class="v" style="color:#FF9B9B">-274.83 亿</div><div class="p">绿=流出</div></div>
+      </div>
+      <div class="card"><div class="sec-t">净申赎净额（近15日）</div>
+        <div class="chart">
+          <div class="bar" style="height:42%;background:#FF6B6B"></div><div class="bar" style="height:60%;background:#FF6B6B"></div>
+          <div class="bar" style="height:33%;background:#3ED1A8"></div><div class="bar" style="height:70%;background:#FF6B6B"></div>
+          <div class="bar" style="height:52%;background:#FF6B6B"></div><div class="bar" style="height:28%;background:#3ED1A8"></div>
+          <div class="bar" style="height:80%;background:#FF6B6B"></div><div class="bar" style="height:45%;background:#FF6B6B"></div>
+          <div class="bar" style="height:62%;background:#FF6B6B"></div><div class="bar" style="height:38%;background:#3ED1A8"></div>
+          <div class="bar" style="height:55%;background:#FF6B6B"></div><div class="bar" style="height:30%;background:#3ED1A8"></div>
+        </div>
+        <div class="meta"><span class="dot"></span>红涨绿跌 · 单位：亿元</div>
+      </div>
+      <div class="card"><div class="sec-t">重点标的</div>
+        <div class="rowline"><div class="l"><b>沪深300ETF 510300</b><p>份额 3,494 亿 · 持仓比 82.76%</p></div><div class="r" style="color:#FF6B6B">+2.31%</div></div>
+        <div class="rowline"><div class="l"><b>上证50ETF 510050</b><p>份额 1,513 亿 · 持仓比 86.05%</p></div><div class="r" style="color:#3ED1A8">-0.84%</div></div>
+        <div class="rowline"><div class="l"><b>中证500ETF 510500</b><p>份额 1,111 亿 · 持仓比 76.86%</p></div><div class="r" style="color:#FF6B6B">+1.12%</div></div>
+      </div>
+    </div>
+  </div></div>
+  <!-- 机票 -->
+  <div class="phone"><div class="screen">
+    <div class="status"><span>9:41</span><span class="icons">▮▮▮ ⌁ ▰</span></div>
+    <div class="topbar">数据报告</div>
+    <div class="tabs"><div>天气日报</div><div>ETF 看板</div><div class="on">机票监控</div></div>
+    <div class="scroll">
+      <div class="hero"><div class="date">目标价监控 · 未命中静默</div>
+        <h1>深圳 ⇄ 上海</h1><div class="sub">往返直飞 · 目标价 ≤ ¥1300</div></div>
+      <div class="card">
+        <div class="rowline" style="border:none;padding-top:2px"><div class="l"><b style="font-size:15px">01月15日 周四</b><p>18 天后出发 · 春秋航空 9C8931</p></div><span class="badge b-hot">立即购入</span></div>
+        <div class="route"><span>深圳 SZX</span><span class="arw">→</span><span>上海 PVG</span></div>
+        <div class="meta">去程 08:35–10:55 · 直飞 2h20m · 含税总价</div>
+        <div class="price">¥1279 <small>含税</small></div>
+        <div class="meta">票价 ¥1049 + 燃油 ¥230 · 低于目标价 ¥21</div>
+        <div class="btns"><div class="btn btn-primary">去官网购票</div><div class="btn btn-ghost">携程比价</div></div>
+      </div>
+      <div class="card">
+        <div class="rowline" style="border:none;padding-top:2px"><div class="l"><b style="font-size:15px">01月22日 周四</b><p>25 天后出发 · 东方航空 MU5332</p></div><span class="badge b-warn">可以关注</span></div>
+        <div class="route"><span>深圳 SZX</span><span class="arw">→</span><span>上海 PVG</span></div>
+        <div class="meta">去程 19:20–21:50 · 直飞 2h30m</div>
+        <div class="price" style="color:#E6EBE9">¥1420 <small>含税</small></div>
+        <div class="btns"><div class="btn btn-primary">去官网购票</div><div class="btn btn-ghost">携程比价</div></div>
+      </div>
+      <div class="meta" style="text-align:center;margin-top:6px">无白边 · 卡片主题化 · 主次按钮协调</div>
+    </div>
+  </div></div>
+</div></body></html>

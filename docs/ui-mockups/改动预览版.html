@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>昊动 · 本轮改动预览版</title>
+<style>
+  :root{
+    --bg:#12161A; --panel:#1B2024; --panel2:#252B30; --panel3:#2E353B;
+    --text:#E2DDD2; --muted:#B6B0A3; --dim:#7d8a86;
+    --bean:#7FB89A; --bean-deep:#2FB89A; --bean-dim:#2E3B33;
+    --up:#ff6b6b; --down:#42c6a7; --warn:#E0A94F; --line:#343d42;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; line-height:1.5; padding:24px 20px 60px;}
+  .head{max-width:1180px; margin:0 auto 22px;}
+  .head h1{font-size:24px; font-weight:700; letter-spacing:.5px;}
+  .head h1 span{color:var(--bean);}
+  .head p{color:var(--muted); font-size:14px; margin-top:6px;}
+  .badge{display:inline-block; background:var(--bean-dim); color:var(--bean); border:1px solid #3a5045; font-size:12px; padding:3px 10px; border-radius:20px; margin-left:8px; vertical-align:middle;}
+
+  .nav{max-width:1180px; margin:0 auto 20px; display:flex; flex-wrap:wrap; gap:8px;}
+  .nav button{background:var(--panel2); color:var(--muted); border:1px solid var(--line); border-radius:10px; padding:9px 15px; font-size:13px; cursor:pointer; transition:.18s; font-family:inherit;}
+  .nav button:hover{border-color:var(--bean); color:var(--text);}
+  .nav button.on{background:var(--bean); color:#12201a; border-color:var(--bean); font-weight:600;}
+  .nav .grp{width:100%; font-size:11px; color:var(--dim); letter-spacing:2px; margin-top:10px; text-transform:uppercase;}
+
+  .stage{max-width:1180px; margin:0 auto; display:flex; gap:36px; align-items:flex-start; flex-wrap:wrap;}
+  .phone-wrap{flex:0 0 auto;}
+  .phone{width:390px; height:800px; background:var(--panel); border-radius:44px; border:9px solid #05080a; position:relative; overflow:hidden; box-shadow:0 24px 60px rgba(0,0,0,.55);}
+  .notch{position:absolute; top:0; left:50%; transform:translateX(-50%); width:150px; height:26px; background:#05080a; border-bottom-left-radius:16px; border-bottom-right-radius:16px; z-index:30;}
+  .status{position:absolute; top:0; left:0; right:0; height:38px; display:flex; align-items:center; justify-content:space-between; padding:0 24px; font-size:12px; color:var(--text); z-index:20; font-weight:600;}
+  .status .ic{letter-spacing:2px; font-size:11px;}
+  .screen{display:none; height:100%; padding-top:38px; overflow-y:auto;}
+  .screen::-webkit-scrollbar{width:0;}
+  .screen.on{display:block;}
+
+  .notes{flex:1 1 320px; min-width:280px; background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:24px; position:sticky; top:24px;}
+  .notes .tag{display:inline-block; background:rgba(47,184,154,.14); color:var(--bean); font-size:12px; padding:3px 10px; border-radius:6px; margin-bottom:14px;}
+  .notes h2{font-size:18px; margin-bottom:12px;}
+  .notes h3{font-size:13px; color:var(--bean); margin:18px 0 8px;}
+  .notes p,.notes li{font-size:14px; color:var(--muted);}
+  .notes ul{list-style:none;}
+  .notes li{padding:7px 0 7px 20px; position:relative; border-bottom:1px solid rgba(255,255,255,.05);}
+  .notes li:before{content:"✓"; position:absolute; left:0; color:var(--down); font-weight:700;}
+  .notes .pain{background:rgba(224,169,79,.1); border-left:3px solid var(--warn); padding:10px 12px; border-radius:0 8px 8px 0; margin:12px 0; font-size:13px; color:#d9c9a5;}
+  .notes .pain b{color:var(--warn);}
+
+  /* ---- 首页 ---- */
+  .app-head{display:flex; align-items:center; justify-content:space-between; padding:18px 20px 12px;}
+  .app-head .logo{font-size:26px; font-weight:800; color:var(--bean);}
+  .app-head .sub{font-size:13px; color:var(--muted);}
+  .pad{padding:0 16px;}
+  .fresh{display:flex; align-items:center; gap:6px; font-size:11px; color:var(--down); margin:0 0 10px 2px;}
+  .fresh .dot{width:7px; height:7px; border-radius:50%; background:var(--down); box-shadow:0 0 8px var(--down);}
+  .pull{text-align:center; color:var(--dim); font-size:11px; padding:6px 0 12px;}
+  .ucard{background:var(--panel2); border:1px solid var(--line); border-left:4px solid var(--bean); border-radius:14px; padding:14px; margin-bottom:12px; position:relative;}
+  .ucard .new{position:absolute; top:12px; right:12px; background:var(--bean); color:#12201a; font-size:10px; font-weight:700; padding:2px 8px; border-radius:10px;}
+  .ucard .t{font-size:15px; font-weight:600; margin-bottom:5px;}
+  .ucard .c{font-size:12px; color:var(--muted); line-height:1.6;}
+  .ucard .m{font-size:11px; color:var(--dim); margin-top:8px; display:flex; justify-content:space-between;}
+  .stat{background:var(--bean-dim); border-radius:14px; padding:16px; display:flex; justify-content:space-around; margin-bottom:12px;}
+  .stat .b{text-align:center;}
+  .stat .v{font-size:22px; font-weight:700; color:var(--bean);}
+  .stat .l{font-size:11px; color:var(--muted); margin-top:2px;}
+  .bigbtn{background:var(--bean); color:#12201a; font-weight:700; font-size:14px; text-align:center; padding:13px; border-radius:12px; margin-bottom:18px;}
+  .sec{font-size:13px; color:var(--text); font-weight:600; margin:16px 2px 10px;}
+  .task{background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:8px; display:flex; align-items:center; justify-content:space-between;}
+  .task .tt{font-size:13px;}
+  .task .tm{font-size:11px; color:var(--dim); margin-top:3px;}
+  .sw{width:38px; height:22px; border-radius:12px; background:var(--bean); position:relative;}
+  .sw:after{content:""; position:absolute; width:16px; height:16px; border-radius:50%; background:#12201a; top:3px; right:3px;}
+  .tabbar{position:absolute; bottom:0; left:0; right:0; height:62px; background:rgba(21,26,30,.96); border-top:1px solid var(--line); display:flex; justify-content:space-around; align-items:center; z-index:15;}
+  .tabbar div{text-align:center; font-size:10px; color:var(--dim);}
+  .tabbar div.on{color:var(--bean);}
+  .tabbar .i{font-size:18px; display:block; margin-bottom:2px;}
+  .fab{position:absolute; right:18px; bottom:78px; width:48px; height:48px; border-radius:50%; background:var(--bean); color:#12201a; font-size:26px; display:flex; align-items:center; justify-content:center; z-index:16; box-shadow:0 6px 16px rgba(0,0,0,.4);}
+
+  /* ---- 弹窗 ---- */
+  .overlay{position:absolute; inset:0; background:rgba(0,0,0,.6); z-index:25; display:flex; align-items:center; justify-content:center; padding:24px;}
+  .dialog{background:var(--panel2); border:1px solid var(--line); border-radius:18px; width:100%; padding:22px;}
+  .dialog .di{font-size:30px; margin-bottom:8px;}
+  .dialog h4{font-size:17px; margin-bottom:10px;}
+  .dialog p{font-size:13px; color:var(--muted); line-height:1.7;}
+  .dialog .kv{background:var(--panel3); border-radius:10px; padding:10px 12px; margin:12px 0; font-size:12px; color:var(--text);}
+  .dialog .row{display:flex; gap:10px; margin-top:16px;}
+  .dialog .row div{flex:1; text-align:center; padding:11px; border-radius:10px; font-size:13px; font-weight:600;}
+  .btn1{background:var(--bean); color:#12201a;}
+  .btn2{background:var(--panel3); color:var(--muted); border:1px solid var(--line);}
+
+  /* ---- 白名单引导 ---- */
+  .guide{background:linear-gradient(160deg,#1c2b26,#151b1f); height:100%; padding:70px 24px 24px;}
+  .guide .gi{font-size:38px; text-align:center; margin-bottom:10px;}
+  .guide h3{font-size:20px; text-align:center; margin-bottom:8px;}
+  .guide .lead{font-size:13px; color:var(--muted); text-align:center; line-height:1.6; margin-bottom:24px;}
+  .gstep{display:flex; gap:12px; background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:10px; align-items:center;}
+  .gstep .n{width:28px; height:28px; border-radius:50%; background:var(--bean-dim); color:var(--bean); display:flex; align-items:center; justify-content:center; font-weight:700; flex:0 0 auto;}
+  .gstep .tx{font-size:13px;}
+  .gstep .tx small{display:block; color:var(--dim); font-size:11px; margin-top:2px;}
+  .gbtn{background:var(--bean); color:#12201a; text-align:center; padding:13px; border-radius:12px; font-weight:700; font-size:14px; margin-top:18px;}
+  .gskip{text-align:center; color:var(--dim); font-size:12px; margin-top:12px;}
+
+  /* ---- 前台服务通知 ---- */
+  .shade{background:linear-gradient(180deg,#0d1114,#161c20); height:100%; padding:52px 16px 24px;}
+  .shade .clock{text-align:center; font-size:44px; font-weight:300; margin-bottom:4px;}
+  .shade .date{text-align:center; font-size:13px; color:var(--muted); margin-bottom:24px;}
+  .notif{background:rgba(43,52,58,.95); border-radius:14px; padding:14px; margin-bottom:10px; display:flex; gap:12px;}
+  .notif .ni{font-size:22px;}
+  .notif .nt{font-size:13px; font-weight:600;}
+  .notif .nc{font-size:12px; color:var(--muted); margin-top:3px; line-height:1.5;}
+  .notif .nh{font-size:10px; color:var(--bean); margin-top:6px;}
+  .keep{background:rgba(47,184,154,.12); border:1px solid #335a4b; border-radius:12px; padding:12px; font-size:12px; color:var(--bean); text-align:center; margin-top:16px;}
+
+  /* ---- 报告图 ---- */
+  .report{height:100%; overflow-y:auto; background:var(--panel);}
+  .report img{width:100%; display:block;}
+  .rlabel{position:sticky; top:0; z-index:5; background:rgba(27,32,36,.94); backdrop-filter:blur(8px); padding:10px 16px; font-size:12px; color:var(--bean); border-bottom:1px solid var(--line); text-align:center;}
+
+  /* ---- 云端链路 ---- */
+  .cloud{padding:56px 18px 24px;}
+  .cloud h3{text-align:center; font-size:17px; margin-bottom:4px;}
+  .cloud .cs{text-align:center; font-size:12px; color:var(--muted); margin-bottom:22px;}
+  .node{background:var(--panel2); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:8px;}
+  .node .nh{font-size:13px; font-weight:600; display:flex; align-items:center; gap:8px;}
+  .node .nd{font-size:11px; color:var(--muted); margin-top:5px; line-height:1.5;}
+  .arrow{text-align:center; color:var(--bean); font-size:18px; line-height:1; margin:2px 0;}
+  .split{display:flex; gap:8px; margin-top:4px;}
+  .split .node{flex:1;}
+  .cloud .ok{background:var(--bean-dim); border-radius:10px; padding:12px; font-size:12px; color:var(--bean); text-align:center; margin-top:16px; line-height:1.6;}
+
+  .legend{max-width:1180px; margin:28px auto 0; display:flex; gap:20px; flex-wrap:wrap; font-size:12px; color:var(--dim); justify-content:center;}
+  .legend span{display:flex; align-items:center; gap:6px;}
+  .legend i{width:10px; height:10px; border-radius:3px; display:inline-block;}
+</style>
+</head>
+<body>
+
+<div class="head">
+  <h1>昊动 · 本轮改动<span>预览版</span><span class="badge">先看后做 · 未动代码</span></h1>
+  <p>顶部切换界面 · 左侧看效果 · 右侧看「改了什么 / 解决什么痛点」 · 报告页可上下滚动</p>
+</div>
+
+<div class="nav" id="nav">
+  <div class="grp">① APP 侧改动</div>
+  <button class="on" data-s="home">首页（不再卡 0）</button>
+  <button data-s="dialog">应用内弹窗</button>
+  <button data-s="whitelist">白名单引导</button>
+  <button data-s="fgs">前台服务保活</button>
+  <div class="grp">② UI 定稿（方案2 深墨青绿 · 内容全保留）</div>
+  <button data-s="weather">天气报告</button>
+  <button data-s="etf">ETF 报告</button>
+  <button data-s="flight">机票报告</button>
+  <div class="grp">③ 数据链路（方案A 云端统一）</div>
+  <button data-s="cloud">云端统一链路</button>
+</div>
+
+<div class="stage">
+  <div class="phone-wrap">
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="status"><span>9:00</span><span class="ic">▮▮▮ ⌁ ▰</span></div>
+
+      <!-- 首页 -->
+      <div class="screen on" id="home">
+        <div class="app-head"><span class="logo">昊动</span><span class="sub">私人管家</span></div>
+        <div class="pad">
+          <div class="fresh"><span class="dot"></span>数据截至 今天 07:05 · 刚刚更新</div>
+          <div class="pull">↓ 下拉可刷新</div>
+          <div class="ucard">
+            <span class="new">未读</span>
+            <div class="t">🌤 天气窗口提醒</div>
+            <div class="c">今日最佳骑行 <b style="color:#7FB89A">15:00–16:30</b><br>紫外线中等，可涂防晒；晾晒今日阴天不建议</div>
+            <div class="m"><span>今天 07:05</span><span>查看详情 ›</span></div>
+          </div>
+          <div class="stat">
+            <div class="b"><div class="v">3</div><div class="l">本地提醒</div></div>
+            <div class="b"><div class="v">2</div><div class="l">已同步云端</div></div>
+            <div class="b"><div class="v">6</div><div class="l">云端任务</div></div>
+          </div>
+          <div class="bigbtn">查看执行动态与报告</div>
+          <div class="sec">本地提醒（本机到点提醒）</div>
+          <div class="task"><div><div class="tt">晨间天气复核</div><div class="tm">每天 07:00 · 已同步云端</div></div><div class="sw"></div></div>
+          <div class="task"><div><div class="tt">ETF 日报</div><div class="tm">每天 16:30 · 已同步云端</div></div><div class="sw"></div></div>
+          <div class="sec">云端任务（定时执行）</div>
+          <div class="task"><div><div class="tt">天气日报 / ETF / 机票</div><div class="tm">由 GitHub Actions 云端执行</div></div></div>
+        </div>
+        <div class="fab">＋</div>
+        <div class="tabbar"><div class="on"><span class="i">⌂</span>首页</div><div><span class="i">☷</span>动态</div><div><span class="i">▤</span>报告</div></div>
+      </div>
+
+      <!-- 弹窗 -->
+      <div class="screen" id="dialog">
+        <div class="app-head"><span class="logo">昊动</span><span class="sub">私人管家</span></div>
+        <div class="pad">
+          <div class="fresh"><span class="dot"></span>数据截至 今天 07:05 · 刚刚更新</div>
+          <div class="stat"><div class="b"><div class="v">3</div><div class="l">本地提醒</div></div><div class="b"><div class="v">2</div><div class="l">已同步云端</div></div><div class="b"><div class="v">6</div><div class="l">云端任务</div></div></div>
+          <div class="bigbtn">查看执行动态与报告</div>
+        </div>
+        <div class="overlay">
+          <div class="dialog">
+            <div class="di">🌤</div>
+            <h4>天气窗口提醒</h4>
+            <p>今天的骑行与晾晒窗口已更新：</p>
+            <div class="kv">🚴 最佳骑行 <b style="color:#7FB89A">15:00–16:30</b><br>🪟 开窗通风 15:00–16:00（湿度最低）<br>☀️ 晾晒 今日阴天，不建议</div>
+            <div class="row"><div class="btn1">查看详情</div><div class="btn2">知道了</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 白名单引导 -->
+      <div class="screen" id="whitelist">
+        <div class="guide">
+          <div class="gi">🔔</div>
+          <h3>让提醒准时到达</h3>
+          <div class="lead">国产手机会限制后台应用。按下面三步设置，昊动才能准时提醒你，不漏掉每个窗口。</div>
+          <div class="gstep"><div class="n">1</div><div class="tx">电池优化 → 设为「不优化」<small>系统设置 → 电池 → 电池优化</small></div></div>
+          <div class="gstep"><div class="n">2</div><div class="tx">自启动 → 允许<small>设置 → 应用 → 自启动管理</small></div></div>
+          <div class="gstep"><div class="n">3</div><div class="tx">通知 → 允许横幅 + 声音<small>锁屏也能看到提醒</small></div></div>
+          <div class="gbtn">一键去设置</div>
+          <div class="gskip">跳过（以后可在设置里再开）</div>
+        </div>
+      </div>
+
+      <!-- 前台服务 -->
+      <div class="screen" id="fgs">
+        <div class="shade">
+          <div class="clock">9:00</div>
+          <div class="date">11月26日 周四</div>
+          <div class="notif"><div class="ni">🌿</div><div><div class="nt">昊动 · 正在后台守护</div><div class="nc">任务轮询中，请勿划走此通知</div><div class="nh">常驻通知 · 保活中</div></div></div>
+          <div class="notif"><div class="ni">🚴</div><div><div class="nt">骑行窗口 15:00–16:30</div><div class="nc">气温 19.1℃ · 湿度 68% · 紫外线中等可涂防晒</div><div class="nh">点击查看报告</div></div></div>
+          <div class="keep">✓ 前台服务常驻，系统不再冻结轮询<br>✓ 通知渠道 IMPORTANCE_HIGH，横幅直达</div>
+        </div>
+      </div>
+
+      <!-- 报告页 -->
+      <div class="screen" id="weather"><div class="report"><div class="rlabel">🌤 天气日报 · 方案2 配色 · 内容全保留（可上滑）</div><img src="real_weather.png" alt="天气报告"></div></div>
+      <div class="screen" id="etf"><div class="report"><div class="rlabel">📈 ETF 看板 · 流入红/流出绿 · 提示文字已删（可上滑）</div><img src="real_etf.png" alt="ETF报告"></div></div>
+      <div class="screen" id="flight"><div class="report"><div class="rlabel">✈️ 机票监控 · 无白边 · 豆绿实心+幽灵描边（可上滑）</div><img src="real_flight.png" alt="机票报告"></div></div>
+
+      <!-- 云端链路 -->
+      <div class="screen" id="cloud">
+        <div class="cloud">
+          <h3>方案A · 单一数据源</h3>
+          <div class="cs">邮件端与 APP 端统一从云端仓库取数</div>
+          <div class="node"><div class="nh">⏰ GitHub Actions 定时触发</div><div class="nd">天气 / ETF / 机票按点自动执行，不再依赖电脑开机</div></div>
+          <div class="arrow">↓</div>
+          <div class="node"><div class="nh">📝 生成报告，写回私有仓库</div><div class="nd">reports/*.html 与 notices.json 更新，一份数据</div></div>
+          <div class="arrow">↓</div>
+          <div class="split">
+            <div class="node"><div class="nh">📱 APP</div><div class="nd">读仓库 → 首页秒开<br>推送通知 → 点开看报告</div></div>
+            <div class="node"><div class="nh">📧 邮件</div><div class="nd">同一份报告<br>云端 SMTP 发出</div></div>
+          </div>
+          <div class="ok">✅ APP 永远不落后 · 电脑休眠也照常跑<br>✅ 邮件 UI 与 APP UI 同步换成方案2</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- 说明面板 -->
+  <div class="notes" id="notes"></div>
+</div>
+
+<div class="legend">
+  <span><i style="background:var(--bean)"></i>豆绿 = 主色/正向</span>
+  <span><i style="background:var(--up)"></i>红 = 流入/上涨</span>
+  <span><i style="background:var(--down)"></i>绿 = 流出/下跌</span>
+  <span><i style="background:var(--warn)"></i>黄 = 需注意</span>
+</div>
+
+<script>
+const NOTES = {
+  home: `<span class="tag">首页改造</span><h2>冷启动即加载，不再卡 0</h2>
+    <div class="pain"><b>痛点</b>：早上点进去云端任务显示 0、卡住；进详情页退出后才变 6。</div>
+    <h3>改了什么</h3><ul>
+      <li>云端数据从「进结果页才加载」提前到「APP 启动即加载」</li>
+      <li>首页先显示本地缓存快照，秒开；后台再刷新</li>
+      <li>加载中显示「加载中…」而非「0」，消除卡住错觉</li>
+      <li>新增下拉刷新 + 数据截至时间徽标，超 24h 标黄</li>
+      <li>首页直接显示未读通知卡，不用进二级页找</li>
+    </ul>`,
+  dialog: `<span class="tag">应用内弹窗</span><h2>点进来就有明确提醒</h2>
+    <div class="pain"><b>痛点</b>：点进 APP 没有任何弹窗，不知道发生了什么。</div>
+    <h3>改了什么</h3><ul>
+      <li>有未读通知时，进入 APP 自动弹出详情 Dialog</li>
+      <li>「查看详情」直达对应报告标签页</li>
+      <li>「知道了」关闭且不再重复弹（记入水位）</li>
+      <li>与首页未读卡互补：卡常驻、弹窗即时</li>
+    </ul>`,
+  whitelist: `<span class="tag">保活 · 引导</span><h2>教用户放开系统限制</h2>
+    <div class="pain"><b>痛点</b>：国产 ROM 杀后台，闹钟被冻结，早上没提醒。</div>
+    <h3>改了什么</h3><ul>
+      <li>首次启动弹三步引导：电池不优化 / 自启动 / 通知横幅</li>
+      <li>每步可跳转系统设置页，一键去设置</li>
+      <li>只引导一次，之后可在设置里重开</li>
+    </ul>`,
+  fgs: `<span class="tag">保活 · 前台服务</span><h2>轮询不再被冻结</h2>
+    <div class="pain"><b>痛点</b>：WorkManager 15 分钟轮询被系统节流到几小时，甚至不执行。</div>
+    <h3>改了什么</h3><ul>
+      <li>轮询改为前台服务 + 常驻通知，系统不杀</li>
+      <li>通知渠道提升到 IMPORTANCE_HIGH，能弹横幅</li>
+      <li>本地闹钟改 setExactAndAllowWhileIdle，Doze 下也准点</li>
+      <li>常驻通知可点进 APP，不打扰但可感知</li>
+    </ul>`,
+  weather: `<span class="tag">UI 定稿 · 方案2</span><h2>天气报告</h2>
+    <div class="pain"><b>原有问题</b>：框没对齐、右边空、方块 emoji、折线杂乱、数据"缺失"。</div>
+    <h3>已按定稿改</h3><ul>
+      <li>建议卡左右两栏，三张卡整齐对齐、右边不再空</li>
+      <li>指标 3+2 排列；骑行装备/未来3天/详细数据全保留</li>
+      <li>真实图表 + 原生 emoji；深墨青绿深色，无白底白边</li>
+      <li><b>算法同步优化</b>：骑行窗口 15:00–16:30（连续打分取最优）、UV 只提醒不抢窗口、开窗仅湿度最低 1 小时、晾晒 10–15 点 3 小时</li>
+    </ul>`,
+  etf: `<span class="tag">UI 定稿 · 方案2</span><h2>ETF 看板</h2>
+    <div class="pain"><b>原有问题</b>：数值全白分不清、不居中能左右滑、提示文字和网格线重叠。</div>
+    <h3>已按定稿改</h3><ul>
+      <li><b>流入红 / 流出绿</b>（符合国内习惯），保留三项核心汇总卡</li>
+      <li>单列居中，杜绝横向滑动；真实历史曲线不变</li>
+      <li>删掉重叠的「点击放大·滚轮缩放·拖拽平移」文字，功能保留</li>
+      <li>蓝色跳色收敛为次级文字色</li>
+    </ul>`,
+  flight: `<span class="tag">UI 定稿 · 方案2</span><h2>机票监控</h2>
+    <div class="pain"><b>原有问题</b>：卡片白边割裂、按钮一白一蓝不搭、右侧空一大块。</div>
+    <h3>已按定稿改</h3><ul>
+      <li>去除白边，深色卡片融入背景</li>
+      <li>主按钮豆绿实心 + 次按钮幽灵描边</li>
+      <li>补 viewport，右侧留白消失、占满屏宽</li>
+      <li>9 张航班卡片、判定规则、数据源全保留</li>
+    </ul>`,
+  cloud: `<span class="tag">方案A · 云端统一</span><h2>一份数据，两端同源</h2>
+    <div class="pain"><b>痛点</b>：电脑 21:39 发邮件但没写回仓库，APP 读到的是昨天数据，落后一天。</div>
+    <h3>改了什么</h3><ul>
+      <li>所有任务统一由 GitHub Actions 云端 cron 执行</li>
+      <li>报告 + 通知写回仓库，APP 与邮件都从仓库读</li>
+      <li>邮件发送挪到云端 SMTP（密钥放 Secrets，免费）</li>
+      <li>电脑不再本地跑；休眠/关机也照常执行</li>
+      <li>邮件端 UI 同步换成方案2，与 APP 一致</li>
+    </ul>`
+};
+const nav = document.getElementById('nav');
+const notes = document.getElementById('notes');
+function show(id){
+  document.querySelectorAll('.screen').forEach(s=>s.classList.remove('on'));
+  document.getElementById(id).classList.add('on');
+  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on', b.dataset.s===id));
+  notes.innerHTML = NOTES[id] || '';
+  document.getElementById(id).scrollTop = 0;
+}
+nav.addEventListener('click', e=>{ const b=e.target.closest('button'); if(b) show(b.dataset.s); });
+show('home');
+</script>
+</body>
+</html>

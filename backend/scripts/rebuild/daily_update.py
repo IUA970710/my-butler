@@ -56,8 +56,17 @@ def export_app_report():
         if not os.path.exists(src):
             return
         os.makedirs(reports, exist_ok=True)
-        import shutil
-        shutil.copyfile(src, os.path.join(reports, 'etf.html'))
+        # 方案2终版：APP 落地首帧即深墨青绿（治本白闪/横滑/提示字重叠）。
+        try:
+            sys.path.insert(0, os.path.join(os.path.dirname(ROOT), 'shared'))
+            import report_theme
+            with open(src, encoding='utf-8') as f:
+                final_html = report_theme.finalize(f.read())
+            with open(os.path.join(reports, 'etf.html'), 'w', encoding='utf-8') as f:
+                f.write(final_html)
+        except Exception:
+            import shutil
+            shutil.copyfile(src, os.path.join(reports, 'etf.html'))
         log('APP ETF 报告已写入 %s' % reports)
     except Exception as e:
         log('APP ETF 报告写入失败（不影响主流程）: %s' % str(e)[-160:])

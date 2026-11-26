@@ -78,9 +78,16 @@ def export_app_report(cfg, rows, status, gap_note, dyn_note, note=''):
                 '<div style="font-size:13px;color:#888;margin:4px 8px 12px">更新时间：%s · 深圳 → 哈尔滨</div>'
                 '%s</div></body></html>' % (stamp, content))
         out = os.path.join(REPORTS_DIR, 'flight.html')
+        # 方案2终版：APP 落地首帧即深墨青绿（治本白闪/白边/右侧留白/按钮配色）。
+        try:
+            sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..', '..', 'shared')))
+            import report_theme
+            final_html = report_theme.finalize(html)
+        except Exception:
+            final_html = html
         with open(out, 'w', encoding='utf-8') as f:
-            f.write(html)
-        log('APP 机票报告已写入 %s（%d KB）' % (out, len(html.encode('utf-8')) // 1024))
+            f.write(final_html)
+        log('APP 机票报告已写入 %s（%d KB）' % (out, len(final_html.encode('utf-8')) // 1024))
     except Exception as e:
         log('APP 机票报告写入失败（不影响主流程）：%s' % str(e)[-160:])
 

@@ -96,8 +96,20 @@ THEMES = {
         'accent2': '#8FA9BC',
         'btn': '#6E8FA6', 'btn_text': '#F5F1E6', 'btn2': '#2E353B', 'btn2_text': '#C9C3B6',
     },
+    'ink': {
+        '_name': 'D 深墨青绿', '_desc': '方案2深墨青绿底 + 青绿点缀（2026-11-26 UI 定稿，邮件/APP 报告同源）',
+        'bg_page': '#14191D', 'bg_card': '#1D2429', 'bg_soft': '#242C32',
+        'text': '#E6EBE9', 'text_sub': '#A8B5B4', 'text_mute': '#98A5A6',
+        'line': '#2B363C',
+        'red': '#FF6B6B', 'red_soft': '#3A2426',
+        'green': '#3ED1A8', 'green_soft': '#1E3A30',
+        'link': '#2FB89A', 'link_soft': '#1E3A30',
+        'warn': '#E8A13A', 'warn_soft': '#3A3020',
+        'accent2': '#7FD4B8',
+        'btn': '#2FB89A', 'btn_text': '#08221B', 'btn2': '#242C32', 'btn2_text': '#E6EBE9',
+    },
 }
-DEFAULT_THEME = 'night'   # 2026-11-25 用户选定 C 夜读深灰（手机护眼优先）
+DEFAULT_THEME = 'ink'   # 2026-11-26 用户敲定方案2深墨青绿，邮件/APP 报告统一配色
 
 # 老模板的硬编码色 → 上表的语义角色。retheme 只替换表内的色，其它（图表专用色）保持原样。
 ROLE_MAP = {

@@ -10,6 +10,7 @@ object Preferences {
     private const val KEY_LAST_NOTICE = "last_notice_id"
     private const val KEY_HIDDEN_NOTICES = "hidden_notice_ids"
     private const val KEY_EXACT_ALARM_ASKED = "exact_alarm_asked"
+    private const val KEY_PUSH_GUIDE_SHOWN = "push_guide_shown"
     private const val DEFAULT_REPO = "IUA970710/my-butler"
     private const val MAX_HIDDEN = 200
 
@@ -37,6 +38,10 @@ object Preferences {
 
     fun isExactAlarmAsked(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_EXACT_ALARM_ASKED, false)
     fun markExactAlarmAsked(ctx: Context) = prefs(ctx).edit().putBoolean(KEY_EXACT_ALARM_ASKED, true).apply()
+
+    /** 保活/通知引导只弹一次；用户点"去设置"或"跳过"后都不再打扰。 */
+    fun isPushGuideShown(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_PUSH_GUIDE_SHOWN, false)
+    fun markPushGuideShown(ctx: Context) = prefs(ctx).edit().putBoolean(KEY_PUSH_GUIDE_SHOWN, true).apply()
 
     fun isConfigured(ctx: Context): Boolean = getToken(ctx).isNotBlank()
 

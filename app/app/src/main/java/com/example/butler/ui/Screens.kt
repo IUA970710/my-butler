@@ -37,11 +37,16 @@ import java.util.Locale
 
 private val DAY_LABELS = listOf("日", "一", "二", "三", "四", "五", "六")
 
-/** 主看板：概览 + 本地提醒 + 云端任务。去掉了对话输入框。 */
+/** 主看板：概览 + 未读提醒 + 本地提醒 + 云端任务。去掉了对话输入框。 */
 @Composable
 fun HomeScreen(
     localTasks: List<LocalTask>,
     cloudTaskCount: Int,
+    dataUpdatedAt: String,
+    loading: Boolean,
+    latestNotice: NoticeRow?,
+    onOpenNotice: (NoticeRow) -> Unit,
+    onRefresh: () -> Unit,
     onOpenResults: () -> Unit,
     onAdd: () -> Unit,
     onEdit: (LocalTask) -> Unit,
@@ -65,6 +70,23 @@ fun HomeScreen(
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
         ) {
+            // 数据截至徽标 + 刷新入口：冷启动先显缓存，后台刷新，杜绝"卡 0"错觉。
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val fresh = dataUpdatedAt.isNotBlank() && !dataUpdatedAt.startsWith("很久")
+                Text(
+                    (if (fresh) "● " else "○ ") + (dataUpdatedAt.ifBlank { "正在同步云端…" }),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (fresh) cs.primary else cs.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    if (loading) "同步中…" else "↻ 刷新",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.primary,
+                    modifier = Modifier.clickable { onRefresh() }.padding(8.dp)
+                )
+            }
+
             // 概览卡
             Card(
                 Modifier.fillMaxWidth(),
@@ -76,10 +98,38 @@ fun HomeScreen(
                     Spacer(Modifier.weight(1f))
                     StatBlock("已同步云端", localTasks.count { it.enabled && it.syncToCloud }.toString())
                     Spacer(Modifier.weight(1f))
-                    StatBlock("云端任务", cloudTaskCount.toString())
+                    // 未加载完显示"…"而非 0，消除"卡住"错觉。
+                    StatBlock("云端任务", if (loading && cloudTaskCount == 0) "…" else cloudTaskCount.toString())
                 }
             }
             Spacer(Modifier.height(12.dp))
+
+            // 未读通知卡：首页直达，不用进二级页找。
+            latestNotice?.let { n ->
+                Card(
+                    Modifier.fillMaxWidth().clickable { onOpenNotice(n) },
+                    colors = CardDefaults.cardColors(containerColor = cs.surface),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("🔔", style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.width(8.dp))
+                            Text("最新提醒", style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                            Spacer(Modifier.weight(1f))
+                            Text("查看详情 ›", style = MaterialTheme.typography.labelSmall, color = cs.primary)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(n.title, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                        Spacer(Modifier.height(4.dp))
+                        Text(n.body, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2)
+                        Spacer(Modifier.height(4.dp))
+                        Text(n.created_at, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+
             Button(onClick = onOpenResults, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
                 Text("查看执行动态与报告")
             }
@@ -761,4 +811,55 @@ private fun presetLabel(task: CloudTask): String = when (task.tags.firstOrNull()
     "flight" -> "机票监控"
     "watchdog" -> "任务巡检"
     else -> "自定义任务"
+}
+
+/**
+ * 首次启动的推送/保活引导：国产 ROM 会杀后台、冻结轮询、拦截横幅。
+ * 三步引导用户放开限制，是"早上准时收到提醒"的必要条件。
+ * 用 Dialog 而非全屏页，用户可快速跳过，不阻塞首帧。
+ */
+@Composable
+fun PushGuideDialog(
+    onGoSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("让提醒准时到达", fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                Text(
+                    "国产手机会限制后台应用。按下面三步设置，昊动才能准时提醒你。",
+                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                GuideStep("1", "电池优化 → 不优化", "设置 → 电池 → 电池优化")
+                GuideStep("2", "允许自启动", "设置 → 应用 → 自启动管理")
+                GuideStep("3", "允许通知横幅", "锁屏也能看到提醒")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onGoSettings(); onDismiss() }) { Text("去设置") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("跳过") }
+        }
+    )
+}
+
+@Composable
+private fun GuideStep(num: String, title: String, hint: String) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(28.dp).clip(RoundedCornerShape(14.dp)).background(cs.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) { Text(num, color = cs.primary, style = MaterialTheme.typography.labelMedium) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = cs.onSurface)
+            Text(hint, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+        }
+    }
 }

@@ -10,6 +10,7 @@ class BootReceiver : BroadcastReceiver() {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
             LocalReminder.rescheduleAll(context)
             PollWorker.schedule(context)
+            try { ForegroundPollService.start(context) } catch (_: Exception) { }
         }
     }
 }

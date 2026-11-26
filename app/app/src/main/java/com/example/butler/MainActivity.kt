@@ -38,12 +38,14 @@ import com.example.butler.data.LocalTaskStore
 import com.example.butler.data.NoticeRepository
 import com.example.butler.data.NoticeRow
 import com.example.butler.data.Preferences
+import com.example.butler.notify.ForegroundPollService
 import com.example.butler.notify.LocalReminder
 import com.example.butler.notify.Notifier
 import com.example.butler.notify.PollWorker
 import com.example.butler.notify.WeatherRecheckScheduler
 import com.example.butler.ui.CloudTaskEditScreen
 import com.example.butler.ui.HomeScreen
+import com.example.butler.ui.PushGuideDialog
 import com.example.butler.ui.ResultsScreen
 import com.example.butler.ui.TaskEditScreen
 import kotlinx.coroutines.Dispatchers
@@ -154,6 +156,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             ensureExactAlarm()
+            // 前台服务常驻：国产 ROM 不再冻结轮询，保证早上准时收到通知。
+            try { ForegroundPollService.start(this@MainActivity) } catch (_: Exception) { }
         }
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
@@ -197,6 +201,8 @@ class MainActivity : ComponentActivity() {
         var cloudEditing by remember { mutableStateOf<CloudTask?>(null) }
         var showCloudEdit by remember { mutableStateOf(false) }
         var jumpReport by remember { mutableStateOf(-1) }  // 通知点击跳转目标：-1=不跳
+        var showPushGuide by remember { mutableStateOf(false) }
+        var startupDialogShown by remember { mutableStateOf(false) }
 
         // 从通知栏点进来：直接打开结果页并跳到对应报告标签。
         LaunchedEffect(incomingNotice.value) {
@@ -210,17 +216,48 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // 首次进入结果页并行加载三份数据，之后缓存复用。
-        LaunchedEffect(showResults, loaded) {
-            if (showResults && !loaded) {
-                loaded = true
-                loadCloudData(
-                    onStart = { loading = true },
-                    onCache = { t, n, r -> cloudTasks = t; notices = n; reports = r; loading = false },
-                    onDone = { t, n, r ->
-                        cloudTasks = t; notices = n; reports = r; loading = false
-                    }
+        // 启动即加载（不再等进结果页）：首页统计/未读卡/数据截至从冷启动就有值，
+        // 本地缓存先秒开、后台再刷新，杜绝"卡 0"错觉。
+        LaunchedEffect(Unit) {
+            loadCloudData(
+                onStart = { loading = true },
+                onCache = { t, n, r -> cloudTasks = t; notices = n; reports = r; loading = false },
+                onDone = { t, n, r ->
+                    cloudTasks = t; notices = n; reports = r; loading = false
+                }
+            )
+            // 首次启动：弹出保活/通知引导（只一次）。
+            if (!Preferences.isPushGuideShown(this@MainActivity)) {
+                showPushGuide = true
+            }
+        }
+
+        // 冷启动拿到未读通知后，弹一次应用内提醒（通知栏被清/被杀时也能看到）。
+        // 不设 target：纯提醒，关闭即可；要看详情点首页未读卡或通知栏直达。
+        LaunchedEffect(notices) {
+            if (!startupDialogShown && notices.isNotEmpty() && !showResults && incomingNotice.value == null) {
+                startupDialogShown = true
+                incomingNotice.value = IncomingNotice(
+                    title = notices.first().title,
+                    body = notices.first().body,
+                    createdAt = notices.first().created_at
                 )
+            }
+        }
+
+        // 数据截至时间：取最新一条通知的时间，超过 24h 标"很久"。
+        val dataUpdatedAt = remember(notices) {
+            val newest = notices.maxByOrNull { it.created_at }?.created_at.orEmpty()
+            if (newest.isBlank()) {
+                ""
+            } else {
+                val t = newest.replace('T', ' ').take(16)
+                val stale = try {
+                    val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                    val ms = fmt.parse(t)?.time ?: 0L
+                    System.currentTimeMillis() - ms > 24 * 3600 * 1000L
+                } catch (_: Exception) { false }
+                if (stale) "很久未更新（$t）" else "数据截至 $t"
             }
         }
 
@@ -319,6 +356,19 @@ class MainActivity : ComponentActivity() {
             else -> HomeScreen(
                 localTasks = localTasks,
                 cloudTaskCount = cloudTasks.size,
+                dataUpdatedAt = dataUpdatedAt,
+                loading = loading,
+                latestNotice = notices.maxByOrNull { it.created_at },
+                onOpenNotice = { n ->
+                    incomingNotice.value = IncomingNotice(n.title, n.body, n.created_at)
+                },
+                onRefresh = {
+                    loadCloudData(
+                        onStart = { loading = true },
+                        onCache = { t, n, r -> cloudTasks = t; notices = n; reports = r; loading = false },
+                        onDone = { t, n, r -> cloudTasks = t; notices = n; reports = r; loading = false }
+                    )
+                },
                 onOpenResults = { showResults = true },
                 onAdd = { editing = null; showEdit = true },
                 onEdit = { editing = it; showEdit = true },
@@ -350,6 +400,23 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this@MainActivity, if (ok) "云端备份已更新" else "同步失败，请检查网络", Toast.LENGTH_SHORT).show()
                     }
                 }
+            )
+        }
+        // 首次启动的保活引导：叠加在任意页面上，点"去设置"跳系统应用详情。
+        if (showPushGuide) {
+            PushGuideDialog(
+                onGoSettings = {
+                    try {
+                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = android.net.Uri.parse("package:" + packageName)
+                        }
+                        startActivity(intent)
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "请在系统设置中允许昊动自启动与通知", Toast.LENGTH_LONG).show()
+                    }
+                    Preferences.markPushGuideShown(this@MainActivity)
+                },
+                onDismiss = { Preferences.markPushGuideShown(this@MainActivity); showPushGuide = false }
             )
         }
     }

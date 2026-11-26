@@ -4,6 +4,8 @@
 """
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "backend" / "scripts" / "rebuild" / "send_report.py"
 PREVIEW = ROOT / "backend" / "scripts" / "output" / "mail_preview" / "daily.html"
@@ -33,8 +35,10 @@ def test_alert_is_inside_daily_body_and_subject():
 
 
 def test_dry_run_preview_has_alert_no_second_file():
-    """本地预览：日报含异动提示，且不再有独立异动预览文件。"""
-    assert PREVIEW.exists(), "缺少日报预览"
+    """本地预览：日报含异动提示，且不再有独立异动预览文件。
+    预览是本地 dry-run 产物、不入库，CI 无此文件时跳过（源码断言仍覆盖）。"""
+    if not PREVIEW.exists():
+        pytest.skip("日报预览为本地审核产物，CI 环境不生成")
     html = PREVIEW.read_text(encoding="utf-8")
     assert "异动提示" in html, "预览日报缺少异动提示（预览与发信须同源）"
     assert not (PREVIEW.parent / "alert.html").exists(), "仍残留独立异动预览文件"

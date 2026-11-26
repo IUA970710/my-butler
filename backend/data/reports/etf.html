@@ -64,8 +64,11 @@
   .card.zoomable:hover{box-shadow:0 6px 22px rgba(37,99,235,.16);border-color:#b9cdf5}
   .card.zoomable .chartbox::after{content:'点击放大 · 滚轮缩放 · 拖拽平移';position:absolute;
       right:8px;top:2px;font-size:10.5px;color:#aab6c6;pointer-events:none}
+  /* 弹窗遮罩必须隔离触摸链：否则在弹窗内滑动会穿透到底层报告页（用户真机反馈）。
+     modal 内图表靠 Chart.js 的 pointer 事件平移，本身就需要 touch-action:none，不受影响。 */
   .modal{display:none;position:fixed;inset:0;background:rgba(12,20,34,.62);z-index:50;
-         align-items:center;justify-content:center;padding:26px}
+         align-items:center;justify-content:center;padding:26px;
+         touch-action:none;overscroll-behavior:contain}
   .modal.open{display:flex}
   .modal-panel{background:#1D2429;border-radius:16px;width:min(1240px,96vw);height:min(820px,92vh);
        display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(0,0,0,.3);overflow:hidden}
@@ -288,39 +291,70 @@ function lineSpec(kind,k,interactive){
 });
 
 // 点击放大 + 弹窗缩放交互
+// 2026-11-26 事故闭环：原实现先 new Chart 再 add('open')，Chart 在 display:none
+// 的容器里拿到 0×0 尺寸 -> 弹窗空白；某些 WebView 缺 ResizeObserver 时 new Chart
+// 直接抛错且弹窗永远打不开。现在改成「先显示 -> 强制布局 -> 再建图」，并全程兜底。
 const modal=document.getElementById('modal'), mChartBox=document.querySelector('.modal-chart');
-let mChart=null;
+let mChart=null, savedOverflow=null;
+function lockBg(){
+  if(savedOverflow===null){savedOverflow=document.body.style.overflow;document.body.style.overflow='hidden';}
+}
+function unlockBg(){
+  if(savedOverflow!==null){document.body.style.overflow=savedOverflow;savedOverflow=null;}
+}
+function buildModalChart(spec){
+  mChartBox.innerHTML='<canvas id="mChart"></canvas>';
+  try{
+    mChart=new Chart(document.getElementById('mChart'),spec.cfg);
+    // WebView 可能不回调 ResizeObserver，显式 resize 保证拿到真实尺寸
+    requestAnimationFrame(()=>{if(mChart){try{mChart.resize();}catch(e){}}});
+  }catch(e){
+    mChart=null;
+    mChartBox.innerHTML='<div style="padding:24px;color:var(--sub);font-size:13px">图表加载失败，请关闭后重试</div>';
+  }
+}
 function openModal(kind,key){
   const spec=lineSpec(kind,key,true);  // 放大模式保留 pan/pinch，看细节不受损
   document.getElementById('mTitle').textContent=spec.title;
   document.getElementById('mHint').textContent=spec.hint;
-  mChartBox.innerHTML='<canvas id="mChart"></canvas>';
-  mChart=new Chart(document.getElementById('mChart'),spec.cfg);
-  modal.classList.add('open');
+  lockBg();
+  modal.classList.add('open');       // 先显示（顺序不可颠倒）
+  void mChartBox.offsetWidth;        // 强制同步布局，canvas 立即拿到非零尺寸
+  buildModalChart(spec);
 }
 function closeModal(){
-  if(mChart){mChart.destroy();mChart=null;}
-  mChartBox.innerHTML='';
   modal.classList.remove('open');
+  unlockBg();
+  try{if(mChart){mChart.destroy();}}catch(e){}   // destroy 异常也不得卡住状态
+  mChart=null;
+  mChartBox.innerHTML='';
 }
 document.querySelectorAll('.card.zoomable').forEach(card=>{
-  const cv=card.querySelector('canvas');
-  let down=null;
-  cv.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY,t:Date.now()}});
-  cv.addEventListener('pointerup',e=>{
+  let down=null, openedAt=0, suppressClickUntil=0;
+  // 监听提升到整张卡片：手指轻微滑出 canvas 也能命中；阈值放宽适配手指抖动
+  card.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY,t:Date.now()}});
+  card.addEventListener('pointerup',e=>{
     if(!down) return;
     const moved=Math.hypot(e.clientX-down.x,e.clientY-down.y);
     const held=Date.now()-down.t;
     down=null;
-    // 只有短距离、短时间的点击才放大；拖拽平移不触发
-    if(moved<5 && held<400) openModal(card.dataset.kind,card.dataset.key);
+    if(moved<12 && held<800){openedAt=Date.now();openModal(card.dataset.kind,card.dataset.key);}
+    else{suppressClickUntil=Date.now()+400;}  // 拖拽后浏览器补发的 click 不得误开弹窗
+  });
+  card.addEventListener('pointercancel',()=>{down=null;suppressClickUntil=Date.now()+400;});
+  // 兜底：部分 WebView 的 PointerEvent 不可靠；时间戳去重避免与 pointerup 重复打开
+  card.addEventListener('click',()=>{
+    if(Date.now()<suppressClickUntil || Date.now()-openedAt<600) return;
+    down=null;
+    openedAt=Date.now();
+    openModal(card.dataset.kind,card.dataset.key);
   });
 });
 document.getElementById('mClose').onclick=closeModal;
-document.getElementById('mReset').onclick=()=>{if(mChart)mChart.resetZoom();};
+document.getElementById('mReset').onclick=()=>{if(mChart){try{mChart.resetZoom();}catch(e){}}};
 modal.addEventListener('click',e=>{if(e.target===modal)closeModal();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('open'))closeModal();});
-mChartBox.addEventListener('dblclick',()=>{if(mChart)mChart.resetZoom();});
+mChartBox.addEventListener('dblclick',()=>{if(mChart){try{mChart.resetZoom();}catch(e){}}});
 </script>
 </body>
 </html>

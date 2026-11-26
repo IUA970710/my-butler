@@ -130,18 +130,20 @@ def _mobile_card(title, rows, foot=''):
     _sys.path.insert(0, __import__('os').path.join(__import__('os').path.dirname(
         __import__('os').path.abspath(__file__)), 'guard'))
     import mailkit as _MK
+    # 移动端可读字号（WCAG/Material：正文≥16px）：标题 17px、标签 15px、数值 17px 加粗。
+    # 标签列改自适应宽度，数值右对齐——原 44% 固定列 + 短数值导致中间大片空白。
     kv = ''.join(
-        '<tr><td width="%s" style="padding:6px 10px 6px 0;color:#5f6368;font-size:12px;'
-        'vertical-align:top;border-bottom:1px solid #f1f3f4">%s</td>'
-        '<td style="padding:6px 0;font-size:13px;color:#202124;vertical-align:top;'
-        'border-bottom:1px solid #f1f3f4;word-break:break-word">%s</td></tr>'
-        % ('44%', _MK.esc(k), v) for k, v in rows)
+        '<tr><td style="padding:9px 12px 9px 0;color:#5f6368;font-size:15px;'
+        'vertical-align:middle;border-bottom:1px solid #f1f3f4;white-space:nowrap">%s</td>'
+        '<td align="right" style="padding:9px 0;font-size:17px;font-weight:700;color:#202124;'
+        'vertical-align:middle;border-bottom:1px solid #f1f3f4;word-break:break-word">%s</td></tr>'
+        % (_MK.esc(k), v) for k, v in rows)
     return ('<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" '
             'style="border-collapse:separate;margin:0 0 10px;background:#ffffff;'
             'border:1px solid #e8eaed;border-radius:10px">'
-            '<tr><td style="padding:12px 14px">'
-            '<div style="font-size:14px;font-weight:700;color:#202124;line-height:1.4;'
-            'margin-bottom:6px">%s</div>'
+            '<tr><td style="padding:14px 16px">'
+            '<div style="font-size:17px;font-weight:700;color:#202124;line-height:1.4;'
+            'margin-bottom:8px">%s</div>'
             '<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" '
             'style="border-collapse:collapse">%s</table>%s'
             '</td></tr></table>'

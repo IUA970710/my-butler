@@ -163,9 +163,9 @@ def build_daily_html(latest, rows, alerts, detail, charts=None, chart_latest='')
             ('指数成交额(亿)', fmt(r['idx_turnover'], 0)),
         ]))
 
-    # 15 日明细：一天一张卡，每卡三行键值（每个指数一行）
+    # 文字明细只留最近 3 个交易日：更长的趋势由下方柱状图（12 日）承载，避免重复刷屏。
     base = detail.get(KEYS[0]) or []
-    dates = [x['date'] for x in base]
+    dates = [x['date'] for x in base][-3:]
     dmap = {k: {x['date']: x for x in detail[k]} for k in KEYS if detail.get(k)}
     nm0 = {r.get('_key'): r.get('name') for r in rows}
     drows = []
@@ -191,7 +191,8 @@ def build_daily_html(latest, rows, alerts, detail, charts=None, chart_latest='')
                       % (int(ALERT_PCT), items))
 
     nm = {r.get('_key'): r.get('name') for r in rows}
-    chart_flow = _img(charts, 'flow_15d', '最近 15 个交易日净申赎')
+    # cid 沿用历史 flow_15d（下游引用稳定），实际只绘制最近 12 个交易日。
+    chart_flow = _img(charts, 'flow_15d', '最近 12 个交易日净申赎')
     fusion_imgs = ''.join(_img(charts, 'fusion_%s' % k, nm.get(k) or k) for k in KEYS)
     margin_imgs = ''.join(_img(charts, 'margin_%s' % k, nm.get(k) or k) for k in KEYS)
     # 趋势图含最新行情日，可能比净申赎（待份额公布）多一天，需在页头说明
@@ -218,7 +219,7 @@ def build_daily_html(latest, rows, alerts, detail, charts=None, chart_latest='')
       %s
       <div style="font-size:15px;font-weight:700;color:#202124;margin:22px 0 10px;padding-left:9px;border-left:3px solid #2563eb">最新交易日</div>
       %s
-      <div style="font-size:15px;font-weight:700;color:#202124;margin:22px 0 10px;padding-left:9px;border-left:3px solid #2563eb">最近 15 个交易日净申赎（亿元）</div>
+      <div style="font-size:15px;font-weight:700;color:#202124;margin:22px 0 10px;padding-left:9px;border-left:3px solid #2563eb">最近 3 个交易日净申赎（亿元）</div>
       %s
       %s
       %s

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 from .executor import execute
 from .models import RunResult, TaskSpec, now_cst
+from .timeutil import parse_iso
 from .observability import info, warn
 from .registry import Registry
 from .scheduler import due_tasks_with_slot, is_missed
@@ -41,9 +42,8 @@ def _slot_done(storage: Storage, task_id: str, slot: datetime) -> bool:
     for row in rows:
         if row.status != "ok":
             continue
-        try:
-            started = datetime.fromisoformat(row.started_at)
-        except (ValueError, TypeError):
+        started = parse_iso(row.started_at)
+        if started is None:
             continue
         if started.tzinfo is None and slot.tzinfo is not None:
             started = started.replace(tzinfo=slot.tzinfo)
@@ -71,8 +71,7 @@ def _last_success(storage: Storage, task_id: str) -> datetime | None:
     rows = storage.read_results(task_id, limit=100)
     for row in rows:
         if row.status == "ok":
-            try:
-                return datetime.fromisoformat(row.finished_at or row.started_at)
-            except ValueError:
-                continue
+            parsed = parse_iso(row.finished_at or row.started_at)
+            if parsed is not None:
+                return parsed
     return None

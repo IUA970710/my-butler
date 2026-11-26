@@ -6,8 +6,12 @@
   生成失败、无产物、APP 显示旧数据。前几天没爆只是因为数据恰好非 conflict。
   修复：抽公共函数 model_precip_mm()，两处共用；build_html 分支内就地重算。
 """
+import ast
+import os
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "weather"))
 
@@ -23,9 +27,35 @@ def test_model_precip_mm_is_shared_public_helper():
     assert abs(b.model_precip_mm(pts) - 1.2) < 1e-9
 
 
+def test_build_html_conflict_branch_defines_model_mm():
+    """静态守卫（CI 无天气缓存时也能跑）：build_html 的 conflict 分支必须就地定义 model_mm。"""
+    tree = ast.parse(Path(b.__file__).read_text(encoding="utf-8"))
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build_html")
+    # 找到 if conflict 分支
+    conflict_branch = None
+    for node in ast.walk(fn):
+        if isinstance(node, ast.If):
+            test_src = ast.unparse(node.test) if hasattr(ast, "unparse") else ""
+            if "conflict" in test_src:
+                conflict_branch = node
+                break
+    assert conflict_branch is not None, "找不到 if conflict 分支"
+    assigned = {t.id for n in ast.walk(conflict_branch) if isinstance(n, ast.Assign)
+                for t in n.targets if isinstance(t, ast.Name)}
+    assert "model_mm" in assigned, "conflict 分支必须就地计算 model_mm（否则 NameError）"
+
+
 def test_build_html_conflict_true_does_not_raise_nameerror():
-    """用真实缓存数据强制 conflict=True 走完整 build_html，确保不抛 NameError。"""
-    ride_h, home_h, bias, note = b.load_pair(True)
+    """用真实缓存数据强制 conflict=True 走完整 build_html，确保不抛 NameError。
+
+    CI 无本地天气缓存且无网络时跳过（由上面的 AST 守卫覆盖），本地有缓存时实测。
+    """
+    if not os.path.exists(b.CACHE):
+        pytest.skip("天气缓存不在仓库，CI 环境跳过完整实测（AST 守卫已覆盖）")
+    try:
+        ride_h, home_h, bias, note = b.load_pair(True)
+    except SystemExit:
+        pytest.skip("天气缓存不可用，跳过完整实测（AST 守卫已覆盖）")
     dates = sorted(set(x[:10] for x in ride_h["time"]))
     if not dates:
         return  # 无数据时跳过，交给产物守卫覆盖

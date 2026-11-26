@@ -550,12 +550,17 @@ def cma_for(date):
     return None
 
 
+def model_precip_mm(pts):
+    """6 个全球模式合计降水量（mm）。源分歧判定与正文文案共用，避免两处各自漂移。"""
+    return sum(p[9] or 0 for p in pts if p[9] is not None)
+
+
 def is_source_conflict(cma, pts, nmod_max):
     """台站报雨但多数模式报干时判为源分歧（阈值与日报/提醒共用）。
 
     抽成公共函数，避免日报与出发提醒两处阈值各自漂移。
     """
-    model_mm = sum(p[9] or 0 for p in pts if p[9] is not None)
+    model_mm = model_precip_mm(pts)
     return bool(cma and cma["rain"] and model_mm < 2.0 and (nmod_max or 0) <= 1)
 
 
@@ -1410,6 +1415,9 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
     # 源分歧：必须写明"为什么模式说没雨、台站说有雨"
     conflict_html = ""
     if conflict:
+        # model_mm 在 is_source_conflict() 里是局部变量，build_html 作用域不可见；
+        # 用公共函数就地重算，避免 conflict=True 分支抛 NameError 让整份报告生成失败。
+        model_mm = model_precip_mm(pts)
         conflict_html = (
             '<tr><td style="padding:10px 30px 0;">'
             '<div style="background:#fff7e6;border-left:4px solid #f0a020;border-radius:0 10px 10px 0;'
@@ -1609,7 +1617,7 @@ def save_plan(date, ride_h, home_h, gd=None):
                 "ok": bool(adv["vents"]),
                 "windows": [{"start": round(a, 2), "end": round(b, 2)} for a, b in adv["vents"]],
                 "day_rh": round(adv["day_rh"], 1) if adv["day_rh"] is not None else None,
-                "reason": ("有降水或湿度偏高" if adv["vents"] is None else ""),
+                "reason": ("有降水或湿度偏高" if not adv["vents"] else ""),
             },
             "dry": {
                 "ok": bool(adv["drys"]),

@@ -1,0 +1,86 @@
+package com.example.butler.ui
+
+import android.content.Context
+import android.graphics.Color
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.webkit.WebViewClient
+
+/**
+ * 报告 WebView 池：三个标签各持有一个 WebView，避免切标签重复 loadUrl 大 HTML
+ * （历史问题：单 WebView 每次切 tab 重载 482KB + 未 destroy 导致泄漏）。
+ *
+ * 生命周期由调用方（ResultsScreen）持有，随结果页 remember / onDispose 统一销毁，
+ * 不放 ViewModel 或 object 单例——否则会持有已销毁 Activity，旋屏必崩。
+ *
+ * 关键设计：
+ *  1) loadedUri 用进程内 Map 记录"实际传给 loadUrl 的 uri"，不依赖 web.url 比对。
+ *     file://?v= 的 query 可能被 WebView 规范化掉，web.url != uri 会永真导致每次重组重载。
+ *  2) 同一个 WebView 不被 attach 到多个 parent；切标签时先 removeAllViews 再 addView。
+ *  3) 主题注入统一走 ReportTheme.inject；深浅色切换时对全部已加载 WebView 重新注入。
+ */
+class WebViewPool(private val context: Context) {
+
+    private val views = mutableMapOf<String, WebView>()
+    /** key -> 实际 loadUrl 的 uri；避免依赖 WebView 规范化后的 web.url 比对。 */
+    private val loadedUri = mutableMapOf<String, String>()
+    private var dark = false
+
+    fun configureDark(isDark: Boolean) {
+        dark = isDark
+        // 已加载的都重新注入，切过去才不会主题错位（新一轮"主题复发"入口）。
+        views.forEach { (_, web) ->
+            if (loadedUri.containsKey(web.tag as? String)) {
+                ReportTheme.inject(web, dark)
+            }
+        }
+    }
+
+    /** 取 key 对应的 WebView；uri 变化时（内容更新）才 loadUrl，否则直接复用。 */
+    fun get(key: String, uri: String): WebView {
+        val web = views.getOrPut(key) { create(key) }
+        web.tag = key
+        if (uri.isNotBlank() && loadedUri[key] != uri) {
+            loadedUri[key] = uri
+            web.loadUrl(uri) // onPageFinished 里按 web.tag 找到 key 再注入当前 dark
+        }
+        return web
+    }
+
+    /** 只有真正加载过内容的 WebView 才需要预热/注入；空 uri 不产生视图内容。 */
+    fun hasLoaded(key: String): Boolean = loadedUri[key]?.isNotBlank() == true
+
+    private fun create(key: String): WebView = WebView(context).apply {
+        settings.javaScriptEnabled = true       // ETF 内嵌 Chart.js 必需
+        settings.allowFileAccess = true
+        settings.domStorageEnabled = true
+        setBackgroundColor(Color.TRANSPARENT)
+        webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                // 用 tag 记录 key；主题取池当前 dark，保证与系统设置一致。
+                view?.let { ReportTheme.inject(it, dark) }
+            }
+        }
+        tag = key
+    }
+
+    /** 从宿主容器移除所有 WebView（切标签/离开结果页），避免多 parent 持有。 */
+    fun detachFrom(container: ViewGroup) {
+        container.removeAllViews()
+    }
+
+    /** 结果页销毁时统一释放，杜绝每次切 tab 泄漏一个 WebView。 */
+    fun destroyAll() {
+        views.values.forEach { web ->
+            runCatching {
+                (web.parent as? ViewGroup)?.removeView(web)
+                web.stopLoading()
+                web.clearCache(false)
+                web.destroy()
+            }
+        }
+        views.clear()
+        loadedUri.clear()
+    }
+}

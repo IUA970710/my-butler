@@ -31,8 +31,11 @@ MARKER = 'data-hd-theme="ink2"'
 
 # 手机排版修正：首帧即生效，杜绝"框不对齐 / 右边空 / 横向滑动 / 提示字重叠"。
 # 规则来自 2026-11-26 逐项敲定的设计稿（render.py 8 条规则），此处固化为静态 CSS。
+_VIEWPORT_META = '<meta name="viewport" content="width=device-width,initial-scale=1">'
+
+# 注意：不要在注入 CSS 里无条件加 viewport meta——原报告（如 ETF make_html.py）
+# 已有一个，重复 meta 会让媒体查询基准不可靠。finalize() 里改为条件注入。
 _LAYOUT_CSS = """
-<meta name="viewport" content="width=device-width,initial-scale=1">
 <style id="hd-app-theme">
 html,body{background:#14191D!important;color:#E6EBE9!important;
   -webkit-text-size-adjust:100%!important;width:100%!important;margin:0!important;}
@@ -43,6 +46,13 @@ html,body{background:#14191D!important;color:#E6EBE9!important;
   box-sizing:border-box!important;}
 canvas{max-width:100%!important;}
 table{max-width:100%!important;}
+/* ETF 横滑兜底：若原报告 CSS 未修，这里再钉死一次（1fr→minmax(0,1fr)+min-width:0） */
+@media(max-width:1100px){
+  .grid3,.summary{grid-template-columns:minmax(0,1fr)!important;min-width:0!important}
+  .card{min-width:0!important;overflow:hidden!important}
+  table{table-layout:fixed!important;width:100%!important}
+  th,td{white-space:normal!important;word-break:break-word!important}
+}
 /* 建议卡：三等分 td 单列 + 内部左右两栏（消"右边空"） */
 td[width="33.33%"]{display:block!important;float:none!important;
   width:100%!important;max-width:100%!important;padding:0 0 10px!important;}
@@ -68,6 +78,10 @@ def finalize(html: str) -> str:
     if MARKER in html:          # 幂等：避免重复注入
         return html
     out = mailkit.retheme(html, THEME)
+    # viewport meta 条件注入：源码已有则不再加，杜绝重复 meta 破坏媒体查询基准。
+    if 'name="viewport"' not in out and 'name=\'viewport\'' not in out:
+        out = out.replace('<head>', '<head>' + _VIEWPORT_META, 1) if '<head>' in out \
+            else _VIEWPORT_META + out
     # 标记写到 <html> 标签上，供 APP inject 识别。
     if '<html' in out:
         out = out.replace('<html', '<html ' + MARKER, 1)

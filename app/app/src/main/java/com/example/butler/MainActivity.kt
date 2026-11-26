@@ -87,7 +87,16 @@ private val DarkColors = darkColorScheme(
 private data class IncomingNotice(val title: String, val body: String, val createdAt: String, val target: String = "")
 
 class MainActivity : ComponentActivity() {
-    private val requestNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    // 首启引导链是否走完（系统权限 + 精确闹钟）。Compose 层弹窗必须等它为 true，
+    // 否则权限弹窗/设置页会和 Compose Dialog 叠加，用户一次看到好几个框。
+    private val startupFlowDone = mutableStateOf(false)
+    // 权限对话框关闭后才继续精确闹钟引导——两级系统 UI 串行，不并发跳转。
+    private val requestNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        try { ensureExactAlarm() } catch (e: Exception) {
+            android.util.Log.w("ButlerStartup", "exact alarm guide: ${e.message}")
+        }
+        startupFlowDone.value = true
+    }
     private val incomingNotice = mutableStateOf<IncomingNotice?>(null)
 
     private fun noticeFrom(intent: Intent?): IncomingNotice? {
@@ -148,14 +157,20 @@ class MainActivity : ComponentActivity() {
             }
         }
         // 首帧完成后再请求权限与排后台任务，避免阻塞首屏。
+        // 引导串行：需要通知权限时先弹权限框，其回调里再跳精确闹钟设置页，
+        // 两者都走完才置 startupFlowDone，Compose 弹窗据此延后，杜绝多框叠加。
         window.decorView.post {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                    != PackageManager.PERMISSION_GRANTED) {
-                    requestNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
+            val needNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            if (needNotif) {
+                requestNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                try { ensureExactAlarm() } catch (e: Exception) {
+                    android.util.Log.w("ButlerStartup", "exact alarm guide: ${e.message}")
                 }
+                startupFlowDone.value = true
             }
-            ensureExactAlarm()
             // 前台服务常驻：国产 ROM 不再冻结轮询，保证早上准时收到通知。
             try { ForegroundPollService.start(this@MainActivity) } catch (_: Exception) { }
         }
@@ -231,22 +246,30 @@ class MainActivity : ComponentActivity() {
                     cloudTasks = t; notices = n; reports = r; loading = false
                 }
             )
-            // 首次启动：弹出保活/通知引导（只一次）。
-            if (!Preferences.isPushGuideShown(this@MainActivity)) {
-                showPushGuide = true
-            }
+            // 保活引导不再一上来就弹：等系统引导链走完、且没有通知详情 occupied 时，
+            // 由下面的串行 LaunchedEffect 决定，避免"权限框 + 设置页 + 引导框"叠加。
         }
 
         // 冷启动拿到未读通知后，弹一次应用内提醒（通知栏被清/被杀时也能看到）。
+        // 前置：系统引导链走完 + 无更高优先级的通知点击详情。
         // 不设 target：纯提醒，关闭即可；要看详情点首页未读卡或通知栏直达。
-        LaunchedEffect(notices) {
-            if (!startupDialogShown && notices.isNotEmpty() && !showResults && incomingNotice.value == null) {
+        LaunchedEffect(notices, startupFlowDone.value) {
+            if (startupFlowDone.value && !startupDialogShown && notices.isNotEmpty() &&
+                !showResults && incomingNotice.value == null) {
                 startupDialogShown = true
                 incomingNotice.value = IncomingNotice(
                     title = notices.first().title,
                     body = notices.first().body,
                     createdAt = notices.first().created_at
                 )
+            }
+        }
+
+        // 保活/通知引导弹窗：等系统引导走完 + 通知详情弹窗已关闭后才弹（一次一个）。
+        LaunchedEffect(startupFlowDone.value, incomingNotice.value, notices.size) {
+            if (startupFlowDone.value && incomingNotice.value == null &&
+                !Preferences.isPushGuideShown(this@MainActivity)) {
+                showPushGuide = true
             }
         }
 
@@ -447,37 +470,45 @@ class MainActivity : ComponentActivity() {
     ) {
         onStart()
         lifecycleScope.launch {
-            // 全程兜底：缓存损坏/网络异常只允许退化为"无数据"，绝不能崩到首屏之外。
+            // 缓存快照提到 try 外，异常兜底时也能取到，避免清零 UI（"云端任务 0"老问题）。
+            var snap: com.example.butler.data.CloudSnapshot? = null
+            // 全程兜底：缓存损坏/网络异常只允许退化为"上次缓存"，绝不能崩到首屏之外。
             try {
-            // 第一阶段：本地缓存立即上屏，避免等待网络时的空白/转圈。
-            val snap = withContext(Dispatchers.IO) { CloudData.cachedSnapshot(this@MainActivity) }
-            if (snap != null && (snap.tasks.isNotEmpty() || snap.notices.isNotEmpty())) {
-                onCache(snap.tasks, visibleNotices(snap.notices), cachedReports())
-            }
-            // 第二阶段：后台并行拉取最新数据并刷新缓存。
-            val result = coroutineScope {
-                val t = async(Dispatchers.IO) { CloudTaskStore.load(this@MainActivity) }
-                val n = async(Dispatchers.IO) { CloudData.loadNotices(this@MainActivity) }
-                val w = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "weather") }
-                val e = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "etf") }
-                val f = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "flight") }
-                val plan = async(Dispatchers.IO) { CloudData.loadWeatherPlan(this@MainActivity) }
-                val tasks = t.await()
-                // 拉取失败时保留上次成功的通知缓存，绝不写空快照覆盖本地数据。
-                val notices = when (val nr = n.await()) {
-                    is CloudResult.Success -> nr.data
-                    is CloudResult.Failure -> snap?.notices ?: emptyList()
+                // 第一阶段：本地缓存立即上屏，避免等待网络时的空白/转圈。
+                snap = withContext(Dispatchers.IO) { CloudData.cachedSnapshot(this@MainActivity) }
+                if (snap != null && (snap.tasks.isNotEmpty() || snap.notices.isNotEmpty())) {
+                    onCache(snap.tasks, visibleNotices(snap.notices), cachedReports())
                 }
-                val reports = mapOf("weather" to w.await(), "etf" to e.await(), "flight" to f.await())
-                withContext(Dispatchers.IO) { CloudData.saveSnapshot(this@MainActivity, tasks, notices) }
-                // 用早晨窗口计划排"窗口前 1 小时"本地核准闹钟（完全不依赖电脑）。
-                WeatherRecheckScheduler.schedule(this@MainActivity, plan.await())
-                Triple(tasks, visibleNotices(notices), reports)
-            }
-            onDone(result.first, result.second, result.third)
+                // 第二阶段：后台并行拉取最新数据并刷新缓存。
+                val result = coroutineScope {
+                    val t = async(Dispatchers.IO) { CloudTaskStore.load(this@MainActivity) }
+                    val n = async(Dispatchers.IO) { CloudData.loadNotices(this@MainActivity) }
+                    val w = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "weather") }
+                    val e = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "etf") }
+                    val f = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "flight") }
+                    val plan = async(Dispatchers.IO) { CloudData.loadWeatherPlan(this@MainActivity) }
+                    val tasks = t.await()
+                    // 拉取失败时保留上次成功的通知缓存，绝不写空快照覆盖本地数据。
+                    val notices = when (val nr = n.await()) {
+                        is CloudResult.Success -> nr.data
+                        is CloudResult.Failure -> snap?.notices ?: emptyList()
+                    }
+                    val reports = mapOf("weather" to w.await(), "etf" to e.await(), "flight" to f.await())
+                    withContext(Dispatchers.IO) { CloudData.saveSnapshot(this@MainActivity, tasks, notices) }
+                    // 用早晨窗口计划排"窗口前 1 小时"本地核准闹钟（完全不依赖电脑）。
+                    WeatherRecheckScheduler.schedule(this@MainActivity, plan.await())
+                    Triple(tasks, visibleNotices(notices), reports)
+                }
+                onDone(result.first, result.second, result.third)
             } catch (e: Exception) {
                 android.util.Log.w("ButlerCloud", "load failed, keep cached UI: ${e.message}")
-                onDone(emptyList(), emptyList(), cachedReports())
+                // 异常兜底保留上次缓存，不清空——否则首页又显示"云端任务 0"（老问题变种）。
+                val s = snap
+                onDone(
+                    s?.tasks ?: emptyList(),
+                    s?.notices?.let { visibleNotices(it) } ?: emptyList(),
+                    cachedReports()
+                )
             }
         }
     }

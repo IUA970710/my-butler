@@ -6,6 +6,8 @@ on:
   push:
     paths:
       - 'backend/**'
+      - 'app/**'          # 改 Kotlin/Compose 也必须跑守卫（历史教训：改 app 不触发任何测试）
+      - '.github/**'
   pull_request:
   schedule:
     - cron: '0 18 * * *'   # 02:00 CST 每日全量回归
@@ -21,7 +23,10 @@ jobs:
           python-version: '3.13'
           cache: 'pip'
       - name: Install
-        run: pip install -r backend/requirements.txt
+        run: |
+          pip install -r backend/requirements.txt
+          pip install playwright
+          playwright install --with-deps chromium   # L2 产物渲染守卫需要真实浏览器内核
       - name: Run tests
         working-directory: backend
         env:

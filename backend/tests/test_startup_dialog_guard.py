@@ -1,0 +1,55 @@
+"""首启弹窗串行化 + 加载异常兜底守卫。
+
+事故背景（2026-11-26）：
+  首启同时弹通知权限框、精确闹钟设置页、PushGuide、冷启动通知详情——多个框叠加，
+  用户眼花。且 loadCloudData 异常时 onDone(emptyList...) 清空 UI，复现"云端任务 0"。
+
+闭环约束：
+  1) 权限→精确闹钟串行（权限回调里再触发精确闹钟），startupFlowDone 标记链完成。
+  2) Compose 弹窗（PushGuide/冷启动通知）必须等 startupFlowDone。
+  3) 通知详情弹窗优先级最高（incomingNotice != null 时不弹其他）。
+  4) 加载异常兜底保留缓存（onDone 不写死 emptyList）。
+"""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SRC = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "MainActivity.kt"
+
+
+def _read():
+    return SRC.read_text(encoding="utf-8")
+
+
+def test_startup_flow_serialized():
+    src = _read()
+    assert "startupFlowDone" in src, "必须有启动引导链完成标记"
+    # 精确闹钟在权限回调里触发，而不是与权限并发
+    assert "registerForActivityResult" in src
+    seg = src[src.index("private val requestNotif"):src.index("private val incomingNotice")]
+    assert "ensureExactAlarm()" in seg, "权限回调里再触发精确闹钟（两级系统 UI 串行）"
+    assert "startupFlowDone.value = true" in seg, "权限回调完成后标记引导链结束"
+
+
+def test_compose_dialogs_wait_for_startup_flow():
+    src = _read()
+    # 冷启动通知弹窗与 PushGuide 都要判断 startupFlowDone
+    assert "startupFlowDone.value && !startupDialogShown" in src, "冷启动通知弹窗要等引导链"
+    assert "startupFlowDone.value && incomingNotice.value == null" in src, "PushGuide 要等引导链且无通知详情"
+
+
+def test_notification_detail_has_top_priority():
+    src = _read()
+    # PushGuide 条件里必须排除 incomingNotice（通知点击详情优先）
+    seg = src[src.index("保活/通知引导弹窗"):]
+    seg = seg[:seg.index("\n    }")]
+    assert "incomingNotice.value == null" in seg, "通知详情弹窗显示期间不弹 PushGuide"
+
+
+def test_load_failure_keeps_cache():
+    src = _read()
+    seg = src[src.index("} catch (e: Exception) {"):
+             src.index("// 异常兜底保留上次缓存")]
+    # catch 块不允许直接 onDone(emptyList(), emptyList(), ...) 清空 UI
+    catch_body = src[src.index("android.util.Log.w(\"ButlerCloud\""):src.index("\n        }\n    }\n}")]
+    assert "onDone(emptyList(), emptyList()" not in catch_body, "异常不能清空 UI（云端任务 0 老问题）"
+    assert "s?.tasks" in catch_body and "s?.notices" in catch_body, "异常兜底必须用缓存快照 s"

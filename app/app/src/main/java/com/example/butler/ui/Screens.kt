@@ -1,6 +1,7 @@
 package com.example.butler.ui
 
-import android.webkit.WebView
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -17,8 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -370,6 +371,14 @@ fun ResultsScreen(
     initialReportTab: Int = -1
 ) {
     val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val dark = isSystemInDarkTheme()
+    // WebView 池随结果页生命周期：离开结果页统一 destroy，杜绝每切一次泄漏一个 WebView。
+    val webPool = remember { WebViewPool(context) }
+    DisposableEffect(webPool) {
+        onDispose { webPool.destroyAll() }
+    }
+    LaunchedEffect(dark) { webPool.configureDark(dark) }
     var tab by remember { mutableStateOf(if (initialReportTab >= 0) 1 else 0) }
     var reportTab by remember { mutableStateOf(if (initialReportTab >= 0) initialReportTab else 0) }
     var pendingDelete by remember { mutableStateOf<CloudTask?>(null) }
@@ -388,11 +397,11 @@ fun ResultsScreen(
         }
         // 按需组合当前页：不再用 alpha 叠放多个滚动容器/原生 WebView，
         // 否则非活动页会争抢滑动手势，导致"手指在动、页面不随动"的偶发失灵。
-        // 报告改 file:// 本地直读后，重建 WebView 的成本已很低，可以接受。
+        // 报告用 WebViewPool：池内 WebView 复用，只有活动 tab 的 WebView attach 到容器。
         Box(Modifier.fillMaxSize()) {
             when (tab) {
                 0 -> NoticeList(notices, onDismiss = onDismissNotice, onOpen = { selectedNotice = it }, onClear = onClearNotices)
-                1 -> ReportPanel(reports, reportTab) { reportTab = it }
+                1 -> ReportPanel(reports, reportTab, webPool) { reportTab = it }
                 2 -> CloudTaskList(tasks, onEditCloud, { pendingDelete = it }, onAddCloud)
             }
             if (loading) {
@@ -563,68 +572,74 @@ private val REPORT_KEYS = arrayOf("weather", "etf", "flight")
 private val REPORT_LABELS = arrayOf("天气日报", "ETF 看板", "机票监控")
 
 /**
- * 报告面板：单个 WebView 按需加载当前标签。
- * 用单 WebView 而非三个叠放，彻底消除多个原生 WebView 争抢滑动手势的问题。
- * 切标签时 loadUrl 换到对应 file:// 文件；file:// 本地直读成本低，可接受的重建代价。
+ * 报告面板：WebView 池化 + 唯一 AndroidView。
+ *
+ * 根治"切 tab 迟滞 + 每切一次泄漏一个 WebView"：
+ *  - 三个 WebView 由 [pool] 持有、各 loadUrl 一次；切 tab 只是 attach/detach，不再重复加载 482KB。
+ *  - 外层 AndroidView 用固定 key（无 key(current)），update 里只增删子 View，绝不 loadUrl。
+ *  - 非活动 WebView 不 attach，避免多原生 WebView 争抢滑动手势（历史 6f883ff 的坑）。
  */
 @Composable
-private fun ReportPanel(reports: Map<String, String>, current: Int, onSelect: (Int) -> Unit) {
+private fun ReportPanel(
+    reports: Map<String, String>,
+    current: Int,
+    pool: WebViewPool,
+    onSelect: (Int) -> Unit
+) {
+    val idx = current.coerceIn(REPORT_KEYS.indices)
+    val activeKey = REPORT_KEYS[idx]
+    // 首次进入只加载当前 tab；其余延迟预热（首屏更快，切过去也已就绪）。
+    LaunchedEffect(Unit) {
+        reports[activeKey]?.let { pool.get(activeKey, it) }
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            REPORT_KEYS.forEach { k -> reports[k]?.let { pool.get(k, it) } }
+        }, 600L)
+    }
+    // 内容更新（云端拉取新报告）时刷新池内 URI，webPool 内部只在 uri 变化时 loadUrl。
+    LaunchedEffect(reports) {
+        REPORT_KEYS.forEach { k -> reports[k]?.let { pool.get(k, it) } }
+    }
     Column(Modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = current) {
-            REPORT_LABELS.forEachIndexed { idx, label ->
-                Tab(selected = current == idx, onClick = { onSelect(idx) }, text = { Text(label) })
+        TabRow(selectedTabIndex = idx) {
+            REPORT_LABELS.forEachIndexed { i, label ->
+                Tab(selected = i == idx, onClick = { onSelect(i) }, text = { Text(label) })
             }
         }
-        val key = REPORT_KEYS[current.coerceIn(REPORT_KEYS.indices)]
-        ReportView(reports[key].orEmpty(), REPORT_LABELS[current.coerceIn(REPORT_LABELS.indices)])
+        if (reports[activeKey].isNullOrBlank()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("${REPORT_LABELS[idx]} 报告尚未生成，等待云端任务执行后自动出现",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            ReportHost(pool = pool, activeKey = activeKey)
+        }
     }
 }
 
-/** 单个报告视图：file:// 本地文件直读 + 统一护眼主题注入；仅在 URI 变化时 loadUrl。 */
+/**
+ * 唯一 WebView 宿主：factory 建一个空 FrameLayout 容器；update 把当前 key 的 WebView
+ * attach 进来。因为 AndroidView 没有随 tab 变化的 key，Compose 不会重建它。
+ */
 @Composable
-private fun ReportView(reportUri: String, label: String = "报告") {
-    val dark = isSystemInDarkTheme()
-    if (reportUri.isBlank()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("$label 报告尚未生成，等待云端任务执行后自动出现", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    } else {
-        AndroidView(
-            // file:// 比 data URI 快很多：无需编码/跨进程传大字符串。ETF 内嵌 Chart.js 需开 JS。
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.allowFileAccess = true
-                    settings.domStorageEnabled = true
-                    // 闭环：所有报告 WebView 在页面加载完成后统一注入护眼主题，
-                    // 禁止裸加载浅色邮件模板。注入逻辑集中在 ReportTheme，新增报告自动生效。
-                    webViewClient = object : android.webkit.WebViewClient() {
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            // 主题状态由 update/factory 写入 tag，保证注入值与当前组合一致
-                            view?.let { ReportTheme.inject(it, it.tag as? Boolean ?: false) }
-                        }
-                    }
-                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                    setTag(dark) // factory 首次加载：记录初始主题，onPageFinished 据此注入
-                    loadUrl(reportUri)
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-            update = { web ->
-                if (web.url != reportUri) {
-                    web.setTag(dark) // 记录当前注入的主题，供 onPageFinished 使用
-                    web.loadUrl(reportUri) // loadUrl 会在 onPageFinished 里注入主题
-                } else {
-                    // URI 未变但系统深浅色变了：直接重新注入主题，无需重载页面/联网
-                    if (web.tag as? Boolean != dark) {
-                        web.setTag(dark)
-                        ReportTheme.inject(web, dark)
-                    }
-                }
+private fun ReportHost(pool: WebViewPool, activeKey: String) {
+    AndroidView(
+        factory = { ctx ->
+            FrameLayout(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
-        )
-    }
+        },
+        modifier = Modifier.fillMaxSize(),
+        update = { container ->
+            container.removeAllViews() // detach 上一个 tab 的 WebView（不 destroy，留在池里复用）
+            val web = pool.get(activeKey, "") // uri 已在 ReportPanel 预热/加载，这里只取视图
+            container.addView(
+                web,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+        }
+    )
 }
 
 @Composable

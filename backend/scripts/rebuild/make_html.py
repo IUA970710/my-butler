@@ -77,6 +77,103 @@ for key, val in raw_data.items():
 
 data = json.dumps(raw_data, ensure_ascii=False, separators=(',', ':'))
 
+
+# ---- 服务端预渲染（治本首帧纯文字闪烁）-----------------------------------
+# 原来 summary/flowGrid/fusionGrid/marginGrid 四个空 div 全靠 JS innerHTML 填充，
+# WebView 加载 482KB 内嵌库后才执行脚本，用户先看到纯文字、0.x 秒后才出内容。
+# 这里用 Python 复刻同一套模板，首帧即带完整数值/表格/卡片，JS 只保留 Chart 初始化。
+KEYS = ['hs300', 'sse50', 'chinext']
+
+
+def _fmt(v, d=2):
+    if v is None:
+        return '-'
+    return format(float(v), ',.%df' % d)
+
+
+def _sign(v):
+    return 'pos' if v > 0 else ('neg' if v < 0 else '')
+
+
+def _chip_cls(pct):
+    return 'hi' if pct >= 90 else ('lo' if pct <= 10 else 'mid')
+
+
+def prerender_summary():
+    parts = []
+    for k in KEYS:
+        d = raw_data[k]
+        r = d['flow'][-1]
+        parts.append(
+            '<div class="sumcard"><div class="n">%s \u00b7 %s</div>'
+            '<div class="v">%s%s \u4ebf</div>'
+            '<div class="p">\u51c0\u7533\u8d4e\u5386\u53f2\u5206\u4f4d %s%% \u00b7 ETF\u6210\u4ea4\u989d %s \u4ebf</div></div>'
+            % (d['name'], r['date'], '+' if r['flow'] >= 0 else '', _fmt(r['flow']),
+               _fmt(r['flow_pct'], 1), _fmt(r['turnover'], 1)))
+    return ''.join(parts)
+
+
+def prerender_flow_grid():
+    cards = []
+    for k in KEYS:
+        d = raw_data[k]
+        rows = d['flow']
+        tbl = ''.join(
+            '<tr><td>%s</td><td class="%s">%s%s</td>'
+            '<td><span class="chip %s">%s%%</span></td>'
+            '<td>%s</td><td>%s</td></tr>'
+            % (r['date'][5:], _sign(r['flow']), '+' if r['flow'] >= 0 else '', _fmt(r['flow']),
+               _chip_cls(r['flow_pct']), _fmt(r['flow_pct'], 1),
+               _fmt(r['turnover'], 1), _fmt(r['idx_turnover'], 0))
+            for r in rows)
+        cards.append(
+            '<div class="card zoomable" data-kind="flow" data-key="%s"><h3>%s</h3>'
+            '<div class="hint">\u6700\u8fd1 %d \u4e2a\u4ea4\u6613\u65e5 \u00b7 \u51c0\u7533\u8d4e\u51c0\u989d\uff08\u4ebf\u5143\uff09</div>'
+            '<div class="chartbox"><canvas id="flow_%s"></canvas></div>'
+            '<table><thead><tr><th>\u65e5\u671f</th><th>\u51c0\u7533\u8d4e(\u4ebf)</th><th>\u5386\u53f2\u5206\u4f4d</th>'
+            '<th>\u6210\u4ea4\u989d(\u4ebf)</th><th>\u6307\u6570\u6210\u4ea4\u989d</th></tr></thead>'
+            '<tbody>%s</tbody></table></div>' % (k, d['name'], len(rows), k, tbl))
+    return ''.join(cards)
+
+
+def prerender_fusion_grid():
+    cards = []
+    for k in KEYS:
+        d = raw_data[k]
+        last = next((r for r in reversed(d['fusion'])
+                     if r.get('shares') is not None and r.get('index') is not None), None)
+        shares = _fmt(last['shares'], 1) if last else '-'
+        cards.append(
+            '<div class="card zoomable" data-kind="fusion" data-key="%s"><h3>%s</h3>'
+            '<div class="hint">%s\u70b9\u4f4d \u00d7 %s\u76f8\u5173ETF\u5408\u8ba1\u4efd\u989d \u00a0|\u00a0 \u6700\u65b0\u4efd\u989d %s \u4ebf\u4efd</div>'
+            '<div class="chartbox tall"><canvas id="fusion_%s"></canvas></div>'
+            '<div class="legend-note">\u7ea2\uff1a\u6307\u6570\u70b9\u4f4d\uff08\u5de6\u8f74\uff09 \u00a0\u84dd\uff1aETF\u5408\u8ba1\u4efd\u989d\uff08\u53f3\u8f74\uff0c\u4ebf\u4efd\uff09</div></div>'
+            % (k, d['name'], d['index'], d['name'].replace('\u5408\u8ba1', ''), shares, k))
+    return ''.join(cards)
+
+
+def prerender_margin_grid():
+    cards = []
+    for k in KEYS:
+        d = raw_data[k]
+        last = d['fin'][-1]
+        cards.append(
+            '<div class="card zoomable" data-kind="fin" data-key="%s"><h3>%s</h3>'
+            '<div class="hint">%s\uff1a\u6210\u5206\u80a1\u878d\u8d44\u4f59\u989d %s \u4ebf \u00a0ETF\u5408\u8ba1\u878d\u8d44\u4f59\u989d %s \u4ebf</div>'
+            '<div class="chartbox tall"><canvas id="margin_%s"></canvas></div>'
+            '<div class="legend-note">\u84dd\uff1a\u6210\u5206\u80a1\u878d\u8d44\u4f59\u989d\uff08\u5de6\u8f74\uff0c\u4ebf\u5143\uff09 \u00a0\u7eff\uff1aETF\u5408\u8ba1\u878d\u8d44\u4f59\u989d\uff08\u53f3\u8f74\uff0c\u4ebf\u5143\uff09</div></div>'
+            % (k, d['name'], last['date'], _fmt(last['index_fin'], 0),
+               _fmt(last['etf_fin'], 1), k))
+    return ''.join(cards)
+
+
+PRERENDER = {
+    '__SUMMARY__': prerender_summary(),
+    '__FLOWGRID__': prerender_flow_grid(),
+    '__FUSIONGRID__': prerender_fusion_grid(),
+    '__MARGINGRID__': prerender_margin_grid(),
+}
+
 HTML = r'''<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -103,10 +200,17 @@ HTML = r'''<!DOCTYPE html>
   section > h2 .num{display:inline-flex;width:26px;height:26px;border-radius:8px;
       background:var(--ink);color:#fff;align-items:center;justify-content:center;font-size:13px}
   section > .desc{color:var(--sub);font-size:12.5px;margin:0 0 14px}
-  .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-  @media(max-width:1100px){.grid3{grid-template-columns:1fr}}
+  .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;min-width:0}
+  /* 窄屏治本：1fr = minmax(auto,1fr) 会被表格 nowrap 的 min-content 撑破，
+     必须用 minmax(0,1fr) 且给 grid item .card 显式 min-width:0，杜绝横滑 7px。 */
+  @media(max-width:1100px){
+    .grid3,.summary{grid-template-columns:minmax(0,1fr)!important;min-width:0!important}
+    .card{min-width:0!important;overflow:hidden!important}
+    table{table-layout:fixed!important;width:100%!important}
+    th,td{white-space:normal!important;word-break:break-word!important}
+  }
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;
-        padding:16px 18px;box-shadow:0 2px 10px rgba(20,40,80,.04)}
+        min-width:0;padding:16px 18px;box-shadow:0 2px 10px rgba(20,40,80,.04)}
   .card h3{margin:0 0 2px;font-size:15.5px}
   .card .hint{color:var(--sub);font-size:12px;margin-bottom:10px}
   .chartbox{position:relative;height:300px}
@@ -122,8 +226,8 @@ HTML = r'''<!DOCTYPE html>
   .chip.mid{background:#eef2f8;color:#52627a}
   .pos{color:var(--red);font-weight:700}
   .neg{color:var(--green);font-weight:700}
-  .summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:6px}
-  .sumcard{background:linear-gradient(135deg,#1f3b63,#2d5290);color:#fff;border-radius:14px;padding:15px 18px}
+  .summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:6px;min-width:0}
+  .sumcard{background:linear-gradient(135deg,#1f3b63,#2d5290);color:#fff;border-radius:14px;padding:15px 18px;min-width:0}
   .sumcard .n{font-size:13px;opacity:.82}
   .sumcard .v{font-size:23px;font-weight:750;margin-top:2px}
   .sumcard .p{font-size:12px;opacity:.85;margin-top:3px}
@@ -160,21 +264,21 @@ HTML = r'''<!DOCTYPE html>
     <h1>ETF 合计看板数据报告</h1>
     <div class="sub"><span class="badge">行情/份额截至 __DATE__</span><span class="badge">净申赎截至 __FLOWDATE__</span>沪深300合计 · 上证50合计 · 创业板合计　|　数据源：公开数据独立重构（腾讯/搜狐/沪深交易所/中证指数）</div>
   </header>
-  <div class="summary" id="summary"></div>
+  <div class="summary" id="summary">__SUMMARY__</div>
   <section>
     <h2><span class="num">1</span>净申赎净额与历史分位</h2>
     <p class="desc">最近 15 个交易日，ETF 合计口径。柱高为净申赎净额（亿元），橙线为当日净申赎金额在 2024-01-01 以来的历史分位（%）。红色为流入、绿色为流出。下方融合图与融资余额图覆盖 2020 年至今。</p>
-    <div class="grid3" id="flowGrid"></div>
+    <div class="grid3" id="flowGrid">__FLOWGRID__</div>
   </section>
   <section>
     <h2><span class="num">2</span>指数走势 × ETF 合计份额（融合图）</h2>
     <p class="desc">左轴为指数点位（红线），右轴为对应宽基 ETF 合计份额（蓝线，亿份）。份额为组内全部 ETF 当日均有数据时才求和。</p>
-    <div class="grid3" id="fusionGrid"></div>
+    <div class="grid3" id="fusionGrid">__FUSIONGRID__</div>
   </section>
   <section>
     <h2><span class="num">3</span>融资余额同图对比</h2>
     <p class="desc">左轴为指数成分股融资余额合计（亿元，蓝线），右轴为对应 ETF 合计融资余额（亿元，绿线，不含融券）。</p>
-    <div class="grid3" id="marginGrid"></div>
+    <div class="grid3" id="marginGrid">__MARGINGRID__</div>
   </section>
   <footer>
     <strong>口径说明</strong>
@@ -270,57 +374,15 @@ function lineSpec(kind,k){
     ]},options:withZoom(baseOpts('成分股融资余额（亿元）','ETF合计融资余额（亿元）'))}};
 }
 
-// 顶部汇总：最新一日
-document.getElementById('summary').innerHTML=KEYS.map(k=>{
-  const d=DATA[k], r=d.flow[d.flow.length-1];
-  return `<div class="sumcard"><div class="n">${d.name} · ${r.date}</div>
-    <div class="v ${r.flow>=0?'':' '}">${r.flow>=0?'+':''}${fmt(r.flow)} 亿</div>
-    <div class="p">净申赎历史分位 ${fmt(r.flow_pct,1)}% · ETF成交额 ${fmt(r.turnover,1)} 亿</div></div>`;
-}).join('');
-
-// 1. 净申赎净额 + 历史分位
-document.getElementById('flowGrid').innerHTML=KEYS.map(k=>{
-  const d=DATA[k], rows=d.flow;
-  const tbl=rows.map(r=>{
-    const cls=r.flow_pct>=90?'hi':(r.flow_pct<=10?'lo':'mid');
-    return `<tr><td>${r.date.slice(5)}</td><td class="${sign(r.flow)}">${r.flow>=0?'+':''}${fmt(r.flow)}</td>
-      <td><span class="chip ${cls}">${fmt(r.flow_pct,1)}%</span></td>
-      <td>${fmt(r.turnover,1)}</td><td>${fmt(r.idx_turnover,0)}</td></tr>`;
-  }).join('');
-  return `<div class="card zoomable" data-kind="flow" data-key="${k}"><h3>${d.name}</h3>
-    <div class="hint">最近 ${rows.length} 个交易日 · 净申赎净额（亿元）</div>
-    <div class="chartbox"><canvas id="flow_${k}"></canvas></div>
-    <table><thead><tr><th>日期</th><th>净申赎(亿)</th><th>历史分位</th><th>成交额(亿)</th><th>指数成交额</th></tr></thead>
-    <tbody>${tbl}</tbody></table></div>`;
-}).join('');
-KEYS.forEach(k=>{
-  new Chart(document.getElementById('flow_'+k),lineSpec('flow',k).cfg);
-});
-
-// 2. 融合图
-document.getElementById('fusionGrid').innerHTML=KEYS.map(k=>{
-  const d=DATA[k];
-  const last=[...d.fusion].reverse().find(r=>r.shares!=null&&r.index!=null);
-  return `<div class="card zoomable" data-kind="fusion" data-key="${k}"><h3>${d.name}</h3>
-    <div class="hint">${d.index}点位 × ${d.name.replace('合计','')}相关ETF合计份额　|　最新份额 ${fmt(last?.shares,1)} 亿份</div>
-    <div class="chartbox tall"><canvas id="fusion_${k}"></canvas></div>
-    <div class="legend-note">红：指数点位（左轴）　蓝：ETF合计份额（右轴，亿份）</div></div>`;
-}).join('');
-KEYS.forEach(k=>{
-  new Chart(document.getElementById('fusion_'+k),lineSpec('fusion',k).cfg);
-});
-
-// 3. 融资余额
-document.getElementById('marginGrid').innerHTML=KEYS.map(k=>{
-  const d=DATA[k];
-  const last=d.fin[d.fin.length-1];
-  return `<div class="card zoomable" data-kind="fin" data-key="${k}"><h3>${d.name}</h3>
-    <div class="hint">${last.date}：成分股融资余额 ${fmt(last.index_fin,0)} 亿　ETF合计融资余额 ${fmt(last.etf_fin,1)} 亿</div>
-    <div class="chartbox tall"><canvas id="margin_${k}"></canvas></div>
-    <div class="legend-note">蓝：成分股融资余额（左轴，亿元）　绿：ETF合计融资余额（右轴，亿元）</div></div>`;
-}).join('');
-KEYS.forEach(k=>{
-  new Chart(document.getElementById('margin_'+k),lineSpec('fin',k).cfg);
+// 首屏 summary / flowGrid / fusionGrid / marginGrid 已由服务端预渲染写入 HTML，
+// JS 不再用 innerHTML 重建（这是首帧"先纯文字、0.x 秒后才完整"的根因）。
+// 这里只做图表初始化；注意 fin 类图表 canvas 前缀是 margin 而非 fin（保持一致）。
+[['flow','flow'],['fusion','fusion'],['fin','margin']].forEach(pair=>{
+  const kind=pair[0], prefix=pair[1];
+  KEYS.forEach(k=>{
+    const cv=document.getElementById(prefix+'_'+k);
+    if(cv){ new Chart(cv, lineSpec(kind,k).cfg); }
+  });
 });
 
 // 点击放大 + 弹窗缩放交互
@@ -369,6 +431,10 @@ HTML = (HTML.replace('/*__CHARTJS__*/', chartjs)
              .replace('/*__DATA__*/', data)
              .replace('__FLOWDATE__', flow_latest or '-')
              .replace('__DATE__', market_latest or '-'))
+# 服务端预渲染占位符替换（必须放在库/数据替换之后，避免占位符与数据串冲突）
+for ph, val in PRERENDER.items():
+    HTML = HTML.replace(ph, val)
+assert '__SUMMARY__' not in HTML and '__FLOWGRID__' not in HTML, '预渲染占位符未替换干净'
 path = os.path.join(OUT, 'ETF合计看板.html')
 with open(path, 'w', encoding='utf-8') as f:
     f.write(HTML)

@@ -52,9 +52,13 @@ def test_every_webview_uses_theme_inject():
 def test_report_view_follows_system_dark():
     """报告页必须跟随系统深浅色，不能写死某一种主题。"""
     src = _read("ui/Screens.kt")
-    assert "isSystemInDarkTheme()" in src, "ReportView 必须读取系统深浅色"
-    assert "setTag(dark)" in src, "必须把主题状态传给 onPageFinished 注入"
-    assert "onPageFinished" in src, "必须在页面加载完成后注入主题"
+    assert "isSystemInDarkTheme()" in src, "结果页必须读取系统深浅色"
+    assert "configureDark(dark)" in src, "深浅色变化必须通知 WebView 池重新注入"
+    # 池化后，onPageFinished 注入逻辑迁到 WebViewPool.kt（WebView 集中创建处）
+    pool = _read("ui/WebViewPool.kt")
+    assert "onPageFinished" in pool, "必须在页面加载完成后注入主题"
+    assert "ReportTheme.inject(it, dark)" in pool, "注入必须用池当前深浅色状态"
+    assert "configureDark" in pool, "池必须支持深浅色切换后对全部已加载页重新注入"
 
 
 def test_app_and_report_palette_aligned():

@@ -598,11 +598,18 @@ def main(argv):
                 '预算内含税 ≤¥%d 的达标 %d 条。此页不会发信，仅用于核对排版与判定口径。'
                 % (datetime.datetime.now().strftime('%m-%d %H:%M'), len(rows),
                    budget['total_max'], sum(1 for r in rows if r['level'] != 'none')))
+        # 预览正文必须先过 mailkit.retheme，与 notify.send 的实际发信路径同源，
+        # 否则审核看到的是换肤前的浅色版，误以为方案 2 没生效。
+        try:
+            import mailkit
+            mail_body = mailkit.retheme(body_html(cfg, rows, status, gap_note, dyn_note))
+        except Exception:
+            mail_body = body_html(cfg, rows, status, gap_note, dyn_note)
         html = ('<!doctype html><meta charset="utf-8"><title>机票低价提醒 预览</title>'
                 '<div style="max-width:760px;margin:24px auto;padding:0 16px">'
                 '<div style="font-size:12px;color:#b9770e;background:#fff8e1;'
                 'border-radius:6px;padding:8px 12px;margin-bottom:14px">%s</div>%s</div>'
-                % (note, body_html(cfg, rows, status, gap_note, dyn_note)))
+                % (note, mail_body))
         with open(out, 'w', encoding='utf-8') as f:
             f.write(html)
         log('预览已写入 %s（%d KB）' % (out, len(html.encode('utf-8')) // 1024))

@@ -1646,9 +1646,6 @@ def main():
     gd = gd_display(date, ride_h, home_h)   # 广东气象基准（失败不影响主流程）
     print(f"data ready in {time.time() - t0:.2f}s  bias={bias} ({note})  gd_base={'ON' if gd else 'OFF'}")
     html = build_html(date, ride_h, home_h, bias, note, gd=gd)
-    with open(args.out, "w", encoding="utf-8") as f:
-        f.write(html)
-    print("HTML written:", args.out, len(html), "bytes")
     # 方案2终版：APP 落地 + 邮件正文同源，首帧即深墨青绿（治本白闪/白边/隐形字）。
     # 复用 shared/report_theme.finalize：inline 换色（首帧生效）+ 手机排版 CSS 固化。
     sys.path.insert(0, os.path.join(os.path.dirname(BASE), "shared"))
@@ -1658,6 +1655,10 @@ def main():
     except Exception as e:
         print("finalize skip (fallback raw):", str(e)[:120])
         final_html = html
+    # --out 预览必须与真正发信的正文同源，否则审核看到的是换肤前的浅色版。
+    with open(args.out, "w", encoding="utf-8") as f:
+        f.write(final_html)
+    print("HTML written:", args.out, len(final_html), "bytes")
     # 同步一份到 APP 报告目录，供昊动 WebView 查看（失败不影响主流程）。
     try:
         reports = os.environ.get("REPORTS_DIR")

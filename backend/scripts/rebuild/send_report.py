@@ -291,12 +291,17 @@ def main():
 
     preview_dir = os.path.join(OUT, 'mail_preview')
     os.makedirs(preview_dir, exist_ok=True)
+    # 预览必须与真正发信的正文同源：先换肤再写文件，避免审核看到浅色旧版。
+    guard_dir = os.path.join(ROOT, 'guard')
+    if guard_dir not in sys.path:
+        sys.path.insert(0, guard_dir)
+    import mailkit
     # 预览用相对路径，直接双击即可看到图片（发信时仍用 cid）
     with open(os.path.join(preview_dir, 'daily.html'), 'w', encoding='utf-8') as f:
-        f.write(_rel_paths(daily_html, charts))
+        f.write(mailkit.retheme(_rel_paths(daily_html, charts)))
     if alert_html:
         with open(os.path.join(preview_dir, 'alert.html'), 'w', encoding='utf-8') as f:
-            f.write(_rel_paths(alert_html, charts))
+            f.write(mailkit.retheme(_rel_paths(alert_html, charts)))
     print('预览已生成:', preview_dir)
     print('图表数:', len(charts), '| 异动数:', len(alerts), [a['name'] for a in alerts])
 

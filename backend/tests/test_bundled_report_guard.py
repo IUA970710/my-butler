@@ -1,0 +1,52 @@
+"""APK 内置报告兜底守卫（2026-11-26）。
+
+用户要求「直接给改过的 APK」：报告必须内置进 assets，断网/云端异常时
+APP 仍能显示报告，而不是空白页。且内置版必须含弹窗修复标记。
+"""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = ROOT / "app" / "app" / "src" / "main"
+KT = APP / "java" / "com" / "example" / "butler" / "data" / "CloudData.kt"
+ASSETS = APP / "assets" / "reports"
+
+
+def test_app_bundles_all_three_reports():
+    """三份报告必须内置进 APK assets，保证离线可用。"""
+    for name in ("etf", "weather", "flight"):
+        f = ASSETS / f"{name}.html"
+        assert f.exists(), f"APK 缺少内置报告 {name}.html（离线会白屏）"
+        assert f.stat().st_size > 1000, f"{name}.html 内容异常"
+
+
+def test_bundled_etf_contains_modal_fixes():
+    """内置 etf.html 必须含弹窗三连修复，确保装 APK 即生效。"""
+    html = (ASSETS / "etf.html").read_text(encoding="utf-8")
+    for token in (
+        "void mChartBox.offsetWidth",
+        "suppressClickUntil",
+        "document.body.style.overflow='hidden'",
+        "lineSpec(kind,key,true)",
+    ):
+        assert token in html, f"内置报告缺少弹窗修复 {token}"
+
+
+def test_bundled_reports_match_cloud_artifacts():
+    """内置版必须与云端落地产物一致（防止内置了旧版报告）。"""
+    cloud = ROOT / "backend" / "data" / "reports"
+    for name in ("etf", "weather", "flight"):
+        a = (ASSETS / f"{name}.html").read_text(encoding="utf-8").replace("\r\n", "\n")
+        b = (cloud / f"{name}.html").read_text(encoding="utf-8").replace("\r\n", "\n")
+        assert a == b, f"{name}.html 内置版与云端产物不一致"
+
+
+def test_cloud_data_has_asset_fallback():
+    """加载逻辑必须：云端优先，失败时用本地缓存，无缓存才用 assets 内置。"""
+    src = KT.read_text(encoding="utf-8")
+    assert "readBundledReport" in src, "缺少 assets 兜底读取函数"
+    assert 'assets.open("reports/$name.html")' in src, "未从 assets 读取内置报告"
+    i_cloud = src.index("val html = readRawSafe(ctx, path)")
+    i_asset = src.index("readBundledReport(ctx, name)")
+    assert i_cloud < i_asset, "必须云端优先、assets 兜底，不能颠倒"
+    assert "if (!f.exists() || f.length() == 0L)" in src, \
+        "仅在无缓存时才用内置版，避免覆盖可能更新的缓存"

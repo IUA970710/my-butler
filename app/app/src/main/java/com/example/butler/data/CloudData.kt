@@ -143,7 +143,16 @@ object CloudData {
         null
     }
 
-    /** 拉取最新报告写入本地文件，返回 file:// URI；失败时回退到已有缓存文件。 */
+    /** 读 APK 内置报告（assets/reports/*.html）：云端拉取失败时的兜底源，
+     *  保证断网/token 异常/仓库 404 时报告页仍有可用内容，而不是空白。 */
+    private fun readBundledReport(ctx: Context, name: String): String? = try {
+        ctx.assets.open("reports/$name.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+    } catch (_: Exception) {
+        null
+    }
+
+    /** 拉取最新报告写入本地文件，返回 file:// URI；
+     *  优先级：云端 > 本地缓存 > APK 内置 assets（三级兜底，任何情况下都有报告可显示）。 */
     fun loadReportHtml(ctx: Context, name: String = "weather"): String {
         // 兼容旧路径：新目录读不到（含 404 抛错）时回退到历史文件。
         val candidates = if (name == "weather") {
@@ -151,15 +160,23 @@ object CloudData {
         } else {
             listOf("backend/data/reports/$name.html")
         }
+        var fetched: String? = null
         for (path in candidates) {
             val html = readRawSafe(ctx, path)
-            if (!html.isNullOrBlank()) {
-                // 只在内容变化时写文件，避免每次刷新都更新 mtime 导致 WebView 重载。
-                val f = reportCacheFile(ctx, name)
-                if (!f.exists() || f.readText(Charsets.UTF_8) != html) {
-                    atomicWrite(f, html)
-                }
-                break
+            if (!html.isNullOrBlank()) { fetched = html; break }
+        }
+        // 只在内容变化时写文件，避免每次刷新都更新 mtime 导致 WebView 重载。
+        if (!fetched.isNullOrBlank()) {
+            val f = reportCacheFile(ctx, name)
+            if (!f.exists() || f.readText(Charsets.UTF_8) != fetched) {
+                atomicWrite(f, fetched)
+            }
+        } else {
+            // 云端拉取失败：本地已有缓存则保留（不覆盖，可能是更新的版本）；
+            // 连缓存都没有（首次离线安装）才用 APK 内置版本，杜绝空白页。
+            val f = reportCacheFile(ctx, name)
+            if (!f.exists() || f.length() == 0L) {
+                readBundledReport(ctx, name)?.let { atomicWrite(f, it) }
             }
         }
         return reportFileUri(ctx, name)

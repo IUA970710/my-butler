@@ -131,7 +131,10 @@ def margin_chart(key, d):
 
 
 def flow_chart(data, keys):
-    """最近 15 个交易日净申赎柱状图，三组纵向排列。"""
+    """最近 12 个交易日净申赎柱状图，三组纵向排列。
+
+    文件名/cid 沿用历史 flow_15d，避免改动下游引用；窗口长度以本函数为准。
+    """
     import matplotlib.pyplot as plt
     from matplotlib.ticker import FuncFormatter
 
@@ -143,7 +146,7 @@ def flow_chart(data, keys):
         axes = [axes]
     for ax, k in zip(axes, keys):
         d = data[k]
-        rows = d['flow']
+        rows = d['flow'][-12:]  # 只画最近 12 个交易日，趋势足够且与 3 日文字不冗余
         labels = [r['date'][5:] for r in rows]
         vals = [r.get('flow') or 0 for r in rows]
         colors = [RED if v >= 0 else GREEN for v in vals]

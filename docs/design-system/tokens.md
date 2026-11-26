@@ -56,15 +56,16 @@
 | token | 值 | 用途 |
 |---|---|---|
 | `font.title` | `20px` | 页标题 |
-| `font.section` | `18px` | 卡片标题（方案C 键值卡） |
-| `font.metric` | `22px` | 指标格大数（方案C） |
-| `font.label` | `16px` | 指标格标签 / 正文（移动端 ≥16px） |
-| `font.body` | `13px` | 表格正文 / 辅助（仅 PC 邮件窄表） |
-| `font.caption` | `12px` | 说明 / 副标题 |
+| `font.section` | `16px` | 分区标题 / 日期行 |
+| `font.metric` | `20px` | 3×3 矩阵数值（**字重 500**，不用 700） |
+| `font.label` | `14px` | 矩阵格标签 / 正文 |
+| `font.body` | `13px` | APP 报告辅助文字 |
+| `font.caption` | `12px` | 历史分位 / 说明（邮件端下限） |
 | `font.foot` | `11.5px` | 脚注 |
 
-- 依据：WCAG / Material 正文建议 ≥16px；用户 2026-11-26 反馈手机字体偏小，
-  已将邮件卡片标签 15px / 数值 17px 加粗、标题 17px。移动端正文不得低于 15px。
+- 依据：WCAG / Material 正文建议 ≥16px；用户 2026-11-26 反馈方案 C 的 22px/700
+  「字体太锐利」，定稿 L-06 把矩阵数值降为 **20px/500**、标签 14px、分位 12px。
+  移动端正文不得低于 12px（邮件端 mailkit H4 硬规则）。
 
 ## 4. 间距 / 圆角 / 材质令牌
 
@@ -80,14 +81,18 @@
 
 ## 5. 组件令牌（已认可的排列规则）
 
-### 5.1 键值卡片（最新交易日 / 最近3日）— 方案 C
-- 单列卡片，卡片内 **2×2 指标网格**：标签在上、大数在下（消"中间空"）。
-- 每格 50% 宽、底色 `color.bg.soft`，格间距用 table `cellspacing=8`。
-- 标签 16px 次要色；数值 22px 加粗；卡片标题 18px 加粗、下边距 10px；格内边距 12px。
-- **每格内容 inline `text-align:center`**：模板全局 CSS 的 `td{text-align:right}` 会让浏览器预览
+### 5.1 净申赎速览矩阵（**L-06，取代 L-05 方案 C**）
+- 一屏看完：每个交易日一行日期（邮件端 `colspan=3`，APP 端独占一行），
+  下面一行 3 个等宽指标格（日期 × 3 指数），右下角不留空。
+- 每格：标的标签 14px → 数值 20px/500（红涨绿跌）→ 历史分位 12px。
+  **三个日期都要标分位**，不能只标最新日。
+- 删除用户不关心的 ETF成交额 / 指数成交额；长趋势交给下方柱状图，完整明细在 Excel。
+- **每格 inline `text-align:center`**：模板全局 CSS 的 `td{text-align:right}` 会让浏览器预览
   左右分叉、邮件端 `<style>` 剥离后全贴左，内联居中才能保证两端一致。
-- 邮件端用 inline style + table，禁用 CSS grid / align=right（会剥离或被拉宽）。
-- 定稿记录见 `layout-decisions.md` L-05。
+- 邮件端用 inline style + table（单行最多 3 格，满足 mailkit H1），禁用 CSS grid / align=right。
+- APP 端 6 张长序列图（融合 3 + 融资 3）默认 `<details>` 折叠，展开后两帧再建图，
+  避免 0×0 空白（与弹窗空白同类根因）。
+- 定稿记录见 `layout-decisions.md` L-06；旧方案 C 不再使用。
 
 ### 5.2 异动提示卡
 - 背景 `color.up` 的 soft（`#3A2426`），警示文字 `color.up`。

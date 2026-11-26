@@ -41,3 +41,6 @@ backend/scripts/shared/auto_sleep_state.json
 
 # 邮件预览运行产物（本地审核用，不入库）
 backend/scripts/output/
+
+# 邮件门禁运行日志
+backend/scripts/rebuild/guard/logs/

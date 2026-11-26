@@ -117,6 +117,8 @@ ROLE_MAP = {
     '#f8f9fa': 'bg_soft', '#f4f6fa': 'bg_page', '#f8fafc': 'bg_soft',
     '#f6f9fc': 'bg_soft', '#f7fafd': 'bg_soft', '#eef2f7': 'bg_soft',
     '#eaf1f8': 'bg_soft', '#edf1f6': 'bg_soft', '#f3f4f6': 'bg_soft',
+    '#f2fbf9': 'bg_soft',   # 天气报告「广东应急气象」浅绿卡
+    '#cdeee8': 'line', '#0f766e': 'link',   # 同上卡片的描边与深色标题
     '#202124': 'text', '#1b2738': 'text', '#0f172a': 'text',
     '#1f2a37': 'text', '#3c4043': 'text', '#222222': 'text', '#333333': 'text',
     '#5f6368': 'text_sub', '#65748b': 'text_sub', '#7b8794': 'text_sub',

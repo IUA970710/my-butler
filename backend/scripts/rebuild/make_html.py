@@ -183,7 +183,7 @@ HTML = r'''<!DOCTYPE html>
 <style>
   :root{
     --bg:#f4f6fa; --card:#ffffff; --ink:#1b2738; --sub:#65748b; --line:#e4e9f0;
-    --blue:#2563eb; --red:#e04444; --green:#0f9d70; --amber:#e8a13a;
+    /*hd:keep*/--blue:#2563eb; --red:#e04444; /*hd:keep*/--green:#0f9d70; --amber:#e8a13a;
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);
@@ -227,7 +227,9 @@ HTML = r'''<!DOCTYPE html>
   .pos{color:var(--red);font-weight:700}
   .neg{color:var(--green);font-weight:700}
   .summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:6px;min-width:0}
-  .sumcard{background:linear-gradient(135deg,#1f3b63,#2d5290);color:#fff;border-radius:14px;padding:15px 18px;min-width:0}
+  /* 方案2深墨青绿：与天气/机票卡统一（原蓝渐变在深色页里成了孤岛）。
+     色值前的 hd:keep 哨兵保住渐变不被 retheme 改成纯深色块；文字用 ink 浅色。 */
+  .sumcard{background:linear-gradient(135deg,/*hd:keep*/#242C32,/*hd:keep*/#1D2429);color:/*hd:keep*/#E6EBE9;border-radius:14px;padding:15px 18px;min-width:0}
   .sumcard .n{font-size:13px;opacity:.82}
   .sumcard .v{font-size:23px;font-weight:750;margin-top:2px}
   .sumcard .p{font-size:12px;opacity:.85;margin-top:3px}
@@ -311,7 +313,8 @@ HTML = r'''<!DOCTYPE html>
 <script>const DATA=/*__DATA__*/;</script>
 <script>
 const KEYS=['hs300','sse50','chinext'];
-const C={blue:'#2563eb',red:'#e04444',green:'#0f9d70',amber:'#e8a13a'};
+// hd:keep 哨兵：蓝/绿是多序列区分色（成分股 vs ETF），主题换肤不得撞成同一色。
+const C={blue:'/*hd:keep*/#2563eb',red:'#e04444',green:'/*hd:keep*/#0f9d70',amber:'#e8a13a'};
 const fmt=(v,d=2)=>v==null?'-':Number(v).toLocaleString('zh-CN',{minimumFractionDigits:d,maximumFractionDigits:d});
 const sign=v=>v>0?'pos':(v<0?'neg':'');
 const baseOpts=(yl,y1l)=>({
@@ -327,22 +330,26 @@ const baseOpts=(yl,y1l)=>({
        ticks:{font:{size:10},color:'#8a97a8'},grid:{drawOnChartArea:false}}
   }
 });
-// 六张长序列折线图共用：滚轮缩放 + 拖拽平移（仅 X 轴），带边界限制
-const withZoom=opt=>{
+// 六张长序列折线图共用缩放配置。
+// 内嵌图(interactive=false)：禁 pan/pinch——Chart.js 的拖拽/双指手势会吞掉
+// 移动端的页面纵向滑动，导致"其他页顺畅、唯独 ETF 页卡"（用户 2026-11-26 反馈）。
+// 点击放大进 modal 后仍可用滚轮/拖拽看细节，交互不受损。
+const withZoom=(opt,interactive)=>{
   opt.plugins.zoom={
     limits:{x:{min:'original',max:'original'}},
-    pan:{enabled:true,mode:'x'},
-    zoom:{wheel:{enabled:true,speed:0.08},pinch:{enabled:true},mode:'x'}
+    pan:{enabled:interactive===true,mode:'x'},
+    zoom:{wheel:{enabled:interactive===true,speed:0.08},
+          pinch:{enabled:interactive===true},mode:'x'}
   };
   return opt;
 };
 // 返回全新配置对象，供内嵌图与放大图各自独立使用（避免共享 options 被 Chart.js 改写）
-function lineSpec(kind,k){
+function lineSpec(kind,k,interactive){
   const d=DATA[k];
   if(kind==='flow'){
     const rows=d.flow;
     const colors=rows.map(r=>r.flow>=0?'rgba(224,68,68,.78)':'rgba(15,157,112,.78)');
-    const opt=withZoom(baseOpts('净申赎净额（亿元）','历史分位（%）'));
+    const opt=withZoom(baseOpts('净申赎净额（亿元）','历史分位（%）'),interactive);
     opt.scales.y1.min=0;opt.scales.y1.max=100;
     return {title:d.name+' · 净申赎净额与历史分位',
       hint:'柱：净申赎净额（左轴，亿元）　橙线：历史分位（右轴，%）　红柱流入 / 绿柱流出',
@@ -362,7 +369,7 @@ function lineSpec(kind,k){
          backgroundColor:C.red,borderWidth:1.6,pointRadius:0,tension:.15},
         {label:d.name+'份额',data:rows.map(r=>r.shares),yAxisID:'y1',borderColor:C.blue,
          backgroundColor:C.blue,borderWidth:1.6,pointRadius:0,tension:.15}
-      ]},options:withZoom(baseOpts('指数点位','ETF合计份额（亿份）'))}};
+      ]},options:withZoom(baseOpts('指数点位','ETF合计份额（亿份）'),interactive)}};
   }
   return {title:d.name+' · 融资余额同图对比',
     hint:'蓝：成分股融资余额（左轴，亿元）　绿：ETF合计融资余额（右轴，亿元）',
@@ -371,7 +378,7 @@ function lineSpec(kind,k){
        backgroundColor:C.blue,borderWidth:1.6,pointRadius:0,tension:.15},
       {label:'ETF合计融资余额',data:rows.map(r=>r.etf_fin),yAxisID:'y1',borderColor:C.green,
        backgroundColor:C.green,borderWidth:1.6,pointRadius:0,tension:.15}
-    ]},options:withZoom(baseOpts('成分股融资余额（亿元）','ETF合计融资余额（亿元）'))}};
+    ]},options:withZoom(baseOpts('成分股融资余额（亿元）','ETF合计融资余额（亿元）'),interactive)}};
 }
 
 // 首屏 summary / flowGrid / fusionGrid / marginGrid 已由服务端预渲染写入 HTML，
@@ -389,7 +396,7 @@ function lineSpec(kind,k){
 const modal=document.getElementById('modal'), mChartBox=document.querySelector('.modal-chart');
 let mChart=null;
 function openModal(kind,key){
-  const spec=lineSpec(kind,key);
+  const spec=lineSpec(kind,key,true);  // 放大模式保留 pan/pinch，看细节不受损
   document.getElementById('mTitle').textContent=spec.title;
   document.getElementById('mHint').textContent=spec.hint;
   mChartBox.innerHTML='<canvas id="mChart"></canvas>';

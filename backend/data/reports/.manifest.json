@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-26T13:56:07",
+  "generated_at": "2026-11-26T14:32:34",
   "files": {
     "weather.html": {
       "sha256": "b27aba6ca11a24a20d67111a8433f97cb926d345fe00b72f87e8f54cd5f662ad",
@@ -7,7 +7,7 @@
       "data_date": "2026-11-26",
       "generators": {
         "backend/scripts/weather/build_report.py": "b47155ba8c15157463e6664c1980f5ea7564ad252429288971379af69c26d348",
-        "backend/scripts/shared/report_theme.py": "fc9c7d8be9cb6a96b927c276b8635d4919f758c131079525d99193e860aa1349"
+        "backend/scripts/shared/report_theme.py": "6376cc0e03e4cf6dd0166b761c36aafbef0dbc71e1f73c4651281ee19d84f253"
       }
     },
     "weather_plan.json": {
@@ -19,12 +19,12 @@
       }
     },
     "etf.html": {
-      "sha256": "66727c149c4fa71349227e081394c6f082210d61db9f3267c4de79acf02a6b8b",
-      "bytes": 492999,
+      "sha256": "77d73979cb57805815ede887efb11a7e02e8b743bd700cd9bfb38f3892e5fb41",
+      "bytes": 494209,
       "data_date": "2026-11-25",
       "generators": {
-        "backend/scripts/rebuild/make_html.py": "35439007083369bccf15503da8887a1b2769a9ba98e5fb15620aeb6e595bc3ba",
-        "backend/scripts/shared/report_theme.py": "fc9c7d8be9cb6a96b927c276b8635d4919f758c131079525d99193e860aa1349",
+        "backend/scripts/rebuild/make_html.py": "3f942f63bfd11c46e83c368a3b977d20c6ba4aeef0cd937605636a98224317cd",
+        "backend/scripts/shared/report_theme.py": "6376cc0e03e4cf6dd0166b761c36aafbef0dbc71e1f73c4651281ee19d84f253",
         "backend/scripts/rebuild/daily_update.py": "99526b03f9a6af4cbbde9d1e27df3187fe7a5f72c5267b26d5d6f5cf962a0260"
       }
     },
@@ -34,7 +34,7 @@
       "data_date": "2026-11-26",
       "generators": {
         "backend/scripts/rebuild/flight/check.py": "95b0143eadf5ecb676b1d882bf50b8bf5b5669ad22ab70d9aa090446d3a738dd",
-        "backend/scripts/shared/report_theme.py": "fc9c7d8be9cb6a96b927c276b8635d4919f758c131079525d99193e860aa1349"
+        "backend/scripts/shared/report_theme.py": "6376cc0e03e4cf6dd0166b761c36aafbef0dbc71e1f73c4651281ee19d84f253"
       }
     }
   }

@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
-"""发送每日整体报告与异动提醒邮件。
+"""发送 ETF 每日报告邮件（异动提示已合并进同一封，不再单独发提醒）。
 
 用法：
-    python send_report.py            # 发送日报；有异动（分位>85%）时另发提醒
+    python send_report.py            # 发送日报；有异动（分位>85%）时在正文顶部提示，主题标注
     python send_report.py --dry-run  # 只生成预览，不发信
-    python send_report.py --alert-only
+
+异动合封（用户 2026-11-26 要求，节省邮箱空间）：日报正文顶部已有 alertbox 提示区，
+原实现又额外发一封独立异动邮件，导致同一天两封。现在只发一封，异动作为正文区块。
+--alert-only 保留为兼容参数（等同普通发送），避免历史调用报错。
 
 配置：rebuild/mail_config.json
     {
@@ -226,28 +229,6 @@ def build_daily_html(latest, rows, alerts, detail, charts=None, chart_latest='')
                             chart_flow, fusion_block, margin_block)
 
 
-def build_alert_html(latest, alerts, charts=None):
-    # 与日报同样改成单列卡片，避免 4 列宽表在手机上撑破容器
-    cards = ''.join(_mobile_card(
-        '%s · %s' % (a['name'], a['date']), [
-            ('净申赎(亿元)', '<span class="pos">%s%s</span>'
-             % ('+' if a['flow'] >= 0 else '', fmt(a['flow']))),
-            ('历史分位', '<span class="hi">%s%%</span>' % fmt(a['flow_pct'], 1)),
-        ]) for a in alerts)
-    chart = _img(charts, 'flow_15d', '最近 15 个交易日净申赎')
-    return """<html><head><meta charset="utf-8">%s</head>
-    <body style="background:#f4f6fa;margin:0;padding:16px 12px">
-    <div style="max-width:760px;margin:0 auto;background:#ffffff;border-radius:12px;
-                padding:18px;border:1px solid #e4e9f0">
-      <div style="font-size:20px;font-weight:700;color:#202124;margin:0 0 4px">⚠ ETF 净申赎异动提醒</div>
-      <div style="color:#65748b;font-size:12px;margin-bottom:18px">数据日期 %s　|　触发条件：历史分位 &gt; %d%%</div>
-      <div style="background:#fdf3f3;border:1px solid #f3c9c9;border-radius:10px;padding:14px 16px;margin:10px 0;font-size:13px;line-height:1.7">以下标的当日净申赎处于历史高位（分位 &gt; %d%%），建议关注：</div>
-      %s
-      %s
-      <div style="color:#8a97a8;font-size:12px;margin-top:20px;border-top:1px solid #e4e9f0;padding-top:12px;line-height:1.7">此为自动提醒邮件。分位越高表示当日净申赎金额在 2024-01-01 以来序列中越极端。</div>
-    </div></body></html>""" % (_style(), latest, int(ALERT_PCT), int(ALERT_PCT), cards, chart)
-
-
 def _rel_paths(html, charts):
     """把 cid:xxx 换成 charts/xxx.png，使本地预览可以直接显示图片。"""
     def sub(m):
@@ -287,7 +268,6 @@ def main():
     charts = {} if args.no_charts else mail_charts.build_all(data, KEYS)
     daily_html = build_daily_html(latest, rows, alerts, detail, charts=charts,
                                   chart_latest=chart_latest)
-    alert_html = build_alert_html(latest, alerts, charts) if alerts else ''
 
     preview_dir = os.path.join(OUT, 'mail_preview')
     os.makedirs(preview_dir, exist_ok=True)
@@ -299,9 +279,6 @@ def main():
     # 预览用相对路径，直接双击即可看到图片（发信时仍用 cid）
     with open(os.path.join(preview_dir, 'daily.html'), 'w', encoding='utf-8') as f:
         f.write(mailkit.retheme(_rel_paths(daily_html, charts)))
-    if alert_html:
-        with open(os.path.join(preview_dir, 'alert.html'), 'w', encoding='utf-8') as f:
-            f.write(mailkit.retheme(_rel_paths(alert_html, charts)))
     print('预览已生成:', preview_dir)
     print('图表数:', len(charts), '| 异动数:', len(alerts), [a['name'] for a in alerts])
 
@@ -317,15 +294,14 @@ def main():
         print('mail_config.json 尚未填入 auth_code（QQ 邮箱授权码），未发送。')
         return 2
 
+    # 合封：只发一封日报，异动已在正文顶部 alertbox，主题加标记便于一眼识别。
+    subject = 'ETF 合计看板 · %s 每日报告' % latest
+    if alerts:
+        subject = '⚠ %s（含 %d 项异动）' % (subject, len(alerts))
     try:
-        if not args.alert_only:
-            send(cfg, 'ETF 合计看板 · %s 每日报告' % latest, daily_html, charts)
-            print('日报已发送 ->', ', '.join(cfg['to']), '| 内嵌图 %d 张' % len(charts))
-        if alerts:
-            alert_imgs = {k: v for k, v in charts.items() if k == 'flow_15d'}
-            send(cfg, '⚠ 异动提醒 · %s（%d 个标的 > %d%%）' % (latest, len(alerts), int(ALERT_PCT)),
-                 alert_html, alert_imgs)
-            print('异动提醒已发送 ->', ', '.join(cfg['to']))
+        send(cfg, subject, daily_html, charts)
+        print('日报已发送 ->', ', '.join(cfg['to']),
+              '| 内嵌图 %d 张' % len(charts), '| 异动 %d 项（已并入正文）' % len(alerts))
     except Exception as e:
         print('发送失败:', e)
         return 1

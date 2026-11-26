@@ -66,6 +66,11 @@ td[width="33.33%"]>div[style*="border"]>div:nth-child(4){grid-column:2;grid-row:
 td[width="33.33%"]>div[style*="border"]>div:nth-child(5){grid-column:2;grid-row:3;margin-top:3px!important;}
 /* 隐藏图表操作提示伪元素（功能保留，仅去与网格重叠的文字） */
 .card.zoomable .chartbox::after{content:none!important;display:none!important;}
+/* ETF 页滑动不跟手兜底：内嵌图只响应点击放大，触摸纵向滑动交还页面滚动。
+   pan/pinch 已在源码 make_html.py 关闭；这里再钉死 touch-action 防产物漏改。 */
+.chartbox canvas{touch-action:pan-y!important;}
+/* ETF 汇总卡与天气/机票统一为方案2卡片色（原蓝渐变在深色页里成孤岛）。 */
+.sumcard{background:linear-gradient(135deg,#242C32,#1D2429)!important;color:#E6EBE9!important;}
 .sumcard .v{font-variant-numeric:tabular-nums;}
 </style>
 """

@@ -12,11 +12,15 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from .config import load_env
-from .observability import configure, error, info
+from .observability import configure, error
 from .registry import Registry
 from .runner import run_due, run_one
 from .scheduler import schedule_report
 from .storage import get_storage
+
+
+def _print_json(value: object) -> None:
+    print(json.dumps(value, ensure_ascii=False, indent=2))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,21 +47,21 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.cmd == "list":
-            print(json.dumps(schedule_report(registry), ensure_ascii=False, indent=2))
+            _print_json(schedule_report(registry))
 
         elif args.cmd == "run":
             if args.task:
                 result = run_one(registry, storage, args.task, dry_run=args.dry, force=args.force)
-                print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2) if result else "task not found")
+                _print_json(result.to_dict() if result else "task not found")
             else:
                 results = run_due(registry, storage, window_min=args.window, dry_run=args.dry)
-                print(json.dumps([r.to_dict() for r in results], ensure_ascii=False, indent=2))
+                _print_json([r.to_dict() for r in results])
 
         elif args.cmd == "results":
-            print(json.dumps([r.to_dict() for r in storage.read_results()], ensure_ascii=False, indent=2))
+            _print_json([r.to_dict() for r in storage.read_results()])
 
         elif args.cmd == "notices":
-            print(json.dumps([n.to_dict() for n in storage.read_notices()], ensure_ascii=False, indent=2))
+            _print_json([n.to_dict() for n in storage.read_notices()])
 
         elif args.cmd == "serve":
             import uvicorn

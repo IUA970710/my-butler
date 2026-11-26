@@ -16,6 +16,18 @@ from .observability import info, warn
 MAX_NOTICES = 500
 
 
+def _read_json(path: Path, default: Any) -> Any:
+    """读 JSON；缺文件或坏数据按 default 兜底（历史文件容错）。"""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def _write_json(path: Path, data: Any, *, indent: int | None = None) -> None:
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=indent), encoding="utf-8")
+
+
 class Storage(Protocol):
     def write_result(self, result: RunResult) -> None: ...
     def read_results(self, task_id: str | None = None, limit: int = 50) -> list[RunResult]: ...
@@ -32,7 +44,7 @@ class LocalStorage:
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.notices_file.parent.mkdir(parents=True, exist_ok=True)
         if not self.notices_file.exists():
-            self.notices_file.write_text("[]", encoding="utf-8")
+            _write_json(self.notices_file, [])
 
     def _result_path(self, task_id: str) -> Path:
         return self.runs_dir / f"{task_id}.jsonl"
@@ -58,16 +70,11 @@ class LocalStorage:
         notices = self._read_notices_raw()
         notices.append(notice.to_dict())
         notices = notices[-MAX_NOTICES:]
-        self.notices_file.write_text(
-            json.dumps(notices, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        _write_json(self.notices_file, notices, indent=2)
         info("notice_written", notice_id=notice.id, task_id=notice.task_id, level=notice.level)
 
     def _read_notices_raw(self) -> list[dict[str, Any]]:
-        try:
-            return json.loads(self.notices_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return []
+        return _read_json(self.notices_file, [])
 
     def read_notices(self, since: str | None = None, limit: int = 100) -> list[Notice]:
         rows = [Notice.from_dict(d) for d in self._read_notices_raw()]
@@ -81,9 +88,7 @@ class LocalStorage:
         for row in rows:
             if row.get("id") in ids:
                 row["consumed"] = True
-        self.notices_file.write_text(
-            json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        _write_json(self.notices_file, rows, indent=2)
 
 
 class GitHubStorage(LocalStorage):

@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import com.example.butler.data.CloudData
@@ -589,11 +590,13 @@ private fun ReportPanel(
     val idx = current.coerceIn(REPORT_KEYS.indices)
     val activeKey = REPORT_KEYS[idx]
     // 首次进入只加载当前 tab；其余延迟预热（首屏更快，切过去也已就绪）。
+    // P0 修复：原用 Handler.postDelayed，快速切页销毁后回调仍执行 -> 对已销毁的
+    // WebView loadUrl 会抛 "WebView was destroyed" 闪退。改用协程 delay：
+    // LaunchedEffect 随 composable 离开自动取消，杜绝销毁后回调。
     LaunchedEffect(Unit) {
         reports[activeKey]?.let { pool.get(activeKey, it) }
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            REPORT_KEYS.forEach { k -> reports[k]?.let { pool.get(k, it) } }
-        }, 600L)
+        delay(600L)
+        REPORT_KEYS.forEach { k -> reports[k]?.let { pool.get(k, it) } }
     }
     // 内容更新（云端拉取新报告）时刷新池内 URI，webPool 内部只在 uri 变化时 loadUrl。
     LaunchedEffect(reports) {
@@ -633,11 +636,17 @@ private fun ReportHost(pool: WebViewPool, activeKey: String) {
         update = { container ->
             container.removeAllViews() // detach 上一个 tab 的 WebView（不 destroy，留在池里复用）
             val web = pool.get(activeKey, "") // uri 已在 ReportPanel 预热/加载，这里只取视图
-            container.addView(
-                web,
-                ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            )
+            // P0 修复：快速切 tab 时 web 可能仍挂在旧 FrameLayout 上，直接 addView 会抛
+            // "child already has a parent" 闪退。先从任意旧 parent 摘除再 attach，
+            // 并整段兜底——任何 View 操作失败只允许退化为空容器，绝不让异常上抛主线程。
+            runCatching {
+                (web.parent as? ViewGroup)?.removeView(web)
+                container.addView(
+                    web,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+            }
         }
     )
 }

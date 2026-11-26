@@ -3,8 +3,11 @@ package com.example.butler.notify
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,10 +32,30 @@ class ForegroundPollService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!running) {
             running = true
-            startForeground(Notifier.FOREGROUND_ID, Notifier.foregroundNotification(this))
+            // 兜底：前台服务在任何 ROM 上都必须"起不来也不闪退"。
+            // Android 14+ 缺类型权限会抛 MissingForegroundServiceTypeException；
+            // 国产 ROM 拒绝后台前台服务会抛 ForegroundServiceStartNotAllowedException。
+            // 两种都降级为普通轮询（WorkManager/闹钟仍在），绝不把异常抛出去杀进程。
+            val foregroundOk = try {
+                val notification = Notifier.foregroundNotification(this)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ServiceCompat.startForeground(
+                        this, Notifier.FOREGROUND_ID, notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    startForeground(Notifier.FOREGROUND_ID, notification)
+                }
+                true
+            } catch (e: Exception) {
+                Log.w("ForegroundPoll", "startForeground unavailable, degrade to normal polling: ${e.message}")
+                false
+            }
             scope.launch {
                 // 启动即拉一次，随后每 15 分钟轮询。
-                PollWorker.triggerNow(this@ForegroundPollService)
+                try { PollWorker.triggerNow(this@ForegroundPollService) }
+                catch (e: Exception) { Log.w("ForegroundPoll", "initial poll failed: ${e.message}") }
                 while (true) {
                     delay(15 * 60 * 1000L)
                     try {
@@ -42,8 +65,9 @@ class ForegroundPollService : Service() {
                     }
                 }
             }
+            // 前台未起来时不要假装 STICKY 保活（系统会反复重建仍失败），退回普通服务即可。
+            return if (foregroundOk) START_STICKY else START_NOT_STICKY
         }
-        // 被系统杀掉后自动重建，保住推送链路。
         return START_STICKY
     }
 

@@ -9,6 +9,7 @@ object Preferences {
     private const val KEY_REPO = "github_repo"
     private const val KEY_LAST_NOTICE = "last_notice_id"
     private const val KEY_HIDDEN_NOTICES = "hidden_notice_ids"
+    private const val KEY_NOTICE_BASELINE = "notice_baseline"
     private const val KEY_EXACT_ALARM_ASKED = "exact_alarm_asked"
     private const val KEY_PUSH_GUIDE_SHOWN = "push_guide_shown"
     private const val DEFAULT_REPO = "IUA970710/my-butler"
@@ -35,6 +36,14 @@ object Preferences {
         val next = (getHiddenNoticeIds(ctx) + ids).toList().takeLast(MAX_HIDDEN).toSet()
         prefs(ctx).edit().putStringSet(KEY_HIDDEN_NOTICES, next).apply()
     }
+
+    /**
+     * 通知基线时间：首次安装时把云端已有通知的时间记为水位，历史不再刷屏；
+     * 只有 created_at 严格晚于基线的"新动态"才进执行动态列表。
+     */
+    fun getNoticeBaseline(ctx: Context): String = prefs(ctx).getString(KEY_NOTICE_BASELINE, "").orEmpty()
+    fun setNoticeBaseline(ctx: Context, createdAt: String) =
+        prefs(ctx).edit().putString(KEY_NOTICE_BASELINE, createdAt).apply()
 
     fun isExactAlarmAsked(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_EXACT_ALARM_ASKED, false)
     fun markExactAlarmAsked(ctx: Context) = prefs(ctx).edit().putBoolean(KEY_EXACT_ALARM_ASKED, true).apply()

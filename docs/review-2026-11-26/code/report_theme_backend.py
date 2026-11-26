@@ -1,0 +1,98 @@
+# -*- coding: utf-8 -*-
+"""报告终版处理：一份 HTML，落地即方案2深墨青绿（治本白闪 + 排版固化）。
+
+背景（2026-11-26 用户反馈）：
+  APP 报告 WebView 加载的是后端邮件模板（写死浅色），靠 ReportTheme.inject 在
+  onPageFinished 事后换肤 -> 首帧必然白闪 0.x 秒；且 JS 逐个 DOM 换肤漏了
+  <b>/<a>/border，导致关键数值"隐形"、机票白边、排版错位。
+
+治本方案：报告落地到 backend/data/reports/ 供 APP 读取前，先经过本模块：
+  1) retheme(ink) —— 颜色字符串替换成方案2色板（inline style，首帧即深色，无闪）；
+  2) 注入 <style> —— 手机排版修正（单列居中、建议卡两栏、隐藏重叠提示字等），
+     同样首帧生效；
+  3) 打 data-hd-theme="ink2" 标记 —— APP 的 ReportTheme.inject 见到该标记后
+     跳过整体换肤（避免把方案2 #14191D 覆盖成 #1B2024），只做红涨绿跌着色。
+
+邮件端不受影响：发邮件用的是未经 finalize 的原始 html，由 mailkit.retheme
+（默认 ink）单独换色，两端配色同源、各用适配载体。
+"""
+import os
+import sys
+
+# mailkit 位于 rebuild/guard/，加入搜索路径以复用其 ROLE_MAP / retheme。
+_SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_GUARD = os.path.join(_SCRIPTS, 'rebuild', 'guard')
+if _GUARD not in sys.path:
+    sys.path.insert(0, _GUARD)
+import mailkit  # noqa: E402
+
+THEME = 'ink'
+MARKER = 'data-hd-theme="ink2"'
+
+# 手机排版修正：首帧即生效，杜绝"框不对齐 / 右边空 / 横向滑动 / 提示字重叠"。
+# 规则来自 2026-11-26 逐项敲定的设计稿（render.py 8 条规则），此处固化为静态 CSS。
+_LAYOUT_CSS = """
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style id="hd-app-theme">
+html,body{background:#14191D!important;color:#E6EBE9!important;
+  -webkit-text-size-adjust:100%!important;width:100%!important;margin:0!important;}
+.wrap,body>div[style*="max-width"],div[style*="1240px"]{
+  max-width:100%!important;width:100%!important;margin:0 auto!important;
+  padding:12px 14px 32px!important;}
+*{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif!important;
+  box-sizing:border-box!important;}
+canvas{max-width:100%!important;}
+table{max-width:100%!important;}
+/* 建议卡：三等分 td 单列 + 内部左右两栏（消"右边空"） */
+td[width="33.33%"]{display:block!important;float:none!important;
+  width:100%!important;max-width:100%!important;padding:0 0 10px!important;}
+td[width="33.33%"]>div[style*="border"]{
+  display:grid!important;grid-template-columns:70px 1fr!important;
+  column-gap:10px!important;align-items:center!important;padding:11px 13px!important;}
+td[width="33.33%"]>div[style*="border"]>div:nth-child(1){grid-column:1;grid-row:1;margin-top:0!important;font-size:22px!important;}
+td[width="33.33%"]>div[style*="border"]>div:nth-child(2){grid-column:1;grid-row:2;margin-top:1px!important;}
+td[width="33.33%"]>div[style*="border"]>div:nth-child(3){grid-column:1;grid-row:3;margin-top:4px!important;justify-self:start;}
+td[width="33.33%"]>div[style*="border"]>div:nth-child(4){grid-column:2;grid-row:1/span 2;margin-top:0!important;align-self:end;white-space:nowrap!important;}
+td[width="33.33%"]>div[style*="border"]>div:nth-child(5){grid-column:2;grid-row:3;margin-top:3px!important;}
+/* 隐藏图表操作提示伪元素（功能保留，仅去与网格重叠的文字） */
+.card.zoomable .chartbox::after{content:none!important;display:none!important;}
+.sumcard .v{font-variant-numeric:tabular-nums;}
+</style>
+"""
+
+
+def finalize(html: str) -> str:
+    """把原始报告 html 处理成方案2深墨青绿、排版已修正的 APP 终版。"""
+    if not html:
+        return html
+    if MARKER in html:          # 幂等：避免重复注入
+        return html
+    out = mailkit.retheme(html, THEME)
+    # 标记写到 <html> 标签上，供 APP inject 识别。
+    if '<html' in out:
+        out = out.replace('<html', '<html ' + MARKER, 1)
+    else:
+        # 机票等邮件片段无 <html> 根标签：补一个带标记的包裹层。
+        out = '<div ' + MARKER + '>' + out + '</div>'
+    # 注入排版 CSS：优先放 </head> 前，保证首帧生效。
+    if '</head>' in out:
+        out = out.replace('</head>', _LAYOUT_CSS + '</head>', 1)
+    elif '<body' in out:
+        out = out.replace('<body', _LAYOUT_CSS + '<body', 1)
+    else:
+        out = _LAYOUT_CSS + out
+    return out
+
+
+if __name__ == '__main__':
+    import argparse
+    ap = argparse.ArgumentParser(description='报告 html -> 方案2 APP 终版')
+    ap.add_argument('src')
+    ap.add_argument('dst')
+    a = ap.parse_args()
+    with open(a.src, encoding='utf-8') as f:
+        raw = f.read()
+    res = finalize(raw)
+    with open(a.dst, 'w', encoding='utf-8') as f:
+        f.write(res)
+    print('finalized', a.dst, len(res), 'bytes')

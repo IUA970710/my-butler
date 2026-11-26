@@ -2,15 +2,12 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field, asdict
-from datetime import datetime, timezone, timedelta
+from dataclasses import dataclass, field
 from typing import Any
 
-CST = timezone(timedelta(hours=8))
-
-
-def now_cst() -> datetime:
-    return datetime.now(CST)
+# 统一来源：既有 `from .models import CST/iso/now_cst` 的调用方无需改动
+from .model_base import DictModel
+from .timeutil import CST, iso, now_cst  # noqa: F401  (re-export)
 
 
 def new_decision_id() -> str:
@@ -18,12 +15,8 @@ def new_decision_id() -> str:
     return f"{now_cst().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:8]}"
 
 
-def iso(dt: datetime) -> str:
-    return dt.isoformat(timespec="seconds")
-
-
 @dataclass
-class TaskSpec:
+class TaskSpec(DictModel):
     id: str
     name: str
     enabled: bool
@@ -43,17 +36,14 @@ class TaskSpec:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any], defaults: dict[str, Any]) -> "TaskSpec":
+        """任务定义特有的合并语义：先套 defaults，再按 raw 覆盖。"""
         merged = {**defaults}
         merged.update(raw)
-        allowed = {f for f in cls.__dataclass_fields__ if f != "from_dict"}
-        return cls(**{k: v for k, v in merged.items() if k in allowed})
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return cls(**{k: v for k, v in merged.items() if k in cls._fields()})
 
 
 @dataclass
-class RunResult:
+class RunResult(DictModel):
     task_id: str
     decision_id: str
     status: str  # ok | fail | skipped | running
@@ -69,17 +59,9 @@ class RunResult:
     missed: bool = False
     note: str = ""
 
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> "RunResult":
-        allowed = {f for f in cls.__dataclass_fields__}
-        return cls(**{k: v for k, v in raw.items() if k in allowed})
-
 
 @dataclass
-class Notice:
+class Notice(DictModel):
     """供 APP 轮询的通知事件。"""
     id: str
     decision_id: str
@@ -89,11 +71,3 @@ class Notice:
     level: str  # info | warn | error
     created_at: str
     consumed: bool = False
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> "Notice":
-        allowed = {f for f in cls.__dataclass_fields__}
-        return cls(**{k: v for k, v in raw.items() if k in allowed})

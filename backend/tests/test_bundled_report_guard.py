@@ -50,3 +50,20 @@ def test_cloud_data_has_asset_fallback():
     assert i_cloud < i_asset, "必须云端优先、assets 兜底，不能颠倒"
     assert "if (!f.exists() || f.length() == 0L)" in src, \
         "仅在无缓存时才用内置版，避免覆盖可能更新的缓存"
+
+
+def test_no_nested_block_comments_in_kotlin():
+    """Kotlin 块注释内不得出现 /*（如注释里写 assets/*.html）——
+    会导致注释提前闭合、编译失败。括号计数检查抓不到这类错误。"""
+    for kt in (APP / "java").rglob("*.kt"):
+        s = kt.read_text(encoding="utf-8")
+        i = 0
+        while True:
+            a = s.find("/*", i)
+            if a < 0:
+                break
+            b = s.find("*/", a + 2)
+            assert b >= 0, f"{kt.name} 存在未闭合块注释"
+            assert s.find("/*", a + 2, b) < 0, \
+                f"{kt.name} 第 {s[:a].count(chr(10)) + 1} 行块注释内嵌套 /*（编译会失败）"
+            i = b + 2

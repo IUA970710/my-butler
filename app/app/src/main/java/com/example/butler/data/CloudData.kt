@@ -143,7 +143,7 @@ object CloudData {
         null
     }
 
-    /** 读 APK 内置报告（assets/reports/*.html）：云端拉取失败时的兜底源，
+    /** 读 APK 内置报告（assets/reports 目录下的 html）：云端拉取失败时的兜底源，
      *  保证断网/token 异常/仓库 404 时报告页仍有可用内容，而不是空白。 */
     private fun readBundledReport(ctx: Context, name: String): String? = try {
         ctx.assets.open("reports/$name.html").bufferedReader(Charsets.UTF_8).use { it.readText() }

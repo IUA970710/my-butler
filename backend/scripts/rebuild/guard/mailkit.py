@@ -158,11 +158,20 @@ def contrast_ratio(fg, bg):
     return (a + 0.05) / (b + 0.05)
 
 
+# 图表语义色哨兵：紧跟在色值前的 `/*hd:keep*/` 表示该色是多序列区分色（如
+# ETF 的蓝=成分股融资余额、绿=ETF合计融资余额），retheme 不替换。
+# 背景：2026-11-26 用户反馈"线为什么都是绿色"——ROLE_MAP 把 #2563eb(蓝)
+# 和 #0f9d70(绿) 都映射到青绿系，两条线撞色失去区分。主题只应换版面色，
+# 不该动图表里承载数据语义的颜色。
+KEEP_MARK = '/*hd:keep*/'
+
+
 def retheme(html, name=DEFAULT_THEME):
     """把老模板的硬编码色换成护眼主题色，不改结构、不碰图片 cid。
 
     只在发送前做，不要求三个业务脚本改模板 —— 这样新旧模板一次覆盖，
     后续新增模板只要沿用这些语义色也会自动跟随主题。
+    带 `/*hd:keep*/` 前缀的色值（图表多序列区分色）保持原样。
     """
     t = THEMES.get(name) or THEMES[DEFAULT_THEME]
 
@@ -173,7 +182,18 @@ def retheme(html, name=DEFAULT_THEME):
         role = ROLE_MAP.get(h.lower())
         return t[role] if role else m.group(0)
 
-    return re.sub(r'#[0-9a-fA-F]{3,8}(?![0-9a-fA-F])', sub, html)
+    # 先把哨兵色值抠出来占位，主题替换后再还原——避免图表语义色被误换。
+    kept = []
+
+    def stash(m):
+        kept.append(m.group(1))
+        return '\x00HD%d\x00' % (len(kept) - 1)  # 连标记一起占位，还原后无残留
+
+    out = re.sub(r'/\*hd:keep\*/\s*(#[0-9a-fA-F]{3,8}(?![0-9a-fA-F]))', stash, html)
+    out = re.sub(r'#[0-9a-fA-F]{3,8}(?![0-9a-fA-F])', sub, out)
+    for i, color in enumerate(kept):
+        out = out.replace('\x00HD%d\x00' % i, color)
+    return out
 
 
 # ----------------------------------------------------------------- 渲染零件

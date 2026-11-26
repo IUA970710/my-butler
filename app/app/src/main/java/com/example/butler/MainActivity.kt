@@ -273,6 +273,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // 派生值缓存：只在 notices 变化时重算，避免每次重组遍历整个列表。
+        val latestNotice = remember(notices) { notices.maxByOrNull { it.created_at } }
         // 数据截至时间：取最新一条通知的时间，超过 24h 标"很久"。
         val dataUpdatedAt = remember(notices) {
             val newest = notices.maxByOrNull { it.created_at }?.created_at.orEmpty()
@@ -386,7 +388,7 @@ class MainActivity : ComponentActivity() {
                 cloudTaskCount = cloudTasks.size,
                 dataUpdatedAt = dataUpdatedAt,
                 loading = loading,
-                latestNotice = notices.maxByOrNull { it.created_at },
+                latestNotice = latestNotice,
                 onOpenNotice = { n ->
                     incomingNotice.value = IncomingNotice(n.title, n.body, n.created_at)
                 },
@@ -456,10 +458,23 @@ class MainActivity : ComponentActivity() {
         "flight" to CloudData.cachedReportUri(this, "flight")
     )
 
-    /** 过滤本地已隐藏的通知（滑走/清空的卡片），云端数据不动。 */
+    /**
+     * 过滤执行动态：本地隐藏的卡片 + 首次安装基线之前的历史通知都不显示。
+     * 新装/首次运行时把当时云端最新通知时间记为水位，之后的"新动态"才进列表；
+     * 这样新安装打开执行动态是空的，后续有动态再正常显示。云端数据完全不动。
+     */
     private fun visibleNotices(all: List<NoticeRow>): List<NoticeRow> {
+        if (all.isEmpty()) return emptyList()
         val hidden = Preferences.getHiddenNoticeIds(this)
-        return if (hidden.isEmpty()) all else all.filterNot { it.id in hidden }
+        var baseline = Preferences.getNoticeBaseline(this)
+        if (baseline.isBlank()) {
+            // 首次安装/升级：当前全部通知视为历史，只记水位，不显示。
+            baseline = all.maxOf { it.created_at }
+            Preferences.setNoticeBaseline(this, baseline)
+            return emptyList()
+        }
+        // created_at 为 ISO-8601（2026-11-25T22:17:38+08:00），字典序即时间序。
+        return all.filter { it.created_at > baseline && it.id !in hidden }
     }
 
     /** 并行拉取云端数据与三份报告，全部在 IO 线程，避免点击卡顿。 */

@@ -8,6 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -481,9 +484,11 @@ private fun NoticeList(
                 Text("暂无执行记录", color = cs.onSurfaceVariant)
             }
         } else {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-                notices.forEach { n ->
-                    key(n.id) { SwipeableNoticeCard(n, onDismiss, onOpen) }
+            // LazyColumn 只组合可见项：19+ 张卡不再一次性构造，切 tab 回来首帧大幅提速。
+            val listState = rememberLazyListState()
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(horizontal = 16.dp)) {
+                items(notices, key = { it.id }) { n ->
+                    SwipeableNoticeCard(n, onDismiss, onOpen)
                 }
             }
         }
@@ -506,20 +511,15 @@ private fun SwipeableNoticeCard(
     // 拖动位移用普通 State 直接更新（非 suspend、零协程延迟，最跟手）；
     // 回弹/飞出动画才用 Animatable 驱动这个 State。
     var offsetX by remember { mutableStateOf(0f) }
-    val alpha = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-
-    // 首次出现弹出动画：按 id 只触发一次，重组不会重播。
-    LaunchedEffect(n.id) {
-        alpha.animateTo(1f, tween(220))
-    }
+    // 入场淡入动画已移除：切 tab 重建时会重播 19 次 tween，是切换掉帧的放大源。
+    // 甩出删除手势完整保留；卡片本身即时可见，无首帧空白。
 
     Box(
         Modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp)
             .offset { IntOffset(offsetX.roundToInt(), 0) }
-            .alpha(alpha.value)
             .pointerInput(n.id) {
                 // 速度状态保存在手势协程内，跨回调共享且重组不丢失。
                 var lastTime = 0L
@@ -659,15 +659,17 @@ private fun CloudTaskList(
     onAdd: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Button(onClick = onAdd, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
-            Text("＋ 新增云端任务")
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+        item {
+            Button(onClick = onAdd, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                Text("＋ 新增云端任务")
+            }
+            Spacer(Modifier.height(12.dp))
         }
-        Spacer(Modifier.height(12.dp))
         if (tasks.isEmpty()) {
-            Text("云端任务读取失败，请检查网络后刷新", color = cs.onSurfaceVariant)
+            item { Text("云端任务读取失败，请检查网络后刷新", color = cs.onSurfaceVariant) }
         } else {
-            tasks.forEach { t ->
+            items(tasks, key = { it.id }) { t ->
                 Card(Modifier.fillMaxWidth().padding(bottom = 8.dp),
                     colors = CardDefaults.cardColors(containerColor = cs.surface), shape = RoundedCornerShape(12.dp)) {
                     Column(Modifier.padding(14.dp)) {
@@ -694,7 +696,7 @@ private fun CloudTaskList(
                 }
             }
         }
-        Spacer(Modifier.height(40.dp))
+        item { Spacer(Modifier.height(40.dp)) }
     }
 }
 

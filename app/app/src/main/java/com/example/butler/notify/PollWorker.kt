@@ -11,7 +11,9 @@ import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import com.example.butler.data.NoticeRepository
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import retrofit2.HttpException
 import java.util.concurrent.TimeUnit
 
@@ -29,10 +31,20 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
                     n.title.contains("天气") || n.title.contains("窗口复核") || n.title.contains("窗口核准") -> "weather"
                     else -> ""
                 }
-                Notifier.show(applicationContext, n.id.hashCode(), n.title, n.body,
-                    createdAt = n.created_at, target = target)
+                // 2026-11-27 漏弹事故：REPLACE 会取消正在跑的 worker，
+                // 若取消发生在 fetchNew 之后、notify 之前，旧实现会把水位提前推走 → 永久漏弹。
+                // 这里用 NonCancellable 把「弹窗 + 记账」做成一个不可打断的原子动作；
+                // 记账只发生在真正 notify 成功之后，失败的下次轮询还会重试。
+                try {
+                    withContext(NonCancellable) {
+                        Notifier.show(applicationContext, n.id.hashCode(), n.title, n.body,
+                            createdAt = n.created_at, target = target)
+                        repo.markProcessed(listOf(n))
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("PollWorker", "notify failed for ${n.id}: ${e.message}")
+                }
             }
-            repo.markProcessed(fresh)
             Result.success()
         } catch (e: Exception) {
             // 401/403/404 是永久失败（token 失效/仓库错），重试只会空耗电。
@@ -55,13 +67,14 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
             )
         }
 
-        /** 立即执行一次轮询（APP 启动时调用，避免等 15 分钟）。
-         *  用唯一工作 + REPLACE：多次冷启动只保留最新一次，避免请求排队累积。 */
+        /** 立即执行一次轮询（APP 启动/前台服务每 15 分钟调用）。
+         *  2026-11-27 起改为 APPEND_OR_REPLACE：REPLACE 会掐掉正在投递通知的 worker，
+         *  造成"执行动态有、通知栏没有"。追加不打断在跑的那次，重复触发由投递台账去重。 */
         fun triggerNow(context: Context) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED).build()
             WorkManager.getInstance(context).enqueueUniqueWork(
-                WORK_NOW, ExistingWorkPolicy.REPLACE,
+                WORK_NOW, ExistingWorkPolicy.APPEND_OR_REPLACE,
                 OneTimeWorkRequestBuilder<PollWorker>().setConstraints(constraints).build()
             )
         }

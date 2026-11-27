@@ -8,6 +8,9 @@ object Preferences {
     private const val KEY_TOKEN = "github_token"
     private const val KEY_REPO = "github_repo"
     private const val KEY_LAST_NOTICE = "last_notice_id"
+    // 2026-11-27 漏弹事故：单水位在 fetchNew 里提前推进，轮询被 REPLACE 取消时
+    // 通知就永久丢失。改为「每条通知的投递台账」：只有真正 notify 成功才记入。
+    private const val KEY_SHOWN_NOTICES = "shown_notice_ids"
     private const val KEY_HIDDEN_NOTICES = "hidden_notice_ids"
     private const val KEY_NOTICE_BASELINE = "notice_baseline"
     private const val KEY_EXACT_ALARM_ASKED = "exact_alarm_asked"
@@ -25,6 +28,16 @@ object Preferences {
 
     fun getLastNoticeId(ctx: Context): String = prefs(ctx).getString(KEY_LAST_NOTICE, "").orEmpty()
     fun setLastNoticeId(ctx: Context, id: String) = prefs(ctx).edit().putString(KEY_LAST_NOTICE, id).apply()
+
+    /** 已成功投递到系统通知栏的 ID 台账（上限 500，避免无限膨胀）。 */
+    fun getShownNoticeIds(ctx: Context): Set<String> =
+        prefs(ctx).getStringSet(KEY_SHOWN_NOTICES, emptySet()) ?: emptySet()
+
+    fun markNoticeShown(ctx: Context, ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val next = (getShownNoticeIds(ctx) + ids).toList().takeLast(500).toSet()
+        prefs(ctx).edit().putStringSet(KEY_SHOWN_NOTICES, next).apply()
+    }
 
     /** 本地隐藏的通知 ID 集合：用户滑走/清空的卡片，云端数据不动。 */
     fun getHiddenNoticeIds(ctx: Context): Set<String> =

@@ -190,6 +190,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 回到前台立刻补拉一次：国产 ROM 节流 WorkManager 时，用户点开 APP
+        // 仍能拿到刚发布的机票命中（台账去重，不会重复弹）。
+        try { PollWorker.triggerNow(this) } catch (_: Exception) { }
+    }
+
     /** Android 12+ 精确闹钟需用户授权，跳系统设置页一次即可。 */
     private fun ensureExactAlarm() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return

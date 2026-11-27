@@ -47,21 +47,37 @@ class NoticeRepository(private val ctx: Context) {
         return GSON.fromJson<List<Notice>>(raw, NOTICE_LIST_TYPE) ?: emptyList()
     }
 
-    /** 拉取所有通知，按 created_at 升序，只返回水位之后的新通知。 */
+    /**
+     * 拉取未投递通知（2026-11-27 漏弹事故后的收敛版）。
+     *
+     * 旧实现两个致命点：① fetchNew 内部就把水位推到最新（轮询被 REPLACE 取消时
+     * 通知永久丢失）；② 30 分钟过期窗口把延迟到达的机票命中直接丢弃。
+     * 现在改为「逐条投递台账」：只有 Notifier.show 成功后才 markProcessed 记账，
+     * 未投递的下次轮询还会重试；窗口放宽到 24h，不再因延迟漏掉真实低价票（A12）。
+     */
     suspend fun fetchNew(): List<Notice> {
         val sorted = readAll().sortedBy { it.created_at }
+        val shownBefore = Preferences.getShownNoticeIds(ctx)
         val lastId = Preferences.getLastNoticeId(ctx)
-        val cutoff = System.currentTimeMillis() - 30 * 60 * 1000L
-        // 首次配置、或水位已被 500 条上限截断移出数组时，只推送近 30 分钟内的通知。
-        // 这是刻意设计：超过 30 分钟的历史积压按"已过期"丢弃并推进水位，换取不刷屏；
-        // 完整历史仍可在「执行动态」列表查看，不受推送水位影响。
-        val fresh = if (lastId.isBlank() || sorted.none { it.id == lastId }) {
-            val recent = sorted.filter { parseCreatedAt(it.created_at) >= cutoff }
-            sorted.lastOrNull()?.let { Preferences.setLastNoticeId(ctx, it.id) }
-            recent
-        } else {
-            val lastIndex = sorted.indexOfFirst { it.id == lastId }
-            sorted.drop(lastIndex + 1)
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+
+        if (shownBefore.isEmpty()) {
+            // 升级迁移：旧水位之前的通知视为已投递，避免一次安装把历史全弹一遍。
+            val seed = if (lastId.isBlank()) sorted else sorted.takeWhile { it.id != lastId } +
+                listOfNotNull(sorted.firstOrNull { it.id == lastId })
+            Preferences.markNoticeShown(ctx, seed.map { it.id })
+        }
+        val already = Preferences.getShownNoticeIds(ctx)
+        val fresh = sorted.filter {
+            it.id !in already && parseCreatedAt(it.created_at) >= cutoff
+        }
+        // 一次性补救：升级前台账为空、旧水位已指向最新机票命中（事故现场），
+        // 说明这条命中从未真正弹过 → 补投一次；记入台账后不会再重复。
+        val latest = sorted.lastOrNull()
+        if (fresh.isEmpty() && shownBefore.isEmpty() && lastId == latest?.id &&
+            latest.task_id == "flight_hit" &&
+            parseCreatedAt(latest.created_at) >= cutoff) {
+            return listOf(latest)
         }
         return fresh
     }
@@ -73,8 +89,12 @@ class NoticeRepository(private val ctx: Context) {
         null
     }
 
-    /** 标记已处理：把水位推进到最新一条。 */
+    /** 仅在系统通知真正投递成功后调用：逐条记账 + 推进旧水位（兼容旧版本）。 */
     fun markProcessed(notices: List<Notice>) {
-        notices.lastOrNull()?.let { Preferences.setLastNoticeId(ctx, it.id) }
+        if (notices.isEmpty()) return
+        Preferences.markNoticeShown(ctx, notices.map { it.id })
+        notices.maxByOrNull { parseCreatedAt(it.created_at) }?.let {
+            Preferences.setLastNoticeId(ctx, it.id)
+        }
     }
 }

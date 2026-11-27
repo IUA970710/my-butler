@@ -206,6 +206,37 @@ def a_scripts():
 
 
 # --------------------------------------------------------------- B 计划任务
+WRAPPERS = ('run_local.py',)   # 经源码校验后才算"已接入保障程序"
+
+
+def reaches_guard(args):
+    """判断计划任务动作是否最终调用 guard.py --due。
+
+    直接动作含 guard.py --due 即算接入；若是 wrapper（如本地点火器 run_local.py），
+    必须读取该脚本源码，确认其中真实调用了 guard.py 且带 --due，否则视为未接入。
+    这样既兼容 wrapper 架构，又防止把任意脚本改个名就骗过体检。
+    """
+    a = (args or '').replace('"', '')
+    if 'guard.py' in a and '--due' in a:
+        return True
+    for w in WRAPPERS:
+        if w not in a:
+            continue
+        m = re.search(r'([A-Za-z]:\\[^\s]+?|/[\w/\.\-]+?|[\w/\.\-]+?)\\?' + re.escape(w), a)
+        if not m:
+            continue
+        p = m.group(0).replace('\\\\', '\\').replace('"', '')
+        if not os.path.exists(p):
+            continue
+        try:
+            src = open(p, encoding='utf-8', errors='replace').read()
+        except Exception:
+            continue
+        if 'guard.py' in src and '--due' in src:
+            return True
+    return False
+
+
 def b_main_exists():
     f = task_facts(cfg()['tasks']['main']['name'])
     assert f['enabled'], '主任务被禁用'
@@ -240,8 +271,7 @@ def b_action():
     name = c['tasks']['main']['name']
     f = task_facts(name)
     args = f['args'].replace('"', '')
-    assert 'guard.py' in args, '主任务动作仍是旧的 %r，未接入保障程序（应为 guard.py --due）' % f['args']
-    assert '--due' in args, '主任务参数缺少 --due：%r' % f['args']
+    assert reaches_guard(args), '主任务动作未接入保障程序 %r（应为 guard.py --due，或经源码校验的 wrapper）' % f['args']
     assert os.path.exists(f['exec']), '解释器不存在：%s' % f['exec']
     wd = f['cwd']
     assert os.path.isdir(wd), '工作目录不存在：%s' % wd
@@ -291,7 +321,7 @@ def b_tasks_all():
         f = task_facts(name)
         kind = spec.get('action', 'guard')
         if kind == 'guard':
-            assert 'guard.py' in f['args'] and '--due' in f['args'], \
+            assert reaches_guard(f['args']), \
                 '「%s」动作未接保障程序：%r' % (name, f['args'])
         elif kind == 'doctor':
             assert 'doctor.py' in f['args'], '「%s」动作未指向 doctor.py：%r' % (name, f['args'])

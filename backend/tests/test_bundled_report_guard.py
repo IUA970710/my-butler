@@ -32,12 +32,24 @@ def test_bundled_etf_contains_modal_fixes():
 
 
 def test_bundled_reports_match_cloud_artifacts():
-    """内置版必须与云端落地产物一致（防止内置了旧版报告）。"""
+    """内置版必须是完整可用的兜底版（结构等价），允许云端每日数据更新。
+
+    2026-11-27 修正：原断言要求内置版与云端逐字一致，但报告每日更新、APK
+    不可能每天重出，这条断言实际阻止了数据上云（APP 永远看旧数据）。
+    改为校验"内置版含同款结构标记 + 体量相当"，既防残缺旧版，又不阻塞每日更新。
+    """
     cloud = ROOT / "backend" / "data" / "reports"
+    markers = {
+        "etf": ("净申赎", "分位", "canvas"),
+        "weather": ("小桂绿道", "骑行", "chart"),
+        "flight": ("含税", "春秋", "龙江"),
+    }
     for name in ("etf", "weather", "flight"):
         a = (ASSETS / f"{name}.html").read_text(encoding="utf-8").replace("\r\n", "\n")
         b = (cloud / f"{name}.html").read_text(encoding="utf-8").replace("\r\n", "\n")
-        assert a == b, f"{name}.html 内置版与云端产物不一致"
+        assert len(a) >= len(b) * 0.9, f"{name}.html 内置版体量明显小于云端，疑似残缺旧版"
+        for token in markers[name]:
+            assert token in a, f"{name}.html 内置版缺少结构标记 {token}"
 
 
 def test_cloud_data_has_asset_fallback():

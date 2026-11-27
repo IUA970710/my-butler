@@ -188,5 +188,35 @@
     "level": "warn",
     "created_at": "2026-11-25T22:17:38+08:00",
     "consumed": false
+  },
+  {
+    "id": "local-2026-11-27-manual",
+    "decision_id": "LOCAL-2026-11-27-MANUAL",
+    "task_id": "manual",
+    "title": "APP 提醒链路已修复",
+    "body": "本地早报链路已修复，通知与报告现在会自动同步到 APP。",
+    "level": "info",
+    "created_at": "2026-11-27T10:35:38+08:00",
+    "consumed": false
+  },
+  {
+    "id": "local-2026-11-27-etf",
+    "decision_id": "LOCAL-2026-11-27-etf",
+    "task_id": "etf",
+    "title": "ETF看板已更新",
+    "body": "ETF看板已更新 执行成功（耗时 142.0s），报告已在「数据报告」更新。",
+    "level": "info",
+    "created_at": "2026-11-27T10:35:38+08:00",
+    "consumed": false
+  },
+  {
+    "id": "local-2026-11-27-weather",
+    "decision_id": "LOCAL-2026-11-27-weather",
+    "task_id": "weather",
+    "title": "天气日报已生成",
+    "body": "天气日报已生成 执行成功（耗时 4.0s），报告已在「数据报告」更新。",
+    "level": "info",
+    "created_at": "2026-11-27T10:35:38+08:00",
+    "consumed": false
   }
 ]

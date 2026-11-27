@@ -95,3 +95,30 @@ def test_advance_occurrence_does_not_pass_due():
     advance = due - timedelta(days=3)
     assert advance < due
     assert advance == date(2026, 11, 28)
+
+
+def test_box_scope_no_bare_this():
+    """AppRoot 的 Box{} 引入 BoxScope 隐式接收者，裸 this 不再指向 Activity。
+
+    2026-11-27 事故：撤销弹窗改造给 AppRoot 包了 Box，PushGuideDialog 的
+    onGoSettings lambda 里 Toast.makeText(this, ...) 的 this 被 BoxScope 遮蔽，
+    云端编译报 "None of the following functions can be called"。静态守卫抓不到
+    类型错误，故用文本守卫锁死：Box 块内出现裸 this(后跟 . 或 ,) 即失败。
+    """
+    import re
+    src = _read("MainActivity.kt")
+    box_start = src.find("Box(Modifier.fillMaxSize())")
+    assert box_start != -1, "AppRoot 的 Box 包裹缺失（dialog 不渲染的存量 bug 回归）"
+    # 精确截取 Box 块：从 Box( 到其闭合标记 "} // Box"，避免扫到后面独立的
+    # Activity 成员方法（那些方法里的裸 this 合法）。
+    box_end = src.find("} // Box", box_start)
+    assert box_end != -1, "Box 闭合标记缺失"
+    box_tail = src[box_start:box_end]
+    bare = re.compile(r'(?<![\w@.])this(?=\s*[.,)])')
+    hits = [m.start() for m in bare.finditer(box_tail)]
+    # 排除 this@MainActivity 这种显式标签（正则已用 lookbehind 排除 @）
+    assert not hits, (
+        "BoxScope 内存在裸 this（会被解析为 BoxScope 而非 Activity，云端编译失败）；"
+        "Context 场景必须写 this@MainActivity。命中片段: "
+        + repr(box_tail[hits[0] - 40:hits[0] + 60])
+    )

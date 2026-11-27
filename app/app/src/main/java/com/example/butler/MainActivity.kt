@@ -479,7 +479,7 @@ class MainActivity : ComponentActivity() {
                         }
                         startActivity(intent)
                     } catch (_: Exception) {
-                        Toast.makeText(this, "请在系统设置中允许昊动自启动与通知", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@MainActivity, "请在系统设置中允许昊动自启动与通知", Toast.LENGTH_LONG).show()
                     }
                     Preferences.markPushGuideShown(this@MainActivity)
                 },

@@ -55,3 +55,36 @@ def test_fake_wrapper_is_rejected():
 def test_unknown_script_is_rejected():
     d = load_doctor()
     assert d.reaches_guard('"C:\\repo\\old\\send_report.py"') is False
+
+
+def test_stale_workspace_check_registered():
+    """工作区归属检查必须注册进体检，否则旧代码复活无人发现。"""
+    d = load_doctor()
+    names = [n for n, _ in d.CHECKS]
+    assert '计划任务-工作区归属' in names, '工作区归属检查未注册进体检'
+    assert callable(d.b_no_stale_workspace)
+
+
+def test_stale_workspace_path_rule():
+    """纯路径规则：旧工作区判 STALE，当前工作区放行。"""
+    d = load_doctor()
+    n = d._norm_task_path
+    cur_root = os.path.dirname(os.path.dirname(d.PROJECT))
+    inside = os.path.join(cur_root, 'tools', 'local_morning', 'run_local.py')
+    assert n(inside).startswith(n(cur_root)), '当前工作区内路径应放行'
+    stale = 'C:/Users/Wzh97/WorkBuddy/2026-11-24-17-42-03/rebuild/guard/doctor.py'
+    assert not n(stale).startswith(n(cur_root)), '旧工作区路径必须被识别'
+    assert '/workbuddy/' in n(stale), '旧工作区路径应落在 WorkBuddy 根下'
+
+
+def test_stale_workspace_actually_fails(monkeypatch):
+    """守卫必须真能抓到旧工作区，不能只是注册了却永远 PASS。"""
+    import pytest
+    d = load_doctor()
+    stale = 'C:/Users/Wzh97/WorkBuddy/2026-11-24-17-42-03/rebuild/guard/doctor.py'
+    # 用真实存在的任务名绕过 exists 检查，只替换任务事实
+    monkeypatch.setattr(d, 'cfg', lambda: {'tasks': {'audit': {'name': '早报巡检-1200'}}})
+    monkeypatch.setattr(d, 'task_facts', lambda name: {
+        'exec': 'C:\\python.exe', 'args': '"%s" --alert' % stale, 'cwd': ''})
+    with pytest.raises(AssertionError, match='旧工作区'):
+        d.b_no_stale_workspace()

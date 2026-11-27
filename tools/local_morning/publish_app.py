@@ -45,6 +45,14 @@ def log(msg):
     print('[publish_app]', msg, flush=True)
 
 
+def parse_ts(value):
+    """解析 +08:00 ISO 时间为 epoch 秒；解析失败当 0（不阻断通知写入）。"""
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except (ValueError, TypeError):
+        return 0.0
+
+
 def write_notices(today, manual_title=None):
     """按当天 guard state 写通知；manual_title 用于人工补发验证弹窗。"""
     from butler.models import Notice
@@ -54,9 +62,23 @@ def write_notices(today, manual_title=None):
     storage = LocalStorage(DATA)
     existing = {getattr(n, 'id', None) for n in storage.read_notices(limit=500)}
 
+    # 水位去重依赖 created_at 唯一且严格递增：三条通知若同一秒写入，
+    # APP 端 fetchNew 的 sortedBy{created_at}+drop(lastIndex+1) 会跳过同时间戳的其余条目。
+    # 这里用单调时钟保证每条比上一条至少晚 1 秒，彻底消除同时间戳边界。
+    all_existing = storage.read_notices(limit=500)
+    last_ts = max(
+        (parse_ts(getattr(n, 'created_at', '')) for n in all_existing),
+        default=0.0)
+    clock = [max(datetime.now(CST).timestamp(), last_ts + 1.0)]
+
+    def next_ts():
+        clock[0] += 1.0
+        return datetime.fromtimestamp(clock[0], CST).isoformat(timespec='seconds')
+
     written = 0
     if manual_title:
-        nid = 'local-%s-manual' % today
+        # 补发验证通知的 id 带时钟后缀：同一天多次 --manual 也能产生新条目触发弹窗。
+        nid = 'local-%s-manual-%d' % (today, int(clock[0]))
         if nid not in existing:
             storage.append_notice(Notice(
                 id=nid,
@@ -65,7 +87,7 @@ def write_notices(today, manual_title=None):
                 title=manual_title,
                 body='本地早报链路已修复，通知与报告现在会自动同步到 APP。',
                 level='info',
-                created_at=datetime.now(CST).isoformat(timespec='seconds'),
+                created_at=next_ts(),
             ))
             written += 1
 
@@ -88,7 +110,7 @@ def write_notices(today, manual_title=None):
             title=title,
             body=body,
             level='info' if ok else 'error',
-            created_at=datetime.now(CST).isoformat(timespec='seconds'),
+            created_at=next_ts(),
         ))
         written += 1
     log('notices written: %d' % written)

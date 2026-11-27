@@ -44,3 +44,9 @@ backend/scripts/output/
 
 # 邮件门禁运行日志
 backend/scripts/rebuild/guard/logs/
+
+# 本地早报缓存/日志/锁（96MB 行情数据，仅本地，不入库）
+backend/scripts/rebuild/cache/
+backend/scripts/rebuild/*.log
+backend/scripts/rebuild/*.lock
+tools/device_smoke/out/

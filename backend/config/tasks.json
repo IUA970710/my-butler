@@ -20,20 +20,20 @@
       "command": [
         "${PYTHON}",
         "${WEATHER_DIR}/build_report.py",
-        "--send",
         "--out",
         "${RUN_DIR}/report_mail.html"
       ],
       "cwd": "${WEATHER_DIR}",
       "expect": [
-        "SENT"
+        "HTML written:"
       ],
       "timeout_sec": 420,
       "tags": [
         "weather",
         "daily"
       ],
-      "notify_title": "天气日报已生成"
+      "notify_title": "天气日报已生成",
+      "_note": "2026-11-27 双轨修复：云端只生成报告+APP，不发信；发信权归本地 08:25 计划任务"
     },
     {
       "id": "etf_daily",

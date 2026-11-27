@@ -115,6 +115,10 @@ jobs:
       - name: Run due tasks
         env:
           TASK_ID: ${{ github.event.inputs.task_id }}
+          # 2026-11-27 双轨修复：云端只做数据更新/APP 报告/通知，不发邮件。
+          # 发信权归本地 08:25 计划任务（tools/local_morning/run_local.py），
+          # 避免云端 cron 延迟补发导致同日重复邮件。
+          ETF_NO_MAIL: '1'
         working-directory: backend
         run: |
           export PYTHONPATH=src:$PYTHONPATH

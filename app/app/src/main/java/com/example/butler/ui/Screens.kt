@@ -25,6 +25,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -37,6 +38,7 @@ import com.example.butler.data.CloudTaskStore
 import com.example.butler.data.LocalTask
 import com.example.butler.data.NoticeRow
 import com.example.butler.data.ReminderSchedule
+import com.example.butler.data.UpdateInfo
 import java.util.Locale
 
 /** 薄客户端 GUI：只做数据呈现 + 本地任务管理，不做表单式云端输入。 */
@@ -54,11 +56,14 @@ fun HomeScreen(
     onOpenNotice: (NoticeRow) -> Unit,
     onRefresh: () -> Unit,
     onOpenResults: () -> Unit,
+    onOpenCloudTasks: () -> Unit,
     onAdd: () -> Unit,
     onEdit: (LocalTask) -> Unit,
     onDelete: (LocalTask) -> Unit,
     onToggle: (LocalTask) -> Unit,
-    onSync: (LocalTask) -> Unit
+    onSync: (LocalTask) -> Unit,
+    updateInfo: UpdateInfo? = null,
+    onOpenUpdate: () -> Unit = {}
 ) {
     val cs = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize()) {
@@ -92,6 +97,12 @@ fun HomeScreen(
                     modifier = Modifier.clickable { onRefresh() }.padding(8.dp)
                 )
             }
+            if (updateInfo != null) {
+                Spacer(Modifier.height(6.dp))
+                Text("● 发现新版本 ${updateInfo?.versionName ?: ""}，点此更新 ›",
+                    style = MaterialTheme.typography.labelSmall, color = cs.primary,
+                    modifier = Modifier.clickable { onOpenUpdate() }.padding(4.dp))
+            }
 
             // 概览卡
             Card(
@@ -105,7 +116,8 @@ fun HomeScreen(
                     StatBlock("已同步云端", localTasks.count { it.enabled && it.syncToCloud }.toString())
                     Spacer(Modifier.weight(1f))
                     // 未加载完显示"…"而非 0，消除"卡住"错觉。
-                    StatBlock("云端任务", if (loading && cloudTaskCount == 0) "…" else cloudTaskCount.toString())
+                    StatBlock("云端任务 ›", if (loading && cloudTaskCount == 0) "…" else cloudTaskCount.toString(),
+                        modifier = Modifier.clickable { onOpenCloudTasks() }.padding(4.dp))
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -185,9 +197,9 @@ fun HomeScreen(
 }
 
 @Composable
-private fun StatBlock(label: String, value: String) {
+private fun StatBlock(label: String, value: String, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = cs.onPrimaryContainer)
         Text(label, style = MaterialTheme.typography.labelSmall, color = cs.onPrimaryContainer)
     }
@@ -345,7 +357,7 @@ fun TaskEditScreen(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(if (editing == null) "新建提醒" else "编辑提醒", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(if (editing == null) "新建提醒" else "编辑提醒", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = cs.onSurface)
             Spacer(Modifier.weight(1f))
             Text("取消", color = cs.onSurface, modifier = Modifier.clickable { onCancel() }.padding(8.dp))
         }
@@ -365,15 +377,21 @@ fun TaskEditScreen(
             Spacer(Modifier.height(16.dp))
             Text("重复规则", style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
             Spacer(Modifier.height(4.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ruleLabels.forEach { (key, label) ->
-                    Box(
-                        Modifier.clip(RoundedCornerShape(16.dp))
-                            .background(if (rule == key) cs.primary else cs.surfaceVariant)
-                            .clickable { rule = key }.padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Text(label, color = if (rule == key) cs.onPrimary else cs.onSurface,
-                            style = MaterialTheme.typography.labelMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ruleLabels.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { (key, label) ->
+                            Box(
+                                Modifier.weight(1f).heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (rule == key) cs.primary else cs.surfaceVariant)
+                                    .clickable { rule = key },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(label, color = if (rule == key) cs.onPrimary else cs.onSurface,
+                                    style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                            }
+                        }
                     }
                 }
             }
@@ -509,7 +527,9 @@ fun ResultsScreen(
     onDeleteCloud: (CloudTask) -> Unit,
     onAddCloud: () -> Unit,
     onTestNotice: () -> Unit,
-    initialReportTab: Int = -1
+    onCheckUpdate: () -> Unit,
+    initialReportTab: Int = -1,
+    initialTab: Int = -1
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -520,7 +540,7 @@ fun ResultsScreen(
         onDispose { webPool.destroyAll() }
     }
     LaunchedEffect(dark) { webPool.configureDark(dark) }
-    var tab by remember { mutableStateOf(if (initialReportTab >= 0) 1 else 0) }
+    var tab by remember { mutableStateOf(if (initialTab >= 0) initialTab else if (initialReportTab >= 0) 1 else 0) }
     var reportTab by remember { mutableStateOf(if (initialReportTab >= 0) initialReportTab else 0) }
     var pendingDelete by remember { mutableStateOf<CloudTask?>(null) }
     var selectedNotice by remember { mutableStateOf<NoticeRow?>(null) }
@@ -528,8 +548,9 @@ fun ResultsScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("返回", color = cs.primary, modifier = Modifier.clickable { onBack() })
             Spacer(Modifier.weight(1f))
-            Text("测试弹窗", color = cs.primary, modifier = Modifier.clickable { onTestNotice() }.padding(8.dp))
-            Text("刷新", color = cs.primary, modifier = Modifier.clickable { onReload() }.padding(8.dp))
+            Text("测试弹窗", color = cs.primary, modifier = Modifier.clickable { onTestNotice() }.padding(4.dp))
+            Text("检查更新", color = cs.primary, modifier = Modifier.clickable { onCheckUpdate() }.padding(4.dp))
+            Text("刷新", color = cs.primary, modifier = Modifier.clickable { onReload() }.padding(4.dp))
         }
         TabRow(selectedTabIndex = tab) {
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("执行动态") })

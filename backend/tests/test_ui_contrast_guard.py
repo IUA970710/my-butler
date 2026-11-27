@@ -29,17 +29,26 @@ def test_edit_labels_use_high_contrast():
 def test_no_bare_text_in_edit_screen():
     """编辑页所有 Text 必须显式 color（除 OutlinedTextField 的 label/标题/按钮）。"""
     seg = _task_edit_segment()
-    allowed_bare = (
-        'Text(if (editing == null) "新建提醒" else "编辑提醒"',  # 标题用默认 onSurface
+    exempt_by_design = (
         'Text("保存")',  # 按钮内容 onPrimary 由 Button 提供
         'label = { Text("',  # OutlinedTextField label 有自己的样式
     )
     for line in seg.split("\n"):
         stripped = line.strip()
         if "Text(" in stripped and "color" not in stripped and "OutlinedTextField" not in stripped:
-            if any(a in stripped for a in allowed_bare):
+            if any(a in stripped for a in exempt_by_design):
                 continue
             raise AssertionError(f"编辑页裸 Text（未指定 color，对比度不可控）: {stripped[:100]}")
+
+
+def test_edit_title_has_explicit_color():
+    """页标题必须显式 color——实机事故正是白名单豁免了裸 Text（深字深底）。"""
+    seg = _task_edit_segment()
+    title_lines = [l for l in seg.split("\n") if '"新建提醒"' in l and "Text(" in l]
+    assert title_lines, "未找到页标题 Text"
+    for line in title_lines:
+        assert "color = cs.onSurface" in line, \
+            f"页标题必须显式 color = cs.onSurface: {line.strip()[:120]}"
 
 
 def test_theme_tokens_meet_contrast():

@@ -11,9 +11,11 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -40,6 +42,8 @@ import com.example.butler.data.LocalTaskStore
 import com.example.butler.data.NoticeRepository
 import com.example.butler.data.NoticeRow
 import com.example.butler.data.Preferences
+import com.example.butler.data.UpdateInfo
+import com.example.butler.data.UpdateRepository
 import com.example.butler.notify.ForegroundPollService
 import com.example.butler.notify.LocalReminder
 import com.example.butler.notify.Notifier
@@ -50,6 +54,7 @@ import com.example.butler.ui.HomeScreen
 import com.example.butler.ui.PushGuideDialog
 import com.example.butler.ui.ResultsScreen
 import com.example.butler.ui.TaskEditScreen
+import com.example.butler.ui.UpdateScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -229,7 +234,10 @@ class MainActivity : ComponentActivity() {
         var loaded by remember { mutableStateOf(false) }
         var cloudEditing by remember { mutableStateOf<CloudTask?>(null) }
         var showCloudEdit by remember { mutableStateOf(false) }
-        var jumpReport by remember { mutableStateOf(-1) }  // 通知点击跳转目标：-1=不跳
+        var jumpReport by remember { mutableStateOf(-1) }  // 通知点击跳转的报告 tab：-1=不跳
+        var jumpTab by remember { mutableStateOf(-1) }     // 首页卡片跳转的顶层 tab：-1=不跳，2=云端任务
+        var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+        var showUpdate by remember { mutableStateOf(false) }
         var showPushGuide by remember { mutableStateOf(false) }
         var startupDialogShown by remember { mutableStateOf(false) }
         var lastDeleted by remember { mutableStateOf<com.example.butler.data.LocalTask?>(null) }
@@ -242,6 +250,7 @@ class MainActivity : ComponentActivity() {
                     jumpReport = when (d.target) {
                         "etf" -> 1; "flight" -> 2; else -> 0  // weather 或未知 → 天气
                     }
+                    jumpTab = -1                  // 通知跳转走报告 tab，不覆盖首页卡片跳来的云端任务 tab
                     showResults = true
                     incomingNotice.value = null   // 直接跳转，不再显示中间 AlertDialog
                 }
@@ -260,6 +269,12 @@ class MainActivity : ComponentActivity() {
             )
             // 保活引导不再一上来就弹：等系统引导链走完、且没有通知详情 occupied 时，
             // 由下面的串行 LaunchedEffect 决定，避免"权限框 + 设置页 + 引导框"叠加。
+        }
+
+        // 启动时静默检查新版本；异常在 UpdateRepository 内吞掉，绝不影响首帧（P0 铁律）。
+        LaunchedEffect(Unit) {
+            val info = withContext(Dispatchers.IO) { UpdateRepository.check(this@MainActivity) }
+            updateInfo = info
         }
 
         // 冷启动拿到未读通知后，弹一次应用内提醒（通知栏被清/被杀时也能看到）。
@@ -305,6 +320,10 @@ class MainActivity : ComponentActivity() {
 
         Box(Modifier.fillMaxSize()) {
         when {
+            showUpdate && updateInfo != null -> UpdateScreen(
+                info = updateInfo!!,
+                onClose = { showUpdate = false; updateInfo = null }
+            )
             showCloudEdit -> CloudTaskEditScreen(
                 editing = cloudEditing,
                 onSave = { task ->
@@ -351,7 +370,8 @@ class MainActivity : ComponentActivity() {
                 reports = reports,
                 loading = loading,
                 initialReportTab = jumpReport,
-                onBack = { showResults = false; jumpReport = -1 },
+                initialTab = jumpTab,
+                onBack = { showResults = false; jumpReport = -1; jumpTab = -1 },
                 onReload = {
                     loadCloudData(
                         onStart = { loading = true },
@@ -397,6 +417,17 @@ class MainActivity : ComponentActivity() {
                             Toast.makeText(this@MainActivity, "已推送一条测试通知", Toast.LENGTH_SHORT).show()
                         }
                     }
+                },
+                onCheckUpdate = {
+                    scope.launch {
+                        val info = withContext(Dispatchers.IO) { UpdateRepository.check(this@MainActivity) }
+                        if (info == null) {
+                            Toast.makeText(this@MainActivity, "已是最新版本", Toast.LENGTH_SHORT).show()
+                        } else {
+                            updateInfo = info
+                            showUpdate = true
+                        }
+                    }
                 }
             )
             else -> HomeScreen(
@@ -416,7 +447,8 @@ class MainActivity : ComponentActivity() {
                         onDone = { t, n, r -> cloudTasks = t; notices = n; reports = r; loading = false }
                     )
                 },
-                onOpenResults = { showResults = true },
+                onOpenResults = { showResults = true; jumpTab = -1 },
+                onOpenCloudTasks = { showResults = true; jumpTab = 2; jumpReport = -1 },
                 onAdd = { editing = null; showEdit = true },
                 onEdit = { editing = it; showEdit = true },
                 onDelete = { task ->
@@ -447,7 +479,9 @@ class MainActivity : ComponentActivity() {
                         localTasks = LocalTaskStore.load(this@MainActivity)
                         Toast.makeText(this@MainActivity, if (ok) "云端备份已更新" else "同步失败，请检查网络", Toast.LENGTH_SHORT).show()
                     }
-                }
+                },
+                updateInfo = updateInfo,
+                onOpenUpdate = { showUpdate = true }
             )
         }
         // 删除后撤销条（方案A 左滑删除+撤销）：用 AlertDialog，不依赖 BoxScope。

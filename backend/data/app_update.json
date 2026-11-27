@@ -1,0 +1,8 @@
+{
+  "versionCode": 2,
+  "versionName": "0.1.1",
+  "asset": "haodong.apk",
+  "sha256": "",
+  "size": 0,
+  "notes": "内置更新引导包；测试新版本时把 versionCode 提到 3 并上传同名 Release asset"
+}

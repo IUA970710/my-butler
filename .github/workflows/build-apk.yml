@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -69,3 +69,21 @@ jobs:
           name: haodong-apk
           path: app/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      # APP 内置更新的源：每次成功构建都把 APK 同步到同名 Release asset，
+      # 手机端凭 token 走 Releases API 拉取，不再依赖 artifact 的 4 分钟下载。
+      - name: Publish APK to GitHub Release (in-app updater source)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/app/build/outputs/apk/debug/app-debug.apk haodong.apk
+          SHA=$(sha256sum haodong.apk | cut -d' ' -f1)
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest haodong.apk --clobber
+          else
+            gh release create latest haodong.apk \
+              --title "昊动 APK 最新版" \
+              --notes "自动构建 $(date -u +%Y-%m-%dT%H:%M:%SZ) sha256=$SHA" \
+              --target "$GITHUB_SHA"
+          fi
+          echo "Release asset sha256=$SHA"

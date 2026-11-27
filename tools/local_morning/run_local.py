@@ -51,4 +51,18 @@ print('[local_morning] 工作区:', PROJECT)
 print('[local_morning] 调用:', ' '.join(cmd))
 sys.stdout.flush()
 rc = subprocess.call(cmd, cwd=GUARD, env=ENV)
+
+# 2026-11-27 APP 无弹窗事故：guard 成功后把通知 + 报告发布到私有仓库，
+# 供 APP 轮询。演练（--dry）不发布，绝不污染真实数据/水位。
+if rc == 0 and '--dry' not in sys.argv:
+    print('[local_morning] 发布通知与报告到 APP...')
+    sys.stdout.flush()
+    try:
+        pub = subprocess.call([sys.executable, os.path.join(HERE, 'publish_app.py')],
+                              cwd=HERE, env=ENV)
+        if pub != 0:
+            print('[local_morning] 发布失败 rc=%d（不影响邮件，但 APP 数据会旧）' % pub)
+    except Exception as exc:
+        print('[local_morning] 发布异常（不影响邮件）：%s' % exc)
+
 sys.exit(rc)

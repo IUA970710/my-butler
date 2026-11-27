@@ -77,12 +77,17 @@ def test_stale_workspace_path_rule():
     assert '/workbuddy/' in n(stale), '旧工作区路径应落在 WorkBuddy 根下'
 
 
-def test_stale_workspace_actually_fails(monkeypatch):
-    """守卫必须真能抓到旧工作区，不能只是注册了却永远 PASS。"""
+def test_stale_workspace_actually_fails(monkeypatch, tmp_path):
+    """守卫必须真能抓到旧工作区，不能只是注册了却永远 PASS。
+
+    CI runner 上没有本机的 Windows 计划任务，必须在临时目录伪造任务文件，
+    否则 os.path.exists 为假会 continue，导致测试在 CI 上假失败。
+    """
     import pytest
     d = load_doctor()
     stale = 'C:/Users/Wzh97/WorkBuddy/2026-11-24-17-42-03/rebuild/guard/doctor.py'
-    # 用真实存在的任务名绕过 exists 检查，只替换任务事实
+    (tmp_path / '早报巡检-1200').write_text('', encoding='utf-8')
+    monkeypatch.setattr(d, 'TASKS_DIR', str(tmp_path))
     monkeypatch.setattr(d, 'cfg', lambda: {'tasks': {'audit': {'name': '早报巡检-1200'}}})
     monkeypatch.setattr(d, 'task_facts', lambda name: {
         'exec': 'C:\\python.exe', 'args': '"%s" --alert' % stale, 'cwd': ''})

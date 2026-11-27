@@ -25,12 +25,7 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
             val repo = NoticeRepository(applicationContext)
             val fresh = repo.fetchNew()
             for (n in fresh) {
-                val target = when {
-                    n.title.contains("ETF") -> "etf"
-                    n.title.contains("机票") -> "flight"
-                    n.title.contains("天气") || n.title.contains("窗口复核") || n.title.contains("窗口核准") -> "weather"
-                    else -> ""
-                }
+                val target = Notifier.targetForTitle(n.title)
                 // 2026-11-27 漏弹事故：REPLACE 会取消正在跑的 worker，
                 // 若取消发生在 fetchNew 之后、notify 之前，旧实现会把水位提前推走 → 永久漏弹。
                 // 这里用 NonCancellable 把「弹窗 + 记账」做成一个不可打断的原子动作；

@@ -36,6 +36,7 @@ import com.example.butler.data.CloudTask
 import com.example.butler.data.CloudTaskStore
 import com.example.butler.data.LocalTask
 import com.example.butler.data.NoticeRow
+import com.example.butler.data.ReminderSchedule
 import java.util.Locale
 
 /** 薄客户端 GUI：只做数据呈现 + 本地任务管理，不做表单式云端输入。 */
@@ -140,14 +141,27 @@ fun HomeScreen(
             }
             Spacer(Modifier.height(20.dp))
 
-            // 本地提醒
-            SectionTitle("本地提醒（本机到点提醒）")
+            // 本地提醒（方案A 时间流清单：按到期分组 + 提前量徽章）
+            SectionTitle("事项提醒（本机到点提醒）")
             if (localTasks.isEmpty()) {
-                EmptyHint("还没有本地提醒，点右下角 ＋ 新建")
+                EmptyHint("还没有事项提醒，点右下角 ＋ 新建")
             } else {
-                localTasks.forEach { task ->
-                    LocalTaskCard(task, onEdit, onDelete, onToggle, onSync)
-                    Spacer(Modifier.height(8.dp))
+                val (today, upcoming) = groupTasksByDue(localTasks)
+                if (today.isNotEmpty()) {
+                    Text("● 今天", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    today.forEach { task ->
+                        LocalTaskCard(task, onEdit, onDelete, onToggle, onSync)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                if (upcoming.isNotEmpty()) {
+                    Text("● 即将到来", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    upcoming.forEach { task ->
+                        LocalTaskCard(task, onEdit, onDelete, onToggle, onSync)
+                        Spacer(Modifier.height(8.dp))
+                    }
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -208,30 +222,47 @@ private fun LocalTaskCard(
         shape = RoundedCornerShape(12.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(14.dp, 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(task.time, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = cs.primary)
-                Spacer(Modifier.width(12.dp))
+                Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(categoryColor(task.cat)))
+                Spacer(Modifier.width(8.dp))
+                if (task.isPinned) {
+                    Text("置顶", style = MaterialTheme.typography.labelSmall, color = cs.primary)
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(task.name, style = MaterialTheme.typography.titleMedium,
                     color = if (task.enabled) cs.onSurface else cs.onSurfaceVariant,
                     modifier = Modifier.weight(1f))
                 Switch(checked = task.enabled, onCheckedChange = { onToggle(task) })
             }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(task.time, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight(500), color = cs.primary)
+                Spacer(Modifier.width(10.dp))
+                Text(ruleLabel(task), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                Spacer(Modifier.weight(1f))
+                if (task.advance > 0) {
+                    Box(Modifier.clip(RoundedCornerShape(9.dp)).background(cs.primary).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("提前${task.advance}天", style = MaterialTheme.typography.labelSmall, color = cs.onPrimary)
+                    }
+                }
+            }
             if (task.note.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(task.note, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(repeatLabel(task.repeatDays), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                Spacer(Modifier.weight(1f))
                 Text(
-                    if (task.syncToCloud) "☁ 已同步" else "仅本机",
+                    if (task.syncToCloud) "已同步" else "仅本机",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (task.syncToCloud) cs.primary else cs.onSurfaceVariant,
-                    modifier = Modifier.clickable { onSync(task) }.padding(4.dp)
+                    modifier = Modifier.clickable { onSync(task) }.padding(2.dp)
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.weight(1f))
+                Text("编辑", style = MaterialTheme.typography.labelSmall, color = cs.primary,
+                    modifier = Modifier.clickable { onEdit(task) }.padding(4.dp))
+                Spacer(Modifier.width(6.dp))
                 Text("删除", style = MaterialTheme.typography.labelSmall, color = cs.error,
                     modifier = Modifier.clickable { onDelete(task) }.padding(4.dp))
             }
@@ -247,6 +278,38 @@ private fun repeatLabel(days: List<Int>): String = when {
     else -> "每" + days.sorted().joinToString("、") { DAY_LABELS[it] }
 }
 
+/** 把事项按"今天到期 / 即将到来"分组；置顶项各组内排前。 */
+private fun groupTasksByDue(tasks: List<LocalTask>): Pair<List<LocalTask>, List<LocalTask>> {
+    val now = java.util.Calendar.getInstance()
+    val today = java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val dueToday = mutableListOf<LocalTask>()
+    val upcoming = mutableListOf<LocalTask>()
+    tasks.forEach { task ->
+        val occ = ReminderSchedule.nextOccurrence(task, now)
+        val isToday = occ != null && !occ.before(today) && occ.before(
+            (today.clone() as java.util.Calendar).apply { add(java.util.Calendar.DAY_OF_YEAR, 1) }
+        )
+        (if (isToday) dueToday else upcoming).add(task)
+    }
+    val cmp = compareBy<LocalTask> { !it.isPinned }.thenBy { it.time }
+    return Pair(dueToday.sortedWith(cmp), upcoming.sortedWith(cmp))
+}
+
+/** 重复规则的中文短标签（卡片右下角展示）。 */
+private fun ruleLabel(task: LocalTask): String = when (task.rule) {
+    ReminderSchedule.MONTHLY_DAY -> "每月${task.day}号"
+    ReminderSchedule.MONTHLY_LAST -> "每月最后一天"
+    ReminderSchedule.YEARLY -> "${task.yearMonth ?: 1}月${task.day}日 · 每年"
+    else -> repeatLabel(task.repeatDays)
+}
+
+private val CATEGORY_COLORS = mapOf("居住" to "#2FB89A", "健康" to "#E8A13A", "人情" to "#98A5A6", "其他" to "#98A5A6")
+private fun categoryColor(cat: String): androidx.compose.ui.graphics.Color =
+    androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(CATEGORY_COLORS[cat] ?: "#98A5A6"))
+
 /** 任务编辑页：名称、时间、重复、备注、开关、同步云端。 */
 @Composable
 fun TaskEditScreen(
@@ -259,10 +322,23 @@ fun TaskEditScreen(
     var hour by remember { mutableStateOf(editing?.time?.split(":")?.getOrNull(0) ?: "08") }
     var minute by remember { mutableStateOf(editing?.time?.split(":")?.getOrNull(1) ?: "00") }
     var repeatDays by remember { mutableStateOf(editing?.repeatDays ?: emptyList()) }
+    var rule by remember { mutableStateOf(editing?.rule ?: ReminderSchedule.WEEKLY) }
+    var monthDay by remember { mutableStateOf((editing?.monthDay ?: 1).toString()) }
+    var yearMonth by remember { mutableStateOf((editing?.yearMonth ?: 1).toString()) }
+    var advanceDays by remember { mutableStateOf((editing?.advance ?: 0).toString()) }
+    var category by remember { mutableStateOf(editing?.cat ?: "其他") }
+    var pinned by remember { mutableStateOf(editing?.isPinned ?: false) }
     var note by remember { mutableStateOf(editing?.note ?: "") }
     var enabled by remember { mutableStateOf(editing?.enabled ?: true) }
     var sync by remember { mutableStateOf(editing?.syncToCloud ?: false) }
     var error by remember { mutableStateOf("") }
+    val ruleLabels = listOf(
+        ReminderSchedule.WEEKLY to "每周（按星期）",
+        ReminderSchedule.MONTHLY_DAY to "每月固定日",
+        ReminderSchedule.MONTHLY_LAST to "每月最后一天",
+        ReminderSchedule.YEARLY to "每年（生日）"
+    )
+    val categories = listOf("居住", "健康", "人情", "其他")
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -287,23 +363,71 @@ fun TaskEditScreen(
                     label = { Text("分") }, modifier = Modifier.width(90.dp), singleLine = true)
             }
             Spacer(Modifier.height(16.dp))
-            Text("重复（不勾选=每天）", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+            Text("重复规则", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
             Spacer(Modifier.height(4.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                DAY_LABELS.forEachIndexed { idx, label ->
-                    val selected = idx in repeatDays
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ruleLabels.forEach { (key, label) ->
                     Box(
-                        Modifier.size(38.dp).clip(RoundedCornerShape(19.dp))
-                            .background(if (selected) cs.primary else cs.surfaceVariant)
-                            .clickable {
-                                repeatDays = if (idx in repeatDays) repeatDays - idx else repeatDays + idx
-                            },
-                        contentAlignment = Alignment.Center
+                        Modifier.clip(RoundedCornerShape(16.dp))
+                            .background(if (rule == key) cs.primary else cs.surfaceVariant)
+                            .clickable { rule = key }.padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
-                        Text(label, color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium)
+                        Text(label, color = if (rule == key) cs.onPrimary else cs.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium)
                     }
                 }
+            }
+            if (rule == ReminderSchedule.WEEKLY) {
+                Spacer(Modifier.height(8.dp))
+                Text("星期（不勾选=每天）", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    DAY_LABELS.forEachIndexed { idx, label ->
+                        val selected = idx in repeatDays
+                        Box(
+                            Modifier.size(38.dp).clip(RoundedCornerShape(19.dp))
+                                .background(if (selected) cs.primary else cs.surfaceVariant)
+                                .clickable {
+                                    repeatDays = if (idx in repeatDays) repeatDays - idx else repeatDays + idx
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(label, color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+            if (rule == ReminderSchedule.MONTHLY_DAY || rule == ReminderSchedule.YEARLY) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (rule == ReminderSchedule.YEARLY) {
+                        OutlinedTextField(value = yearMonth, onValueChange = { yearMonth = it.filter { c -> c.isDigit() }.take(2) },
+                            label = { Text("月") }, modifier = Modifier.width(90.dp), singleLine = true)
+                    }
+                    OutlinedTextField(value = monthDay, onValueChange = { monthDay = it.filter { c -> c.isDigit() }.take(2) },
+                        label = { Text("日") }, modifier = Modifier.width(90.dp), singleLine = true)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(value = advanceDays, onValueChange = { advanceDays = it.filter { c -> c.isDigit() }.take(2) },
+                label = { Text("提前几天提醒（0=仅当日）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Spacer(Modifier.height(12.dp))
+            Text("分类", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                categories.forEach { c ->
+                    Box(
+                        Modifier.clip(RoundedCornerShape(16.dp))
+                            .background(if (category == c) cs.primary else cs.surfaceVariant)
+                            .clickable { category = c }.padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(c, color = if (category == c) cs.onPrimary else cs.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text("置顶", modifier = Modifier.weight(1f))
+                Switch(checked = pinned, onCheckedChange = { pinned = it })
             }
             Spacer(Modifier.height(16.dp))
             OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("备注（可选）") },
@@ -328,10 +452,17 @@ fun TaskEditScreen(
             Button(onClick = {
                 val h = hour.toIntOrNull()
                 val m = minute.toIntOrNull()
+                val md = monthDay.toIntOrNull()
+                val ym = yearMonth.toIntOrNull()
+                val adv = advanceDays.toIntOrNull()
                 when {
                     name.isBlank() -> error = "请填写任务名称"
                     h == null || h !in 0..23 -> error = "小时需在 0-23 之间"
                     m == null || m !in 0..59 -> error = "分钟需在 0-59 之间"
+                    rule == ReminderSchedule.MONTHLY_DAY && (md == null || md !in 1..31) -> error = "固定日需在 1-31 之间"
+                    rule == ReminderSchedule.YEARLY && (ym == null || ym !in 1..12 || md == null || md !in 1..31) ->
+                        error = "生日月 1-12、日 1-31"
+                    adv == null || adv !in 0..30 -> error = "提前天数需在 0-30 之间"
                     else -> {
                         error = ""
                         val time = String.format(Locale.getDefault(), "%02d:%02d", h, m)
@@ -341,6 +472,12 @@ fun TaskEditScreen(
                                 name = name.trim(),
                                 time = time,
                                 repeatDays = repeatDays.sorted(),
+                                repeatRule = rule,
+                                monthDay = md,
+                                yearMonth = ym,
+                                advanceDays = adv,
+                                category = category,
+                                pinned = pinned,
                                 note = note.trim(),
                                 enabled = enabled,
                                 syncToCloud = sync,

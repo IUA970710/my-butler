@@ -6,7 +6,17 @@ import com.google.gson.reflect.TypeToken
 
 /**
  * 本地任务模型。本地任务由 APP 自己管理并到点提醒，不依赖电脑/云端。
- * repeatDays: 0=周日 ... 6=周六；空列表表示每天。
+ *
+ * 重复规则（P0 事项提醒，2026-11-27 用户拍板方案A「时间流清单」）：
+ * - repeatRule: weekly / monthly_day / monthly_last / yearly
+ * - weekly    → 用 repeatDays（0=周日 ... 6=周六；空列表表示每天）
+ * - monthly_day → monthDay 每月固定日（房租 1 号）
+ * - monthly_last → 每月最后一天（医保，自动适配大小月/闰年 2 月）
+ * - yearly    → monthDay + yearMonth 每年生日（公历优先）
+ * - advanceDays: 提前 N 天再提醒一次（0=仅当日）；当日提醒始终存在
+ * - category: 居住/健康/人情/其他；pinned: 置顶
+ *
+ * 新增字段全部带默认值 + Gson 反序列化 null 兜底，保证旧数据（只有 repeatDays）不崩。
  */
 data class LocalTask(
     val id: String,
@@ -16,8 +26,20 @@ data class LocalTask(
     val note: String = "",
     val enabled: Boolean = true,
     val syncToCloud: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
-)
+    val createdAt: Long = System.currentTimeMillis(),
+    val repeatRule: String? = null,
+    val monthDay: Int? = null,
+    val yearMonth: Int? = null,
+    val advanceDays: Int? = null,
+    val category: String? = null,
+    val pinned: Boolean? = null
+) {
+    val rule: String get() = repeatRule ?: "weekly"
+    val advance: Int get() = (advanceDays ?: 0).coerceAtLeast(0)
+    val cat: String get() = category ?: "其他"
+    val isPinned: Boolean get() = pinned == true
+    val day: Int get() = (monthDay ?: 1).coerceIn(1, 31)
+}
 
 /** 本地任务持久化：SharedPreferences + Gson，增删改查都在这里。 */
 object LocalTaskStore {
@@ -32,7 +54,9 @@ object LocalTaskStore {
     fun load(ctx: Context): List<LocalTask> {
         val raw = prefs(ctx).getString(KEY_TASKS, "[]") ?: "[]"
         return try {
-            gson.fromJson<List<LocalTask>>(raw, listType) ?: emptyList()
+            // Gson 不跑构造函数：旧数据缺字段时 repeatRule 等为 null，访问器已兜底。
+            // 这里再过滤掉可能反序列化的 null 元素，杜绝后续遍历 NPE。
+            (gson.fromJson<List<LocalTask>>(raw, listType) ?: emptyList()).filterNotNull()
         } catch (e: Exception) {
             emptyList()
         }

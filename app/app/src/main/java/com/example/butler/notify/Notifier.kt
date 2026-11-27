@@ -22,6 +22,18 @@ object Notifier {
     const val EXTRA_CREATED_AT = "notice_created_at"
     const val EXTRA_TARGET = "notice_target"   // 目标报告标签：weather/etf/flight
 
+    /**
+     * 标题 → 报告标签的唯一映射（单一真源）。
+     * PollWorker 真实通知、测试弹窗、首页通知卡三处共用，避免映射散落导致入口漏传 target。
+     * 未知标题返回空串 → APP 只弹"知道了"，不跳报告（兜底）。
+     */
+    fun targetForTitle(title: String): String = when {
+        title.contains("ETF") -> "etf"
+        title.contains("机票") -> "flight"
+        title.contains("天气") || title.contains("窗口复核") || title.contains("窗口核准") -> "weather"
+        else -> ""
+    }
+
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

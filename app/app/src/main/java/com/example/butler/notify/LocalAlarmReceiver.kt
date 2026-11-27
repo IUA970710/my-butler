@@ -10,16 +10,22 @@ class LocalAlarmReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_FIRE = "com.example.butler.LOCAL_FIRE"
         const val EXTRA_ID = "task_id"
+        const val EXTRA_KIND = "remind_kind"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             ACTION_FIRE -> {
                 val id = intent.getStringExtra(EXTRA_ID).orEmpty()
+                val kind = intent.getStringExtra(EXTRA_KIND) ?: LocalReminder.KIND_DUE
                 LocalTaskStore.load(context).firstOrNull { it.id == id }?.let { task ->
                     if (task.enabled) {
-                        Notifier.show(context, task.id.hashCode(), task.name, task.note.ifBlank { "该执行了" })
-                        LocalReminder.schedule(context, task) // 排下一次
+                        val label = if (kind == LocalReminder.KIND_ADVANCE && task.advance > 0)
+                            "提前 ${task.advance} 天：${task.note.ifBlank { task.name }}" else
+                            task.note.ifBlank { "该执行了" }
+                        Notifier.show(context, task.id.hashCode() + if (kind == LocalReminder.KIND_ADVANCE) 1 else 0,
+                            task.name, label, target = Notifier.targetForTitle(task.name))
+                        LocalReminder.schedule(context, task) // 重排当日+提前下一次
                     }
                 }
             }

@@ -12,7 +12,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -230,8 +232,10 @@ class MainActivity : ComponentActivity() {
         var jumpReport by remember { mutableStateOf(-1) }  // 通知点击跳转目标：-1=不跳
         var showPushGuide by remember { mutableStateOf(false) }
         var startupDialogShown by remember { mutableStateOf(false) }
+        var lastDeleted by remember { mutableStateOf<com.example.butler.data.LocalTask?>(null) }
 
-        // 从通知栏点进来：直接打开结果页并跳到对应报告标签。
+        // 从通知栏/测试弹窗/通知卡点进来：target 非空 → 直接跳对应报告页，不弹中间详情窗。
+        // target 为空（未知类型）→ 保留 incomingNotice 弹"知道了"兜底。
         LaunchedEffect(incomingNotice.value) {
             incomingNotice.value?.let { d ->
                 if (d.target.isNotBlank()) {
@@ -239,6 +243,7 @@ class MainActivity : ComponentActivity() {
                         "etf" -> 1; "flight" -> 2; else -> 0  // weather 或未知 → 天气
                     }
                     showResults = true
+                    incomingNotice.value = null   // 直接跳转，不再显示中间 AlertDialog
                 }
             }
         }
@@ -298,6 +303,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        Box(Modifier.fillMaxSize()) {
         when {
             showCloudEdit -> CloudTaskEditScreen(
                 editing = cloudEditing,
@@ -384,7 +390,8 @@ class MainActivity : ComponentActivity() {
                         if (n == null) {
                             Toast.makeText(this@MainActivity, "读取通知失败，请检查网络", Toast.LENGTH_SHORT).show()
                         } else {
-                            Notifier.show(this@MainActivity, n.id.hashCode() + 9999, n.title, n.body, createdAt = n.created_at)
+                            Notifier.show(this@MainActivity, n.id.hashCode() + 9999, n.title, n.body,
+                                createdAt = n.created_at, target = Notifier.targetForTitle(n.title))
                             Toast.makeText(this@MainActivity, "已推送一条测试通知", Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -397,7 +404,8 @@ class MainActivity : ComponentActivity() {
                 loading = loading,
                 latestNotice = latestNotice,
                 onOpenNotice = { n ->
-                    incomingNotice.value = IncomingNotice(n.title, n.body, n.created_at)
+                    incomingNotice.value = IncomingNotice(n.title, n.body, n.created_at,
+                        target = Notifier.targetForTitle(n.title))
                 },
                 onRefresh = {
                     loadCloudData(
@@ -413,6 +421,7 @@ class MainActivity : ComponentActivity() {
                     LocalTaskStore.delete(this@MainActivity, task.id)
                     LocalReminder.cancel(this@MainActivity, task)
                     localTasks = LocalTaskStore.load(this@MainActivity)
+                    lastDeleted = task   // 撤销条出现；点撤销则恢复并重排闹钟
                     scope.launch {
                         withContext(Dispatchers.IO) {
                             CloudSync.push(this@MainActivity, LocalTaskStore.load(this@MainActivity))
@@ -439,6 +448,27 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+        // 删除后撤销条（方案A 左滑删除+撤销）：用 AlertDialog，不依赖 BoxScope。
+        lastDeleted?.let { deleted ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { lastDeleted = null },
+                title = { androidx.compose.material3.Text("已删除") },
+                text = { androidx.compose.material3.Text("「${deleted.name}」已删除，是否撤销？") },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        LocalTaskStore.upsert(this@MainActivity, deleted)
+                        LocalReminder.rescheduleAll(this@MainActivity)
+                        localTasks = LocalTaskStore.load(this@MainActivity)
+                        lastDeleted = null
+                    }) { androidx.compose.material3.Text("撤销") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { lastDeleted = null }) {
+                        androidx.compose.material3.Text("确定")
+                    }
+                }
+            )
+        }
         // 首次启动的保活引导：叠加在任意页面上，点"去设置"跳系统应用详情。
         if (showPushGuide) {
             PushGuideDialog(
@@ -456,6 +486,7 @@ class MainActivity : ComponentActivity() {
                 onDismiss = { Preferences.markPushGuideShown(this@MainActivity); showPushGuide = false }
             )
         }
+        } // Box
     }
 
     /** 缓存里的报告 URI（不联网），供结果页秒开。 */

@@ -700,12 +700,18 @@ def main(argv):
                 ('  [' + r['level_label'] + ']') if r.get('level_label') not in (None, '—', '') else ''))
         text = ('【演练邮件】无视价格阈值，列出本轮全部报价\n'
                 if send_all else '') + '\n'.join(lines)
-        ok, msg = notify.send(subject, html=html, text=text or '（见 html）')
-        log('提醒邮件%s：%s' % ('已发送' if ok else '发送失败', msg))
-        if not ok:
-            print('FLIGHT_MAIL_FAILED')
-            return 2
-        sent = True
+        # A9 只要求"命中发弹窗"，机票从未要求发邮件；A5 禁止未经确认发信。
+        # FLIGHT_NO_MAIL=1 时跳过邮件、只写 APP 通知（本地点火器默认开启）。
+        if os.environ.get('FLIGHT_NO_MAIL') == '1':
+            log('FLIGHT_NO_MAIL=1：跳过提醒邮件，只写 APP 弹窗（遵守 A5）')
+            sent = True
+        else:
+            ok, msg = notify.send(subject, html=html, text=text or '（见 html）')
+            log('提醒邮件%s：%s' % ('已发送' if ok else '发送失败', msg))
+            if not ok:
+                print('FLIGHT_MAIL_FAILED')
+                return 2
+            sent = True
         # 命中时写一条 APP 通知（电脑端/云端统一在此写，避免重复）。
         try:
             import json as _json
@@ -718,6 +724,18 @@ def main(argv):
             except Exception:
                 arr = []
             n = datetime.datetime.now(CST)   # 带 +08:00，APP 才能解析（否则通知丢失）
+            # C2 硬约束：时间戳必须严格大于已有通知，否则 APP 水位去重会漏弹。
+            try:
+                if arr:
+                    last_ts = arr[-1].get('created_at', '')
+                    if last_ts:
+                        last_dt = datetime.datetime.fromisoformat(last_ts)
+                        if last_dt.tzinfo is None:
+                            last_dt = last_dt.replace(tzinfo=CST)
+                        if n <= last_dt:
+                            n = last_dt + datetime.timedelta(seconds=1)
+            except Exception:
+                pass
             txt = '最低含税 ¥%d（%s %s）%s，已达出手基准，建议查看。' % (
                 lo_r['total'], airlines.info(lo_r.get('airline'))[0], lo_r['date'][5:],
                 lo_r.get('flight_no') or '')

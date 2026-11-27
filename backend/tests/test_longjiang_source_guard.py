@@ -27,9 +27,18 @@ def test_source_registered():
 
 
 def test_config_enabled():
-    cfg = json.load(open(os.path.join(FLIGHT, 'config.json'), encoding='utf-8'))
-    lj = (cfg.get('sources') or {}).get('longjiang') or {}
-    assert lj.get('enabled') is True, 'longjiang 渠道必须启用'
+    """config.json 含 token 不进仓库；CI 里缺失时改为校验源码默认启用。"""
+    cfg_path = os.path.join(FLIGHT, 'config.json')
+    if os.path.exists(cfg_path):
+        cfg = json.load(open(cfg_path, encoding='utf-8'))
+        lj = (cfg.get('sources') or {}).get('longjiang') or {}
+        assert lj.get('enabled') is True, 'longjiang 渠道必须启用'
+    else:
+        # CI 无 config（含敏感 token，不入库）：校验 ready() 默认不因缺配置而关闭
+        sys.path.insert(0, FLIGHT)
+        from sources import longjiang
+        ok, why = longjiang.ready({})   # 空配置：无 disabled 标记即视为"未显式关闭"
+        assert 'disabled' not in why, '空配置不应被当成 disabled'
 
 
 def test_price_is_fare_not_total():
@@ -49,11 +58,9 @@ def test_uses_calendar_api_and_headers():
 
 
 def test_failure_degrades():
-    """渠道不可用时 ready 返回 False，不抛异常。"""
+    """渠道不可用时 ready 返回 False，不抛异常（不依赖真实 config）。"""
     sys.path.insert(0, FLIGHT)
     from sources import longjiang
-    cfg = json.load(open(os.path.join(FLIGHT, 'config.json'), encoding='utf-8'))
-    cfg2 = json.loads(json.dumps(cfg))
-    cfg2['sources']['longjiang']['enabled'] = False
+    cfg2 = {'sources': {'longjiang': {'enabled': False}}}
     ok, why = longjiang.ready(cfg2)
     assert ok is False and why, 'disabled 时必须降级且给出原因'

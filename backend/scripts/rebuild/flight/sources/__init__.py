@@ -25,9 +25,10 @@ def register(mod):
 
 def load_all():
     """按需导入内置渠道（单个渠道导入失败不影响其它渠道）。"""
-    from . import travelpayouts, amadeus
+    from . import travelpayouts, amadeus, longjiang
     register(travelpayouts)
     register(amadeus)
+    register(longjiang)      # 官网低价日历（2026-11-27 用户授权接入）
     return SOURCES
 
 

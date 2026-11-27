@@ -174,7 +174,9 @@ def _push_via_api(files):
             sha = cur.get('sha')
         except Exception:
             sha = None
-        body = {'message': 'chore: publish morning data %s' %
+        # [skip ci]：数据发布不跑回归守卫，避免逐文件提交产生大量中间态失败通知。
+        # 守卫针对代码变更；数据正确性由 manifest + 每日定时回归保证。
+        body = {'message': '[skip ci] chore: publish morning data %s' %
                 datetime.now(CST).strftime('%Y-%m-%d %H:%M'),
                 'content': content, 'branch': branch}
         if sha:
@@ -201,7 +203,8 @@ def push_data():
         if d.returncode == 0:
             log('no data changes to push')
             return
-        msg = 'chore: publish morning data %s' % datetime.now(CST).strftime('%Y-%m-%d %H:%M')
+        # [skip ci]：数据推送不触发回归守卫（同上），消除逐文件/每次推送的失败邮件风暴。
+        msg = '[skip ci] chore: publish morning data %s' % datetime.now(CST).strftime('%Y-%m-%d %H:%M')
         subprocess.run(['git', 'commit', '-m', msg], cwd=PROJECT, check=True)
         pr = subprocess.run(['git', 'push', 'origin', 'master'], cwd=PROJECT,
                             capture_output=True, text=True)

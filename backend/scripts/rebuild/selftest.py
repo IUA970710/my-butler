@@ -257,9 +257,14 @@ def c_html():
     h = open(p, encoding='utf-8').read()
     left = re.findall(r'__(?:DATE|FLOWDATE|CHARTJS|HAMMER|ZOOM|DATA)__', h)
     assert not left, '占位符未替换：%s' % set(left)
-    # canvas 由 JS 模板生成，检查三类图表的模板串是否齐全
+    # canvas 有两种合法形态：① 旧版 JS 模板串 id="flow_${k}"；② 当前版生成器
+    # prerender_flow_grid() 预渲染出的具体 id（flow_hs300 等 9 个）。两种都要认，
+    # 否则产物是对的、守卫却误报 FAIL。
+    tmpl = [pre for pre in ('flow_', 'fusion_', 'margin_') if 'id="%s${k}"' % pre in h]
+    concrete = [pre for pre in ('flow_', 'fusion_', 'margin_')
+                if re.search(r'id="%s(?:hs300|sse50|chinext)"' % pre, h)]
     for pre in ('flow_', 'fusion_', 'margin_'):
-        assert 'id="%s${k}"' % pre in h, '缺少 %s 图表的 canvas 模板' % pre
+        assert pre in tmpl or pre in concrete, '缺少 %s 图表的 canvas（模板串或预渲染 id 都没有）' % pre
     assert 'chartjs' in h.lower() or 'Chart.register' in h, 'Chart.js 未内联'
     assert 'resetZoom' in h, '缩放插件未接入'
     size = os.path.getsize(p)

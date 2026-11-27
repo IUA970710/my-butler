@@ -36,7 +36,10 @@ ENV = dict(os.environ,
            # daily_update.py 的 OUT = dirname(ROOT)/output = backend/scripts/output
            OUT=os.path.join(SCRIPTS, 'output'),
            REPORTS_DIR=os.path.join(BACKEND, 'data', 'reports'),
-           STORAGE_BACKEND='github')
+           STORAGE_BACKEND='github',
+           # A9：机票命中只发 APP 弹窗，不发邮件（A5 未经确认不发信）。
+           # 2026-11-26 合封后发信权收归早报，机票邮件是邮件时代遗留，本地链路关闭。
+           FLIGHT_NO_MAIL='1')
 
 if '--dry' in sys.argv:
     ENV['ETF_NO_MAIL'] = '1'

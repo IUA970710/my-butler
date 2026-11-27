@@ -73,13 +73,23 @@ def test_matrix_uses_inline_style_only():
 
 
 def test_preview_has_three_by_three_matrix():
-    """真实预览：3 个短日期标题 + 3×3 数值，且无成交额字样。"""
+    """真实预览：3 个短日期标题 + 3×3 数值，且无成交额字样。
+
+    日期不可硬编码：每个交易日重跑预览都会自然前滚，写死某三天会让守卫
+    在"链路完全正常"时假阳性失败（2026-11-27 实发验证踩过）。
+    只断言「至少 3 个日期且最近 3 个连续（覆盖周末/节假日最多 4 天）」。
+    """
+    from datetime import date
+
     if not PREVIEW.exists():
         pytest.skip("日报预览为本地审核产物，CI 环境不生成")
     html = PREVIEW.read_text(encoding="utf-8")
     assert "净申赎速览 · 近 3 个交易日（亿元）" in html
-    for d in ("2026-11-25", "2026-11-24", "2026-11-23"):
-        assert d in html, "矩阵缺少日期 %s" % d
+    dates = sorted(set(re.findall(r"20\d{2}-\d{2}-\d{2}", html)))
+    assert len(dates) >= 3, "矩阵日期不足 3 个，实际 %s" % dates
+    recent = [date.fromisoformat(x) for x in dates[-3:]]
+    assert 0 < (recent[-1] - recent[0]).days <= 4, (
+        "近 3 个日期不连续（应覆盖周末/节假日，最多隔 4 天）：%s" % dates)
     assert "ETF成交额" not in html and "指数成交额" not in html
     assert html.count("text-align:center") >= 12, "矩阵格数不足，预览可能未重新生成"
     assert html.count("分位 ") >= 9, "三个日期都须标历史分位（用户反馈不能只标最新日）"

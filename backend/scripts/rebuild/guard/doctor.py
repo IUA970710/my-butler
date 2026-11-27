@@ -337,6 +337,41 @@ def b_tasks_all():
     return '；'.join(ready)
 
 
+def _norm_task_path(p):
+    """统一计划任务里的路径大小写与斜杠，供工作区归属比较。
+
+    必须先 normcase（Windows 会转成反斜杠），再统一成正斜杠；
+    反序会被 normcase 转回去，导致 '/workbuddy/' 判断永远为假。
+    """
+    return os.path.normcase(p or '').replace('\\', '/').rstrip('/').lower()
+
+
+def b_no_stale_workspace():
+    """所有昊动计划任务的动作/工作目录都必须指向当前工作区。
+
+    2026-11-27 三次事故（邮件双轨、机票查价、开窗复核 3 小时）病根相同：
+    计划任务仍指向旧工作区，跑的是旧代码；旧体检只查"是否接 guard"不查"哪份代码"。
+    """
+    workspace = os.path.dirname(os.path.dirname(PROJECT))  # .../personal-butler
+    cur = _norm_task_path(workspace)
+    bad = []
+    for role, spec in cfg()['tasks'].items():
+        name = spec.get('name')
+        if not name or not os.path.exists(os.path.join(TASKS_DIR, name)):
+            continue
+        f = task_facts(name)
+        blob = '%s %s' % (f['exec'], f['args'])
+        for raw in re.findall(r'[A-Za-z]:[\\/][^\s"\']+?\.py', blob):
+            norm = _norm_task_path(raw)
+            if '/workbuddy/' in norm and not norm.startswith(cur):
+                bad.append('%s → %s' % (name, raw))
+        wd = _norm_task_path(f['cwd'])
+        if wd and '/workbuddy/' in wd and not wd.startswith(cur):
+            bad.append('%s 工作目录 → %s' % (name, f['cwd']))
+    assert not bad, '计划任务指向旧工作区（当前=%s）：%s' % (workspace, '; '.join(bad))
+    return '全部注册任务动作/工作目录均指向当前工作区'
+
+
 def e_mail_mobile():
     """邮件在手机端的排版：模板规则自检 + 实产物 + 发送门禁日志。
 
@@ -676,6 +711,7 @@ CHECKS = [
     ('计划任务-健壮性设置', b_settings),
     ('计划任务-独立闹钟', b_alarm),
     ('计划任务-附属任务', b_tasks_all),
+    ('计划任务-工作区归属', b_no_stale_workspace),
     ('电源-待机与休眠', c_sleep_states),
     ('电源-无人参与睡眠', c_unattended),
     ('电源-唤醒定时器', c_waketimers),

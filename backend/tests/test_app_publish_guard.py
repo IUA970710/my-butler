@@ -59,3 +59,19 @@ def test_publisher_recomputes_manifest_and_pushes():
 def test_publisher_skips_dry_runs():
     src = _publisher()
     assert "res.get('dry')" in src, "演练记录不得写通知"
+
+
+def test_data_publish_never_triggers_ci():
+    """数据发布必须带 [skip ci]，且 workflow 排除 backend/data/**。
+
+    2026-11-27 通知风暴：API 逐文件提交数据，每 push 触发一次 Regression Tests，
+    中间态 hash 未同步导致假失败，GitHub 给用户发了 50 封失败邮件。
+    """
+    src = _publisher()
+    assert src.count("[skip ci] chore: publish morning data") >= 2, \
+        "git 与 API 两条推送路径都必须加 [skip ci]，否则数据 push 仍触发 CI 失败邮件"
+
+    wf = ROOT / ".github" / "workflows" / "regression.yml"
+    yml = wf.read_text(encoding="utf-8")
+    assert "'!backend/data/**'" in yml, \
+        "regression workflow 必须排除 backend/data/**，防止数据 push 触发无效守卫"

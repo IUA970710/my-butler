@@ -8,6 +8,10 @@ on:
       - 'backend/**'
       - 'app/**'          # 改 Kotlin/Compose 也必须跑守卫（历史教训：改 app 不触发任何测试）
       - '.github/**'
+      # 数据发布（notices/reports/manifest）不跑守卫：发布器逐文件提交，
+      # 中间态会因 hash 未同步而假失败，GitHub 每次 push 都发失败邮件（11-25~27 共 50 封）。
+      # 数据正确性由 manifest 校验 + 每日定时全量回归保证，无需每次数据 push 触发。
+      - '!backend/data/**'
   pull_request:
   schedule:
     - cron: '0 18 * * *'   # 02:00 CST 每日全量回归

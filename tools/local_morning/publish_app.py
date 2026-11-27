@@ -104,22 +104,91 @@ def recompute_manifest():
     log('manifest recomputed and verified')
 
 
+def _token():
+    """从 git credential 取 GitHub token（本地已登录）。"""
+    r = subprocess.run(['git', 'credential', 'fill'], cwd=PROJECT,
+                       input='protocol=https\nhost=github.com\n\n',
+                       capture_output=True, text=True)
+    for line in (r.stdout or '').splitlines():
+        if line.startswith('password='):
+            return line.split('=', 1)[1].strip()
+    return ''
+
+
+def _push_via_api(files):
+    """git 传输不可用时，用 REST Contents API 逐文件上传兜底。"""
+    import base64
+    import urllib.request
+
+    token = _token()
+    if not token:
+        raise RuntimeError('git 与 API 均无可用凭据')
+    repo = 'IUA970710/my-butler'
+    branch = 'master'
+    api_base = 'https://api.github.com/repos/%s' % repo
+
+    def call(method, path, body=None):
+        payload = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(
+            api_base + path, data=payload, method=method,
+            headers={'Authorization': 'Bearer ' + token,
+                     'Accept': 'application/vnd.github+json',
+                     'Content-Type': 'application/json',
+                     'User-Agent': 'haodong-publisher'})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read())
+
+    for rel in files:
+        abs_path = os.path.join(PROJECT, rel)
+        if not os.path.exists(abs_path):
+            continue
+        content = base64.b64encode(open(abs_path, 'rb').read()).decode()
+        try:
+            cur = call('GET', '/contents/%s?ref=%s' % (rel, branch))
+            sha = cur.get('sha')
+        except Exception:
+            sha = None
+        body = {'message': 'chore: publish morning data %s' %
+                datetime.now(CST).strftime('%Y-%m-%d %H:%M'),
+                'content': content, 'branch': branch}
+        if sha:
+            body['sha'] = sha
+        call('PUT', '/contents/%s' % rel, body)
+        log('api published: %s' % rel)
+
+
 def push_data():
+    """优先 git pull+push；git 传输失败（如代理 502）时自动降级到 REST API。"""
+    files = ['backend/data/notifications/notices.json',
+             'backend/data/reports/.manifest.json']
+    for name in ('etf.html', 'weather.html', 'weather_plan.json', 'flight.html'):
+        p = os.path.join(DATA, 'reports', name)
+        if os.path.exists(p):
+            files.append('backend/data/reports/%s' % name)
+
     r = subprocess.run(['git', 'pull', '--rebase', 'origin', 'master'],
                        cwd=PROJECT, capture_output=True, text=True)
     log('git pull rc=%d' % r.returncode)
-    if r.returncode != 0:
-        raise RuntimeError('git pull failed: %s' % (r.stderr or r.stdout)[-300:])
-
-    subprocess.run(['git', 'add', 'backend/data/'], cwd=PROJECT, check=True)
-    r = subprocess.run(['git', 'diff', '--staged', '--quiet'], cwd=PROJECT)
     if r.returncode == 0:
-        log('no data changes to push')
-        return
-    msg = 'chore: publish morning data %s' % datetime.now(CST).strftime('%Y-%m-%d %H:%M')
-    subprocess.run(['git', 'commit', '-m', msg], cwd=PROJECT, check=True)
-    subprocess.run(['git', 'push', 'origin', 'master'], cwd=PROJECT, check=True)
-    log('pushed to origin/master')
+        subprocess.run(['git', 'add', 'backend/data/'], cwd=PROJECT, check=True)
+        d = subprocess.run(['git', 'diff', '--staged', '--quiet'], cwd=PROJECT)
+        if d.returncode == 0:
+            log('no data changes to push')
+            return
+        msg = 'chore: publish morning data %s' % datetime.now(CST).strftime('%Y-%m-%d %H:%M')
+        subprocess.run(['git', 'commit', '-m', msg], cwd=PROJECT, check=True)
+        pr = subprocess.run(['git', 'push', 'origin', 'master'], cwd=PROJECT,
+                            capture_output=True, text=True)
+        if pr.returncode == 0:
+            log('pushed to origin/master via git')
+            return
+        log('git push failed, fallback to API: %s' % (pr.stderr or '')[-160:])
+    else:
+        log('git pull failed, fallback to API: %s' % (r.stderr or r.stdout)[-160:])
+
+    # git 传输不通（代理/网络），走 REST API 兜底
+    _push_via_api(files)
+    log('published via REST API')
 
 
 def main(argv):

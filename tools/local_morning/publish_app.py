@@ -35,10 +35,12 @@ CST = timezone(timedelta(hours=8))
 TITLES = {
     'etf': 'ETF看板已更新',
     'weather': '天气日报已生成',
-    'flight_1400': '机票监控提醒',
-    'flight_2330': '机票监控提醒',
-    'flight_0100': '机票监控提醒',
 }
+
+# 机票静默规则（2026-11-27 用户明确）：未命中低价票不发任何弹窗，
+# 命中时的提醒由 check.py 直接写 notices.json（flight_hit task_id）。
+# 发布器绝不为 flight_* 写"执行成功"通知，否则每天三次都会无意义弹窗。
+SILENT_TASKS = ('flight_1400', 'flight_2330', 'flight_0100')
 
 
 def log(msg):
@@ -95,6 +97,8 @@ def write_notices(today, manual_title=None):
     day = (state.get('history') or {}).get(today, {})
     for task_id, res in day.items():
         if res.get('dry'):          # 演练不写通知
+            continue
+        if task_id in SILENT_TASKS:  # 机票未命中静默；命中通知由 check.py 自己写
             continue
         nid = 'local-%s-%s' % (today, task_id)
         if nid in existing:         # 幂等：一天只写一次

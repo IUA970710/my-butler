@@ -218,5 +218,15 @@
     "level": "info",
     "created_at": "2026-11-27T10:35:38+08:00",
     "consumed": false
+  },
+  {
+    "id": "local-2026-11-27-manual-1795747782",
+    "decision_id": "LOCAL-2026-11-27-MANUAL",
+    "task_id": "manual",
+    "title": "报告已刷新+弹窗修复验证",
+    "body": "本地早报链路已修复，通知与报告现在会自动同步到 APP。",
+    "level": "info",
+    "created_at": "2026-11-27T10:49:43+08:00",
+    "consumed": false
   }
 ]

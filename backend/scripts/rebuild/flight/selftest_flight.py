@@ -79,7 +79,13 @@ def run(tmp, cfg_path, argv=None):
 
     notify.send = fake_send
     check.notify.send = fake_send
-    env = {'FLIGHT_CFG': cfg_path, 'FLIGHT_STATE': os.path.join(tmp, 'state.json')}
+    # 全部产物隔离到 tmp：只隔离 CFG/STATE 不够，check.py 命中时会写 NOTICES_FILE，
+    # 不隔离就会把假价格（¥710 等）写进生产 notices.json，触发假弹窗 + 同时间戳污染
+    # （违反硬约束 C2）。REPORTS_DIR 同理，避免自检覆盖真实 flight.html。
+    env = {'FLIGHT_CFG': cfg_path,
+           'FLIGHT_STATE': os.path.join(tmp, 'state.json'),
+           'NOTICES_FILE': os.path.join(tmp, 'notices.json'),
+           'REPORTS_DIR': tmp}
     old = {k: os.environ.get(k) for k in env}
     os.environ.update(env)
     try:

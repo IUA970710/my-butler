@@ -15,6 +15,8 @@ object Preferences {
     private const val KEY_NOTICE_BASELINE = "notice_baseline"
     private const val KEY_EXACT_ALARM_ASKED = "exact_alarm_asked"
     private const val KEY_PUSH_GUIDE_SHOWN = "push_guide_shown"
+    // 2026-11-27 删除失败诊断：写入最近一次云端保存的真实错误，避免"请检查网络"误导
+    private const val KEY_LAST_CLOUD_SAVE_ERROR = "last_cloud_save_error"
     private const val DEFAULT_REPO = "IUA970710/my-butler"
     private const val MAX_HIDDEN = 200
 
@@ -64,6 +66,12 @@ object Preferences {
     /** 保活/通知引导只弹一次；用户点"去设置"或"跳过"后都不再打扰。 */
     fun isPushGuideShown(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_PUSH_GUIDE_SHOWN, false)
     fun markPushGuideShown(ctx: Context) = prefs(ctx).edit().putBoolean(KEY_PUSH_GUIDE_SHOWN, true).apply()
+
+    /** 最近一次云端任务保存/删除失败的真实原因（成功时为空串）。 */
+    fun getLastCloudSaveError(ctx: Context): String =
+        prefs(ctx).getString(KEY_LAST_CLOUD_SAVE_ERROR, "").orEmpty()
+    fun setLastCloudSaveError(ctx: Context, error: String) =
+        prefs(ctx).edit().putString(KEY_LAST_CLOUD_SAVE_ERROR, error).apply()
 
     fun isConfigured(ctx: Context): Boolean = getToken(ctx).isNotBlank()
 

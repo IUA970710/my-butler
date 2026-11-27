@@ -122,3 +122,48 @@ def test_box_scope_no_bare_this():
         "Context 场景必须写 this@MainActivity。命中片段: "
         + repr(box_tail[hits[0] - 40:hits[0] + 60])
     )
+
+
+def test_today_due_is_scheduled_today_not_tomorrow():
+    """P0 事故守卫：当天新建当天到点的任务必须排今天，不能漏到明天。
+
+    2026-11-27 事故：用户 19:34 建 19:40 任务，nextOccurrence 从 offset=1
+    起算（跳过今天），闹钟排到明天 → 到点不响。四种规则都犯过这个错。
+    """
+    sched = _read("data/ReminderSchedule.kt")
+    reminder = _read("notify/LocalReminder.kt")
+    # includeToday 参数必须存在且默认 true
+    assert "includeToday: Boolean = true" in sched, "nextOccurrence 必须支持含今天"
+    # 禁止写死从明天起算（weekly 的事故写法）
+    assert "for (offset in 1..7)" not in sched, "禁止 offset 从 1 起算跳过今天"
+    assert "for (offset in start..start + 6)" in sched, "weekly 必须从 start(0或1) 起算"
+    # 四种规则都要显式处理"今天正好是目标日"
+    for token in ("includeToday && effective == d", "includeToday && d == max",
+                  "includeToday && thisYear == todayOnly", "val start = if (includeToday) 0 else 1"):
+        assert token in sched, f"规则缺 includeToday 今天分支: {token}"
+    # 调用方必须有"今天时刻已过则取下一周期"的兜底
+    assert "if (trigger > now.timeInMillis) return trigger" in reminder, "缺未来时刻判断"
+    assert "includeToday = false" in reminder, "缺时刻已过后的下一周期兜底"
+
+
+def test_today_due_algorithm_simulation():
+    """Python 复刻算法验证：今天到期返回今天、时刻已过返回下一周期。"""
+    from datetime import date, timedelta
+
+    def weekly_next(now: date, allowed: list[int], include_today: bool) -> date:
+        start = 0 if include_today else 1
+        for offset in range(start, start + 7):
+            cand = now + timedelta(days=offset)
+            # Python weekday: 0=Mon..6=Sun；Kotlin DAY_OF_WEEK-1: 0=Sun..6=Sat
+            dow = (cand.weekday() + 1) % 7
+            if not allowed or dow in allowed:
+                return cand
+        raise AssertionError("no occurrence")
+
+    today = date(2026, 11, 27)  # 周五
+    # 不勾星期（每天）：今天到期必须返回今天
+    assert weekly_next(today, [], True) == today, "每天规则漏今天"
+    # 勾选今天(周五=5)：含今天返回今天
+    assert weekly_next(today, [5], True) == today, "每周指定今天漏今天"
+    # 时刻已过排除今天：必须返回明天
+    assert weekly_next(today, [], False) == today + timedelta(days=1), "排除今天应得明天"

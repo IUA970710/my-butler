@@ -30,46 +30,61 @@ object ReminderSchedule {
         year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
 
     /**
-     * 给定基准日，返回下一次（严格晚于 now）到期日期的 Calendar。
-     * 只到"日"精度，时刻由调用方套用 task.time。
+     * 给定基准日，返回下一个到期日期的 Calendar（只到"日"精度，时刻由调用方套用）。
+     *
+     * @param includeToday true 时今天若匹配规则即返回今天；false 时跳过今天。
+     *   2026-11-27 P0 事故根因：旧实现写死"严格晚于今天"（weekly 从 offset=1、
+     *   monthly/yearly 用 > 比较），导致用户当天新建当天到点的任务被排到明天，
+     *   到点不响。默认给 true，调用方若发现今天的时刻已过，再传 false 取下一周期。
      */
-    fun nextOccurrence(task: LocalTask, now: Calendar): Calendar? {
+    fun nextOccurrence(task: LocalTask, now: Calendar, includeToday: Boolean = true): Calendar? {
         val y = now.get(Calendar.YEAR)
         val m = now.get(Calendar.MONTH) + 1
         val d = now.get(Calendar.DAY_OF_MONTH)
         return when (task.rule) {
             MONTHLY_DAY -> {
                 val target = task.day
-                // 当月：目标日 > 今天才算；否则下月
                 val max = daysInMonth(y, m)
                 val effective = minOf(target, max)
-                if (effective > d) cal(y, m, effective)
-                else {
-                    val (ny, nm) = addMonths(y, m, 1)
-                    cal(ny, nm, minOf(target, daysInMonth(ny, nm)))
+                // includeToday 且今天正好是目标日 → 今天；否则严格大于今天
+                when {
+                    includeToday && effective == d -> cal(y, m, d)
+                    effective > d -> cal(y, m, effective)
+                    else -> {
+                        val (ny, nm) = addMonths(y, m, 1)
+                        cal(ny, nm, minOf(target, daysInMonth(ny, nm)))
+                    }
                 }
             }
             MONTHLY_LAST -> {
                 val max = daysInMonth(y, m)
-                if (d < max) cal(y, m, max)
-                else {
-                    val (ny, nm) = addMonths(y, m, 1)
-                    cal(ny, nm, daysInMonth(ny, nm))
+                when {
+                    includeToday && d == max -> cal(y, m, d)
+                    d < max -> cal(y, m, max)
+                    else -> {
+                        val (ny, nm) = addMonths(y, m, 1)
+                        cal(ny, nm, daysInMonth(ny, nm))
+                    }
                 }
             }
             YEARLY -> {
                 val tm = (task.yearMonth ?: 1).coerceIn(1, 12)
                 val td = minOf(task.day, daysInMonth(y, tm))
                 val thisYear = cal(y, tm, td)
-                if (thisYear.after(dayOnly(now))) thisYear
-                else {
-                    val ny = y + 1
-                    cal(ny, tm, minOf(task.day, daysInMonth(ny, tm)))
+                val todayOnly = dayOnly(now)
+                when {
+                    includeToday && thisYear == todayOnly -> thisYear
+                    thisYear.after(todayOnly) -> thisYear
+                    else -> {
+                        val ny = y + 1
+                        cal(ny, tm, minOf(task.day, daysInMonth(ny, tm)))
+                    }
                 }
             }
             WEEKLY -> {
                 val allowed = task.repeatDays
-                for (offset in 1..7) {
+                val start = if (includeToday) 0 else 1
+                for (offset in start..start + 6) {
                     val candidate = cal(y, m, d).apply { add(Calendar.DAY_OF_YEAR, offset) }
                     val dow = candidate.get(Calendar.DAY_OF_WEEK) - 1
                     if (allowed.isEmpty() || dow in allowed) return candidate
@@ -80,11 +95,16 @@ object ReminderSchedule {
         }
     }
 
-    /** 提前 N 天提醒的日期；advance<=0 时返回 null（无提前提醒）。 */
-    fun advanceOccurrence(task: LocalTask, now: Calendar): Calendar? {
+    /**
+     * 提前 N 天提醒的日期；advance<=0 时返回 null（无提前提醒）。
+     * @param includeToday 到期日若就是今天，提前日可能落在过去——此处始终要求
+     *   提前日 >= 今天（不能给过去的日期设闹钟）。
+     */
+    fun advanceOccurrence(task: LocalTask, now: Calendar, includeToday: Boolean = true): Calendar? {
         if (task.advance <= 0) return null
-        return nextOccurrence(task, now)?.apply { add(Calendar.DAY_OF_YEAR, -task.advance) }
-            ?.takeIf { it.after(dayOnly(now)) }
+        val due = nextOccurrence(task, now, includeToday) ?: return null
+        val advanceDay = (due.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -task.advance) }
+        return advanceDay.takeIf { !it.before(dayOnly(now)) }
     }
 
     private fun dayOnly(now: Calendar): Calendar = cal(

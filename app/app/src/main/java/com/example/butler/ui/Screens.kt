@@ -347,23 +347,23 @@ fun TaskEditScreen(
         ) {
             Text(if (editing == null) "新建提醒" else "编辑提醒", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            Text("取消", color = cs.onSurfaceVariant, modifier = Modifier.clickable { onCancel() }.padding(8.dp))
+            Text("取消", color = cs.onSurface, modifier = Modifier.clickable { onCancel() }.padding(8.dp))
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("任务名称") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true)
             Spacer(Modifier.height(16.dp))
-            Text("提醒时间", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+            Text("提醒时间", style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(value = hour, onValueChange = { hour = it.filter { c -> c.isDigit() }.take(2) },
                     label = { Text("时") }, modifier = Modifier.width(90.dp), singleLine = true)
-                Text(":", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 8.dp))
+                Text(":", style = MaterialTheme.typography.headlineSmall, color = cs.onSurface, modifier = Modifier.padding(horizontal = 8.dp))
                 OutlinedTextField(value = minute, onValueChange = { minute = it.filter { c -> c.isDigit() }.take(2) },
                     label = { Text("分") }, modifier = Modifier.width(90.dp), singleLine = true)
             }
             Spacer(Modifier.height(16.dp))
-            Text("重复规则", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+            Text("重复规则", style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
             Spacer(Modifier.height(4.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ruleLabels.forEach { (key, label) ->
@@ -372,14 +372,14 @@ fun TaskEditScreen(
                             .background(if (rule == key) cs.primary else cs.surfaceVariant)
                             .clickable { rule = key }.padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
-                        Text(label, color = if (rule == key) cs.onPrimary else cs.onSurfaceVariant,
+                        Text(label, color = if (rule == key) cs.onPrimary else cs.onSurface,
                             style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
             if (rule == ReminderSchedule.WEEKLY) {
                 Spacer(Modifier.height(8.dp))
-                Text("星期（不勾选=每天）", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                Text("星期（不勾选=每天）", style = MaterialTheme.typography.labelSmall, color = cs.onSurface)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     DAY_LABELS.forEachIndexed { idx, label ->
                         val selected = idx in repeatDays
@@ -391,7 +391,7 @@ fun TaskEditScreen(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(label, color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
+                            Text(label, color = if (selected) cs.onPrimary else cs.onSurface,
                                 style = MaterialTheme.typography.bodyMedium)
                         }
                     }
@@ -412,7 +412,7 @@ fun TaskEditScreen(
             OutlinedTextField(value = advanceDays, onValueChange = { advanceDays = it.filter { c -> c.isDigit() }.take(2) },
                 label = { Text("提前几天提醒（0=仅当日）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Spacer(Modifier.height(12.dp))
-            Text("分类", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            Text("分类", style = MaterialTheme.typography.labelSmall, color = cs.onSurface)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 categories.forEach { c ->
                     Box(
@@ -420,13 +420,13 @@ fun TaskEditScreen(
                             .background(if (category == c) cs.primary else cs.surfaceVariant)
                             .clickable { category = c }.padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Text(c, color = if (category == c) cs.onPrimary else cs.onSurfaceVariant,
+                        Text(c, color = if (category == c) cs.onPrimary else cs.onSurface,
                             style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("置顶", modifier = Modifier.weight(1f))
+                Text("置顶", color = cs.onSurface, modifier = Modifier.weight(1f))
                 Switch(checked = pinned, onCheckedChange = { pinned = it })
             }
             Spacer(Modifier.height(16.dp))
@@ -434,13 +434,13 @@ fun TaskEditScreen(
                 modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 4)
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("启用提醒", modifier = Modifier.weight(1f))
+                Text("启用提醒", color = cs.onSurface, modifier = Modifier.weight(1f))
                 Switch(checked = enabled, onCheckedChange = { enabled = it })
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
-                    Text("同步到云端备份")
-                    Text("换机可恢复；提醒仍由本机执行", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    Text("同步到云端备份", color = cs.onSurface)
+                    Text("换机可恢复；提醒仍由本机执行", style = MaterialTheme.typography.labelSmall, color = cs.onSurface)
                 }
                 Switch(checked = sync, onCheckedChange = { sync = it })
             }

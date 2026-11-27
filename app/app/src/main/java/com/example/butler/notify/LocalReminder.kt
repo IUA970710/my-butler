@@ -52,17 +52,34 @@ object LocalReminder {
         }.timeInMillis
     }
 
-    /** 计算当日提醒的下一次触发时间（毫秒）。 */
+    /**
+     * 计算当日提醒的下一次触发时间（毫秒）。
+     * 2026-11-27 P0 事故修复：先按"含今天"算；若今天的目标时刻已过（用户当天
+     * 新建当天到点的任务时常见），再按"排除今天"取下一周期，绝不能把闹钟设到
+     * 过去——否则到点不响。
+     */
     fun nextTrigger(task: LocalTask, now: Calendar = Calendar.getInstance()): Long {
-        val day = ReminderSchedule.nextOccurrence(task, now)
+        val day = ReminderSchedule.nextOccurrence(task, now, includeToday = true)
             ?: return (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }.timeInMillis
-        return withTime(day, task.time)
+        val trigger = withTime(day, task.time)
+        if (trigger > now.timeInMillis) return trigger
+        // 今天时刻已过 → 取下一周期
+        val next = ReminderSchedule.nextOccurrence(task, now, includeToday = false)
+            ?: return trigger + 24L * 3600 * 1000
+        return withTime(next, task.time)
     }
 
-    /** 计算提前提醒的下一次触发时间；无提前量返回 null。 */
+    /** 计算提前提醒的下一次触发时间；无提前量返回 null。同样处理"今天时刻已过"。 */
     fun nextAdvanceTrigger(task: LocalTask, now: Calendar = Calendar.getInstance()): Long? {
-        val day = ReminderSchedule.advanceOccurrence(task, now) ?: return null
-        return withTime(day, task.time)
+        if (task.advance <= 0) return null
+        ReminderSchedule.advanceOccurrence(task, now, includeToday = true)?.let { day ->
+            val trigger = withTime(day, task.time)
+            if (trigger > now.timeInMillis) return trigger
+        }
+        // 提前日时刻已过 → 取下一周期的提前日
+        val next = ReminderSchedule.advanceOccurrence(task, now, includeToday = false)
+            ?: return null
+        return withTime(next, task.time).takeIf { it > now.timeInMillis }
     }
 
     private fun scheduleAt(ctx: Context, task: LocalTask, kind: String, triggerAt: Long) {

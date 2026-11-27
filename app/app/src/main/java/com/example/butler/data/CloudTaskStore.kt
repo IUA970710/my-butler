@@ -77,17 +77,25 @@ object CloudTaskStore {
     }
 
     /**
-     * 写回任务列表。保留 version/defaults/_note 等原有字段，带 sha 更新；
-     * 若遇到并发冲突（409），重新拉取 sha 后重试一次。
+     * 写回任务列表。保留 version/defaults/_note 等原有字段，带 sha 更新。
+     *
+     * 2026-11-27 修复：旧实现只重试 1 次且把 401/409/网络异常一律吞成 false，
+     * 用户只看到"请检查网络后重试"（网络其实正常）。改为：
+     * - 每次重试用最新 sha（解决 409 并发冲突）
+     * - 3 次重试 + 递增退避
+     * - 把失败原因写入 Preferences 供诊断（lastCloudSaveError）
      */
     suspend fun save(ctx: Context, tasks: List<CloudTask>): Boolean {
         val token = Preferences.getToken(ctx)
         val parts = Preferences.getRepo(ctx).split("/")
-        if (token.isBlank() || parts.size != 2) return false
+        if (token.isBlank() || parts.size != 2) {
+            Preferences.setLastCloudSaveError(ctx, "未配置 token 或仓库")
+            return false
+        }
         val api = GitHubApi.create()
         val auth = "Bearer $token"
-        return try {
-            repeat(2) { attempt ->
+        for (attempt in 0 until 3) {
+            try {
                 val existing = api.getContent(auth, ACCEPT, VERSION, parts[0], parts[1], PATH)
                 val raw = String(Base64.decode(existing.content.replace("\n", ""), Base64.DEFAULT))
                 val root = JsonParser.parseString(raw).asJsonObject
@@ -101,13 +109,20 @@ object CloudTaskStore {
                     "sha" to existing.sha
                 )
                 val resp = api.putContent(auth, ACCEPT, VERSION, parts[0], parts[1], PATH, body)
-                if (resp.isSuccessful) return true
-                if (resp.code() != 409 || attempt == 1) return false
+                if (resp.isSuccessful) {
+                    Preferences.setLastCloudSaveError(ctx, "")
+                    return true
+                }
+                val code = resp.code()
+                Preferences.setLastCloudSaveError(ctx, "HTTP $code: ${resp.errorBody()?.string()?.take(120)}")
+                if (code != 409 && code != 429) return false   // 非冲突不可重试
+                if (attempt < 2) kotlinx.coroutines.delay(300L * (attempt + 1))
+            } catch (e: Exception) {
+                Preferences.setLastCloudSaveError(ctx, "${e.javaClass.simpleName}: ${e.message?.take(100)}")
+                if (attempt < 2) kotlinx.coroutines.delay(300L * (attempt + 1))
             }
-            false
-        } catch (e: Exception) {
-            false
         }
+        return false
     }
 
     /** 从预设创建一条新任务：脚本配置固定，仅由用户决定名称、时间和启停。 */

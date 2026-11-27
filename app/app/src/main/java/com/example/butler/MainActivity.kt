@@ -314,10 +314,11 @@ class MainActivity : ComponentActivity() {
                     cloudTasks = next
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) { CloudTaskStore.save(this@MainActivity, next) }
+                        val reason = Preferences.getLastCloudSaveError(this@MainActivity)
                         Toast.makeText(
                             this@MainActivity,
-                            if (ok) "云端任务已保存，下次触发生效" else "保存失败，请检查网络后重试",
-                            Toast.LENGTH_SHORT
+                            if (ok) "云端任务已保存，下次触发生效" else "保存失败：$reason",
+                            Toast.LENGTH_LONG
                         ).show()
                         if (ok) loadCloudData(onStart = {}, onCache = { _, _, _ -> }, onDone = { t, n, r ->
                             cloudTasks = t; notices = n; reports = r
@@ -376,10 +377,11 @@ class MainActivity : ComponentActivity() {
                     cloudTasks = next
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) { CloudTaskStore.save(this@MainActivity, next) }
+                        val reason = Preferences.getLastCloudSaveError(this@MainActivity)
                         Toast.makeText(
                             this@MainActivity,
-                            if (ok) "云端任务已删除" else "删除失败，请检查网络后重试",
-                            Toast.LENGTH_SHORT
+                            if (ok) "云端任务已删除" else "删除失败：$reason",
+                            Toast.LENGTH_LONG
                         ).show()
                         if (!ok) cloudTasks = cloudTasks + task
                     }

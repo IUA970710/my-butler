@@ -42,14 +42,16 @@ def test_live_weather_config_is_local_only_and_city_placeholder():
     for leaked in ("114.50123", "22.70081", "114.503388", "22.655012"):
         assert leaked not in s, f"本机配置层不得内置近似真坐标 {leaked}"
     assert "getSharedPreferences" in s, "本机配置必须只存 SharedPreferences（不上传）"
-    assert "fun importJson(ctx: Context, text: String): Boolean" in s, "必须支持本机 JSON 导入"
+    assert "fun savePoints(" in s, "必须支持 APP 内输入面板直接保存真坐标/key"
     assert "fun clear(ctx: Context)" in s, "必须支持一键还原占位"
     assert "PLACEHOLDER_LAT" in s and "PLACEHOLDER_LON" in s, "缺城市级占位坐标"
     assert "YOUR_QWEATHER_KEY" in s and "YOUR_QWEATHER_NANO_ID" in s, "缺占位 key"
     ui = SCREENS
-    assert "LiveWeatherConfig.importJson" in ui, "天气页缺本机坐标导入入口"
-    assert "weatherImportLauncher.launch" in ui, "天气页缺系统文件选择器"
-    assert "导入本机坐标" in ui and "真坐标·点按还原" in ui, "缺导入/还原可见入口"
+    assert "LiveWeatherConfig.savePoints" in ui, "天气页缺 APP 内输入保存调用"
+    assert "showWeatherEdit" in ui and "AlertDialog" in ui, "天气页缺输入面板 Dialog"
+    assert "OutlinedTextField" in ui, "输入面板必须有输入框"
+    assert "输入本机坐标" in ui and "真坐标·点按还原" in ui, "缺输入/还原可见入口"
+    assert "weatherImportLauncher" not in ui, "APP 内输入版不应再残留系统文件选择器"
 
 
 def test_cloud_weather_scripts_have_no_near_real_points_or_place_names():

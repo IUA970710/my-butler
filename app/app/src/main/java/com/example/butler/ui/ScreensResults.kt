@@ -1,10 +1,7 @@
 package com.example.butler.ui
 
-import android.net.Uri
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -40,10 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.butler.data.LiveWeatherConfig
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import java.util.concurrent.atomic.AtomicBoolean
@@ -456,32 +451,29 @@ internal fun ReportPage(
     LaunchedEffect(reports, refreshing, metaEpoch) {
         reportMetaState = CloudData.reportMeta(activeKey)
     }
-    // A262（2026-12-17 用户拍板）：天气页支持从本机导入真坐标/密钥。
-    // 公开 APK 只有城市级占位；真值走系统文件选择器读入，只存本机 SharedPreferences。
+    // A262（2026-12-17 用户拍板）：天气页支持 APP 内直接输入真坐标/密钥。
+    // 公开 APK 只有城市级占位；真值由用户在输入面板填写，只存本机 SharedPreferences。
     val pageContext = LocalContext.current
-    val pageScope = rememberCoroutineScope()
     var weatherImported by remember {
         mutableStateOf(LiveWeatherConfig.hasImport(pageContext))
     }
-    val weatherImportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        pageScope.launch {
-            val text = withContext(Dispatchers.IO) {
-                try {
-                    pageContext.contentResolver.openInputStream(uri)
-                        ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                } catch (e: Exception) {
-                    android.util.Log.w("ReportPage", "read weather config: ${e.message}")
-                    null
-                }
-            }
-            if (text != null && LiveWeatherConfig.importJson(pageContext, text)) {
-                weatherImported = true
-                if (activeKey == "weather") onRefresh()
-            }
-        }
+    // 输入面板：打开时用当前生效值预填（已导入显示真值，否则显示占位），保存后即刻重抓。
+    var showWeatherEdit by remember { mutableStateOf(false) }
+    var editHomeLat by remember { mutableStateOf("") }
+    var editHomeLon by remember { mutableStateOf("") }
+    var editRideLat by remember { mutableStateOf("") }
+    var editRideLon by remember { mutableStateOf("") }
+    var editRaAk by remember { mutableStateOf("") }
+    var editRaNano by remember { mutableStateOf("") }
+    var weatherEditError by remember { mutableStateOf("") }
+    fun openWeatherEdit() {
+        val c = LiveWeatherConfig.current(pageContext)
+        editHomeLat = c.homeLat; editHomeLon = c.homeLon
+        editRideLat = c.rideLat; editRideLon = c.rideLon
+        editRaAk = if (c.raAk == "YOUR_QWEATHER_KEY") "" else c.raAk
+        editRaNano = if (c.raNano == "YOUR_QWEATHER_NANO_ID") "" else c.raNano
+        weatherEditError = ""
+        showWeatherEdit = true
     }
     // 阈值 dp 化：不同 density 设备手感一致（硬编码 px 在 mdpi=16dp、xxhdpi=5dp 差异过大）。
     val density = LocalDensity.current
@@ -604,12 +596,12 @@ internal fun ReportPage(
                             weatherImported = false
                             onRefresh()
                         } else {
-                            weatherImportLauncher.launch("application/json")
+                            openWeatherEdit()
                         }
                     }
             ) {
                 Text(
-                    if (weatherImported) "真坐标·点按还原" else "导入本机坐标",
+                    if (weatherImported) "真坐标·点按还原" else "输入本机坐标",
                     color = if (weatherImported) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall,
@@ -657,6 +649,63 @@ internal fun ReportPage(
                 }
             }
         }
+    }
+
+    // A262：APP 内输入真坐标/密钥面板。6 字段，坐标校验为数字，密钥可留空用占位。
+    if (showWeatherEdit) {
+        AlertDialog(
+            onDismissRequest = { showWeatherEdit = false },
+            title = { Text("输入本机天气坐标") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("填写真实坐标与和风密钥；只存本机，不上传。留空密钥则用占位。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(editHomeLat, { editHomeLat = it },
+                        label = { Text("居家点 纬度") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(editHomeLon, { editHomeLon = it },
+                        label = { Text("居家点 经度") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(editRideLat, { editRideLat = it },
+                        label = { Text("骑行点 纬度") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(editRideLon, { editRideLon = it },
+                        label = { Text("骑行点 经度") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(editRaAk, { editRaAk = it },
+                        label = { Text("和风 key（可选）") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(editRaNano, { editRaNano = it },
+                        label = { Text("和风 nano id（可选）") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                    if (weatherEditError.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(weatherEditError, color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val ok = LiveWeatherConfig.savePoints(
+                        pageContext, editHomeLat, editHomeLon, editRideLat, editRideLon,
+                        editRaAk, editRaNano
+                    )
+                    if (ok) {
+                        weatherImported = true
+                        showWeatherEdit = false
+                        onRefresh()
+                    } else {
+                        weatherEditError = "坐标必须是数字（如 22.70081），四项都要填。"
+                    }
+                }) { Text("保存并重抓") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWeatherEdit = false }) { Text("取消") }
+            }
+        )
     }
 }
 

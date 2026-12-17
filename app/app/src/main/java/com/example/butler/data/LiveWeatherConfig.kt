@@ -86,6 +86,26 @@ object LiveWeatherConfig {
         }
     }
 
+    /** APP 内输入面板直接保存真坐标/密钥；格式非法返回 false，绝不部分写入。 */
+    fun savePoints(
+        ctx: Context,
+        homeLat: String, homeLon: String,
+        rideLat: String, rideLon: String,
+        raAk: String, raNano: String
+    ): Boolean {
+        val num = Regex("-?\\d+(\\.\\d+)?")
+        val vals = listOf(homeLat, homeLon, rideLat, rideLon).map { it.trim() }
+        if (vals.any { !it.matches(num) }) return false
+        prefs(ctx).edit()
+            .putString(KEY_HOME_LAT, vals[0]).putString(KEY_HOME_LON, vals[1])
+            .putString(KEY_RIDE_LAT, vals[2]).putString(KEY_RIDE_LON, vals[3])
+            .putString(KEY_RA_AK, raAk.trim().ifBlank { PLACEHOLDER_AK })
+            .putString(KEY_RA_NANO, raNano.trim().ifBlank { PLACEHOLDER_NANO })
+            .putBoolean(KEY_IMPORTED, true)
+            .apply()
+        return true
+    }
+
     /** 清除本机导入，恢复公开占位坐标。 */
     fun clear(ctx: Context) = prefs(ctx).edit().clear().apply()
 }

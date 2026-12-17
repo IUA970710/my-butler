@@ -97,25 +97,10 @@ jobs:
           echo "GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}" >> $GITHUB_ENV
           mkdir -p "$BASE/data" "$BASE/data/tmp" "$BASE/data/reports" "$BASE/scripts/rebuild/guard/logs" "$BASE/scripts/rebuild/flight" "$BASE/scripts/weather"
 
-      - name: Generate mail config from secret
-        env:
-          MAIL_AUTH_CODE: ${{ secrets.MAIL_AUTH_CODE }}
-        run: |
-          python - <<'PY'
-          import json, os
-          cfg = {
-              "smtp_host": "smtp.qq.com",
-              "smtp_port": 465,
-              "use_ssl": True,
-              "sender": "1073135424@qq.com",
-              "auth_code": os.environ.get("MAIL_AUTH_CODE", ""),
-              "to": ["1073135424@qq.com"],
-          }
-          for d in ["backend/scripts/shared", "backend/scripts/rebuild", "backend/scripts/weather"]:
-              with open(os.path.join(d, "mail_config.json"), "w", encoding="utf-8") as f:
-                  json.dump(cfg, f, ensure_ascii=False, indent=2)
-          print("mail_config.json generated:", "OK" if cfg["auth_code"] else "NO AUTH CODE (mail skipped)")
-          PY
+      # A71 全停邮件：原邮件配置生成步骤已删除——它把 sender/to 明文邮箱写进
+      # 公开 workflow，且云端已无发信链路。本机 mail_config.json 独立存在
+      # （.gitignore 排除，从未入库），不影响本机排障。守卫 test_public_pii_guard.py
+      # 锁死公开源码不得再出现真实邮箱/SMTP 授权码。
 
       - name: Generate weather secrets from secret
         env:

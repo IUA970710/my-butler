@@ -16,7 +16,7 @@
       "use_ssl": true,
       "sender": "xxxx@qq.com",
       "auth_code": "邮箱授权码（非登录密码）",
-      "to": ["1073135424@qq.com"]
+      "to": ["xxxx@qq.com"]
     }
 """
 import os, sys, json, re, smtplib, argparse

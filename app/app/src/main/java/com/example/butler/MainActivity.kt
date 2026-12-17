@@ -457,7 +457,7 @@ class MainActivity : ComponentActivity() {
                         try {
                             if (key == "weather") {
                                 // 天气实况秒级直抓（不触发云端重算、不发邮件）。
-                                val now = com.example.butler.data.LiveWeather.fetch()
+                                val now = com.example.butler.data.LiveWeather.fetch(this@MainActivity)
                                 if (now == null) {
                                     Toast.makeText(this@MainActivity, "实况获取失败，数据源暂时不可用", Toast.LENGTH_SHORT).show()
                                 } else {

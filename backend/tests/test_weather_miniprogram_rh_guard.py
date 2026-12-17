@@ -38,7 +38,9 @@ def test_android_reads_ra_humidity_miniprogram_true_value():
     s = LW.read_text(encoding="utf-8")
     assert "RA_BASE" in s and "w.gd121.cn/dmz/pm2/output/getDataInterface" in s, \
         "APP 必须接入小程序同款 Ra 引擎接口"
-    assert "RA_AK" in s and "RA_NANO" in s, "Ra 接口必须带与小程序一致的 ak/nano"
+    # A262：ak/nano 从本机导入配置传入，公开源码不得再出现真 key 常量
+    assert "cfg.raAk" in s and "cfg.raNano" in s, "Ra 接口必须带本机导入的 ak/nano"
+    assert "ak=$ak" in s and "nano=$nano" in s, "Ra URL 必须使用传入参数"
     assert "encrypted=0" in s, "Ra 接口必须明文取数"
     assert "nowWeather" in s and 'optString("humidity"' in s, \
         "APP 必须直接读 nowWeather.humidity（小程序真值）"

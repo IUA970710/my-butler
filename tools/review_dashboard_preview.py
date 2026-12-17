@@ -182,7 +182,7 @@ class DashboardNavSnapshotTest {
     )
 
     private fun cloudTasks() = listOf(
-        CloudTask(id = "weather", name = "示范绿道骑行+居家天气日报", enabled = true, cron = "35 8 * * *"),
+        CloudTask(id = "weather", name = "骑行+居家天气日报", enabled = true, cron = "35 8 * * *"),
         CloudTask(id = "etf", name = "ETF合计看板每日更新", enabled = true, cron = "30 8 * * *"),
         CloudTask(id = "flight", name = "机票监控·日间（三航司横评）", enabled = true, cron = "0 14 * * *")
     )

@@ -27,7 +27,7 @@
    ],
    "id": "weather_daily",
    "kind": "script",
-   "name": "示范绿道骑行+居家天气日报",
+   "name": "骑行+居家天气日报",
    "notify_title": "天气日报已生成",
    "tags": [
     "weather",

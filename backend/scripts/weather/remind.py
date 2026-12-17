@@ -63,7 +63,7 @@ def body_for_window(pick, now_f, date, resid=0.0, obs_txt=None, wind_txt=None,
     if chill > 0:
         lines.append(f"骑起来风更大（等效体感再低约 {chill:.0f}℃），起步会偏凉，外套先穿着。")
     if obs_txt:
-        lines.append(f"现况：{obs_txt}（淡水，离滨海约 6 km，仅作锚定参考）")
+        lines.append(f"现况：{obs_txt}（同城站点，仅作锚定参考）")
     if wind_txt:
         lines.append(wind_txt)
     lines += [

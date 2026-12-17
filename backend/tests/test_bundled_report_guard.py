@@ -41,7 +41,7 @@ def test_bundled_reports_match_cloud_artifacts():
     cloud = ROOT / "backend" / "data" / "reports"
     markers = {
         "etf": ("净申赎", "分位", "canvas"),
-        "weather": ("示范绿道", "骑行", "chart"),
+        "weather": ("骑行点", "骑行", "chart"),
         "flight": ("含税", "春秋", "龙江"),
     }
     for name in ("etf", "weather", "flight"):

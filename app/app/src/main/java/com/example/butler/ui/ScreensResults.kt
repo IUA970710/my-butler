@@ -1,7 +1,10 @@
 package com.example.butler.ui
 
+import android.net.Uri
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -36,8 +39,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.butler.data.LiveWeatherConfig
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import java.util.concurrent.atomic.AtomicBoolean
@@ -450,6 +456,33 @@ internal fun ReportPage(
     LaunchedEffect(reports, refreshing, metaEpoch) {
         reportMetaState = CloudData.reportMeta(activeKey)
     }
+    // A262（2026-12-17 用户拍板）：天气页支持从本机导入真坐标/密钥。
+    // 公开 APK 只有城市级占位；真值走系统文件选择器读入，只存本机 SharedPreferences。
+    val pageContext = LocalContext.current
+    val pageScope = rememberCoroutineScope()
+    var weatherImported by remember {
+        mutableStateOf(LiveWeatherConfig.hasImport(pageContext))
+    }
+    val weatherImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        pageScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                try {
+                    pageContext.contentResolver.openInputStream(uri)
+                        ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                } catch (e: Exception) {
+                    android.util.Log.w("ReportPage", "read weather config: ${e.message}")
+                    null
+                }
+            }
+            if (text != null && LiveWeatherConfig.importJson(pageContext, text)) {
+                weatherImported = true
+                if (activeKey == "weather") onRefresh()
+            }
+        }
+    }
     // 阈值 dp 化：不同 density 设备手感一致（硬编码 px 在 mdpi=16dp、xxhdpi=5dp 差异过大）。
     val density = LocalDensity.current
     // 判定点 16dp：手指移动 16dp 后主方向已明确；过早(如 6dp)判定会因手抖误判方向。
@@ -551,6 +584,34 @@ internal fun ReportPage(
                 Text(
                     "⚠ ${reportMetaState.source}${if (reportMetaState.stamp.isNotBlank()) " · 数据戳 ${reportMetaState.stamp}" else ""} · 下拉重试或稍后自动恢复",
                     color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+        }
+        // A262：仅天气页显示本机坐标导入入口。点按后从手机文件选择器读 JSON，
+        // 失败静默（P0 铁律：不崩主线程）；导入成功立刻重抓实况。
+        if (activeKey == "weather") {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = if (reportMetaState.source.contains("失败")) 44.dp else 6.dp, end = 12.dp)
+                    .clickable {
+                        if (weatherImported) {
+                            LiveWeatherConfig.clear(pageContext)
+                            weatherImported = false
+                            onRefresh()
+                        } else {
+                            weatherImportLauncher.launch("application/json")
+                        }
+                    }
+            ) {
+                Text(
+                    if (weatherImported) "真坐标·点按还原" else "导入本机坐标",
+                    color = if (weatherImported) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )

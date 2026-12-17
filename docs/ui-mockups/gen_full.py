@@ -72,9 +72,9 @@ def weather(c):
     c.d.line((c.ox,y+142,c.ox+SCREEN_W,y+142),fill=rgb(LINE),width=2)
     y+=166
     # 标题头
-    c.para(PAD,y,"示范绿道骑行 · 居家天气日报",34,TEXT,True,ls=1.2); y+=48
+    c.para(PAD,y,"骑行点骑行 · 居家天气日报",34,TEXT,True,ls=1.2); y+=48
     c.txt(PAD,y,"RIDING & HOME WEATHER",22,MUTED); y+=38
-    c.txt(PAD,y,"2026年11月25日 周三 · 滨海示范 / 示范花园 · 多云",24,MUTED); y+=42
+    c.txt(PAD,y,"2026年11月25日 周三 · 骑行点 / 居家点 · 多云",24,MUTED); y+=42
     # 一句话结论
     ch=118
     c.card(PAD,y,SCREEN_W-2*PAD,ch,fill=SOFT)
@@ -105,7 +105,7 @@ def weather(c):
         y=c.para(PAD+108,y+68,ds,23,MUTED,maxw=SCREEN_W-2*PAD-130,ls=1.35)+14
     # 详情块
     c.txt(PAD,y,"详细数据",27,MUTED,True); y+=38
-    details=[("降水","示范 全天无降水；家 20–21 时、22–23 时（小雨）（模式天气码）"),
+    details=[("降水","骑行点 全天无降水；居家点 20–21 时、22–23 时（小雨）（模式天气码）"),
              ("台站","白天 9999 / 夜间 多云，日降水 0.0 mm（惠阳站 20:00 发布）"),
              ("风向","风向数据缺失"),
              ("空气质量","97 良（07–20 时均值 83，峰值 20 时 · Open-Meteo CAMS）")]

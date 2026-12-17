@@ -201,7 +201,7 @@ def main():
             # 既是成功判据，又不谎报已发邮件。此行只在云端开关下出现。
             print('SENT-SKIPPED: 报告已落盘，按 A71 全停邮件未发信')
         else:
-            rcpt = send_mail.send(f"示范绿道骑行+居家天气 {date}", final_html, subtype="html")
+            rcpt = send_mail.send(f"骑行+居家天气 {date}", final_html, subtype="html")
             print("SENT to", ", ".join(rcpt))
 
 

@@ -4,7 +4,7 @@
     "decision_id": "20261125183548-87cbe877",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 8.1s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 8.1s）",
     "level": "info",
     "created_at": "2026-11-25T18:35:56+08:00",
     "consumed": false
@@ -14,7 +14,7 @@
     "decision_id": "SIM-TEST-001",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "【模拟测试】云端执行成功：示范绿道骑行+居家天气摘要已生成，报告可在「天气报告」页查看。",
+    "body": "【模拟测试】云端执行成功：骑行+居家天气摘要已生成，报告可在「天气报告」页查看。",
     "level": "info",
     "created_at": "2026-11-25T20:27:57+08:00",
     "consumed": false
@@ -94,7 +94,7 @@
     "decision_id": "LOCAL-20261125211943-8ebed6",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "【测试推送】示范绿道骑行+居家天气日报已生成并发邮件：今日 18-26℃，最佳骑行窗口 13:00-14:30。点此通知可查看详情。",
+    "body": "【测试推送】骑行+居家天气日报已生成并发邮件：今日 18-26℃，最佳骑行窗口 13:00-14:30。点此通知可查看详情。",
     "level": "info",
     "created_at": "2026-11-25T21:19:43+08:00",
     "consumed": false
@@ -134,7 +134,7 @@
     "decision_id": "LOCAL-20261125212248-866128",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "【测试2】示范绿道骑行+居家天气日报已生成：今日 18-26℃，最佳骑行窗口 13:00-14:30，邮件已发送。点通知看详情。",
+    "body": "【测试2】骑行+居家天气日报已生成：今日 18-26℃，最佳骑行窗口 13:00-14:30，邮件已发送。点通知看详情。",
     "level": "info",
     "created_at": "2026-11-25T21:22:48+08:00",
     "consumed": false
@@ -418,7 +418,7 @@
     "decision_id": "20261130114701-9399fa49",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 6.2s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 6.2s）",
     "level": "info",
     "created_at": "2026-11-30T11:47:08+08:00",
     "consumed": false
@@ -474,7 +474,7 @@
     "decision_id": "20261201081527-974b0827",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 4.2s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 4.2s）",
     "level": "info",
     "created_at": "2026-12-01T08:15:32+08:00",
     "consumed": false
@@ -530,7 +530,7 @@
     "decision_id": "20261202083118-a8ca1925",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 7.0s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 7.0s）",
     "level": "info",
     "created_at": "2026-12-02T08:31:25+08:00",
     "consumed": false
@@ -586,7 +586,7 @@
     "decision_id": "20261203083122-2afcf7db",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 6.7s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 6.7s）",
     "level": "info",
     "created_at": "2026-12-03T08:31:28+08:00",
     "consumed": false
@@ -630,7 +630,7 @@
     "decision_id": "20261204083143-87da043a",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 5.4s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 5.4s）",
     "level": "info",
     "created_at": "2026-12-04T08:31:49+08:00",
     "consumed": false
@@ -696,7 +696,7 @@
     "decision_id": "20261205083157-4c7af163",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 6.5s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 6.5s）",
     "level": "info",
     "created_at": "2026-12-05T08:32:04+08:00",
     "consumed": false
@@ -742,7 +742,7 @@
     "decision_id": "20261206083120-bb367169",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 6.5s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 6.5s）",
     "level": "info",
     "created_at": "2026-12-06T08:31:26+08:00",
     "consumed": false
@@ -798,7 +798,7 @@
     "decision_id": "20261207083121-cd9a2234",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 8.0s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 8.0s）",
     "level": "info",
     "created_at": "2026-12-07T08:31:29+08:00",
     "consumed": false
@@ -854,7 +854,7 @@
     "decision_id": "20261208083122-687ecd6d",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 5.2s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 5.2s）",
     "level": "info",
     "created_at": "2026-12-08T08:31:27+08:00",
     "consumed": false
@@ -910,7 +910,7 @@
     "decision_id": "20261209083118-fd7929d1",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 6.5s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 6.5s）",
     "level": "info",
     "created_at": "2026-12-09T08:31:25+08:00",
     "consumed": false
@@ -930,7 +930,7 @@
     "decision_id": "20261209083237-680a4360",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 7.8s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 7.8s）",
     "level": "info",
     "created_at": "2026-12-09T08:32:45+08:00",
     "consumed": false
@@ -986,7 +986,7 @@
     "decision_id": "20261210083152-f67d3e36",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 6.0s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 6.0s）",
     "level": "info",
     "created_at": "2026-12-10T08:31:58+08:00",
     "consumed": false
@@ -1032,7 +1032,7 @@
     "decision_id": "20261211083130-a202a03e",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 18.9s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 18.9s）",
     "level": "info",
     "created_at": "2026-12-11T08:31:49+08:00",
     "consumed": false
@@ -1052,7 +1052,7 @@
     "decision_id": "20261211083308-320381eb",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 6.8s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 6.8s）",
     "level": "info",
     "created_at": "2026-12-11T08:33:14+08:00",
     "consumed": false
@@ -1108,7 +1108,7 @@
     "decision_id": "20261212083132-c4889b4b",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 6.6s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 6.6s）",
     "level": "info",
     "created_at": "2026-12-12T08:31:39+08:00",
     "consumed": false
@@ -1164,7 +1164,7 @@
     "decision_id": "20261213083107-1d16d38c",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 22.5s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 22.5s）",
     "level": "info",
     "created_at": "2026-12-13T08:31:30+08:00",
     "consumed": false
@@ -1264,7 +1264,7 @@
     "decision_id": "20261214083206-3cc61269",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 8.2s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 8.2s）",
     "level": "info",
     "created_at": "2026-12-14T08:32:14+08:00",
     "consumed": false
@@ -1310,7 +1310,7 @@
     "decision_id": "20261215083119-1d2bc963",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 7.0s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 7.0s）",
     "level": "info",
     "created_at": "2026-12-15T08:31:26+08:00",
     "consumed": false
@@ -1538,7 +1538,7 @@
     "decision_id": "20261216083112-52f1a9d7",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 7.1s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 7.1s）",
     "level": "info",
     "created_at": "2026-12-16T08:31:19+08:00",
     "consumed": false
@@ -1558,7 +1558,7 @@
     "decision_id": "20261216083237-2aa8d3ad",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 7.2s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 7.2s）",
     "level": "info",
     "created_at": "2026-12-16T08:32:45+08:00",
     "consumed": false
@@ -1654,7 +1654,7 @@
     "decision_id": "20261217083119-881f822e",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 7.2s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 7.2s）",
     "level": "info",
     "created_at": "2026-12-17T08:31:26+08:00",
     "consumed": false
@@ -1736,7 +1736,7 @@
     "decision_id": "20261217174844-4381bd0a",
     "task_id": "weather_daily",
     "title": "天气日报已生成",
-    "body": "示范绿道骑行+居家天气日报 执行成功（耗时 6.1s）",
+    "body": "骑行+居家天气日报 执行成功（耗时 6.1s）",
     "level": "info",
     "created_at": "2026-12-17T17:48:50+08:00",
     "consumed": false

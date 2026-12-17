@@ -92,7 +92,7 @@ class HomeCardSnapshotTest {
     @Test
     fun cloudTaskCard_renderedFromRealCode() {
         val task = CloudTask(
-            id = "cloud-demo", name = "示范绿道骑行+居家天气日报",
+            id = "cloud-demo", name = "骑行+居家天气日报",
             enabled = true, cron = "0 8 * * *"
         )
         composeRule.setContent {

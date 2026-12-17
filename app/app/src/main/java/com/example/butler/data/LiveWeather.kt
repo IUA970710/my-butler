@@ -1,5 +1,6 @@
 package com.example.butler.data
 
+import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -21,8 +22,10 @@ import java.util.TimeZone
  * 广东气象 gd121 接口，1-3 秒更新；柱状图等预报数据仍由云端定时重算。
  *
  * 数据源：https://wxc.gd121.cn（广东气象境内节点，HTTPS、无 token、免费）
- *  - home 示范花园2栋：22.70081,114.50123  → 气温/湿度/体感
- *  - ride 示范绿道：22.655012,114.503388      → 十分钟平均风（sk_ss_wp）
+ * 坐标/密钥（A262 本机权威）：公开 APK 只内置城市级占位坐标；真坐标由用户从本机
+ * 导入到 LiveWeatherConfig（只存手机、不上云、不进公开仓库）。未导入时用占位抓同城气象。
+ *  - home 点位 → 气温/湿度/体感
+ *  - ride 点位 → 十分钟平均风（sk_ss_wp）
  * 返回 JSONP（回调名随请求变化，如 getdata(...) / jsonp(...)），按首个 '(' 到末个 ')' 提取。
  * 任何异常一律返回 null——刷新绝不能让 APP 崩溃（P0 铁律）。
  */
@@ -36,17 +39,14 @@ object LiveWeather {
     // 反编译小程序 H5（wxc.gd121.cn/main.js）确认：湿度 = nowWeather.humidity（去 %），
     // 不是露点反算。A32 历史"露点反算≈小程序"只是两次巧合；今天 sk_V12310=sk_t → 反算 100%。
     private const val RA_BASE = "https://w.gd121.cn/dmz/pm2/output/getDataInterface"
-    private const val RA_AK = "YOUR_QWEATHER_KEY"
-    private const val RA_NANO = "YOUR_QWEATHER_NANO_ID"
-    private const val HOME_LAT = "22.70081"
-    private const val HOME_LON = "114.50123"
+    // A262：真坐标/真 key 不再硬编码，统一从 LiveWeatherConfig（本机导入）读取。
 
     /** 实况数据快照。 */
     data class Now(
         val homeTemp: String,      // 启航 气温
         val homeFeel: String,      // 启航 体感
         val homeRh: String,        // 启航 湿度
-        val rideWind10m: String,   // 示范绿道 十分钟平均风（m/s + 级）
+        val rideWind10m: String,   // 骑行点 十分钟平均风（m/s + 级）
         val aqi: String,           // AQI
         val weatherText: String,   // 天气现象
         val obsTime: String,       // 观测时刻
@@ -60,11 +60,12 @@ object LiveWeather {
      * 并发抓两个点位。IO 线程调用。
      * @return 实况快照；任一关键字段缺失或抓失败返回 null。
      */
-    suspend fun fetch(): Now? = withContext(Dispatchers.IO) {
+    suspend fun fetch(ctx: Context): Now? = withContext(Dispatchers.IO) {
         try {
-            val home = async { fetchPoint(HOME_LAT, HOME_LON) }
-            val ride = async { fetchPoint("22.655012", "114.503388") }
-            val ra = async { fetchRaHumidity(HOME_LAT, HOME_LON) }
+            val cfg = LiveWeatherConfig.current(ctx)
+            val home = async { fetchPoint(cfg.homeLat, cfg.homeLon) }
+            val ride = async { fetchPoint(cfg.rideLat, cfg.rideLon) }
+            val ra = async { fetchRaHumidity(cfg.homeLat, cfg.homeLon, cfg.raAk, cfg.raNano) }
             val h = home.await()
             val r = ride.await()
             if (h == null || r == null) {
@@ -154,11 +155,12 @@ object LiveWeather {
      * Ra 接口参数与小程序一致（ak/nano/encrypted=0），经纬度保留两位小数。
      * 返回去掉 % 的整数湿度字符串；任何异常返回 null，由调用方回退 sk_h（P0 铁律：不崩主线程）。
      */
-    private fun fetchRaHumidity(lat: String, lon: String): String? {
+    private fun fetchRaHumidity(lat: String, lon: String, ak: String, nano: String): String? {
         return try {
+            if (ak.startsWith("YOUR_") || nano.startsWith("YOUR_")) return null
             val la = "%.2f".format(Locale.US, lat.toDoubleOrNull() ?: return null)
             val lo = "%.2f".format(Locale.US, lon.toDoubleOrNull() ?: return null)
-            val url = URL("$RA_BASE?ak=$RA_AK&nano=$RA_NANO&encrypted=0&longitude=$lo&latitude=$la")
+            val url = URL("$RA_BASE?ak=$ak&nano=$nano&encrypted=0&longitude=$lo&latitude=$la")
             val conn = url.openConnection() as HttpURLConnection
             try {
                 conn.requestMethod = "GET"

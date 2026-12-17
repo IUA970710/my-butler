@@ -111,7 +111,7 @@ body{{background:#101418;font-family:"Microsoft YaHei","PingFang SC",sans-serif;
     <div class="topbar">数据报告</div>
     <div class="tabs"><div class="on">天气日报</div><div>ETF 看板</div><div>机票监控</div></div>
     <div class="scroll">
-      <div class="hero"><div class="date">2026年11月25日 周三 · 滨海示范 / 示范花园</div>
+      <div class="hero"><div class="date">2026年11月25日 周三 · 骑行点 / 居家点</div>
         <h1>多云转晴，午后适宜通风</h1><div class="sub">体感舒适 · 昼夜温差较大，注意添衣</div></div>
       <div class="concl"><b>一句话结论</b><p>13:00–16:00 有稳定通风窗口，骑行与晾晒条件良好；夜间转凉，敏感人群注意保暖。</p></div>
       <div class="metrics">

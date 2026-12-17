@@ -138,7 +138,7 @@ def sec(d,x,y,s,t):
 
 def draw_weather(d,x,y,w,t,tab):
     y=header(d,x,y,w,t,tab)
-    y=hero(d,x,y,w,t,"2026年11月25日 周三 · 滨海示范 / 示范花园",
+    y=hero(d,x,y,w,t,"2026年11月25日 周三 · 骑行点 / 居家点",
            "多云转晴，午后适宜通风","体感舒适 · 昼夜温差较大，注意添衣")
     y=conclusion(d,x,y,w,t)
     y=metrics(d,x,y,w,t)

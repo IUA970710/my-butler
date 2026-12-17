@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html data-hd-theme="ink2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>示范绿道骑行 · 居家天气日报</title>
+<title>骑行 · 居家天气日报</title>
 <style id="hd-app-theme">
 html,body{background:#14191D!important;color:#E6EBE9!important;
   -webkit-text-size-adjust:100%!important;width:100%!important;margin:0!important;}
@@ -65,8 +65,8 @@ body>div#hd-stamp:has(+.wrap){padding:13px 14px 4px!important;}
   <tr><td style="height:12px;background:#1D2429;"></td></tr>
   <tr><td bgcolor="#2FB89A" style="background-color:#2FB89A;background-image:linear-gradient(135deg,#2FB89A 0%,#3ED1A8 100%);padding:22px 30px 18px;color:#1D2429;">
     <div style="font-size:11px;letter-spacing:3px;opacity:.85;">RIDING &amp; HOME WEATHER</div>
-    <div style="font-size:23px;font-weight:800;margin-top:8px;">示范绿道骑行 · 居家天气日报</div>
-    <div style="font-size:13px;opacity:.95;margin-top:10px;">2026年12月17日 周四 &nbsp;·&nbsp; 滨海示范 / 示范花园 &nbsp;·&nbsp; 多云</div>
+    <div style="font-size:23px;font-weight:800;margin-top:8px;">骑行 · 居家天气日报</div>
+    <div style="font-size:13px;opacity:.95;margin-top:10px;">2026年12月17日 周四 &nbsp;·&nbsp; 骑行点 / 居家点 &nbsp;·&nbsp; 多云</div>
   </td></tr>
   <tr><td style="padding:12px 30px 0;">
     <div style="background:#1E3A30;border-left:4px solid #2FB89A;border-radius:0 10px 10px 0;padding:11px 14px;font-size:13px;font-weight:700;color:#E6EBE9;line-height:1.55;">多云，16:00–17:30 最适合骑行；被子可晒；15:00–16:00 可开窗</div>
@@ -128,7 +128,7 @@ body>div#hd-stamp:has(+.wrap){padding:13px 14px 4px!important;}
       骑行点与居家点分别按 best_match 取天气码、降水概率、紫外线与风向<br>
       台站校验：中央气象台惠阳站（VixPE）日预报与逐时实况；其报雨而模式全干时标为"源分歧"，推荐降级为谨慎<br>
       空气质量：Open-Meteo CAMS；若为广东气象则为自动站实况（与小程序一致），若为 CAMS 则为模式值（网格约 40 km）<br>
-      校正：气温 -1.5℃ / 风速 ×1.45（惠阳站实况(10h)）；居家气温按直减率订正——9 楼窗口下调 0.18℃（27 m）、22 楼楼顶下调 0.45℃（70 m）；日照判断依据天气码<br>
+      校正：气温 -1.5℃ / 风速 ×1.45（惠阳站实况(10h)）；居家气温按直减率订正——高处 A（开窗点）下调 0.18℃（27 m）、高处 B（晾晒点）下调 0.45℃（70 m）；日照判断依据天气码<br>
       去程/返程按路线西行/东行近似判定，夹角不足 60° 归为侧风，实际走向偏差可能影响该判定<br>
       精度：气温 ±1.5℃、湿度 ±8%、风速 ±25%、紫外线 ±1；
       全球模式网格约 26 km，对零星小雨易漏报，降水以台站预报为准<br>

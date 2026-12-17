@@ -21,13 +21,51 @@ def test_live_weather_fetches_gd121_both_points():
     assert LW.exists(), "缺 LiveWeather.kt（天气实况秒级直抓层）"
     s = LW.read_text(encoding="utf-8")
     assert "wxc.gd121.cn" in s, "必须走 gd121 广东气象境内节点"
-    assert "114.50123" in s and "22.70081" in s, "缺 home 示范花园2栋点位"
-    assert "114.503388" in s and "22.655012" in s, "缺 ride 示范绿道点位"
+    # A262（2026-12-17 用户拍板）：公开 APK 绝不硬坐标/真 key，改本机导入。
+    for leaked in ("114.50123", "22.70081", "114.503388", "22.655012"):
+        assert leaked not in s, f"公开源码不得残留近似真坐标 {leaked}"
+    assert "LiveWeatherConfig.current(ctx)" in s, "实况必须读本机导入配置"
+    assert "fetchRaHumidity(cfg.homeLat, cfg.homeLon, cfg.raAk, cfg.raNano)" in s, \
+        "Ra 湿度必须带本机导入的 ak/nano"
     assert "sk_ss_wp" in s, "十分钟平均风必须用 sk_ss_wp（不是瞬时风）"
     # JSONP 回调名随请求变化（getdata/jsonp），不能写死前缀。
     assert "indexOf('(')" in s and "lastIndexOf(')')" in s, "JSONP 必须按首括号提取，不能写死回调名"
     assert "connectTimeout = 2_000" in s and "readTimeout = 3_000" in s, "秒级刷新必须短超时"
     assert "coroutine" in s.lower() or "async" in s, "两点位应并发抓取"
+
+
+def test_live_weather_config_is_local_only_and_city_placeholder():
+    """A262：真坐标/key 只能本机导入，公开源码只有城市级占位。"""
+    cfg = APP / "data" / "LiveWeatherConfig.kt"
+    assert cfg.exists(), "缺 LiveWeatherConfig.kt（本机坐标/key 存储层）"
+    s = cfg.read_text(encoding="utf-8")
+    for leaked in ("114.50123", "22.70081", "114.503388", "22.655012"):
+        assert leaked not in s, f"本机配置层不得内置近似真坐标 {leaked}"
+    assert "getSharedPreferences" in s, "本机配置必须只存 SharedPreferences（不上传）"
+    assert "fun importJson(ctx: Context, text: String): Boolean" in s, "必须支持本机 JSON 导入"
+    assert "fun clear(ctx: Context)" in s, "必须支持一键还原占位"
+    assert "PLACEHOLDER_LAT" in s and "PLACEHOLDER_LON" in s, "缺城市级占位坐标"
+    assert "YOUR_QWEATHER_KEY" in s and "YOUR_QWEATHER_NANO_ID" in s, "缺占位 key"
+    ui = SCREENS
+    assert "LiveWeatherConfig.importJson" in ui, "天气页缺本机坐标导入入口"
+    assert "weatherImportLauncher.launch" in ui, "天气页缺系统文件选择器"
+    assert "导入本机坐标" in ui and "真坐标·点按还原" in ui, "缺导入/还原可见入口"
+
+
+def test_cloud_weather_scripts_have_no_near_real_points_or_place_names():
+    """A262：云端脚本公开默认也必须是城市级占位，真坐标只走 Secrets 注入。"""
+    wx = ROOT / "backend" / "scripts" / "weather"
+    names = ("weather_data.py", "weather_gd.py", "weather_report_html.py",
+             "build_report.py", "remind.py")
+    for name in names:
+        s = (wx / name).read_text(encoding="utf-8")
+        for leaked in ("114.50123", "22.70081", "114.503388", "22.655012",
+                       "示范绿道", "示范花园", "滨海"):
+            assert leaked not in s, f"{name} 不得残留近似真值/地点 {leaked}"
+    data = (wx / "weather_data.py").read_text(encoding="utf-8")
+    assert 'weather_secrets.point("ride"' in data and 'weather_secrets.point("home"' in data, \
+        "云端坐标必须走 Secrets 注入层"
+    assert "23.1100" in data and "114.4200" in data, "缺城市级占位坐标"
 
 
 def test_live_weather_injection_is_idempotent_and_themed():
@@ -60,7 +98,7 @@ def test_results_screen_receives_live_weather():
     assert "LiveWeatherInject.inject" in s, "必须把实况注入到 weather WebView"
     m = MAIN.read_text(encoding="utf-8")
     assert "liveWeather = liveWeather" in m, "MainActivity 必须把实况状态传给 ResultsScreen"
-    assert "LiveWeather.fetch()" in m, "MainActivity 天气下拉必须调用直抓"
+    assert "LiveWeather.fetch(this@MainActivity)" in m, "MainActivity 天气下拉必须传 Context 直抓"
 
 
 def test_stamp_guard_keeps_time_when_data_unchanged():

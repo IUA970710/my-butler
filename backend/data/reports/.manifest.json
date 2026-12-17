@@ -1,16 +1,16 @@
 {
-  "generated_at": "2026-12-17T18:31:03+08:00",
+  "generated_at": "2026-12-17T18:51:35+08:00",
   "files": {
     "weather.html": {
-      "sha256": "ee572e6ea55b6565d3efe2e70237d8e25f4beecd5c645ed1f5e011da2d37581a",
-      "bytes": 54971,
+      "sha256": "6b07b0a69a0584aa61db3669a983c800616e67bcb5da87d34602995f58e3f81b",
+      "bytes": 54964,
       "data_date": "2026-12-09",
       "generators": {
-        "backend/scripts/weather/build_report.py": "3c873773e77953e12edbb08e09504d1afc333da43541c23ddd4b72ce201a8e17",
-        "backend/scripts/weather/weather_gd.py": "c8701623209649a2e5a024ad4c03b5dfad5e6763802e2c83be1c25dc370d355d",
-        "backend/scripts/weather/weather_data.py": "ac030008e42363727fd41ad1b57057f23813f75aa5fd6c5f4a1f733d7ba24e3c",
+        "backend/scripts/weather/build_report.py": "ea06ecfdb81abfd2b704c50873b9a18655661cb87fc7c0084897e674241e0463",
+        "backend/scripts/weather/weather_gd.py": "d9083bc8061a555c9f69265f11a69769124543a5b1aa2fe1a9c12e3b9626a700",
+        "backend/scripts/weather/weather_data.py": "a0570964dd6f10043000052d9fd4e8fe8848f180bfb37c5358092c3a62a74617",
         "backend/scripts/weather/window_score.py": "3318fc9fb4e25d287bcfc3147f2992b08d8ddcc220cc5405d0f639d8863adfc6",
-        "backend/scripts/weather/weather_report_html.py": "2fa0bff3de3fe1222ef15828ab7f1a9a23425de3e92ddf29e0618b6c2cc766a2",
+        "backend/scripts/weather/weather_report_html.py": "9a5e371c6930146b4b7a384a443a03dda20e62df6230059911ee7a7e5e5492a5",
         "backend/scripts/shared/report_theme.py": "6086577f5ce4be9627da61684c7706bb5e70ff52ae5f24970e1890f221d5f828"
       },
       "theme_css": "c6879ec8984bd5b2d23c266d5065cb5797ac37dcbcdd13f2b358d60ace35d8db",
@@ -21,11 +21,11 @@
       "bytes": 639,
       "data_date": "2026-12-17",
       "generators": {
-        "backend/scripts/weather/build_report.py": "3c873773e77953e12edbb08e09504d1afc333da43541c23ddd4b72ce201a8e17",
-        "backend/scripts/weather/weather_gd.py": "c8701623209649a2e5a024ad4c03b5dfad5e6763802e2c83be1c25dc370d355d",
-        "backend/scripts/weather/weather_data.py": "ac030008e42363727fd41ad1b57057f23813f75aa5fd6c5f4a1f733d7ba24e3c",
+        "backend/scripts/weather/build_report.py": "ea06ecfdb81abfd2b704c50873b9a18655661cb87fc7c0084897e674241e0463",
+        "backend/scripts/weather/weather_gd.py": "d9083bc8061a555c9f69265f11a69769124543a5b1aa2fe1a9c12e3b9626a700",
+        "backend/scripts/weather/weather_data.py": "a0570964dd6f10043000052d9fd4e8fe8848f180bfb37c5358092c3a62a74617",
         "backend/scripts/weather/window_score.py": "3318fc9fb4e25d287bcfc3147f2992b08d8ddcc220cc5405d0f639d8863adfc6",
-        "backend/scripts/weather/weather_report_html.py": "2fa0bff3de3fe1222ef15828ab7f1a9a23425de3e92ddf29e0618b6c2cc766a2"
+        "backend/scripts/weather/weather_report_html.py": "9a5e371c6930146b4b7a384a443a03dda20e62df6230059911ee7a7e5e5492a5"
       },
       "theme_css": null,
       "theme_tracked": false

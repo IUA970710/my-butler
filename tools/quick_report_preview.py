@@ -39,8 +39,8 @@ old.setAttribute('style','max-width:640px;margin:0 auto;padding:22px 14px 22px;'
  'border:1px solid #2FB89A;font-size:12px;line-height:1.7;');
 old.innerHTML='<div style="font-weight:700;color:#2FB89A;margin-bottom:3px;">'+
   '实况秒更 · 17:46</div>'+
- '<div>示范花园2栋 气温 17.9℃（体感 16℃） · 湿度 88%</div>'+
- '<div>示范绿道 十分钟平均风 7.5 m/s（4 级）</div>'+
+ '<div>居家点 气温 17.9℃（体感 16℃） · 湿度 88%</div>'+
+ '<div>骑行点 十分钟平均风 7.5 m/s（4 级）</div>'+
  '<div style="color:#B6B0A3;">AQI 8 · 观测 2026-12-09 17:35:00 · 广东气象 gd121</div>';
 })()"""
 

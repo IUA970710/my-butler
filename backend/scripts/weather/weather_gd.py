@@ -3,7 +3,7 @@
 """广东应急气象（gd121.cn / 缤纷微天气同款）数据适配器。
 
 设计原则（只读、可降级、零侵入）：
-1. 只依赖标准库；抓两个数位点（示范绿道、示范花园2栋），按经纬度取 JSONP。
+1. 只依赖标准库；抓两个数位点（骑行点、居家点；真坐标由 Secrets/本机文件注入），按经纬度取 JSONP。
 2. 归一化输出统一结构，缓存到 C:/tmp/gd121_cache.json。
 3. 任何失败都返回 None 或空结构，调用方据此降级到原有 Open-Meteo 链路，
    绝不因为本适配器异常而中断日报/提醒。
@@ -34,6 +34,8 @@ import time
 import urllib.parse
 import urllib.request
 
+import weather_secrets  # noqa: E402  A261 真值注入层
+
 BASE_URL = "https://wxc.gd121.cn/gdecloud/servlet/servletcityweatherall4"
 DISTRICT = "441300"
 CACHE = os.path.join(os.environ.get("WB_TMP_DIR") or "C:/tmp", "gd121_cache.json")
@@ -41,13 +43,12 @@ CACHE = os.path.join(os.environ.get("WB_TMP_DIR") or "C:/tmp", "gd121_cache.json
 # A72：缤纷微天气小程序同款 Ra 引擎（反编译 wxc.gd121.cn 的 main.js 得到）。
 # 小程序湿度直接取 nowWeather.humidity（带 %），不是露点反算。
 RA_BASE = "https://w.gd121.cn/dmz/pm2/output/getDataInterface"
-RA_AK = "YOUR_QWEATHER_KEY"
-RA_NANO = "YOUR_QWEATHER_NANO_ID"
+RA_AK, RA_NANO = weather_secrets.ra_keys("YOUR_QWEATHER_KEY", "YOUR_QWEATHER_NANO_ID")
 
-# 站点：与 build_report.py 保持一致
+# 站点：与 build_report.py 保持一致（A261：真坐标从 secrets 读，缺省用脱敏值）
 POINTS = {
-    "ride": {"lat": 22.655012, "lon": 114.503388, "name": "滨海—示范绿道"},
-    "home": {"lat": 22.70081, "lon": 114.50123, "name": "示范花园2栋"},
+    "ride": weather_secrets.point("ride", {"lat": 23.1100, "lon": 114.4200, "name": "骑行点"}),
+    "home": weather_secrets.point("home", {"lat": 23.1100, "lon": 114.4200, "name": "居家点"}),
 }
 
 # 中文天气描述 -> WMO 码（与主脚本 WMO 表对齐，用于"天气码"交叉验证展示）
@@ -170,7 +171,7 @@ def normalize(row, key, point, ra_now=None):
         "wind_kmh": wp * 3.6 if wp is not None else None,
         "wind_ms": wp, "wind_dir": wd,
         "wind_text": row.get("sk_w") or "",
-        # 十分钟平均风：用户要求骑行地(示范绿道)展示此值，区别于瞬时风。
+        # 十分钟平均风：用户要求骑行点展示此值，区别于瞬时风。
         "wind_10m_avg_ms": ss_wp,
         "wind_10m_avg_kmh": ss_wp * 3.6 if ss_wp is not None else None,
         "wind_10m_avg_dir": ss_wd,

@@ -88,26 +88,35 @@ def test_finance_report_has_no_account_details():
 
 
 # ---- 数据与口径 ----
-def test_finance_data_anchors_real_excel_values():
+def test_finance_data_is_blanked_in_public_repo():
+    """A262（2026-12-17 用户拍板）：公开仓库零真实信息——金额全 null、曲线清空。
+    真值只在本机 finance_data.json 生成，再由用户从 APP 导入，绝不进公开仓库。
+    故障注入：任一金额非 null 或曲线非空即红。"""
     d = json.loads(_s(DATA))
     k = d['kpi']
-    assert k['profit_lifetime'] == 48215.63, "投资以来总收益锚点错（2026 A1=48215.63）"
-    assert k['profit_this_year'] == -13720.84, "2026 收益锚点错（E8）"
-    assert k['profit_2025'] == 61284.35, "2025 全年收益锚点错（col80）"
-    assert k['return_rate_2026'] == -3.28
-    assert len(d['profit_curve']['dates']) > 100, "收益曲线点数异常"
-    assert len(d['asset_curve']['dates']) > 30, "资产曲线点数异常"
-    assert d['profit_curve']['anchor']['value'] == 58234.17, "跨年锚点应为 2025 末合计 58234.17"
+    for name, val in k.items():
+        assert val is None, f"公开仓库 kpi.{name} 必须清零（真值只留本机），当前={val}"
+    assert d['profit_curve']['dates'] == [] and d['profit_curve']['values'] == [], "收益曲线必须清空"
+    assert d['asset_curve']['dates'] == [] and d['asset_curve']['values'] == [], "资产曲线必须清空"
+    assert d['profit_curve']['anchor']['value'] is None, "跨年锚点必须清零"
+    assert all(a['income_wage_and_invest'] is None for a in d['annual_income']), "年度收入必须清零"
+    assert all(v is None for v in d['expense'].values()), "支出率必须清零"
+    # 报告产物不得残留任何金额类假值
+    html = _s(FINANCE)
+    for fake in ("48215", "237294", "228560", "8734", "762.35", "341.26", "2,148", "786420", "58234"):
+        assert fake not in html, f"报告残留脱敏假金额 {fake}（应显示 —）"
+    assert html.count("—") >= 15, "报告应以 — 占位显示清零金额"
 
 
 def test_three_confirmed_notes_present():
     d = json.loads(_s(DATA))
     notes = " ".join(d['notes'])
-    assert "736.42" in notes and "2,148.65" in notes and "缴税全额退回" in notes
-    assert "工资与投资收益合并" in notes and "离职后无工资" in notes
+    assert "缴税全额退回" in notes, "退税口径说明须保留（金额由 — 占位）"
+    assert "工资与投资收益合并" in notes and "离职后" in notes, "工资口径说明须保留"
     assert "零钱通" in notes and "理财通" in notes and "收益不再累积" in notes
+    assert not any(ch.isdigit() for ch in notes), "公开版口径说明不得含任何数字"
     html = _s(FINANCE)
-    assert "2,148.65" in html and "工资&amp;投资收益" in html
+    assert "工资&amp;投资收益" in html
 
 
 def test_report_has_exactly_one_stamp():
@@ -136,16 +145,17 @@ def test_version_bumped():
 
 
 def test_screenshot_snapshot_aggregate_only():
-    """2026-12-08 截图更新链路：账户总额可上云，逐笔持仓/账号明细禁止上云。"""
+    """A262 公开版：快照只留结构，金额全 —；逐笔持仓/账号明细一律禁止上云。"""
     d = json.loads(_s(DATA))
     snap = d['account_snapshot']
-    assert snap['total'] == 237294.86, "两账户合计 228560.34+8734.52"
-    assert [a['total'] for a in snap['accounts']] == [228560.34, 8734.52]
-    assert snap['as_of'] == '2026-12-08 12:17', "须标记截图时刻，不许当实时行情"
+    assert snap['total'] is None, "公开版两账户合计必须清零"
+    assert all(a['total'] is None and a['pnl'] is None for a in snap['accounts']), "账户金额必须清零"
     html = _s(FINANCE)
-    for token in ("最新账户余额（截图识别）", "228,560.34", "8,734.52", "237,294.86", "逐笔持仓与账号不上云"):
-        assert token in html, f"快照卡片缺 {token}（用户无法在 APP 查证）"
+    for token in ("最新账户余额（截图识别）", "逐笔持仓与账号不上云"):
+        assert token in html, f"快照卡片结构缺 {token}"
+    for fake in ("228,560.34", "8,734.52", "237,294.86", "+762.35", "+341.26"):
+        assert fake not in html, f"快照残留脱敏金额 {fake}"
     # 故障注入防线：逐笔持仓、账号尾号、平台昵称一律不得进云端
     for leak in ("中信证券", "立讯精密", "168420.00", "15720.00", "628****3041", "231560.42"):
         assert leak not in html, f"明细 {leak} 泄漏到云端（违 A6）"
-    assert "截图识别" in html and "更新时间：2026-12-08 12:20" in html, "戳须前进，否则 APP 拒绝覆盖旧缓存"
+    assert "截图识别" in html and "更新时间：" in html, "快照结构须保留，戳须存在"

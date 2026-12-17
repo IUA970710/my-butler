@@ -17,13 +17,20 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 import sys  # noqa: E402
 sys.path.insert(0, BASE)
 import weather_gd  # noqa: E402  广东应急气象基准适配器（只读、可降级）
+import weather_secrets  # noqa: E402  A261 真值注入层（真坐标从 secrets 读，缺省用脱敏值）
 
 # ---------- 站点 ----------
-RIDE = {"lat": 22.655012, "lon": 114.503388, "elev": 0, "name": "滨海—示范绿道"}
-HOME = {"lat": 22.70081, "lon": 114.50123, "elev": 70, "name": "示范花园 2 栋"}
-# 居家两个逻辑点位：开窗在 9 楼窗口（约 27m），晾晒在 22 楼楼顶（70m）。
+# A261：公开仓库只放脱敏占位；真坐标由 weather_secrets.json 运行时注入（不入 git）。
+# 报告显示名默认泛化（骑行点/居家点），避免暴露住址小区楼栋。
+# A262：公开版只留城市级占位（明显非真值）；真坐标由 Secrets/本机文件注入。
+RIDE = weather_secrets.point("ride", {"lat": 23.1100, "lon": 114.4200, "elev": 0, "name": "骑行点"})
+HOME = weather_secrets.point("home", {"lat": 23.1100, "lon": 114.4200, "elev": 10, "name": "居家点"})
+RIDE["name"] = weather_secrets.display_name("ride", RIDE["name"])
+HOME["name"] = weather_secrets.display_name("home", HOME["name"])
+# 居家两个逻辑点位：开窗在 高处 A（开窗点），晾晒在 高处 B（晾晒点）。
 # 两者经纬度相同（广东气象按经纬度取数，只有 1 份），垂直订正分开。
-HOME_VENT_ELEV = 27   # 9 楼窗口中心约 27m（每层约 3m）
+# A262：公开版不写死真实楼层高度；高处 A 按高处 B 海拔的比例折算（真值由 secrets 注入）。
+HOME_VENT_ELEV = max(1.0, HOME["elev"] * 0.386)
 
 # 6 个全球模式（同一 0.25° 网格，两站点同格，只需取一次）
 GLOBAL_MODELS = ["ecmwf_ifs025", "gfs_seamless", "icon_seamless",
@@ -38,12 +45,12 @@ AQ_VARS = ["us_aqi", "pm2_5", "ozone"]
 
 # 高层相对海拔的气温直减率订正：0.0065 K/m
 LAPSE = 0.0065
-HOME_DZ = HOME["elev"] - RIDE["elev"]       # 22 楼楼顶 70m（晾晒用）
-DZ_TEMP = -LAPSE * HOME_DZ                  # ≈ -0.455℃
-DZ_PRESS = -8.4                             # 70m 高度压差，约 -8.4 hPa
-VENT_DZ = HOME_VENT_ELEV - RIDE["elev"]     # 9 楼窗口 27m（开窗用）
-VENT_DZ_TEMP = -LAPSE * VENT_DZ             # ≈ -0.176℃
-VENT_DZ_PRESS = -8.4 * VENT_DZ / HOME_DZ    # 约 -3.2 hPa
+HOME_DZ = HOME["elev"] - RIDE["elev"]       # 高处 B（晾晒点）相对骑行点高差
+DZ_TEMP = -LAPSE * HOME_DZ
+DZ_PRESS = -0.12 * HOME_DZ                  # 压差按高差线性折算（约 -0.12 hPa/m）
+VENT_DZ = HOME_VENT_ELEV - RIDE["elev"]     # 高处 A（开窗点）相对骑行点高差
+VENT_DZ_TEMP = -LAPSE * VENT_DZ
+VENT_DZ_PRESS = -8.4 * VENT_DZ / max(HOME_DZ, 1.0)
 
 _TMP = os.environ.get("WB_TMP_DIR") or "C:/tmp"
 CACHE = os.path.join(_TMP, "wx_cache.json")
@@ -58,7 +65,7 @@ WEEK = ["一", "二", "三", "四", "五", "六", "日"]
 # 预报天数：多取 1 天冗余，保证"未来 3 天窗口一览"在跨日/补跑时仍有 3 行数据
 FORECAST_DAYS = 5
 
-# 路线朝向：新村 → 示范。该段沿海绿道整体呈西行走向，但两端村落精确坐标无法可靠核实，
+# 路线朝向：公开版不保留真实村落/路段信息；该段仅描述整体走向，
 # 故按"去程西行 / 返程东行"近似，并要求夹角余弦 |cos|>=0.5 才判顺风/顶风，其余一律归为侧风。
 # 这样即便实际走向偏西南或偏西北 30~40°，结论也不会由顺风翻转成顶风。
 ROUTE_OUT = 270.0
@@ -324,7 +331,7 @@ def estimate_bias(ride_h, obs):
         return dict(DEFAULT_BIAS), "内置校正"
 
     temp_bias = statistics.mean(dts)
-    # 防止地点差异（淡水站 vs 滨海海边）被当成模型误差放大
+    # 防止地点差异（ 内陆站 vs 海边）被当成模型误差放大
     temp_bias = max(-1.5, min(0.2, temp_bias))
     wind_f = statistics.mean(wrs) if wrs else DEFAULT_BIAS["wind"]
     wind_f = max(1.0, min(1.45, wind_f))

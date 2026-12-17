@@ -507,12 +507,12 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
 
     # 置顶结论与现场要点
     head_line = headline(wdesc, ride_ok, best, adv["drys"], adv["vents"], conflict)
-    ride_rain = rain_text(pts)        # 示范绿道（骑行点）
-    home_rain = rain_text(hpts)       # 示范花园（居家点）
+    ride_rain = rain_text(pts)        # 骑行点
+    home_rain = rain_text(hpts)       # 居家点
     # 两点天气码可能不同（best_match 分属不同格点），必须标明各自归属，否则
     # "降水 16–18 时" 与 "开窗 14–17 时" 摆在一起会自相矛盾
     rain_line = (ride_rain if ride_rain == home_rain
-                 else f"示范 {ride_rain}；家 {home_rain}")
+                 else f"骑行点 {ride_rain}；居家点 {home_rain}")
     if aqi_peak is not None:
         aqi_txt, aqi_color = aqi_level(aqi_peak)
         aqi_line = f"{aqi_peak:.0f} {aqi_txt}"
@@ -548,7 +548,7 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
                 f'<span style="color:#9aa7b8;">{label}</span> '
                 f'<span style="font-weight:700;color:{color};">{main_txt}</span>{sub_html}</div>')
 
-    # 广东气象基准展示（实况直接作基准；9 楼开窗 / 22 楼楼顶分别订正）
+    # 广东气象基准展示（实况直接作基准；9 楼开窗 / 高处 B（晾晒点）分别订正）
     gd_html = ""
     if gd:
         nr = gd.get("now_ride") or {}
@@ -557,8 +557,8 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         def _fv(v, unit="", digits=1):
             return f"{v:.{digits}f}{unit}" if v is not None else "—"
 
-        # 2026-11-28 用户口径：气温/湿度等其余数据取「示范花园2栋」(home)，
-        # 十分钟平均风取「示范绿道」(ride, sk_ss_wp, 缤纷微天气小程序同款字段)。
+        # 2026-11-28 用户口径：气温/湿度等其余数据取居家点(home)，
+        # 十分钟平均风取骑行点(ride, sk_ss_wp, 缤纷微天气小程序同款字段)。
         home_base = nh.get("temp")
         home_now = _fv(home_base, "℃")
         home_feel = _fv(nh.get("feel"), "℃")
@@ -566,14 +566,14 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         # （反编译小程序 H5 确认，直接读百分比字段，非露点反算）；Ra 失败时该字段回退 sk_h。
         _rh_mini = nh.get("rh_miniprogram")
         home_rh = _fv(_rh_mini if _rh_mini is not None else nh.get("rh"), "%", 0)
-        # 十分钟平均风（示范绿道）：优先 ss_wp，缺失时降级瞬时风，绝不显示空。
+        # 十分钟平均风（骑行点）：优先 ss_wp，缺失时降级瞬时风，绝不显示空。
         ten_min = nr.get("wind_10m_avg_ms")
         if ten_min is None:
             ten_min = nr.get("wind_ms")
         ten_min_kmh = ten_min * 3.6 if ten_min is not None else None
         ten_min_txt = (f"{ten_min:.1f} m/s（{beaufort(ten_min_kmh)} 级）"
                        if ten_min is not None else "—")
-        # 居家地面实况 -> 9 楼窗口 / 22 楼楼顶垂直订正
+        # 居家地面实况 -> 高处 A（开窗点） / 高处 B（晾晒点）垂直订正
         home_9f = _fv(home_base + VENT_DZ_TEMP, "℃") if home_base is not None else "—"
         home_22f = _fv(home_base + DZ_TEMP, "℃") if home_base is not None else "—"
         minute = gd.get("minute_summary") or ""
@@ -593,9 +593,9 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         station = gd.get("station_ride") or "广东气象自动站"
 
         gd_now_line = (
-            f"<b style='color:#0f766e;'>示范花园2栋</b> 气温 {home_now}（体感 {home_feel}）· 湿度 {home_rh}<br>"
-            f"<b style='color:#0f766e;'>示范绿道</b> 十分钟平均风 {ten_min_txt}<br>"
-            f"<b style='color:#0f766e;'>居家订正</b> 地面 {home_now} → 9 楼窗口 {home_9f} / 22 楼楼顶 {home_22f}"
+            f"<b style='color:#0f766e;'>居家点</b> 气温 {home_now}（体感 {home_feel}）· 湿度 {home_rh}<br>"
+            f"<b style='color:#0f766e;'>骑行点</b> 十分钟平均风 {ten_min_txt}<br>"
+            f"<b style='color:#0f766e;'>居家订正</b> 地面 {home_now} → 高处 A {home_9f} / 高处 B {home_22f}"
         )
         gd_html = (
             '<tr><td style="padding:12px 30px 0;">'
@@ -696,7 +696,7 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
 
     html = f'''<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>示范绿道骑行 · 居家天气日报</title></head>
+<title>骑行 · 居家天气日报</title></head>
 <body style="margin:0;padding:0;background:#eef2f7;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" data-hd-report="weather" style="background:#eef2f7;padding:22px 10px;">
 <tr><td align="center">
@@ -704,8 +704,8 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
   <tr><td style="height:12px;background:#ffffff;"></td></tr>
   <tr><td bgcolor="#0ea5e9" style="background-color:#0ea5e9;background-image:linear-gradient(135deg,#0ea5e9 0%,#10b981 100%);padding:22px 30px 18px;color:#ffffff;">
     <div style="font-size:11px;letter-spacing:3px;opacity:.85;">RIDING &amp; HOME WEATHER</div>
-    <div style="font-size:23px;font-weight:800;margin-top:8px;">示范绿道骑行 · 居家天气日报</div>
-    <div style="font-size:13px;opacity:.95;margin-top:10px;">{title_date} &nbsp;·&nbsp; 滨海示范 / 示范花园 &nbsp;·&nbsp; {wdesc_show}</div>
+    <div style="font-size:23px;font-weight:800;margin-top:8px;">骑行 · 居家天气日报</div>
+    <div style="font-size:13px;opacity:.95;margin-top:10px;">{title_date} &nbsp;·&nbsp; 骑行点 / 居家点 &nbsp;·&nbsp; {wdesc_show}</div>
   </td></tr>
   <tr><td style="padding:12px 30px 0;">
     <div style="background:#eff6ff;border-left:4px solid #0ea5e9;border-radius:0 10px 10px 0;padding:11px 14px;font-size:13px;font-weight:700;color:#0f172a;line-height:1.55;">{head_line}</div>
@@ -767,7 +767,7 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
       骑行点与居家点分别按 best_match 取天气码、降水概率、紫外线与风向<br>
       台站校验：中央气象台惠阳站（VixPE）日预报与逐时实况；其报雨而模式全干时标为"源分歧"，推荐降级为谨慎<br>
       空气质量：{aqi_basis}；若为广东气象则为自动站实况（与小程序一致），若为 CAMS 则为模式值（网格约 40 km）<br>
-      校正：{bias_txt}；居家气温按直减率订正——9 楼窗口下调 {-VENT_DZ_TEMP:.2f}℃（{VENT_DZ} m）、22 楼楼顶下调 {-DZ_TEMP:.2f}℃（{HOME_DZ} m）；日照判断依据天气码<br>
+      校正：{bias_txt}；居家气温按直减率订正——高处 A（开窗点）下调 {-VENT_DZ_TEMP:.2f}℃（{VENT_DZ} m）、高处 B（晾晒点）下调 {-DZ_TEMP:.2f}℃（{HOME_DZ} m）；日照判断依据天气码<br>
       去程/返程按路线西行/东行近似判定，夹角不足 60° 归为侧风，实际走向偏差可能影响该判定<br>
       精度：气温 ±{ERR_TEMP}℃、湿度 ±{ERR_RH}%、风速 ±25%、紫外线 ±{ERR_UV:.0f}；
       全球模式网格约 {26} km，对零星小雨易漏报，降水以台站预报为准<br>

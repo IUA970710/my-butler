@@ -41,7 +41,8 @@ PATTERNS = [
 
 # 已知占位符：模式命中但这些是脱敏占位，不算泄露（大小写不敏感）
 PLACEHOLDERS = (
-    "xxxx@qq.com", "xxx@qq.com", "example@", "noreply@", "users.noreply.github.com",
+    "xxxx@qq.com", "xxx@qq.com", "x@y.com", "example@", "noreply@",
+    "users.noreply.github.com",
 )
 
 

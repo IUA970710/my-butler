@@ -1770,5 +1770,15 @@
     "level": "info",
     "created_at": "2026-12-18T06:31:36+08:00",
     "consumed": false
+  },
+  {
+    "id": "20261218063229-c6685d8d-custom-mxo2qkmo",
+    "decision_id": "20261218063229-c6685d8d",
+    "task_id": "custom-mxo2qkmo",
+    "title": "机票监控",
+    "body": "机票监控2 执行成功（耗时 70.6s）",
+    "level": "info",
+    "created_at": "2026-12-18T06:33:40+08:00",
+    "consumed": false
   }
 ]

@@ -55,6 +55,12 @@ def test_live_weather_config_is_local_only_and_city_placeholder():
 def test_cloud_weather_scripts_have_no_near_real_points_or_place_names():
     """A262：云端脚本公开默认也必须是城市级占位，真坐标只走 Secrets 注入。"""
     wx = ROOT / "backend" / "scripts" / "weather"
+    # 注入器本身是代码（不含真值），必须入库；曾被 **/*secret* 误伤导致 CI 导入失败。
+    injector = wx / "weather_secrets.py"
+    assert injector.exists(), "weather_secrets.py 必须入库（仅代码，无真值）"
+    gi = (ROOT / ".gitignore").read_text(encoding="utf-8")
+    assert "!backend/scripts/weather/weather_secrets.py" in gi, \
+        ".gitignore 必须显式放行 weather_secrets.py（weather_secrets.json 仍排除）"
     names = ("weather_data.py", "weather_gd.py", "weather_report_html.py",
              "build_report.py", "remind.py")
     for name in names:

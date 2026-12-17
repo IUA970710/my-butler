@@ -3,6 +3,8 @@
 **/mail_config.json
 **/*auth_code*
 **/*secret*
+# A262：weather_secrets.py 是无真值的注入器（代码），必须入库；真值 weather_secrets.json 仍被上面规则排除
+!backend/scripts/weather/weather_secrets.py
 
 # 运行数据：结果 JSON 必须提交（APP 轮询依赖），只排除日志和临时文件
 backend/data/*.log

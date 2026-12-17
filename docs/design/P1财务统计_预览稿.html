@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>P1 财务统计 · 预览稿 v2</title>
+<style>
+:root{
+  --bg:#101215; --card:#181C1F; --line:#333B41; --txt:#E4E8EA; --sub:#969FA5;
+  --acc:#CFD5D9; --up:#E5484D; --down:#30A46C; --warn:#E5A93B; --warnbg:#2A2418;
+}
+@font-face{
+  font-family:"FinanceSans";
+  src:url("fonts/finance_sans_regular.otf") format("opentype");
+  font-weight:400;font-style:normal;font-display:block;
+}
+@font-face{
+  font-family:"FinanceSans";
+  src:url("fonts/finance_sans_bold.otf") format("opentype");
+  font-weight:700;font-style:normal;font-display:block;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font-family:"FinanceSans",sans-serif;line-height:1.6;padding:24px 18px 60px}
+.wrap{max-width:1100px;margin:0 auto}
+h1{font-size:22px;margin:0 0 6px;letter-spacing:.5px}
+.lead{color:var(--sub);font-size:13px;margin:0 0 24px}
+.tag{display:inline-block;background:#272D32;color:var(--acc);font-size:11px;padding:2px 8px;border-radius:10px;margin-right:6px}
+.sec{margin:26px 0 12px;font-size:15px;font-weight:600;border-left:3px solid var(--acc);padding-left:10px}
+.grid{display:flex;gap:24px;flex-wrap:wrap;justify-content:center}
+.phone{width:340px;background:#0B0D0F;border:1px solid var(--line);border-radius:28px;padding:14px;box-shadow:0 8px 30px #0006}
+.screen{background:var(--card);border-radius:18px;overflow:hidden;min-height:560px;max-height:1000px;overflow-y:auto}
+.bar{display:flex;justify-content:space-between;align-items:center;padding:12px 16px 8px;font-size:12px;color:var(--sub)}
+.bar b{color:var(--txt);font-size:14px}
+.netpad{padding:8px 18px 12px;text-align:center}
+.netpad .hd{font-size:16px;font-weight:700;color:var(--sub);margin-bottom:2px}
+.netpad .big{font-size:30px;font-weight:700;letter-spacing:.5px}
+.netpad .small{font-size:12px;color:var(--sub);margin-top:2px}
+.netpad .row{display:flex;justify-content:center;gap:26px;margin-top:10px;font-size:12px}
+.netpad .row b{display:block;font-size:15px;margin-top:2px}
+.asof{display:flex;align-items:center;justify-content:center;gap:8px;padding:6px 16px;font-size:11px;color:var(--sub)}
+.asof input{background:#15181B;border:1px solid var(--line);border-radius:7px;color:var(--txt);padding:5px 8px;font-size:11px;outline:none;text-align:center}
+.asof input:focus{border-color:var(--acc)}
+details.grp{padding:0 16px;border-bottom:1px solid #232C2F}
+details.grp summary{list-style:none;cursor:pointer;font-size:12px;color:var(--sub);display:flex;justify-content:space-between;align-items:center;padding:9px 0;user-select:none}
+details.grp summary::-webkit-details-marker{display:none}
+details.grp summary::before{content:"▾";color:var(--acc);font-size:19px;font-weight:700;margin-right:8px;transition:transform .15s}
+details.grp:not([open]) summary::before{transform:rotate(-90deg)}
+details.grp summary .lbl{display:flex;align-items:center;flex:1}
+details.grp summary b{color:var(--txt);font-size:14px}
+details.grp[open] summary{padding-bottom:6px}
+.gbody{padding-bottom:8px}
+.item{display:flex;justify-content:space-between;padding:7px 12px;background:#15181B;border:1px solid var(--line);border-radius:10px;margin-bottom:5px;font-size:13px}
+.item span{color:var(--sub)}
+.neg{color:var(--down)!important}
+.pos{color:var(--up)!important}
+.btn{display:flex;gap:8px;padding:12px 16px}
+.btn div{flex:1;text-align:center;background:#283036;color:var(--acc);border-radius:9px;padding:8px;font-size:12px}
+.btn div:last-child{background:#252B30;color:var(--txt)}
+.chart{padding:10px 16px}
+.chart svg{width:100%;height:150px;display:block}
+.kpis{display:flex;gap:8px;padding:0 16px 10px}
+.kpi{flex:1;background:#15181B;border:1px solid var(--line);border-radius:10px;padding:9px;text-align:center}
+.kpi b{display:block;font-size:17px}
+.kpi small{color:var(--sub);font-size:11px}
+.kpis3{display:flex;gap:6px;padding:0 16px 8px}
+.kpis3 .kpi{padding:7px 4px}
+.kpis3 .kpi b{font-size:14px}
+.kpis3 .kpi small{font-size:10px}
+.barrows{padding:4px 16px 10px}
+.barrow{display:flex;align-items:center;gap:8px;font-size:11px;margin:5px 0}
+.barrow .yr{width:38px;color:var(--sub)}
+.barrow .track{flex:1;height:9px;background:#15181B;border-radius:5px;overflow:hidden}
+.barrow .fill{height:100%;background:var(--acc);border-radius:5px}
+.barrow .val{width:62px;text-align:right;color:var(--txt)}
+.stamp{font-size:11px;color:var(--sub);padding:8px 16px;border-top:1px solid var(--line)}
+.foot{font-size:12px;color:var(--sub);margin-top:30px;border-top:1px solid var(--line);padding-top:14px}
+.warnbox{background:var(--warnbg);border:1px solid #4A3A1E;border-radius:10px;padding:14px 16px;margin-top:10px;font-size:13px}
+.warnbox b{color:var(--warn)}
+.warnbox ol{margin:8px 0 0;padding-left:20px}
+.warnbox li{margin:8px 0}
+.ok{color:var(--acc)}
+.qa{background:#15181B;border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-top:10px;font-size:13px}
+.qa div{margin:8px 0}
+.qa .n{color:var(--acc);font-weight:600}
+.note{font-size:11px;color:var(--sub);padding:2px 16px 8px}
+.pill{display:inline-block;background:#272D32;color:var(--acc);font-size:10px;padding:1px 6px;border-radius:8px;margin-left:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>P1 财务统计 · 预览稿 v2</h1>
+<p class="lead">已按你的 7 项拍板更新。两个入口：<span class="tag">资产总览</span>原生录入页（本地存储，明细不上云）　<span class="tag">投资净值</span>第 4 个 WebView 报告 tab（云端只放聚合数据）。配色沿用方案2深墨青绿，红涨绿跌。</p>
+
+<div class="sec">① 资产总览 · 原生录入页（样例 12/5 快照预填 · 每组可折叠）</div>
+<div class="grid">
+<div class="phone"><div class="screen">
+  <div class="bar"><span>‹ 返回</span><b>资产总览</b><span>⋯ 编辑</span></div>
+  <div class="netpad">
+    <div class="hd">净资产</div>
+    <div class="big">320,054.92</div>
+    <div class="row">
+      <div>总资产<b>331,867.91</b></div>
+      <div>总负债<b class="neg">11,812.99</b></div>
+    </div>
+  </div>
+  <div class="asof"><span>数据截至</span><input type="text" value="2026-12-05（手动更新）" aria-label="数据截止日"></div>
+
+  <details class="grp" open><summary><span class="lbl">投资账户</span><b>255,496.89</b></summary><div class="gbody">
+    <div class="item"><span>东方财富</span><b>244,487.67</b></div>
+    <div class="item"><span>支付宝基金</span><b>9,040.22</b></div>
+    <div class="item"><span>外汇黄金</span><b>2,180.00</b></div>
+    <div class="item"><span>微信零钱通</span><b>0.00</b></div>
+  </div></details>
+  <details class="grp" open><summary><span class="lbl">虚拟账户</span><b>1,800.00</b></summary><div class="gbody">
+    <div class="item"><span>出租屋押金</span><b>1,800.00</b></div>
+  </div></details>
+  <details class="grp" open><summary><span class="lbl">借贷（待收）</span><b>67,000.00</b></summary><div class="gbody">
+    <div class="item"><span>示例甲欠</span><b>55,000.00</b></div>
+    <div class="item"><span>示例乙欠</span><b>10,000.00</b></div>
+    <div class="item"><span>示例丙欠</span><b>2,000.00</b></div>
+  </div></details>
+  <details class="grp" open><summary><span class="lbl">现金 / 储蓄卡</span><b>7,771.02</b></summary><div class="gbody">
+    <div class="item"><span>现金</span><b>76.00</b></div>
+    <div class="item"><span>中国银行储蓄卡</span><b>7,695.02</b></div>
+  </div></details>
+  <details class="grp" open><summary><span class="lbl">信用账户（负债）</span><b class="neg">−11,812.99</b></summary><div class="gbody">
+    <div class="item"><span>京东白条</span><b class="neg">−672.45</b></div>
+    <div class="item"><span>花呗</span><b class="neg">−158.50</b></div>
+    <div class="item"><span>抖音月付</span><b class="neg">−819.74</b></div>
+    <div class="item"><span>美团月付</span><b class="neg">−162.30</b></div>
+    <div class="item"><span>借呗</span><b class="neg">−10,000.00</b></div>
+  </div></details>
+
+  <div class="btn"><div>＋ 新增账户</div><div>编辑 / 删除</div></div>
+</div></div>
+</div>
+<div class="note">6 组各自可折叠/展开，默认全展开；「数据截至」可编辑，你每次更新样例后直接改。金额存本地 SharedPreferences，不上传云端。</div>
+
+<div class="sec">② 投资净值 · 第 4 报告 tab（finance.html，云端聚合）</div>
+<div class="grid">
+<div class="phone"><div class="screen">
+  <div class="bar"><span>‹ 数据报告</span><b>投资净值</b><span>⋮</span></div>
+  <div style="font-size:11px;color:var(--sub);padding:6px 16px">更新时间：2026-12-08 10:50　·　来源：云端最新</div>
+  <div class="kpis">
+    <div class="kpi"><b class="pos">48,215.63</b><small>投资以来总收益</small></div>
+    <div class="kpi"><b class="neg">−13,720.84</b><small>2026 今年收益</small></div>
+  </div>
+  <div class="chart">
+    <div style="font-size:12px;color:var(--sub);margin-bottom:4px">累计收益走势（2025 → 2026）</div>
+    <svg viewBox="0 0 300 150" preserveAspectRatio="none">
+      <line x1="0" y1="140" x2="300" y2="140" stroke="#2C3638"/>
+      <line x1="0" y1="95" x2="300" y2="95" stroke="#2C3638" stroke-dasharray="3 3"/>
+      <line x1="0" y1="50" x2="300" y2="50" stroke="#2C3638" stroke-dasharray="3 3"/>
+      <polyline fill="none" stroke="#2FB89A" stroke-width="2"
+        points="4,132 24,122 44,126 64,96 84,84 104,88 124,72 144,58 164,62 184,44 204,40 224,52 244,66 264,74 284,86"/>
+      <line x1="150" y1="20" x2="150" y2="140" stroke="#E5A93B" stroke-dasharray="4 3"/>
+      <circle cx="150" cy="58" r="3" fill="#E5A93B"/>
+      <text x="153" y="34" fill="#E5A93B" font-size="9">跨年锚点</text>
+      <text x="2" y="149" fill="#9AA6A2" font-size="9">25/06</text>
+      <text x="278" y="149" fill="#9AA6A2" font-size="9">26/11</text>
+    </svg>
+  </div>
+  <div class="chart" style="padding-top:0">
+    <div style="font-size:12px;color:var(--sub);margin-bottom:4px">2026 账户资产余额（元）</div>
+    <svg viewBox="0 0 300 120" preserveAspectRatio="none">
+      <line x1="0" y1="112" x2="300" y2="112" stroke="#2C3638"/>
+      <polyline fill="none" stroke="#E5A93B" stroke-width="2"
+        points="4,16 24,22 44,30 64,34 84,18 104,10 124,14 144,20 164,26 184,30 204,34 224,40 244,44 264,46 284,50"/>
+      <text x="2" y="118" fill="#9AA6A2" font-size="9">304,790</text>
+      <text x="256" y="118" fill="#9AA6A2" font-size="9">290,308</text>
+    </svg>
+  </div>
+
+  <div class="sec" style="margin:6px 16px 0;font-size:12px">年度收支对比<span class="pill">工资&amp;投资收益</span></div>
+  <div class="barrows">
+    <div class="barrow"><span class="yr">2019</span><div class="track"><div class="fill" style="width:22%"></div></div><span class="val">示意</span></div>
+    <div class="barrow"><span class="yr">2020</span><div class="track"><div class="fill" style="width:34%"></div></div><span class="val">示意</span></div>
+    <div class="barrow"><span class="yr">2021</span><div class="track"><div class="fill" style="width:41%"></div></div><span class="val">示意</span></div>
+    <div class="barrow"><span class="yr">2022</span><div class="track"><div class="fill" style="width:29%"></div></div><span class="val">示意</span></div>
+    <div class="barrow"><span class="yr">2023</span><div class="track"><div class="fill" style="width:38%"></div></div><span class="val">示意</span></div>
+    <div class="barrow"><span class="yr">2024</span><div class="track"><div class="fill" style="width:45%"></div></div><span class="val">示意</span></div>
+    <div class="barrow"><span class="yr">2025</span><div class="track"><div class="fill" style="width:18%"></div></div><span class="val">示意</span></div>
+    <div class="barrow"><span class="yr">2026</span><div class="track"><div class="fill" style="width:4%;background:var(--down)"></div></div><span class="val neg">−14,482</span></div>
+  </div>
+
+  <div class="kpis3">
+    <div class="kpi"><b>273,915.62</b><small>可投资本金</small></div>
+    <div class="kpi"><b class="pos">55,146.80</b><small>2025 全年收益</small></div>
+    <div class="kpi"><b>待接入</b><small>收益率覆盖消费</small></div>
+  </div>
+
+  <div class="grp" style="font-size:12px;padding:0 16px 8px">
+    <div class="grp-t" style="font-size:12px;color:var(--sub);display:flex;justify-content:space-between;padding:4px 0"><span>2019–2025 累计工资&amp;投资收益</span><b>713,156.61</b></div>
+    <div class="grp-t" style="font-size:12px;color:var(--sub);display:flex;justify-content:space-between;padding:4px 0"><span>2026 收益率</span><b class="neg">−4.75%</b></div>
+    <div class="grp-t" style="font-size:12px;color:var(--sub);display:flex;justify-content:space-between;padding:4px 0"><span>总资金净值余额</span><b>321,667.93</b></div>
+  </div>
+  <div class="stamp">数据来自两份手记 Excel；红涨绿跌（中国习惯）</div>
+</div></div>
+</div>
+<div class="note">三项新增模块已放入：年度收支对比、可投资本金、收益率覆盖消费。年度柱状图为示意形状，逐年数值由导入脚本从 Excel 实际计算；「收益率覆盖消费」需样例支出数据，当前标为待接入，不会编数。2025 年 2 月离职后无工资，故全表统一标注「工资&amp;投资收益」，不拆视图。</div>
+
+<div class="sec">③ 三条口径说明（已确认正确 · 报告内标注，源 Excel 不动）</div>
+<div class="warnbox">
+  <b>原先当作疑点的三条，已由你确认是真实情况。报告改为口径说明，源数据一个数字都不改：</b>
+  <ol>
+    <li><span class="ok">退税 736.42 正确。</span>2025 年只上了两个月班，收入不足缴税线，缴税全额退回 → 2026 表 AQ33 = AP33 = 736.42 属实，退税合计 <b>2,148.65</b> 为正确值。报告注明原因，不标异常。</li>
+    <li><span class="ok">工资与投资收益合并统计。</span>2025 年 2 月离职后无工资收入；2026 表 AO34 = −13,720.84 为投资收益。全部统一标注「工资&amp;投资收益」，不单独拆视图，不再计算失真的「工资较去年增长率」。</li>
+    <li><span class="ok">2025 D3/D4 恒定是真实情况。</span>零钱通 16.61／理财通 3,926.18 在 75 列中未变，因后续已把里面的钱取出，收益不再累积。保留原值并注明，不标占位常量。</li>
+  </ol>
+</div>
+
+<div class="sec">④ 四项拍板 · 已落入本稿</div>
+<div class="qa">
+  <div><span class="n">1.</span> 资产录入页每组加折叠/展开按钮，默认展开，可单独收起。<span class="pill">本稿已实现</span></div>
+  <div><span class="n">2.</span> 年度收支对比 / 可投资本金 / 收益率覆盖消费三项全部放进报告。<span class="pill">本稿已放入</span></div>
+  <div><span class="n">3.</span> 数据截止日做成可编辑字段，每次更新样例后直接改。<span class="pill">本稿已实现</span></div>
+  <div><span class="n">4.</span> 工资与投资收益不拆视图，统一注明「工资&amp;投资收益」。<span class="pill">本稿已落实</span></div>
+</div>
+
+<div class="foot">本稿仅为预览，未改任何代码与源 Excel。确认无误后按此一次性实现：本地录入页 + finance.html + 第 4 报告 tab + 守卫 + CI 出包 + 真机验收。</div>
+</div>
+</body>
+</html>

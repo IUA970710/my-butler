@@ -1,0 +1,67 @@
+{
+  "_note": "金额编辑弹层+资产页 UI 唯一设计源。用户看到的预览必须由此生成（权威预览覆盖两块），Compose 令牌由此校验，禁止手绘预览。改这里三处同源守卫会红，需同步 FinanceTokens.kt 与重新生成预览。A145 根因：工作区曾存在手绘预览，未被守卫覆盖，导致预览≠实机反复发生。",
+  "version": 3,
+  "updated": "2026-12-08",
+  "_engineCompensation": {
+    "fnTextOffsetY": "compose-only：Compose Alignment.Center 按行高盒居中（ascent 1160/descent 288 不对称），字形视觉下沉，故上移 2dp；浏览器 flex align-items:center 按字形视觉居中，预览严禁套用此补偿，否则文字偏上。视觉令牌三处同源，引擎补偿只在目标引擎生效。",
+    "amountTextOffsetY": "compose-only：金额输入框固定高 36dp，30sp Bold 行高盒 > 36dp，Alignment.CenterVertically 按行高盒居中致字形视觉下沉（v67 实机截图实测 5.6dp），故上移 6dp；预览 flex 按字形居中，严禁套用。",
+    "cursorClip": "compose-only：光标高度跟随行高盒（30sp Bold≈44dp）> 框高 36dp，叠加 A147 上移 6dp 后顶端更突出、超出框（v68 实机截图）；用 Brush.verticalGradient 把上下透明段裁进框内，显示段仍用主题绿。A159（2026-12-09 用户反馈）：光标须相对输入框上下边缘居中；A157 的 25%/100% 实测上 2px、下 5px（偏上），改顶 30%/底 100%，可见段落框内 3.2–34dp（上 3.2 / 下 2dp，实测像素上 4 / 下 4 相等，可见约 30px 仍覆盖数字字形高）；框高 36dp 与上移 6dp 均不动。浏览器没有真实文本光标，预览严禁套用。",
+    "_rule": "引擎补偿（compose-only）与视觉令牌（跨引擎三处同源）必须分清：补偿只在 Compose 生效，预览不得套用；视觉令牌两引擎同值。此类引擎差异预览天然无法反映，必须由守卫锁定实机补偿防回归。"
+  },
+  "colors": {
+    "sheetBg": "#14171A",
+    "sheetRadiusDp": 14,
+    "inputRadiusDp": 9,
+    "inputBg": "#15181B",
+    "inputBorder": "#333B41",
+    "keyBg": "#20262A",
+    "keyBorder": "#394147",
+    "fnPlusBg": "#2A3540",
+    "fnRenameBg": "#233038",
+    "fnDeleteBg": "#3A2326",
+    "confirmBg": "#243630",
+    "confirmFg": "#CFD5D9",
+    "confirmBorderFg": "#CFD5D9",
+    "cardBg": "#181C1F",
+    "titleFg": "#E4E8EA",
+    "keyFg": "#E4E8EA",
+    "renameFg": "#969FA5",
+    "deleteFg": "#E5484D"
+  },
+  "typography": {
+    "_note": "A138（2026-12-08）：+/− 单独令牌。14sp/500 显细、20sp/500 显粗，取中间值 17sp/500（单线符号需 500 补偿，字号取两档中点）；改名/删除/确定/数字键不动。",
+    "amountSp": 30, "amountWeight": 700,
+    "titleSp": 16, "titleWeight": 700,
+    "keySp": 20, "keyWeight": 400,
+    "fnSp": 14, "fnWeight": 500,
+    "signSp": 17, "signWeight": 500,
+    "confirmSp": 17, "confirmWeight": 500,
+    "absoluteInEditor": true
+  },
+  "assetPage": {
+    "_note": "A145：用户看到的工作区手写稿把日期框固定宽且文字居中，实机日期框宽度自适应且文字左对齐——本次补齐固定宽+居中。",
+    "asOfTextCentered": true,
+    "asOfInputWidthDp": 104,
+    "thousandsSeparator": false
+  },
+  "layout": {
+    "_frameNote": "预览稿宽度基准=实机屏宽(v62 真机截图实测 409px)。A136:旧稿写死 320px 导致按键被画窄、同字号显得粗，实机铺满 409px 才是对的；预览必须按此宽度渲染才能与实机 1:1。",
+    "_schemeNote": "A142/A144 拍板：确定键竖跨键盘右侧(宽90px/高194px=4行44dp+3gap6px)，数字键3列；A144 B档：输入框36px/padding0、数字键44dp、功能键40dp，弹层总高+12px。",
+    "previewFrameWidthPx": 409,
+    "padHorizontalDp": 14,
+    "padVerticalDp": 14,
+    "keyGapDp": 6,
+    "rowGapDp": 8,
+    "keyHeightDp": 44,
+    "fnHeightDp": 40,
+    "fnTextOffsetY": 2,
+    "confirmHeightDp": 194,
+    "confirmWidthPx": 90,
+    "confirmBordered": true,
+    "inputHeightPx": 36,
+    "inputPadVDp": 0,
+    "amountTextOffsetY": 6,
+    "sheetMaxHeightFraction": 0.58,
+    "bottomAnchored": true
+  }
+}

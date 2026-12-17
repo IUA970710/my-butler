@@ -1,0 +1,123 @@
+name: Cloud Watchdog (missed task recovery)
+
+# A77（2026-12-01 23:30 夜间机票整槽漏跑事故）：
+# GitHub cron 会直接丢弃某次调度，scheduled.yml 的 --sweep 只能在"下一次触发
+# 仍存在"时兜底；若整晚零触发就永久断更。本 workflow 每 2 小时独立核对每个
+# 任务在云端 runs/{task}.jsonl 的最后成功时间，确实超期才 dispatch 补跑。
+#
+# 防空转铁律（A75 教训）：只读云端真实执行记录（非本机路径）；正常任务零
+# dispatch；不写 tasks.json、不碰 APP 编辑链路（A78）；不发信（A71）。
+on:
+  schedule:
+    - cron: '0 */2 * * *'   # 每 2 小时（UTC 偶数点）
+  workflow_dispatch:
+
+permissions:
+  contents: write   # A115：cron-job 异常需原子提交 APP 通知（A70 同款链路）
+  actions: write
+
+concurrency:
+  group: cloud-watchdog
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      - name: Install deps
+        run: pip install -q croniter
+
+      - name: Check task freshness
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CRONJOB_API_KEY: ${{ secrets.CRONJOB_API_KEY }}
+        run: |
+          python tools/cloud_watchdog.py --json > watchdog.json
+          cat watchdog.json
+          DUE=$(python -c "import json; d=json.load(open('watchdog.json')); print(' '.join(x['task_id'] for x in d['due']))")
+          ACTION=$(python -c "import json; print(json.load(open('watchdog.json'))['action'])")
+          STALE=$(python -c "import json; d=json.load(open('watchdog.json')); print(' '.join(x['kind'] for x in d.get('stale_reports') or []))")
+          ALERT=$(python -c "import json; print('true' if json.load(open('watchdog.json')).get('needs_alert') else 'false')")
+          echo "due=$due" >> $GITHUB_OUTPUT
+          echo "stale=$STALE" >> $GITHUB_OUTPUT
+          echo "action=$ACTION" >> $GITHUB_OUTPUT
+          echo "alert=$ALERT" >> $GITHUB_OUTPUT
+
+      - name: Dispatch recovery runs
+        if: steps.check.outputs.action == 'dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for tid in ${{ steps.check.outputs.due }}; do
+            echo "[watchdog] dispatch recovery for $tid"
+            gh workflow run scheduled.yml -f task_id="$tid"
+          done
+          # A104：runs 成功不等于数据重建成功。报告戳过期时补跑真正抓数的 workflow，
+          # 否则会出现"通知准点、数据停在几天前"（12-02 ETF 断更事故）。
+          for kind in ${{ steps.check.outputs.stale }}; do
+            echo "[watchdog] stale report -> refresh $kind"
+            # A104：与原生/外部触发共用并发组，避免 watchdog 补跑与准点重建同时写报告。
+            case "$kind" in
+              etf)     key='25 0 * * *' ;;   # A124：08:25 CST = 00:25 UTC（ETF 重建槽）
+              weather) key='0 12 * * *' ;;   # 20:00 CST = 12:00 UTC
+              *)       key="watchdog-$kind" ;;
+            esac
+            gh workflow run refresh-report.yml -f task_id="$kind" -f dedupe_key="$key"
+          done
+
+      # A115：cron-job.org job 静默失效（禁用/失败/缺失）写 APP 通知，
+      # 不靠邮件（A71 全停），用 A70 原子提交链避免抢推吞通知。
+      - name: Alert on cron-job.org failure (APP notice)
+        if: steps.check.outputs.alert == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_BRANCH: ${{ github.ref_name }}
+        run: |
+          python - <<'PY'
+          import json, datetime
+          d = json.load(open('watchdog.json', encoding='utf-8'))
+          probs = (d.get('cronjob_health') or {}).get('problems') or []
+          lines = ['%s：%s' % (p['title'], p['reason']) for p in probs]
+          now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+          path = 'backend/data/notifications/notices.json'
+          try:
+              arr = json.load(open(path, encoding='utf-8'))
+          except Exception:
+              arr = []
+          item = {
+              'id': 'watchdog-cronjob-' + now.strftime('%Y%m%d%H%M%S'),
+              'decision_id': 'watchdog-cronjob-' + now.strftime('%Y%m%d%H%M%S'),
+              'task_id': 'watchdog',
+              'title': '云端定时触发器异常',
+              'body': 'cron-job.org 定时任务异常：' + '；'.join(lines) + '。通知可能漏发，请检查。',
+              'level': 'warning', 'created_at': now.isoformat(timespec='seconds'),
+              'consumed': False,
+          }
+          arr.append(item)
+          with open(path, 'w', encoding='utf-8', newline='\n') as f:
+              json.dump(arr[-500:], f, ensure_ascii=False, indent=2)
+          print('[watchdog] alert notice written:', item['id'])
+          PY
+          # A248：本步骤只写 notices，不写 flight state；默认收集会把 checkout 的
+          # 旧 state 写回并发 HEAD，故显式 opt-out。
+          python tools/ci_commit_results.py --message "chore: watchdog cronjob alert" --no-state
+
+      - name: Fail on read error (no false green)
+        if: steps.check.outputs.action == 'error'
+        run: |
+          echo "ERROR: watchdog 无法读取云端执行记录，禁止当成健康（A51）"
+          cat watchdog.json
+          exit 1

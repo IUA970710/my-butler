@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>投资净值 · 衡序</title>
+<style>
+:root{--bg:#14191D;--card:#1D2429;--line:#2C3638;--txt:#E6EBE9;--sub:#9AA6A2;--acc:#2FB89A;--up:#E5484D;--down:#30A46C;--warn:#E5A93B}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:14px 12px 40px;line-height:1.5}
+h2{font-size:16px;margin:0 0 4px}
+.meta{font-size:11px;color:var(--sub);margin-bottom:12px}
+.kpis{display:flex;gap:8px;margin-bottom:14px}
+.kpi{flex:1;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 6px;text-align:center}
+.kpi b{display:block;font-size:16px}
+.kpi small{color:var(--sub);font-size:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+.card h3{font-size:13px;margin:0 0 8px;color:var(--txt);font-weight:600}
+canvas{width:100%;height:190px;display:block}
+.ratio{display:flex;justify-content:space-between;font-size:12px;margin:6px 0}
+.ratio span{color:var(--sub)} .ratio b{color:var(--txt)}
+.up{color:var(--up)} .down{color:var(--down)}
+.note{background:#2A2418;border:1px solid #4A3A1E;border-radius:10px;padding:10px 12px;font-size:11px;color:#D9C9A8}
+.note b{color:var(--warn)} .note ol{margin:6px 0 0;padding-left:18px} .note li{margin:4px 0}
+.bar{display:flex;align-items:center;gap:6px;font-size:10px;margin:4px 0}
+.bar .yr{width:32px;color:var(--sub)} .bar .track{flex:1;height:8px;background:#161C20;border-radius:4px;overflow:hidden}
+.bar .fill{height:100%;background:var(--acc);border-radius:4px} .bar .fill.neg{background:var(--down)}
+.bar .val{width:58px;text-align:right}
+</style></head><body>
+<h2>投资净值</h2>
+<div class="meta">更新时间：2026-12-08 12:20　·　来源：两份手记 Excel（聚合）</div>
+<div class="kpis">
+  <div class="kpi"><b class="up">48,215.63</b><small>投资以来总收益</small></div>
+  <div class="kpi"><b class="down">-13,720.84</b><small>2026 工资&amp;投资收益</small></div>
+  <div class="kpi"><b>273,915.62</b><small>最新资产余额</small></div>
+</div>
+<div class="card"><h3>最新账户余额（截图识别）</h3>
+<div class="ratio"><span>东方财富证券</span><b>228,560.34</b></div><div class="ratio"><span>　当日盈亏</span><b class="up">+762.35</b></div><div class="ratio"><span>支付宝理财</span><b>8,734.52</b></div><div class="ratio"><span>　昨日收益</span><b class="up">+341.26</b></div>
+<div class="ratio" style="border-top:1px solid var(--line);padding-top:6px"><span>两账户合计</span><b>237,294.86</b></div>
+<div class="meta" style="margin:6px 0 0">截至 2026-12-08 12:17 · 来源：东方财富/支付宝 APP 截图识别（用户实时截图） · 仅账户总额，逐笔持仓与账号不上云</div></div>
+<div class="card"><h3>累计收益走势（2025 → 2026）</h3><canvas id="c1"></canvas></div>
+<div class="card"><h3>2026 账户资产余额</h3><canvas id="c2"></canvas></div>
+<div class="card"><h3>年度工资&amp;投资收益</h3>
+  <div id="bars"></div>
+  <div class="ratio"><span>累计工资&amp;投资收益（2019–2025）</span><b>104,530.19</b></div>
+  <div class="ratio"><span>2019–2025 累计</span><b>786,420.35</b></div>
+</div>
+<div class="card"><h3>收益对消费的覆盖</h3>
+  <div class="ratio"><span>可投资本金</span><b>287,654.31</b></div>
+  <div class="ratio"><span>可覆盖支出年化（按年均支出）</span><b>18.00%</b></div>
+  <div class="ratio"><span>可覆盖支出年化（按 2026 预估）</span><b>21.00%</b></div>
+  <div class="ratio"><span>2026 收益率</span><b class="down">-3.28%</b></div>
+</div>
+<div class="note"><b>数据口径（源 Excel 未改）</b><ol><li>2026 退税 736.42 正确：2025 年只上两个月班，收入不足缴税线，缴税全额退回，退税合计 2,148.65。</li><li>工资与投资收益合并统计（工资&投资收益）；2025 年 2 月离职后无工资收入。</li><li>2025 零钱通 16.61／理财通 3,926.18 两行恒定：后续已取出资金，收益不再累积。</li></ol>
+<div style="margin-top:6px">资产快照与各账户明细只存本机不上云，本报告只展示聚合曲线与汇总。</div></div>
+<script>
+const D=["2025-06-23", "2025-06-24", "2025-06-25", "2025-06-26", "2025-06-27", "2025-07-01", "2025-07-02", "2025-07-03", "2025-07-07", "2025-07-08", "2025-07-10", "2025-07-11", "2025-07-14", "2025-07-15", "2025-07-16", "2025-07-17", "2025-07-18", "2025-07-21", "2025-07-22", "2025-07-23", "2025-07-26", "2025-08-01", "2025-08-04", "2025-08-05", "2025-08-06", "2025-08-07", "2025-08-08", "2025-08-11", "2025-08-12", "2025-08-13", "2025-08-14", "2025-08-15", "2025-08-18", "2025-08-19", "2025-08-20", "2025-08-21", "2025-08-22", "2025-08-25", "2025-08-26", "2025-08-27", "2025-08-28", "2025-08-29", "2025-09-01", "2025-09-02", "2025-09-03", "2025-09-04", "2025-09-05", "2025-09-09", "2025-09-10", "2025-09-11", "2025-09-12", "2025-09-15", "2025-09-16", "2025-09-17", "2025-09-18", "2025-09-19", "2025-09-23", "2025-09-24", "2025-09-25", "2025-09-26", "2025-09-29", "2025-09-30", "2025-10-09", "2025-10-10", "2025-10-15", "2025-10-16", "2025-10-17", "2025-10-21", "2025-11-14", "2025-11-21", "2025-11-28", "2025-12-05", "2025-12-12", "2025-12-19", "2025-12-26", "2026-03-21", "2026-03-28", "2026-04-03", "2026-04-10", "2026-04-18", "2026-04-25", "2026-05-02", "2026-05-09", "2026-05-16", "2026-05-23", "2026-05-30", "2026-06-06", "2026-06-13", "2026-06-20", "2026-06-27", "2026-07-04", "2026-07-11", "2026-07-18", "2026-07-25", "2026-08-01", "2026-08-08", "2026-08-15", "2026-08-22", "2026-08-29", "2026-09-05", "2026-09-12", "2026-09-19", "2026-09-26", "2026-10-03", "2026-10-10", "2026-10-17", "2026-10-24", "2026-10-31", "2026-11-07"],P=[16103.25, 18436.09, 20932.63, 20392.46, 19294.87, 20617.8, 19961.1, 20614.87, 19764.02, 21392.33, 22200.59, 20889.45, 22236.47, 22755.41, 21727.09, 23436.94, 23058.39, 22809.06, 22729.92, 24381.14, 20849.86, 20082.16, 23001.93, 24514.06, 25452.91, 27141.05, 27363.34, 28021.23, 28616.02, 30314.26, 31466.88, 31496.36, 32364.33, 32119.01, 33104.71, 35900.64, 37975.12, 41957.74, 44881.67, 41233.79, 42631.49, 43586.5, 45175.85, 43944.82, 40315.4, 39998.25, 42595.98, 38848.97, 40378.34, 46761.04, 43398.8, 42059.46, 39868.5, 37987.45, 34699.58, 37146.4, 41385.96, 44868.26, 44880.52, 43017.88, 49450.61, 48921.58, 49360.85, 48832.62, 47731.41, 48167.46, 43054.95, 52487.9, 51149.36, 38055.46, 42006.4, 44302.24, 49134.02, 48724.43, 55480.09, 48336.85, 42764.64, 41379.72, 57964.4, 64754.45, 65939.39, 71007.82, 71240.82, 63439.7, 58491.82, 59314.15, 53259.86, 56869.04, 57045.27, 60644.02, 69741.46, 64262.27, 57681.02, 62043.45, 66260.05, 65253.32, 60653.14, 61425.67, 66600.7, 66988.66, 57871.2, 55221.66, 51896.64, 46868.81, 46877.22, 46507.08, 41378.12, 40096.76, 43459.64],AD=["2026-03-21", "2026-03-28", "2026-04-03", "2026-04-10", "2026-04-18", "2026-04-25", "2026-05-02", "2026-05-09", "2026-05-16", "2026-05-23", "2026-05-30", "2026-06-06", "2026-06-13", "2026-06-20", "2026-06-27", "2026-07-04", "2026-07-11", "2026-07-18", "2026-07-25", "2026-08-01", "2026-08-08", "2026-08-15", "2026-08-22", "2026-08-29", "2026-09-05", "2026-09-12", "2026-09-19", "2026-09-26", "2026-10-03", "2026-10-10", "2026-10-17", "2026-10-24", "2026-10-31", "2026-11-07"],AB=[250774.5, 245202.3, 243817.38, 260402.06, 267192.1, 268377.05, 273445.47, 273678.48, 265877.36, 260929.47, 261751.8, 255697.52, 259306.7, 259482.92, 263081.68, 272179.12, 266699.92, 260118.68, 264481.11, 268697.71, 267690.98, 263090.8, 263863.32, 269038.36, 269426.31, 260308.86, 257659.31, 254334.3, 249306.47, 249314.88, 248944.74, 243815.78, 242534.41, 245897.3];
+const Y=[2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026],V=[6318.24, 71240.18, 118320.45, 135720.66, 159830.27, 182640.58, 104530.19, -13720.84];
+const mx=V.map(Math.abs).reduce((a,b)=>Math.max(a,b),1);
+document.getElementById('bars').innerHTML=Y.map((y,i)=>{
+  const w=Math.abs(V[i])/mx*100, neg=V[i]<0;
+  return `<div class="bar"><span class="yr">${y}</span><div class="track"><div class="fill ${neg?'neg':''}" style="width:${w}%"></div></div><span class="val">${V[i].toFixed(0)}</span></div>`;
+}).join('');
+function draw(id,labels,vals,color){
+  const c=document.getElementById(id),dpr=window.devicePixelRatio||1;
+  const w=c.clientWidth||320,h=c.clientHeight||190;c.width=w*dpr;c.height=h*dpr;
+  const x=c.getContext('2d');x.scale(dpr,dpr);x.clearRect(0,0,w,h);
+  const pad=24,min=Math.min.apply(null,vals),max=Math.max.apply(null,vals);
+  const rng=(max-min)||1, sx=(w-pad*2)/(labels.length-1||1), sy=(h-pad*2)/rng;
+  const py=v=>h-pad-(v-min)*sy;
+  x.strokeStyle='#2C3638';x.lineWidth=1;
+  for(let i=0;i<3;i++){const yy=pad+(h-pad*2)*i/2;x.beginPath();x.moveTo(pad,yy);x.lineTo(w-pad,yy);x.stroke();}
+  x.strokeStyle=color;x.lineWidth=2;x.beginPath();
+  vals.forEach((v,i)=>{const px=pad+i*sx,yy=py(v);i?x.lineTo(px,yy):x.moveTo(px,yy);});
+  x.stroke();
+  x.fillStyle='#9AA6A2';x.font='10px sans-serif';
+  x.fillText(labels[0]||'',2,h-4);x.fillText(labels[labels.length-1]||'',w-58,h-4);
+}
+draw('c1',D,P,'#2FB89A');draw('c2',AD,AB,'#E5A93B');
+</script>
+</body></html>

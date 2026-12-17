@@ -1,0 +1,193 @@
+package com.example.butler.data
+
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import kotlin.math.roundToInt
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/**
+ * 天气实况秒级直抓（2026-11-28 用户拍板）。
+ *
+ * 背景：下拉刷新走 GitHub Actions 云端重算要 84-102 秒，体验差。
+ * 用户新方案：天气实况（气温/湿度/体感/十分钟平均风/AQI）由 APP 直接抓
+ * 广东气象 gd121 接口，1-3 秒更新；柱状图等预报数据仍由云端定时重算。
+ *
+ * 数据源：https://wxc.gd121.cn（广东气象境内节点，HTTPS、无 token、免费）
+ *  - home 示范花园2栋：22.70081,114.50123  → 气温/湿度/体感
+ *  - ride 示范绿道：22.655012,114.503388      → 十分钟平均风（sk_ss_wp）
+ * 返回 JSONP（回调名随请求变化，如 getdata(...) / jsonp(...)），按首个 '(' 到末个 ')' 提取。
+ * 任何异常一律返回 null——刷新绝不能让 APP 崩溃（P0 铁律）。
+ */
+object LiveWeather {
+    private const val TAG = "LiveWeather"
+    private const val BASE =
+        "https://wxc.gd121.cn/gdecloud/servlet/servletcityweatherall4" +
+        "?DISTRICTCODE=441300&FROM=gd121_441300"
+
+    // A72（2026-12-01 认知翻转）：缤纷微天气小程序同款 Ra 引擎。
+    // 反编译小程序 H5（wxc.gd121.cn/main.js）确认：湿度 = nowWeather.humidity（去 %），
+    // 不是露点反算。A32 历史"露点反算≈小程序"只是两次巧合；今天 sk_V12310=sk_t → 反算 100%。
+    private const val RA_BASE = "https://w.gd121.cn/dmz/pm2/output/getDataInterface"
+    private const val RA_AK = "YOUR_QWEATHER_KEY"
+    private const val RA_NANO = "YOUR_QWEATHER_NANO_ID"
+    private const val HOME_LAT = "22.70081"
+    private const val HOME_LON = "114.50123"
+
+    /** 实况数据快照。 */
+    data class Now(
+        val homeTemp: String,      // 启航 气温
+        val homeFeel: String,      // 启航 体感
+        val homeRh: String,        // 启航 湿度
+        val rideWind10m: String,   // 示范绿道 十分钟平均风（m/s + 级）
+        val aqi: String,           // AQI
+        val weatherText: String,   // 天气现象
+        val obsTime: String,       // 观测时刻
+        val stamp: String          // 刷新时刻（北京时间 HH:MM）
+    ) {
+        /** 用于防呆比较：两次实况内容是否一致。 */
+        fun signature(): String = "$homeTemp|$homeFeel|$homeRh|$rideWind10m|$aqi|$weatherText|$obsTime"
+    }
+
+    /**
+     * 并发抓两个点位。IO 线程调用。
+     * @return 实况快照；任一关键字段缺失或抓失败返回 null。
+     */
+    suspend fun fetch(): Now? = withContext(Dispatchers.IO) {
+        try {
+            val home = async { fetchPoint(HOME_LAT, HOME_LON) }
+            val ride = async { fetchPoint("22.655012", "114.503388") }
+            val ra = async { fetchRaHumidity(HOME_LAT, HOME_LON) }
+            val h = home.await()
+            val r = ride.await()
+            if (h == null || r == null) {
+                Log.w(TAG, "fetch failed home=${h != null} ride=${r != null}")
+                return@withContext null
+            }
+            val wind10m = formatWind10m(
+                r.optString("sk_ss_wp", ""), r.optString("sk_ss_wd", "")
+            )
+            // A72：湿度以小程序同款 Ra nowWeather.humidity 为准（真正和小程序一致）；
+            // Ra 失败回退老 sk_h（与小程序 JS 的 ?? u.sk_h 兜底一致），绝不显示"—"。
+            val rhFromRa = ra.await()
+            Now(
+                homeTemp = nvl(h.optString("sk_t", "")),
+                homeFeel = nvl(h.optString("sk_t_feel", "")),
+                homeRh = rhFromRa ?: nvl(h.optString("sk_h", "")),
+                rideWind10m = wind10m,
+                aqi = nvl(h.optString("pm_aqi", "")),
+                weatherText = nvl(h.optString("sk_s", "")),
+                obsTime = nvl(h.optString("sk_time", "")),
+                stamp = beijingHm()
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "fetch error: ${e.message}")
+            null
+        }
+    }
+
+    private fun fetchPoint(lat: String, lon: String): JSONObject? {
+        val url = URL("$BASE&LNG=$lon&LAT=$lat&jsoncallback=jsonp")
+        val conn = url.openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 2_000
+            conn.readTimeout = 3_000
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+            if (conn.responseCode !in 200..299) return null
+            val txt = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            parseJsonp(txt)?.optJSONArray("rows")?.optJSONObject(0)
+        } catch (e: Exception) {
+            Log.w(TAG, "point $lat,$lon error: ${e.message}")
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** JSONP 回调名随请求变化（getdata/jsonp/...），按首 '(' 末 ')' 提取。 */
+    private fun parseJsonp(txt: String): JSONObject? = try {
+        val s = txt.indexOf('(')
+        val e = txt.lastIndexOf(')')
+        if (s < 0 || e <= s) null else JSONObject(txt.substring(s + 1, e))
+    } catch (e: Exception) {
+        Log.w(TAG, "jsonp parse: ${e.message}")
+        null
+    }
+
+    /** 十分钟平均风：m/s + 蒲福风力级（与 Python 端 formatWind10m 口径一致）。 */
+    private fun formatWind10m(msRaw: String, dirRaw: String): String {
+        val ms = msRaw.toDoubleOrNull() ?: return "—"
+        val level = when {
+            ms < 0.3 -> 0
+            ms < 1.6 -> 1
+            ms < 3.4 -> 2
+            ms < 5.5 -> 3
+            ms < 8.0 -> 4
+            ms < 10.8 -> 5
+            ms < 13.9 -> 6
+            ms < 17.2 -> 7
+            ms < 20.8 -> 8
+            ms < 24.5 -> 9
+            ms < 28.5 -> 10
+            ms < 32.7 -> 11
+            else -> 12
+        }
+        return "%.1f m/s（%d 级）".format(Locale.US, ms, level)
+    }
+
+    /**
+     * A72（2026-12-01）：抓缤纷微天气小程序同款 Ra 引擎湿度——nowWeather.humidity。
+     *
+     * 反编译小程序 H5（wxc.gd121.cn 的 main.js）确认其合并逻辑：
+     *   sk_h = f.nowWeather?.humidity ? 去掉"%" : u.sk_h
+     * 即小程序湿度直接读 Ra 的 humidity 字段，根本不露点反算。A32 当初"露点反算≈小程序"
+     * 只是两次巧合吻合；2026-12-01 sk_V12310=sk_t=22.5 → 反算必然 100%，漏洞暴露。
+     *
+     * Ra 接口参数与小程序一致（ak/nano/encrypted=0），经纬度保留两位小数。
+     * 返回去掉 % 的整数湿度字符串；任何异常返回 null，由调用方回退 sk_h（P0 铁律：不崩主线程）。
+     */
+    private fun fetchRaHumidity(lat: String, lon: String): String? {
+        return try {
+            val la = "%.2f".format(Locale.US, lat.toDoubleOrNull() ?: return null)
+            val lo = "%.2f".format(Locale.US, lon.toDoubleOrNull() ?: return null)
+            val url = URL("$RA_BASE?ak=$RA_AK&nano=$RA_NANO&encrypted=0&longitude=$lo&latitude=$la")
+            val conn = url.openConnection() as HttpURLConnection
+            try {
+                conn.requestMethod = "GET"
+                conn.connectTimeout = 2_000
+                conn.readTimeout = 3_000
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+                if (conn.responseCode !in 200..299) return null
+                val txt = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val nw = JSONObject(txt).optJSONObject("data")?.optJSONObject("nowWeather")
+                    ?: return null
+                val humRaw = nw.optString("humidity", "")
+                val v = humRaw.replace("%", "").trim().toDoubleOrNull() ?: return null
+                if (v < 0.0 || v > 100.0) return null
+                v.roundToInt().toString()
+            } finally {
+                conn.disconnect()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Ra humidity error: ${e.message}")
+            null
+        }
+    }
+
+    private fun nvl(s: String?): String =
+        if (s.isNullOrBlank() || s == "null") "—" else s
+
+    private fun beijingHm(): String {
+        val f = SimpleDateFormat("HH:mm", Locale.US)
+        f.timeZone = TimeZone.getTimeZone("Asia/Shanghai")
+        return f.format(Date())
+    }
+}

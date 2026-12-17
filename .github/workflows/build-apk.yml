@@ -1,0 +1,202 @@
+name: Build Android APK
+
+# A189 提速：本 workflow 仅由 workflow_dispatch 触发（出包专用），
+# 代码 push 的回归测试交给 regression.yml，避免一次出包多次构建抢资源。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 2026-12-09 CI 提速降失败：同一分支重复触发时取消旧 run，避免后台并发构建互相抢资源、
+# 也避免「一天重复构建 4 次只有 1 次有效」。手动补跑时旧 run 会被干净取消。
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python for guards
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      # A94/A96：Screens.kt 拆分后的编译前静态门禁（本地无 JVM 时的廉价拦截）。
+      # 5 项检查：括号平衡 / @Composable 悬空 / 头尾注释片段 / 重复顶层定义 /
+      # 跨文件 private 引用。放在 Playwright 下载之前——失败即早停，不白耗 150MB。
+      - name: Kotlin split static check
+        run: python tools/check_kotlin_split.py app/app/src/main/java/com/example/butler/ui/Screens*.kt
+
+      # A254（2026-12-16）：全量 by 委托 import 静态门禁。v117 首轮出包因根目录
+      # ReportWebHost.kt 漏 getValue/setValue，白耗 ~70s 冷编译才暴露。此步 0.2s
+      # 扫全部 src，放在编译前置之前早停。split 门禁只覆盖 ui/Screens*.kt，故单列。
+      - name: Kotlin delegate import static check
+        run: python tools/check_kotlin_delegates.py
+
+      # 2026-12-09 提速②：编译前置到 Playwright/pytest 之前。
+      # 实测 7/16 次失败是 Kotlin Unresolved reference，原流程要等 3~5 分钟（装完浏览器、
+      # 跑完 745 个守卫）才暴露；现在编译红在 ~2 分钟内停止，Playwright 与 pytest 根本不启动。
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Accept SDK licenses and install components
+        run: |
+          SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
+          echo "SDK ready at $ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" | tail -5
+
+      # wrapper 已入库（2026-12-09），不再有「临时目录生成 wrapper 污染 ~/.gradle」的问题。
+      # cache-overwrite-existing: true —— 官方参数：即使 runner 预置了 ~/.gradle 也强制恢复缓存。
+      # cache-encryption-key —— 官方要求：配置缓存含构建参数（token 以 -P 传入），
+      #   没有密钥时配置缓存不会保存/恢复；secret 由仓库管理员预置。
+      - name: Set up Gradle (dependency + build cache)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-overwrite-existing: true
+          cache-encryption-key: ${{ secrets.GRADLE_CACHE_KEY }}
+
+      - name: Kotlin compile gate (fail fast before browser/guards)
+        working-directory: app
+        env:
+          GH_TOKEN_INPUT: ${{ secrets.APP_GITHUB_TOKEN }}
+          GH_REPO_INPUT: 'IUA970710/my-butler'
+          GITEE_TOKEN_INPUT: ${{ secrets.GITEE_TOKEN }}
+          GITEE_REPO_INPUT: 'iua970710/haodong-apk'
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:compileDebugKotlin --no-daemon --build-cache \
+            -PgithubToken="$GH_TOKEN_INPUT" \
+            -PgithubRepo="$GH_REPO_INPUT" \
+            -PgiteeToken="$GITEE_TOKEN_INPUT" \
+            -PgiteeRepo="$GITEE_REPO_INPUT"
+
+      # A152 截图门禁：预览由真实 Compose 代码渲染（Roborazzi），基线 PNG 入库。
+      # verify 模式：像素与基线不一致即红，除非人工显式 record 更新基线——防「预览≠实机」偷偷回退。
+      # 放在 Playwright 之前早停；Gradle 缓存复用 Robolectric android-all（约 100MB）。
+      - name: UI snapshot gate (code-rendered preview vs committed baseline)
+        working-directory: app
+        env:
+          GH_TOKEN_INPUT: ${{ secrets.APP_GITHUB_TOKEN }}
+          GH_REPO_INPUT: 'IUA970710/my-butler'
+          GITEE_TOKEN_INPUT: ${{ secrets.GITEE_TOKEN }}
+          GITEE_REPO_INPUT: 'iua970710/haodong-apk'
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --tests "com.example.butler.ui.HomeCardSnapshotTest" \
+            --no-daemon --build-cache -Proborazzi.test.record=false -Proborazzi.test.verify=true \
+            -PgithubToken="$GH_TOKEN_INPUT" \
+            -PgithubRepo="$GH_REPO_INPUT" \
+            -PgiteeToken="$GITEE_TOKEN_INPUT" \
+            -PgiteeRepo="$GITEE_REPO_INPUT"
+
+      # Playwright chromium 二进制约 150MB，每次重下约 30s；缓存命中时 install 秒过。
+      - name: Cache Playwright chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ hashFiles('backend/requirements.txt') }}-v1
+      - name: Install Playwright browsers
+        run: pip install -r backend/requirements.txt && pip install -q playwright && playwright install --with-deps chromium
+
+      # A105：守卫含真实浏览器渲染用例，必须在浏览器装好后跑。Kotlin 编译前置才是早停那一步。
+      - name: Preflight guards (must pass before APK)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxml2-dev libxslt1-dev zlib1g-dev
+          # matplotlib：test_mail_window_guard 的行为测试在 dashboard_data.json
+          # 存在时会真调 mail_charts.flow_chart 绘图；CI 上该文件可能由前置测试生成，
+          # 缺 matplotlib 会 ModuleNotFoundError 让整条 Preflight 红（v75 实证）。
+          pip install -q pyyaml akshare matplotlib
+          # PYTHONPATH 必须绝对路径——测试内部 subprocess(tmp 目录执行)继承相对 src 会失效。
+          # GH_TOKEN 注入——cloud_watchdog 守卫非 local 路径需读 GitHub，CI 无 token 会 RuntimeError。
+          cd backend && PYTHONPATH="$GITHUB_WORKSPACE/backend/src" GH_TOKEN="${{ secrets.GITHUB_TOKEN }}" python -m pytest tests/ -q -m ""
+
+      - name: Build debug APK (with embedded token)
+        working-directory: app
+        env:
+          GH_TOKEN_INPUT: ${{ secrets.APP_GITHUB_TOKEN }}
+          GH_REPO_INPUT: 'IUA970710/my-butler'
+          GITEE_TOKEN_INPUT: ${{ secrets.GITEE_TOKEN }}
+          GITEE_REPO_INPUT: 'iua970710/haodong-apk'
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon --build-cache \
+            -PgithubToken="$GH_TOKEN_INPUT" \
+            -PgithubRepo="$GH_REPO_INPUT" \
+            -PgiteeToken="$GITEE_TOKEN_INPUT" \
+            -PgiteeRepo="$GITEE_REPO_INPUT"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: haodong-apk
+          path: app/app/build/outputs/apk/debug/app-debug.apk
+          # A249：APK 权威副本在 Release/Gitee asset，artifact 只供 fetch_apk.py
+          # 取最近成功构建；30 天 retention 累积 127 份/1.3GB 触发 GitHub 配额告警。
+          retention-days: 3
+
+      # APP 内置更新的源：每次成功构建都把 APK 同步到同名 Release asset。
+      - name: Publish APK to GitHub Release (in-app updater source)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/app/build/outputs/apk/debug/app-debug.apk haodong.apk
+          SHA=$(sha256sum haodong.apk | cut -d' ' -f1)
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest haodong.apk --clobber
+          else
+            gh release create latest haodong.apk \
+              --title "昊动 APK 最新版" \
+              --notes "自动构建 $(date -u +%Y-%m-%dT%H:%M:%SZ) sha256=$SHA" \
+              --target "$GITHUB_SHA"
+          fi
+          echo "Release asset sha256=$SHA"
+
+      # 清单 sha256/size 为空会让 APP 的下载校验直接跳过，构建成功后必须回填真实哈希与大小。
+      - name: Sync version manifest (version + sha256 + size)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SHA=$(sha256sum haodong.apk | cut -d' ' -f1)
+          SIZE=$(stat -c%s haodong.apk)
+          python - "$SHA" "$SIZE" <<'PY'
+          import json, pathlib, re, sys
+          p = pathlib.Path("backend/data/app_update.json")
+          d = json.loads(p.read_text(encoding="utf-8"))
+          # 构建前清单暂留上一个已发布版本，避免老 APP 在构建窗口内看到新版本号却下载到旧包。
+          g = pathlib.Path("app/app/build.gradle.kts").read_text(encoding="utf-8")
+          vc = int(re.search(r"versionCode\s*=\s*(\d+)", g).group(1))
+          vn = re.search(r'versionName\s*=\s*"([^"]+)"', g).group(1)
+          d["versionCode"] = vc
+          d["versionName"] = vn
+          d["sha256"] = sys.argv[1]
+          d["size"] = int(sys.argv[2])
+          p.write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          print("manifest synced v%s/%s sha256=%s size=%s" % (vc, vn, d["sha256"], d["size"]))
+          PY
+          # Git Data API 原子提交，避免构建期间他人推代码导致 push 被拒。
+          # A248：--no-state——本步骤只回填 manifest，checkout 的 flight state 可能
+          # 落后于并发提交时的 HEAD；A246 的无条件 state 纳入在这里会把旧水位写回云端。
+          python tools/ci_commit_results.py \
+            --message "chore: sync app_update.json from build (version+sha256+size)" \
+            --files backend/data/app_update.json --no-notices --no-state
+          grep -Eq '"sha256": "[0-9a-f]{64}"' backend/data/app_update.json \
+            || { echo "ERROR: manifest sha256 not backfilled"; exit 1; }
+
+      # A19/B10：Gitee 同步不在 CI 做，改境内补推 tools/push_gitee.py（境外 runner 每次超时）。
+      # 构建步骤仍注入 -PgiteeToken，因为 APP 下载 Gitee 私有仓库需要该 token。

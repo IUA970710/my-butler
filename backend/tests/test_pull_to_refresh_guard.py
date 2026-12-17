@@ -1,0 +1,125 @@
+"""报告页下拉刷新守卫（2026-11-28 用户新需求）。
+
+需求：天气/ETF/机票三页在页首向下拖动，拉出一个圈圈转，松手后刷新该页最新内容。
+硬约束：必须与 v10 手势（B12：下滑看内容、左右滑切页）共存，禁止抢走垂直滚动。
+
+本机无 Android SDK，用静态守卫锁定关键实现要素，防止未来改动破坏手势仲裁。
+"""
+from _screens_src import screens_src
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+APP_SRC = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
+
+
+def _read(rel: str) -> str:
+    p = APP_SRC / rel
+    assert p.exists(), f"缺少文件: {p}"
+    return p.read_text(encoding="utf-8")
+
+
+def _report_page_body() -> str:
+    src = screens_src()
+    start = src.index("internal fun ReportPage(")
+    end = src.index("唯一 WebView 宿主", start)
+    return src[start:end]
+
+
+def test_report_page_has_pull_to_refresh_state_and_indicator():
+    """ReportPage 必须有下拉状态、阈值、indicator，否则功能未接入。"""
+    body = _report_page_body()
+    for token in (
+        "refreshing: Boolean = false",       # 刷新中状态入参
+        "onRefresh: () -> Unit = {}",         # 刷新回调入参
+        "pullOffset by remember",             # 下拉位移状态
+        "isPulling by remember",              # 拖拽中状态
+        "rememberUpdatedState(refreshing)",   # 避免 pointerInput lambda 捕获旧值
+        "rememberUpdatedState(onRefresh)",
+        "pullTriggerPx",                      # 松手触发阈值
+        "pullMaxPx",                          # 阻尼上限
+        "CircularProgressIndicator",          # 转圈 indicator
+        # A87：indicator 改 graphicsLayer 惰性读 state（绘制阶段），
+        # 原 .offset{IntOffset} 是 layout modifier 每帧重排整页 = 下拉卡顿真源。
+        ".graphicsLayer {",                   # 绘制层跟手（不重组父布局）
+        "translationY = if (refreshing) 0f else pullOffset",  # 跟手下移
+        "alpha = if (refreshing) 1f",         # 拖拽时渐显
+    ):
+        assert token in body, f"下拉刷新实现缺要素: {token}"
+
+
+def test_pull_refresh_only_when_webview_at_top():
+    """核心防回归：只有 WebView 在顶部 + 手指往下(dy>0)才进入下拉，避免抢走下滑滚动。"""
+    body = _report_page_body()
+    assert "val webAtStart = pool.get(activeKey, \"\")" in body, \
+        "pointerInput 开始时应缓存当前页 WebView 引用"
+    assert "webAtStart.scrollY <= 0" in body, \
+        "必须检查 WebView 在顶部才允许下拉刷新"
+    assert "horizontalLocked == false && dy > 0f" in body, \
+        "下拉判定必须在纵向锁定 + 手指下移分支（dy>0）"
+    assert "不 consume，事件完整穿透给原生 WebView 滚动" in body, \
+        "非顶部下拉时纵向事件必须放行给 WebView（v10 垂直滚动不回归）"
+
+
+def test_pull_refresh_does_not_break_v10_horizontal_swipe():
+    """v10 横滑切页优先于下拉：横向锁定时 consume + 切页，不受下拉逻辑影响。"""
+    body = _report_page_body()
+    assert "horizontalLocked = abs(dx) > abs(dy) * 1.3f" in body, "v10 方向锁定阈值丢失"
+    assert "if (horizontalLocked == true && abs(totalX) > pageSwipePx && !modalOpen.get())" in body, \
+        "v10 切页判定丢失（须保留 modal 打开时不切页门禁）"
+    # 松手时先判横向切页、else if 才判下拉刷新——顺序保证横滑优先
+    swipe_at = body.index("if (horizontalLocked == true && abs(totalX) > pageSwipePx && !modalOpen.get())")
+    pull_at = body.index("else if (pulling && pullOffset >= pullTriggerPx")
+    assert swipe_at < pull_at, "切页判定必须在下拉刷新之前（横滑优先）"
+
+
+def test_main_activity_wires_refresh_without_fullscreen_overlay():
+    """刷新回调必须走对应页面的刷新策略 + 独立状态，且不得触发全屏遮罩盖住 WebView。
+
+    2026-11-28 用户新方案：
+      - 天气下拉 → LiveWeather.fetch() 直抓 gd121 实况秒级更新（不再走云端重算）；
+      - ETF 下拉禁用，数据由云端定时拉取；
+      - 机票下拉（A70 恢复兜底）→ 只重拉云端已有报告，不触发云端重算。
+    旧实现"下拉触发 GitHub Actions 重算等 84-102 秒"已废弃（体验差事故）。
+    """
+    src = _read("MainActivity.kt")
+    assert "reportRefreshing by remember" in src, "缺下拉刷新独立状态"
+    assert "onReportRefresh = { key ->" in src, "ResultsScreen 未接入带 key 的刷新回调"
+    start = src.index("onReportRefresh = { key ->")
+    end = src.index("onDismissNotice", start)
+    block = src[start:end]
+    assert "reportRefreshing = true" in block, "刷新开始必须置 indicator"
+    assert "reportRefreshing = false" in block, "刷新完成必须关 indicator"
+    assert "loading = true" not in block, "下拉刷新不得触发全屏 loading 遮罩"
+    assert 'key == "weather"' in block, "必须区分天气分支"
+    assert "LiveWeather.fetch" in block, "天气下拉必须走 APP 直抓实况（秒级），不能走云端重算"
+    assert "liveWeather = now" in block, "抓到的实况必须写入状态传给报告页注入"
+
+
+def test_results_screen_passes_refresh_through():
+    """ResultsScreen 必须把刷新状态/回调（带报告 key）透传给 ReportPage。"""
+    src = screens_src()
+    results = src[src.index("fun ResultsScreen("):src.index("internal fun swiftPageBy")]
+    assert "reportRefreshing: Boolean = false" in results, "ResultsScreen 缺刷新状态参数"
+    assert "onReportRefresh: (String) -> Unit = {}" in results, "ResultsScreen 缺带 key 的刷新回调参数"
+    # A79：机票监控页 key 动态（去程 flight / 返程 flight_return），其余页用固定 key。
+    assert "onRefresh = {" in results and "onReportRefresh(if (page == 3) flightActiveKey else REPORT_KEYS[page - 1])" in results, \
+        "刷新回调必须带上当前页的 report key（weather/etf/flight/flight_return），否则云端不知道重算哪个"
+
+
+def test_a87_no_stale_at_top_cache_and_no_layout_modifier_indicator():
+    """A87（2026-12-01 二次修复）：A82 的 scrollY 缓存 + pullOffset 节流让卡顿更严重。
+    ① atTopCached 在纵向锁定首帧定格，惯性滚动时首帧未到顶 → 整个手势不进下拉分支；
+    ② pullOffset 节流让 indicator 跟手不连续；
+    ③ 真源是 .offset{IntOffset} layout modifier 每帧重排整页。
+    修法：回退 ①② 到 v38 行为，③ 改 graphicsLayer 惰性读 state。"""
+    body = _report_page_body()
+    # 只检查真实代码行，忽略注释里的历史说明（注释提到旧变量是为了解释为什么回退）
+    code = "\n".join(ln.split("//")[0] for ln in body.splitlines())
+    assert "atTopCached" not in code, "A82 的 atTopCached 定格缓存必须移除（会让下拉失效）"
+    assert "pullStepPx" not in code, "A82 的 pullOffset 节流必须移除（跟手不连续）"
+    assert "val atTop = webAtStart.scrollY <= 0" in body, "必须每帧读真实 scrollY"
+    assert "pullOffset = (dy * 0.5f).coerceAtMost(pullMaxPx)" in body, "必须每帧写 pullOffset"
+    assert "graphicsLayer" in body, "indicator 必须用 graphicsLayer 惰性读 state"
+    assert ".offset { IntOffset(0, pullOffset.roundToInt()) }" not in body, \
+        "禁止 layout modifier 跟手（每帧重排 WebView = 卡顿）"
+    assert "A87" in body, "必须标注 A87 依据"

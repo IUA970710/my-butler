@@ -1,0 +1,18 @@
+# 2026-12-09 锁定版本：从 CI run 48272344352 的 "Successfully installed" 逐包抄录。
+# 原 >= 浮动写法让 pip 每次重新解析并下载 54MB playwright wheel（缓存命中也重下），
+# 且 fastapi 在两次 run 间从 0.165.2 漂到 0.166.0，缓存 key 虽同却必然 miss。
+# 升级时显式改这里 + 同步改 build-apk.yml 的 playwright 缓存 key vN，一次到位。
+
+# Runtime
+python-dotenv==1.2.4
+requests==2.34.2
+fastapi==0.166.0
+uvicorn==0.56.0
+pydantic==2.14.4
+apscheduler==3.11.3
+croniter==7.0.0
+playwright==1.65.3
+
+# Test
+pytest==9.2.0
+pytest-cov==7.1.0

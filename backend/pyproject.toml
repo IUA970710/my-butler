@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "personal-butler"
+version = "0.1.0"
+description = "云端定时任务调度与手机提醒后端"
+requires-python = ">=3.11"
+dependencies = [
+    "python-dotenv>=1.0.0",
+    "requests>=2.31.0",
+    "fastapi>=0.110.0",
+    "uvicorn>=0.27.0",
+    "pydantic>=2.6.0",
+    "croniter>=2.0.0",
+]
+
+[project.scripts]
+butler = "butler.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# A46 守卫分层：默认快速门禁跑 P0（<5 秒），浏览器渲染(P1)与工具链配置锁(P2)
+# 按需跑。CI build-apk.yml / regression.yml 用 -m "" 跑全量，门禁不降级。
+[tool.pytest.ini_options]
+addopts = "-m 'not p1 and not p2'"
+markers = [
+    "p0: 快速门禁——真逻辑与静态守卫，每次提交必跑（默认）",
+    "p1: 浏览器渲染守卫——改 UI / 每日跑，约 5 秒",
+    "p2: 版本锁与工具链配置锁——发布前 / 按需跑",
+]
+

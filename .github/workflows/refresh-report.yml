@@ -1,0 +1,302 @@
+name: Refresh Report (APP pull-to-refresh)
+
+# 昊动 APP 天气/ETF/机票三页报告：用最新数据源重新采集并重建报告，
+# 结果写回 backend/data/reports/*.html 并 commit；APP 拉到新 HTML 即显示新更新时间。
+#
+# 【2026-11-28 用户拍板的刷新分工】
+#  - 天气：实况由 APP 直抓 gd121 秒级更新（见 LiveWeather.kt）；整页报告仍走本 workflow 定时。
+#  - ETF：每天 1 次（北京 08:25 / UTC 00:25，A124 起早于 08:30 核验通知）；
+#    只重建数据、不弹通知；下拉收益低已禁用。
+#  - 机票：每天 3 次（北京 14:00/23:30/01:00）由 scheduled.yml 的 check.py 全量重建并写通知，
+#    报告戳与该通道同源；本 workflow 不再定时重建 flight（A119，消除 01:58 覆盖 01:02 的双写）。
+#  - workflow_dispatch 保留供手动/调试、以及 watchdog 在报告陈旧时 dispatch 补跑。
+#
+# 【硬约束 B13】发信权只归本地 08:25 计划任务，本 workflow 全程禁止发邮件：
+#   - weather: build_report.py 不带 --send（只写 REPORTS_DIR 报告）
+#   - etf:     daily_update.py 带 ETF_NO_MAIL=1（走完整重建但跳过发信）
+#   - flight:  check.py 带 --dry（写 APP 报告但不发信）
+on:
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: '要重算的报告：weather / etf / flight'
+        required: true
+        default: 'weather'
+        type: choice
+        options:
+          - weather
+          - etf
+          - flight
+      dedupe_key:
+        # A104：cron-job.org 外部准点触发时由 sync_cronjobs.py 填该槽的原生 cron 串，
+        # 让外部触发与原生 schedule 共用并发组——同一时刻不会两条链路各跑一次重建
+        # （双写 state.json / 双次 git push 会互相覆盖）。手动触发留空即可。
+        description: '内部去重键：该槽对应的原生 cron 串；手动触发留空'
+        required: false
+        default: ''
+        type: string
+  schedule:
+    # GitHub cron 为 UTC。天气每天2次（北京 08:35/20:00）；ETF 每天1次。
+    # 2026-11-30 A64：天气整页报告由 1 次改 2 次——六大全球模式一天更新两轮（北京约
+    # 08:00/20:00），20:00 这次只重算并 commit 报告、不发信不写通知（本 workflow 全程
+    # 不带发信参数、无通知写入），APP 下次轮询拉到新 HTML 即显示当日晚间预报，不多弹一次。
+    # A119（2026-12-05）：删除原三条 flight 定时（0 6/0 17/30 15）。
+    # 原因：scheduled.yml 的 flight 槽已全量重建并写通知，两个 workflow 都写 flight.html；
+    # 原生 cron 延迟（实测 01:00 槽拖到 01:56）会用晚到的报告戳覆盖准点戳，
+    # 用户详情页看到 01:58 而非任务时间 01:02。flight 只由 scheduled.yml 写戳，
+    # dispatch 分支仍保留供 watchdog 陈旧补跑与手动调试。
+    - cron: '0 12 * * *'    # 北京 20:00 weather（第2次整页刷新，只更新报告不推送）
+    # A124（2026-12-08）：ETF 重建从 08:40 提前到 08:25，只更新数据不弹通知；
+    # 08:30 的 etf_daily 状态核验（cron-job.org 准点）因此能读到当天已重建的报告。
+    # 准点通知通道时刻仍=APP 任务 cron 08:30，A120 不受影响。
+    - cron: '25 0 * * *'    # 北京 08:25 ETF
+
+permissions:
+  contents: write
+
+concurrency:
+  # A104：外部 dispatch 传 dedupe_key=原生 cron 串，与原生兜底共用并发组；
+  # 原生 schedule 的 github.event.schedule 本身就是同一串。两者互斥不重跑。
+  group: refresh-report-${{ inputs.dedupe_key || github.event.schedule || inputs.task_id || 'manual' }}
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25   # A58b：云端串行抓数放宽到 300s+180s+180s，原 12min 会误杀
+    steps:
+      - name: Resolve task id
+        id: task
+        # dispatch 用 inputs；schedule 按触发的 cron 映射到报告类型。
+        run: |
+          if [ -n "${{ inputs.task_id }}" ]; then
+            echo "id=${{ inputs.task_id }}" >> $GITHUB_OUTPUT
+          else
+            case "${{ github.event.schedule }}" in
+              '0 12 * * *') echo "id=weather" >> $GITHUB_OUTPUT ;;  # 北京 20:00
+              '25 0 * * *') echo "id=etf" >> $GITHUB_OUTPUT ;;
+              *)           echo "id=flight" >> $GITHUB_OUTPUT ;;
+            esac
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      # 2026-11-28 提速事故：重算实测 84-102 秒，最大头是每次 playwright install
+      # 重装 150MB chromium。build-apk.yml 已用此缓存把安装压到秒级，这里补齐。
+      - name: Cache Playwright chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ hashFiles('backend/requirements.txt') }}-v1
+
+      - name: Install dependencies
+        # akshare 是 ETF fetch_all.py 必需（不在 backend/requirements.txt 里）；
+        # playwright 供机票龙江/南航官网查价，失败自动降级。
+        # install 幂等：版本对了跳过下载、版本变了自动更新，可无条件执行。
+        # A52（2026-11-30）：akshare 会拉 lxml；云端 Python 3.13 无预编译 wheel 时
+        # 会退到源码构建，缺 libxml2/libxslt 头文件直接让整条写链红灯。
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxml2-dev libxslt1-dev zlib1g-dev && pip install -r backend/requirements.txt && pip install -q requests aiohttp akshare playwright && playwright install --with-deps chromium
+
+      - name: Prepare runtime paths
+        run: |
+          BASE="$(pwd)/backend"
+          echo "PYTHON=python" >> $GITHUB_ENV
+          echo "ROOT=$BASE/scripts/rebuild" >> $GITHUB_ENV
+          echo "WEATHER=$BASE/scripts/weather" >> $GITHUB_ENV
+          echo "SHARED=$BASE/scripts/shared" >> $GITHUB_ENV
+          echo "RUN_DIR=$BASE/data" >> $GITHUB_ENV
+          echo "DATA_DIR=$BASE/data" >> $GITHUB_ENV
+          echo "REPORTS_DIR=$BASE/data/reports" >> $GITHUB_ENV
+          echo "NOTICES_FILE=$BASE/data/notifications/notices.json" >> $GITHUB_ENV
+          echo "WB_TMP_DIR=$BASE/data/tmp" >> $GITHUB_ENV
+          echo "STORAGE_BACKEND=github" >> $GITHUB_ENV
+          echo "GITHUB_REPO=${{ github.repository }}" >> $GITHUB_ENV
+          echo "GITHUB_BRANCH=${{ github.ref_name }}" >> $GITHUB_ENV
+          echo "GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}" >> $GITHUB_ENV
+          mkdir -p "$BASE/data" "$BASE/data/tmp" "$BASE/data/reports" "$BASE/data/notifications"
+          # A102c（2026-12-02 ETF 断更真根因）：fetch_all.py 的 cache/ 从未入库，
+          # 云端每次全新 checkout 都从 2020 年抓全量历史（几千请求）→ 300s 必超时，
+          # 并行化也救不了。基线含行情/份额/成分股 + 按目标代码过滤后的两融（95MB→3.6MB），
+          # 恢复后行情/份额/两融都只抓增量窗口；失败仍保留旧数据不许覆盖好报告。
+          if [ -f "$BASE/scripts/rebuild/cache.baseline.tar.gz" ]; then
+            mkdir -p "$BASE/scripts/rebuild/cache"
+            tar -xzf "$BASE/scripts/rebuild/cache.baseline.tar.gz" -C "$BASE/scripts/rebuild/cache"
+            echo "ETF cache baseline restored: $(ls "$BASE/scripts/rebuild/cache" | wc -l) files"
+          else
+            echo "ERROR: ETF cache baseline missing - full history fetch will time out (A102c)"
+            exit 1
+          fi
+          # 天气抓源偶发失败时 build_report.py 回落到本地缓存；runner 每次全新 checkout
+          # 没有缓存目录，恢复入库基线兜底，避免整页重算因境外网络抖动整体 failure。
+          if [ -f "$BASE/scripts/weather/wx_cache.baseline.json" ]; then
+            cp "$BASE/scripts/weather/wx_cache.baseline.json" "$BASE/data/tmp/wx_cache.json"
+          fi
+
+      - name: Generate flight config from secret
+        if: steps.task.outputs.id == 'flight'
+        env:
+          FLIGHT_TOKEN: ${{ secrets.FLIGHT_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json, os
+          src = "backend/scripts/rebuild/flight/config.template.json"
+          dst = "backend/scripts/rebuild/flight/config.json"
+          cfg = json.load(open(src, encoding="utf-8"))
+          tok = os.environ.get("FLIGHT_TOKEN", "")
+          cfg.setdefault("sources", {}).setdefault("travelpayouts", {})["token"] = tok
+          json.dump(cfg, open(dst, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          print("flight config:", "OK" if tok else "NO TOKEN")
+          PY
+
+      - name: Refresh weather report (no mail)
+        if: steps.task.outputs.id == 'weather'
+        working-directory: backend/scripts/weather
+        env:
+          TASK_ID: weather
+        run: |
+          export PYTHONPATH=../shared:../rebuild:$PYTHONPATH
+          # --out 仅预览用（路径须存在）；真正的 APP 报告由脚本内 REPORTS_DIR 写出。
+          python build_report.py --out "$RUNNER_TEMP/weather_preview.html"
+
+      - name: Refresh ETF report (no mail)
+        if: steps.task.outputs.id == 'etf'
+        working-directory: backend/scripts/rebuild
+        env:
+          ETF_NO_MAIL: '1'
+          # A122：A115 让 daily_update.py 在云端一律委托轻量核验，导致 refresh
+          # 的 ETF 重建槽也只跑 0.03s 核验、数据永远停在旧交易日。本开关只在这里
+          # 注入，强制走完整增量重建；APP 预设任务（scheduled.yml）不带此开关，
+          # 仍走轻量核验，不回退 A115。
+          ETF_CLOUD_FORCE_REBUILD: '1'
+          PYTHONPATH: .:../shared:$PYTHONPATH
+        # A195/F14（2026-12-11）：上游份额接口瞬时抖动曾让"行情新/净申赎旧"的
+        # 残缺报告静默上云。daily_update 内置份额覆盖门禁（不足则拒绝重建、退出 2）；
+        # 这里最多重试 3 次、间隔 20s 等限流恢复，绝大多数当天即可自愈。
+        # 三次仍失败则红灯终止——宁可保留云端上一份完整报告，也绝不 commit 残缺版。
+        run: |
+          for attempt in 1 2 3; do
+            echo "ETF rebuild attempt $attempt/3"
+            python daily_update.py --force
+            rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "ETF rebuild OK"
+              exit 0
+            fi
+            if [ "$rc" -eq 2 ]; then
+              echo "ETF_BLOCKED_BY_COVERAGE_GUARD attempt=$attempt"
+            else
+              echo "ETF rebuild failed rc=$rc attempt=$attempt"
+            fi
+            [ "$attempt" -lt 3 ] && sleep 20
+          done
+          echo "ERROR: ETF 三次重建均被份额覆盖门禁拦截或失败，拒绝产出残缺报告"
+          exit 1
+
+      - name: Refresh flight report (no mail)
+        if: steps.task.outputs.id == 'flight'
+        working-directory: backend/scripts/rebuild/flight
+        run: |
+          # check.py 会 import guard/notify.py，后者 import wb_common（在 scripts/shared/）。
+          # check.py 自己只把 guard/ 和 scripts/ 加进 sys.path，没加 scripts/shared/，
+          # 直接调它必须显式补 shared 的绝对路径，否则 No module named 'wb_common'。
+          export PYTHONPATH="$GITHUB_WORKSPACE/backend/scripts/shared:$PYTHONPATH"
+          # A43：捕获输出，检测到机会榜全同分退化（state 缺失）时让本步红灯，
+          # 绝不把坏报告 commit 上云覆盖好版本。
+          python check.py --dry --force 2>&1 | tee "$RUNNER_TEMP/flight_check.log"
+          if grep -q 'FLIGHT_SCORE_DEGENERATE' "$RUNNER_TEMP/flight_check.log"; then
+            echo "ERROR: 机会分退化（state.json 缺失导致价格/突破分归零），拒绝覆盖好报告"
+            exit 1
+          fi
+          # 主流程标记必须出现，否则等于静默空跑。
+          grep -qE 'FLIGHT_OK|FLIGHT_NO_SOURCE|FLIGHT_NO_DATA' "$RUNNER_TEMP/flight_check.log" \
+            || { echo "ERROR: check.py 未产出结束标记"; exit 1; }
+
+      # A195/F14 最后闸门（2026-12-11）：ETF 重建完成后独立校验落地报告两日期。
+      # 即使前面的份额门禁因边界情况漏过，这一步也能拦住"行情新/净申赎旧"的残缺
+      # 报告进入 stamp/commit，绝不覆盖云端好版本。与 test_etf_landed_guard 同源。
+      - name: Guard ETF report date consistency
+        if: steps.task.outputs.id == 'etf'
+        run: |
+          python - <<'PY'
+          import re, sys
+          from datetime import date
+          html = open('backend/data/reports/etf.html', encoding='utf-8', errors='replace').read()
+          m1 = re.search(r'行情/份额截至\s*(\d{4})-(\d{2})-(\d{2})', html)
+          m2 = re.search(r'净申赎截至\s*(\d{4})-(\d{2})-(\d{2})', html)
+          if not (m1 and m2):
+            print('ERROR: ETF 报告缺日期标签，拒绝 commit'); sys.exit(1)
+          d1 = date(*(int(x) for x in m1.groups()))
+          d2 = date(*(int(x) for x in m2.groups()))
+          gap = (d1 - d2).days
+          print('ETF date gap = %d days (market %s / flow %s)' % (gap, d1, d2))
+          if gap < 0 or gap > 3:
+            print('ERROR: 净申赎日期落后行情 %d 天——残缺报告，拒绝 commit（F14）' % gap)
+            sys.exit(1)
+          print('ETF date consistency OK')
+          PY
+
+      # 【更新时间反馈 2026-11-28】用户要看下拉刷新是否生效：重算完给对应报告顶部
+      # 盖上「更新时间：YYYY-MM-DD HH:MM」（北京时间）。时间前进 = 本次重算真的落地。
+      # 必须在 manifest 重建之前，否则清单记的是盖章前的 sha，下次 freshness 守卫失败。
+      - name: Stamp report update time
+        run: python backend/scripts/shared/stamp_update_time.py "${{ steps.task.outputs.id }}"
+
+      - name: Rebuild artifact manifest
+        # 重算脚本改了 reports/*.html 但不会更新 .manifest.json；
+        # 不重建会让下次 CI 的 test_artifact_freshness（sha/指纹）失败。
+        run: |
+          python backend/scripts/shared/artifact_manifest.py write
+
+      # A111 效率改造（2026-12-10）：云端重算在同一个 job 内同时产出 backend 与
+      # APP 内置两份报告，根治 v73 那次「workflow 只更新 backend、app assets 留旧
+      # CSS → CI preflight 两份排版比对失败」的人工同步盲区。只同步本 workflow
+      # 负责的三份重算产物；flight_return 等不由本 workflow 写入的文件不碰。
+      - name: Sync APP asset reports
+        run: |
+          mkdir -p app/app/src/main/assets/reports
+          for name in weather etf flight; do
+            cp "backend/data/reports/${name}.html" "app/app/src/main/assets/reports/${name}.html"
+            cmp -s "backend/data/reports/${name}.html" "app/app/src/main/assets/reports/${name}.html" \
+              || { echo "ERROR: ${name}.html 两份产物不同步"; exit 1; }
+          done
+
+      # A240（2026-12-15 事故）：原实现裸 git push + continue-on-error 吞失败，
+      # 撞 watchdog 并发提交 → non-fast-forward 被拒 → 新报告/盖章静默丢失，
+      # 而 rebuild_report.py 只看 job conclusion=success 就同步回旧报告误报成功。
+      # 这正是 A70 明令禁止的写链模式，改走原子提交工具（重取 HEAD 重试 + 失败红灯）。
+      - name: Commit refreshed report
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_BRANCH: ${{ github.ref_name }}
+        run: |
+          # 报告变更文件（APP 内置版与云端报告必须同一批提交）
+          FILES="$(git diff --name-only HEAD -- backend/data/reports/ app/app/src/main/assets/reports/)"
+          # A246（2026-12-15 同类审计）：与 A245 同款盲区——新增报告文件是 untracked，
+          # `git diff --name-only HEAD` 看不到 → 新报告/首次生成的 manifest 永远不上云，
+          # 下次 checkout 读旧报告，manifest freshness 还会红灯。必须并收集 untracked。
+          NEW="$(git ls-files --others --exclude-standard -- backend/data/reports/ app/app/src/main/assets/reports/)"
+          FILES="$FILES $NEW"
+          # A43：state.json 入库快照；A111：state_return.json 返程水位同样必须落云
+          #（显式 --files 路径绕过工具默认收集，逐项点名最稳）
+          for st in backend/scripts/rebuild/flight/state.json \
+                    backend/scripts/rebuild/flight/state_return.json; do
+            if [ -f "$st" ]; then
+              FILES="$FILES $st"
+            fi
+          done
+          FILES=$(echo "$FILES" | tr ' ' '\n' | sort -u | tr '\n' ' ')
+          if [ -z "$(echo "$FILES" | tr -d ' ')" ]; then
+            echo "No report change (data unchanged) - APP will still see latest committed report"
+          else
+            # --no-notices：本 workflow 全程不写通知（B13），避免 CI 旧 notices 覆盖云端新通知（A84）
+            python tools/ci_commit_results.py --no-notices \
+              --message "chore: refresh ${{ steps.task.outputs.id }} report $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --files $FILES
+          fi

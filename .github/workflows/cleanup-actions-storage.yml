@@ -1,0 +1,32 @@
+name: cleanup actions storage
+
+# A249：2026-12-15 GitHub 告警 Actions storage 已用 90%（0.5GB artifacts 配额）。
+# 实测 artifacts 1354MB（APK 127 份 retention=30 天）、caches 9901MB/10GB
+# （gradle-transforms-v1 22 份）。两份配额独立且都近满，触顶会阻断 Actions
+# 或在未设 $0 budget 时产生费用。每日清理可再生 CI 产物，只删旧副本。
+on:
+  schedule:
+    - cron: '30 3 * * *'    # 每日 11:30 北京时间
+  workflow_dispatch:
+
+permissions:
+  actions: write          # 删除 artifacts / caches 必需
+  contents: read
+
+concurrency:
+  group: cleanup-actions-storage
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Clean expired Actions artifacts and caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/cleanup_actions_storage.py --apply

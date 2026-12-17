@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""双源核验一条龙：GitHub Release + Gitee 加速源 tag/sha/size 对齐。
+
+替代 2026-11-28 反复手写的 /tmp/verify_both.py + verify_gitee*.py。
+
+用法：
+  python tools/verify_release.py                                  # 期望值从 GitHub 云端清单读
+  python tools/verify_release.py --version-code 21 --sha256 <sha> --size 11008624
+
+要点：
+  - 期望值默认从 GitHub 云端 backend/data/app_update.json 读——本地那份 A24 故意不推，
+    可能滞后（v20），不能当权威；
+  - Gitee 只读 API 不返回 sha/size（历史踩坑），核验 tag + asset 存在 + name 正确；
+  - GitHub asset 的 digest 字段兼容 sha256:/原始 hex 两种格式；
+  - token：GitHub 走 git credential；Gitee 优先环境变量，否则从 APK dex 提取。
+"""
+import argparse
+import base64
+import json
+import os
+import sys
+import urllib.request
+
+from _common import (GITHUB_API, DEFAULT_REPO, APK_ASSET_NAME,
+                     github_token, gh_headers, gitee_token, make_logger)
+from push_gitee import api
+from publish_gitee import token_from_apk
+
+log = make_logger("verify_release")
+
+
+def gh_get(path, tok, op):
+    req = urllib.request.Request("%s%s" % (GITHUB_API, path),
+                                 headers=gh_headers(tok, "haodong-verify"))
+    with op.open(req, timeout=20) as r:
+        return json.load(r)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="双源核验 GitHub + Gitee")
+    ap.add_argument("--version-code", type=int, default=0)
+    ap.add_argument("--sha256", default="")
+    ap.add_argument("--size", type=int, default=0)
+    ap.add_argument("--apk", default="apk/haodong/昊动.apk")
+    ap.add_argument("--skip-cloud-gate", action="store_true",
+                    help="A51：默认强制云端实读门禁；仅诊断时可跳过")
+    a = ap.parse_args(argv)
+
+    op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    gtok = github_token()
+    if not gtok:
+        raise RuntimeError("未取到 GitHub 凭据")
+
+    vc, sha, size = a.version_code, a.sha256, a.size
+    if not (vc and sha and size):
+        raw = gh_get("/repos/%s/contents/backend/data/app_update.json" % DEFAULT_REPO,
+                     gtok, op)
+        m = json.loads(base64.b64decode(raw["content"]))
+        vc = vc or m["versionCode"]
+        sha = sha or m["sha256"]
+        size = size or m["size"]
+        log("期望值来自云端清单 v%s size=%s sha=%s" % (vc, size, sha[:12]))
+
+    ok = True
+    # 1. GitHub Release
+    rel = gh_get("/repos/%s/releases/latest" % DEFAULT_REPO, gtok, op)
+    asset = next((x for x in rel["assets"] if x["name"] == APK_ASSET_NAME), None)
+    gh_sha = ""
+    if asset:
+        gh_sha = (asset.get("sha256") or asset.get("digest", "").replace("sha256:", ""))
+    # 项目约定：GitHub Release 用固定别名 tag=latest，CI 每次覆盖同一个 release
+    # （不是 v{versionCode}）。版本正确性由 asset 的 sha/size 与云端清单比对保证。
+    # 2026-11-28 首次实跑暴露：原按 v{versionCode} 判定导致误报 FAIL。
+    gh_ok = (asset is not None
+             and asset["size"] == size and gh_sha.lower() == sha.lower())
+    log("GITHUB tag=%s size=%s sha=%s -> %s" % (
+        rel["tag_name"], asset["size"] if asset else "?", gh_sha[:12],
+        "OK" if gh_ok else "FAIL"))
+    ok = ok and gh_ok
+
+    # 2. Gitee
+    gt = gitee_token()
+    if not gt and os.path.isfile(a.apk):
+        gt = token_from_apk(a.apk)
+    if not gt:
+        raise RuntimeError("Gitee token 不可用")
+    st, rels = api("GET", "/releases?per_page=100", gt)
+    grel = None
+    if st == 200 and isinstance(rels, list):
+        grel = next((r for r in rels if isinstance(r, dict)
+                     and r.get("tag_name") == "v%d" % vc), None)
+    gasset = None
+    if grel:
+        # 内嵌 assets 常缺 size；attach_files 端点更可靠
+        st2, atts = api("GET", "/releases/%s/assets" % grel["id"], gt)
+        if st2 != 200 or not isinstance(atts, list):
+            st2, atts = api("GET", "/releases/%s/attach_files" % grel["id"], gt)
+        if isinstance(atts, list):
+            gasset = next((x for x in atts if x.get("name") == APK_ASSET_NAME), None)
+    g_ok = bool(grel and gasset)
+    log("GITEE tag=%s asset=%s -> %s" % (
+        grel["tag_name"] if grel else "?", gasset.get("name") if gasset else "?",
+        "OK" if g_ok else "FAIL"))
+    ok = ok and g_ok
+
+    # 3. A51 云端实读门禁：双源 APK 对齐 ≠ 源码/配置已上云。
+    # 假绿事故教训：verify 只比本地自拍指纹，云端被定时任务改或推送没落地都报绿。
+    # 发布前必须实读 GitHub 逐文件比对；源码不同步直接阻塞，产物漂移仅提示。
+    cloud_ok = True
+    if not a.skip_cloud_gate:
+        import handoff
+        rep = handoff.cloud_report()
+        cloud_ok = rep["ok"] and not rep["empty"]
+        log("云端实读: 源码一致 %d / 不同步 %d / 产物漂移 %d -> %s"
+            % (len(rep["same"]), len(rep["source_diff"]),
+               len(rep["artifact_drift"]), "OK" if cloud_ok else "FAIL"))
+        for rel, why in rep["source_diff"][:8]:
+            log("  BLOCK  %s  %s" % (rel, why))
+    ok = ok and cloud_ok
+    log("结论: %s" % ("双源 + 云端一致门禁通过" if ok else "发布门禁未通过"))
+    return 0 if ok else 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:
+        log("FAIL: %s" % e)
+        sys.exit(1)

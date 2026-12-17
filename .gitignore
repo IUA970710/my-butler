@@ -1,0 +1,54 @@
+# 敏感配置
+.env
+**/mail_config.json
+**/*auth_code*
+**/*secret*
+
+# 运行数据：结果 JSON 必须提交（APP 轮询依赖），只排除日志和临时文件
+backend/data/*.log
+backend/data/tmp/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# IDE
+.vscode/
+.idea/
+*.iml
+
+# Android
+app/.gradle/
+app/build/
+app/app/build/
+app/local.properties
+app/.idea/
+*.apk
+
+# 敏感：机票 API token（config.json 含 token，绝不入库）
+backend/scripts/rebuild/flight/config.json
+# flight/state.json 2026-11-29 A43 起入库：里面是公开机票价格历史快照，
+# 评分三维（时间/价格/突破）依赖它；云端 runner 每次全新 checkout 必须读到，
+# 否则 price_score/breakthrough_score 归零 → 机会榜全 40 分（用户实测事故）。
+backend/scripts/rebuild/guard/state.json
+backend/scripts/rebuild/state.json
+backend/scripts/rebuild/morning_state.json
+backend/scripts/shared/auto_sleep_state.json
+
+# 邮件预览运行产物（本地审核用，不入库）
+backend/scripts/output/
+
+# 邮件门禁运行日志
+backend/scripts/rebuild/guard/logs/
+
+# 本地早报缓存/日志/锁（96MB 行情数据，仅本地，不入库）
+backend/scripts/rebuild/cache/
+backend/scripts/rebuild/*.log
+backend/scripts/rebuild/*.lock
+tools/device_smoke/out/

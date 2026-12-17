@@ -1,0 +1,293 @@
+package com.example.butler.data
+
+import android.content.Context
+import android.net.Uri
+import android.util.Base64
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import java.io.File
+
+/** 云端只读数据模型（供结果页展示）。 */
+data class NoticeRow(
+    val id: String,
+    val title: String,
+    val body: String,
+    val level: String,
+    val created_at: String
+)
+
+/** 云端拉取结果：失败时不返回空数据覆盖本地缓存。 */
+sealed class CloudResult<out T> {
+    data class Success<T>(val data: T) : CloudResult<T>()
+    data class Failure(val error: Exception) : CloudResult<Nothing>()
+}
+
+/** 结果页轻量缓存快照：任务列表 + 执行动态（报告单独按文件缓存）。 */
+data class CloudSnapshot(val tasks: List<CloudTask>, val notices: List<NoticeRow>)
+
+/** A47 报告来源可观测：用户必须能看出看到的是云端最新、本地缓存还是 APK 内置版。
+ *  2026-11-29 P0 事故：23:30 任务已跑、云端报告已更新到 23:09，但 APP 拉取失败
+ *  静默降级到内置版 15:48，用户无从判断，误以为任务没跑、时间戳坏了。 */
+data class ReportMeta(val source: String, val stamp: String)
+
+/** 云端只读数据加载：执行动态、天气窗口计划、报告。全部在 IO 线程。 */
+object CloudData {
+    private val gson = Gson()
+    private val noticeType = object : TypeToken<List<NoticeRow>>() {}.type
+    private val snapshotType = object : TypeToken<CloudSnapshot>() {}.type
+    private const val SNAPSHOT_FILE = "cloud_snapshot.json"
+    // 天气计划一次冷启动只拉一次，避免 onCreate 与结果页并发抢带宽。
+    @Volatile private var planCache: Map<String, Double>? = null
+    // A47：每份报告的实际来源/戳，UI 层读取后显示，静默降级不再不可见。
+    private val reportMetas = java.util.concurrent.ConcurrentHashMap<String, ReportMeta>()
+    // A47 补漏（2026-11-30）：reports Map 里的 file:// URI 相同就不会触发重组，
+    // 单靠 reports/refreshing 作为 key 会让降级横幅永远停在旧值。用递增 epoch
+    // 保证每次来源/戳变化都通知 UI 重读。
+    private val metaEpochCounter = java.util.concurrent.atomic.AtomicInteger(0)
+    fun metaEpoch(): Int = metaEpochCounter.get()
+    private fun setMeta(name: String, source: String, stamp: String) {
+        reportMetas[name] = ReportMeta(source, stamp)
+        metaEpochCounter.incrementAndGet()
+    }
+    fun reportMeta(name: String): ReportMeta =
+        reportMetas[name] ?: ReportMeta("未加载", "")
+
+    /** 读取上次成功的任务+通知快照，无缓存返回 null。 */
+    fun cachedSnapshot(ctx: Context): CloudSnapshot? = try {
+        val f = File(ctx.filesDir, SNAPSHOT_FILE)
+        if (f.exists()) gson.fromJson<CloudSnapshot>(f.readText(Charsets.UTF_8), snapshotType) else null
+    } catch (e: Exception) {
+        null
+    }
+
+    /** 保存最新任务+通知快照，供下次秒开。原子写避免读到半截 JSON。 */
+    fun saveSnapshot(ctx: Context, tasks: List<CloudTask>, notices: List<NoticeRow>) {
+        atomicWrite(File(ctx.filesDir, SNAPSHOT_FILE), gson.toJson(CloudSnapshot(tasks, notices)))
+    }
+
+    /** 临时文件写成功后 rename，避免读者看到写了一半的文件。
+     *
+     *  2026-11-28 P0 事故：绝不在 rename 前 delete 目标。删除与重建之间的空窗里
+     *  文件根本不存在，WebView 若此刻 loadUrl 旧 URI 就 net::ERR_FILE_NOT_FOUND
+     *  （用户 00:06 截图实证，v=旧 mtime）。Linux/Android 的 rename 覆盖是原子的，
+     *  直接 renameTo 即可；仅当平台不支持覆盖时才退化到 delete+rename。 */
+    private fun atomicWrite(target: File, content: String) {
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        try {
+            tmp.writeText(content, Charsets.UTF_8)
+            if (!tmp.renameTo(target)) {
+                if (target.exists()) target.delete()
+                tmp.renameTo(target)
+            }
+        } catch (_: Exception) {
+            try { tmp.delete() } catch (_: Exception) {}
+        }
+    }
+
+    private fun repoParts(ctx: Context): Pair<String, String>? {
+        val parts = Preferences.getRepo(ctx).split("/")
+        return if (parts.size == 2) parts[0] to parts[1] else null
+    }
+
+    private fun readRaw(ctx: Context, path: String): String? {
+        val token = Preferences.getToken(ctx)
+        val p = repoParts(ctx) ?: return null
+        if (token.isBlank()) return null
+        val c = GitHubApi.readContentBlocking(token, "${p.first}/${p.second}", path)
+        return String(Base64.decode(c.content.replace("\n", ""), Base64.DEFAULT))
+    }
+
+    /** 拉取通知：失败返回 Failure，调用方据此保留本地缓存而非写空。 */
+    fun loadNotices(ctx: Context): CloudResult<List<NoticeRow>> {
+        return try {
+            val raw = readRaw(ctx, "backend/data/notifications/notices.json")
+                ?: return CloudResult.Failure(Exception("仓库或 token 未配置"))
+            val list: List<NoticeRow> = gson.fromJson(raw, noticeType) ?: emptyList()
+            CloudResult.Success(list.sortedByDescending { it.created_at }.take(30))
+        } catch (e: Exception) {
+            CloudResult.Failure(e)
+        }
+    }
+
+    /** 读取天气窗口计划（三类窗口起点，小时浮点），用于本地核准闹钟。
+     *  进程内缓存：冷启动时的 onCreate 与结果页共用，避免重复网络请求。 */
+    fun loadWeatherPlan(ctx: Context): Map<String, Double> {
+        planCache?.let { return it }
+        val result = try {
+            parseWeatherPlan(ctx)
+        } catch (e: Exception) {
+            emptyMap()
+        }
+        if (result.isNotEmpty()) planCache = result
+        return result
+    }
+
+    private fun parseWeatherPlan(ctx: Context): Map<String, Double> {
+        return try {
+            val raw = readRaw(ctx, "backend/data/reports/weather_plan.json") ?: return emptyMap()
+            val obj = gson.fromJson(raw, Map::class.java) ?: return emptyMap()
+            val out = mutableMapOf<String, Double>()
+            // ride.best.start；vent/dry.windows[0].start
+            @Suppress("UNCHECKED_CAST")
+            val ride = obj["ride"] as? Map<String, Any>
+            @Suppress("UNCHECKED_CAST")
+            val best = ride?.get("best") as? Map<String, Any>
+            (best?.get("start") as? Double)?.let { out["ride"] = it }
+            for (key in listOf("vent", "dry")) {
+                @Suppress("UNCHECKED_CAST")
+                val sec = obj[key] as? Map<String, Any>
+                @Suppress("UNCHECKED_CAST")
+                val wins = sec?.get("windows") as? List<Map<String, Any>>
+                (wins?.firstOrNull()?.get("start") as? Double)?.let { out[key] = it }
+            }
+            out
+        } catch (e: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun reportCacheFile(ctx: Context, name: String) =
+        File(ctx.filesDir, "report_${name}.html")
+
+    /** 报告统一用 file:// 加载：WebView 直接读本地文件，避免把几百 KB HTML 编码成
+     *  data URI 再跨进程传递/解析（这是切标签卡顿的主因）。无缓存返回空串。
+     *  URI 带 lastModified 版本号，文件被云端更新覆写后 WebView 才会重新加载。 */
+    private fun reportFileUri(ctx: Context, name: String, extra: String = ""): String {
+        val f = reportCacheFile(ctx, name)
+        if (!f.exists() || f.length() == 0L) return ""
+        return Uri.fromFile(f).buildUpon()
+            .appendQueryParameter("v", f.lastModified().toString() + extra).build().toString()
+    }
+
+    /** 版本升级守卫（A95）：缓存对应的 versionCode 落后于当前 APK 时推进版本号，
+     *  **仅在缓存缺失/为空时才写内置版**；缓存已有内容一律保留。
+     *
+     *  A95 真根因（2026-12-01 v43 用户报「升级后 ETF 不是最新、下拉没更新」）：
+     *  旧逻辑每次升级都无条件用 APK 内置版覆盖缓存，而内置版是打包时的旧快照
+     *  （v43 内置 ETF=11-29 12:26、云端已 12-01 09:20），用户升级后首屏反而倒退两天。
+     *  缓存里的云端数据几乎总比内置快照新，覆盖=降级。故改为：缓存可用就不动它，
+     *  只有首次安装/缓存文件损坏（不存在或 0 字节）才用内置版兜底。
+     *
+     *  保留 2026-11-27 P0 事故的防护：写入走原子 rename、全程不删文件，
+     *  杜绝 WebView 正 loadUrl 时文件消失的 ERR_FILE_NOT_FOUND；版本键仍按 name 隔离，
+     *  且必须在生成 URI / 读取缓存之前调用。 */
+    private fun ensureFreshCache(ctx: Context, name: String) {
+        // 加同步锁：cachedReportUri（启动第一阶段）与 loadReportHtml（后台 IO）可能
+        // 在升级当次同时进入，check-then-act 必须原子，否则 tmp 文件并发写会损坏缓存。
+        synchronized(this) {
+            val code = try {
+                @Suppress("DEPRECATION")
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionCode
+            } catch (_: Exception) { -1 }
+            if (code > 0 && Preferences.getReportCacheVersion(ctx, name) != code) {
+                val f = reportCacheFile(ctx, name)
+                // A95：缓存非空即视为有效（loadReportHtml 写入前必是完整 HTML，且
+                // atomicWrite 保证原子落盘，不会出现半截文件），绝不覆盖为旧的内置快照。
+                val cacheUsable = f.exists() && f.length() > 0L
+                if (!cacheUsable) {
+                    val bundled = readBundledReport(ctx, name)
+                    if (!bundled.isNullOrBlank()) atomicWrite(f, bundled)
+                }
+                Preferences.setReportCacheVersion(ctx, name, code)
+            }
+        }
+    }
+
+    private fun stampOf(html: String): String = try {
+        Regex("更新时间[:：]\\s*(\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2})")
+            .find(html)?.groupValues?.get(1) ?: ""
+    } catch (_: Exception) { "" }
+
+    /** 本地缓存报告 URI（不联网），用于秒开。升级时先刷新为内置版，绝不返回被否的旧版。
+     *  degraded=true 用于云端拉取超时/失败后的兜底——必须把来源标成失败，让横幅显示。 */
+    fun cachedReportUri(ctx: Context, name: String, degraded: Boolean = false): String {
+        ensureFreshCache(ctx, name)
+        if (degraded) {
+            val f = reportCacheFile(ctx, name)
+            setMeta(name, "本地缓存（云端拉取失败）",
+                stampOf(if (f.exists()) f.readText(Charsets.UTF_8) else ""))
+            // 降级时文件内容不变、lastModified 也不变；URI 带上 epoch Suffix
+            // 才能让 reports Map 真正变化 → Compose 重组 → 红横幅立刻出现。
+            return reportFileUri(ctx, name, "-d${metaEpoch()}")
+        }
+        return reportFileUri(ctx, name)
+    }
+
+    private fun readRawSafe(ctx: Context, path: String): String? = try {
+        readRaw(ctx, path)
+    } catch (e: Exception) {
+        null
+    }
+
+    /** 读 APK 内置报告（assets/reports 目录下的 html）：云端拉取失败时的兜底源，
+     *  保证断网/token 异常/仓库 404 时报告页仍有可用内容，而不是空白。 */
+    private fun readBundledReport(ctx: Context, name: String): String? = try {
+        ctx.assets.open("reports/$name.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+    } catch (_: Exception) {
+        null
+    }
+
+    /** 拉取最新报告写入本地文件，返回 file:// URI；
+     *  优先级：云端 > 本地缓存 > APK 内置 assets（三级兜底，任何情况下都有报告可显示）。
+     *
+     *  2026-11-28 P0 事故（用户 00:06 截图 net::ERR_FILE_NOT_FOUND + 旧三列闪现）：
+     *  旧逻辑升级时先 f.delete() 再重建，而第一阶段 cachedReportUri 已把旧 URI 上屏，
+     *  WebView 正在 loadUrl 时文件被删 → 找不到文件；且旧缓存会先闪一帧再被覆盖。
+     *  修法：①升级刷新改为「原子覆盖写内置版」（ensureFreshCache），全程不删文件；
+     *  ②URI 改用内容摘要做版本号（稳定、不随 mtime 抖动）。这样文件从创建到更新始终
+     *  存在，旧版也不会越权停留。 */
+    fun loadReportHtml(ctx: Context, name: String = "weather"): String {
+        val f = reportCacheFile(ctx, name)
+        // 升级刷新必须先于任何读取：原子写入当前版本内置版，不删文件、不留空窗。
+        ensureFreshCache(ctx, name)
+        // 兼容旧路径：新目录读不到（含 404 抛错）时回退到历史文件。
+        val candidates = if (name == "weather") {
+            listOf("backend/data/reports/weather.html", "backend/data/report_mail.html")
+        } else {
+            listOf("backend/data/reports/$name.html")
+        }
+        var fetched: String? = null
+        var lastError: String? = null
+        for (path in candidates) {
+            try {
+                val html = readRaw(ctx, path)
+                if (!html.isNullOrBlank()) { fetched = html; break }
+            } catch (e: Exception) {
+                // A47：不再静默吞——记下真实错误，UI 显示"云端拉取失败"来源。
+                lastError = "${e.javaClass.simpleName}: ${e.message}"
+                android.util.Log.w("ButlerReport", "fetch $name from $path failed: $lastError")
+            }
+        }
+        // 只在内容变化时写文件，避免每次刷新都更新 mtime 导致 WebView 重载。
+        // A95：GitHub Contents API 边缘缓存约 60s（见 GitHubApi.kt A44 注释），
+        // 下拉时可能拿到"写入前"的旧响应。若拉到的 HTML 数据戳比本地缓存更旧，
+        // 拒绝覆盖——否则新数据被 CDN 陈旧响应刷回旧的，用户看到「下拉没更新、
+        // 过一分钟边缘缓存过期才自动变新」。戳相等但内容不同仍覆盖（同刻重算场景）。
+        val source: String
+        if (!fetched.isNullOrBlank()) {
+            val cachedText = if (f.exists() && f.length() > 0L) f.readText(Charsets.UTF_8) else null
+            val fetchedStamp = stampOf(fetched)
+            val cachedStamp = if (cachedText != null) stampOf(cachedText) else ""
+            val isStale = cachedStamp.isNotBlank() && fetchedStamp.isNotBlank() && fetchedStamp < cachedStamp
+            if (isStale) {
+                android.util.Log.i("ButlerReport",
+                    "$name: skip stale cloud stamp=$fetchedStamp < cache=$cachedStamp, keep cache")
+                source = "本地缓存（云端响应较旧，已保留新数据）"
+            } else {
+                if (cachedText == null || cachedText != fetched) atomicWrite(f, fetched)
+                source = "云端最新"
+            }
+        } else {
+            // 云端拉取失败：ensureFreshCache 已保证升级当次是内置修复版；
+            // 这里只处理"文件确实为空/不存在"的极端情况，同样用原子写覆盖。
+            val hadCache = f.exists() && f.length() > 0L
+            if (!hadCache) readBundledReport(ctx, name)?.let { atomicWrite(f, it) }
+            source = if (hadCache) "本地缓存（云端拉取失败）" else "APK 内置版（云端拉取失败）"
+            android.util.Log.w("ButlerReport", "report $name degraded to $source; error=$lastError")
+        }
+        // 从实际展示的 HTML 里解析「更新时间：YYYY-MM-DD HH:MM」，作为真实数据新鲜度。
+        val stamp = stampOf(if (f.exists()) f.readText(Charsets.UTF_8) else "")
+        setMeta(name, source, stamp)
+        return reportFileUri(ctx, name)
+    }
+}

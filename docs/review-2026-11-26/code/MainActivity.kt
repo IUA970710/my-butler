@@ -1,0 +1,484 @@
+package com.example.butler
+
+import android.Manifest
+import android.app.AlarmManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.example.butler.data.CloudData
+import com.example.butler.data.CloudResult
+import com.example.butler.data.CloudSync
+import com.example.butler.data.CloudTask
+import com.example.butler.data.CloudTaskStore
+import com.example.butler.data.LocalTask
+import com.example.butler.data.LocalTaskStore
+import com.example.butler.data.NoticeRepository
+import com.example.butler.data.NoticeRow
+import com.example.butler.data.Preferences
+import com.example.butler.notify.ForegroundPollService
+import com.example.butler.notify.LocalReminder
+import com.example.butler.notify.Notifier
+import com.example.butler.notify.PollWorker
+import com.example.butler.notify.WeatherRecheckScheduler
+import com.example.butler.ui.CloudTaskEditScreen
+import com.example.butler.ui.HomeScreen
+import com.example.butler.ui.PushGuideDialog
+import com.example.butler.ui.ResultsScreen
+import com.example.butler.ui.TaskEditScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** 护眼配色：浅色=豆绿柔光，深色=夜读深灰，跟随系统。 */
+private val LightColors = lightColorScheme(
+    primary = Color(0xFF4A6B57),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFDCE9DD),
+    onPrimaryContainer = Color(0xFF2C3630),
+    background = Color(0xFFF7FAF5),
+    onBackground = Color(0xFF2C3630),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF2C3630),
+    surfaceVariant = Color(0xFFEDF2EA),
+    onSurfaceVariant = Color(0xFF5A665E),
+    error = Color(0xFFC0554A)
+)
+
+private val DarkColors = darkColorScheme(
+    primary = Color(0xFF7FB89A),
+    onPrimary = Color(0xFF1B2024),
+    primaryContainer = Color(0xFF2E3B33),
+    onPrimaryContainer = Color(0xFFE2DDD2),
+    background = Color(0xFF1B2024),
+    onBackground = Color(0xFFE2DDD2),
+    surface = Color(0xFF252B30),
+    onSurface = Color(0xFFE2DDD2),
+    surfaceVariant = Color(0xFF2E353B),
+    onSurfaceVariant = Color(0xFFB6B0A3),
+    error = Color(0xFFD98A7A)
+)
+
+/** 从通知栏点进来的那条推送内容，用于打开 APP 后直接弹详情。 */
+private data class IncomingNotice(val title: String, val body: String, val createdAt: String, val target: String = "")
+
+class MainActivity : ComponentActivity() {
+    private val requestNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val incomingNotice = mutableStateOf<IncomingNotice?>(null)
+
+    private fun noticeFrom(intent: Intent?): IncomingNotice? {
+        if (intent?.getBooleanExtra(Notifier.EXTRA_FROM_NOTIFICATION, false) != true) return null
+        val title = intent.getStringExtra(Notifier.EXTRA_TITLE).orEmpty()
+        if (title.isBlank() && intent.getStringExtra(Notifier.EXTRA_BODY).orEmpty().isBlank()) return null
+        return IncomingNotice(
+            title = title,
+            body = intent.getStringExtra(Notifier.EXTRA_BODY).orEmpty(),
+            createdAt = intent.getStringExtra(Notifier.EXTRA_CREATED_AT).orEmpty(),
+            target = intent.getStringExtra(Notifier.EXTRA_TARGET).orEmpty()
+        )
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        incomingNotice.value = noticeFrom(intent)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Preferences.seedFromBuildConfig(this, BuildConfig.GITHUB_TOKEN, BuildConfig.GITHUB_REPO)
+        Notifier.ensureChannel(this)
+        incomingNotice.value = noticeFrom(intent)
+        // 权限请求延后到首帧渲染后，避免冷启动第一眼是系统弹窗/设置页（观感卡顿）。
+        setContent {
+            val dark = isSystemInDarkTheme()
+            MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) {
+                AppRoot()
+                incomingNotice.value?.let { detail ->
+                    AlertDialog(
+                        onDismissRequest = { incomingNotice.value = null },
+                        title = { Text(detail.title, fontWeight = FontWeight.SemiBold) },
+                        text = {
+                            Column {
+                                if (detail.createdAt.isNotBlank()) {
+                                    Text(
+                                        detail.createdAt,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    detail.body,
+                                    modifier = Modifier.padding(top = 8.dp),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { incomingNotice.value = null }) {
+                                Text(if (detail.target.isNotBlank()) "查看报告" else "知道了")
+                            }
+                        }
+                    )
+                }
+            }
+        }
+        // 首帧完成后再请求权限与排后台任务，避免阻塞首屏。
+        window.decorView.post {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    requestNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            ensureExactAlarm()
+            // 前台服务常驻：国产 ROM 不再冻结轮询，保证早上准时收到通知。
+            try { ForegroundPollService.start(this@MainActivity) } catch (_: Exception) { }
+        }
+        lifecycleScope.launch {
+            // 启动期的排程失败只影响"到点提醒"，绝不能让冷启动闪退。
+            try {
+                withContext(Dispatchers.IO) {
+                    LocalReminder.rescheduleAll(this@MainActivity)
+                    PollWorker.schedule(this@MainActivity)
+                    PollWorker.triggerNow(this@MainActivity)
+                    val plan = CloudData.loadWeatherPlan(this@MainActivity)
+                    WeatherRecheckScheduler.schedule(this@MainActivity, plan)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("ButlerStartup", "schedule init failed: ${e.message}")
+            }
+        }
+    }
+
+    /** Android 12+ 精确闹钟需用户授权，跳系统设置页一次即可。 */
+    private fun ensureExactAlarm() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val am = getSystemService(ALARM_SERVICE) as AlarmManager
+        if (am.canScheduleExactAlarms()) return
+        // 只主动引导一次；用户拒绝后不再每次冷启动都跳设置页打扰。
+        if (Preferences.isExactAlarmAsked(this)) return
+        Preferences.markExactAlarmAsked(this)
+        try {
+            startActivity(android.content.Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+        } catch (e: Exception) {
+            Toast.makeText(this, "请在设置中允许「昊动」使用精确闹钟，以保证到点提醒", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Composable
+    private fun AppRoot() {
+        val scope = rememberCoroutineScope()
+        var localTasks by remember { mutableStateOf(LocalTaskStore.load(this@MainActivity)) }
+        var editing by remember { mutableStateOf<LocalTask?>(null) }
+        var showEdit by remember { mutableStateOf(false) }
+        var showResults by remember { mutableStateOf(false) }
+
+        var cloudTasks by remember { mutableStateOf<List<CloudTask>>(emptyList()) }
+        var notices by remember { mutableStateOf<List<NoticeRow>>(emptyList()) }
+        var reports by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+        var loading by remember { mutableStateOf(false) }
+        var loaded by remember { mutableStateOf(false) }
+        var cloudEditing by remember { mutableStateOf<CloudTask?>(null) }
+        var showCloudEdit by remember { mutableStateOf(false) }
+        var jumpReport by remember { mutableStateOf(-1) }  // 通知点击跳转目标：-1=不跳
+        var showPushGuide by remember { mutableStateOf(false) }
+        var startupDialogShown by remember { mutableStateOf(false) }
+
+        // 从通知栏点进来：直接打开结果页并跳到对应报告标签。
+        LaunchedEffect(incomingNotice.value) {
+            incomingNotice.value?.let { d ->
+                if (d.target.isNotBlank()) {
+                    jumpReport = when (d.target) {
+                        "etf" -> 1; "flight" -> 2; else -> 0  // weather 或未知 → 天气
+                    }
+                    showResults = true
+                }
+            }
+        }
+
+        // 启动即加载（不再等进结果页）：首页统计/未读卡/数据截至从冷启动就有值，
+        // 本地缓存先秒开、后台再刷新，杜绝"卡 0"错觉。
+        LaunchedEffect(Unit) {
+            loadCloudData(
+                onStart = { loading = true },
+                onCache = { t, n, r -> cloudTasks = t; notices = n; reports = r; loading = false },
+                onDone = { t, n, r ->
+                    cloudTasks = t; notices = n; reports = r; loading = false
+                }
+            )
+            // 首次启动：弹出保活/通知引导（只一次）。
+            if (!Preferences.isPushGuideShown(this@MainActivity)) {
+                showPushGuide = true
+            }
+        }
+
+        // 冷启动拿到未读通知后，弹一次应用内提醒（通知栏被清/被杀时也能看到）。
+        // 不设 target：纯提醒，关闭即可；要看详情点首页未读卡或通知栏直达。
+        LaunchedEffect(notices) {
+            if (!startupDialogShown && notices.isNotEmpty() && !showResults && incomingNotice.value == null) {
+                startupDialogShown = true
+                incomingNotice.value = IncomingNotice(
+                    title = notices.first().title,
+                    body = notices.first().body,
+                    createdAt = notices.first().created_at
+                )
+            }
+        }
+
+        // 数据截至时间：取最新一条通知的时间，超过 24h 标"很久"。
+        val dataUpdatedAt = remember(notices) {
+            val newest = notices.maxByOrNull { it.created_at }?.created_at.orEmpty()
+            if (newest.isBlank()) {
+                ""
+            } else {
+                val t = newest.replace('T', ' ').take(16)
+                val stale = try {
+                    val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                    val ms = fmt.parse(t)?.time ?: 0L
+                    System.currentTimeMillis() - ms > 24 * 3600 * 1000L
+                } catch (_: Exception) { false }
+                if (stale) "很久未更新（$t）" else "数据截至 $t"
+            }
+        }
+
+        when {
+            showCloudEdit -> CloudTaskEditScreen(
+                editing = cloudEditing,
+                onSave = { task ->
+                    val next = if (cloudEditing == null) cloudTasks + task
+                    else cloudTasks.map { if (it.id == cloudEditing?.id) task else it }
+                    showCloudEdit = false
+                    cloudTasks = next
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { CloudTaskStore.save(this@MainActivity, next) }
+                        Toast.makeText(
+                            this@MainActivity,
+                            if (ok) "云端任务已保存，下次触发生效" else "保存失败，请检查网络后重试",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        if (ok) loadCloudData(onStart = {}, onCache = { _, _, _ -> }, onDone = { t, n, r ->
+                            cloudTasks = t; notices = n; reports = r
+                        })
+                    }
+                },
+                onCancel = { showCloudEdit = false }
+            )
+            showEdit -> TaskEditScreen(
+                editing = editing,
+                onSave = { task ->
+                    LocalTaskStore.upsert(this@MainActivity, task)
+                    LocalReminder.rescheduleAll(this@MainActivity)
+                    localTasks = LocalTaskStore.load(this@MainActivity)
+                    showEdit = false
+                    if (task.syncToCloud) {
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                CloudSync.push(this@MainActivity, LocalTaskStore.load(this@MainActivity))
+                            }
+                            Toast.makeText(this@MainActivity, if (ok) "已同步到云端" else "云端同步失败，提醒仍在本机生效", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onCancel = { showEdit = false }
+            )
+            showResults -> ResultsScreen(
+                tasks = cloudTasks,
+                notices = notices,
+                reports = reports,
+                loading = loading,
+                initialReportTab = jumpReport,
+                onBack = { showResults = false; jumpReport = -1 },
+                onReload = {
+                    loadCloudData(
+                        onStart = { loading = true },
+                        onCache = { t, n, r -> cloudTasks = t; notices = n; reports = r; loading = false },
+                        onDone = { t, n, r ->
+                            cloudTasks = t; notices = n; reports = r; loading = false
+                        }
+                    )
+                },
+                onDismissNotice = { row ->
+                    notices = notices.filterNot { it.id == row.id }
+                    Preferences.addHiddenNoticeIds(this@MainActivity, listOf(row.id))
+                },
+                onClearNotices = {
+                    Preferences.addHiddenNoticeIds(this@MainActivity, notices.map { it.id })
+                    notices = emptyList()
+                    Toast.makeText(this@MainActivity, "已清空当前动态，云端记录保留", Toast.LENGTH_SHORT).show()
+                },
+                onEditCloud = { cloudEditing = it; showCloudEdit = true },
+                onAddCloud = { cloudEditing = null; showCloudEdit = true },
+                onDeleteCloud = { task ->
+                    val next = cloudTasks.filterNot { it.id == task.id }
+                    cloudTasks = next
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { CloudTaskStore.save(this@MainActivity, next) }
+                        Toast.makeText(
+                            this@MainActivity,
+                            if (ok) "云端任务已删除" else "删除失败，请检查网络后重试",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        if (!ok) cloudTasks = cloudTasks + task
+                    }
+                },
+                onTestNotice = {
+                    scope.launch {
+                        val n = withContext(Dispatchers.IO) { NoticeRepository(this@MainActivity).latest() }
+                        if (n == null) {
+                            Toast.makeText(this@MainActivity, "读取通知失败，请检查网络", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Notifier.show(this@MainActivity, n.id.hashCode() + 9999, n.title, n.body, createdAt = n.created_at)
+                            Toast.makeText(this@MainActivity, "已推送一条测试通知", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            )
+            else -> HomeScreen(
+                localTasks = localTasks,
+                cloudTaskCount = cloudTasks.size,
+                dataUpdatedAt = dataUpdatedAt,
+                loading = loading,
+                latestNotice = notices.maxByOrNull { it.created_at },
+                onOpenNotice = { n ->
+                    incomingNotice.value = IncomingNotice(n.title, n.body, n.created_at)
+                },
+                onRefresh = {
+                    loadCloudData(
+                        onStart = { loading = true },
+                        onCache = { t, n, r -> cloudTasks = t; notices = n; reports = r; loading = false },
+                        onDone = { t, n, r -> cloudTasks = t; notices = n; reports = r; loading = false }
+                    )
+                },
+                onOpenResults = { showResults = true },
+                onAdd = { editing = null; showEdit = true },
+                onEdit = { editing = it; showEdit = true },
+                onDelete = { task ->
+                    LocalTaskStore.delete(this@MainActivity, task.id)
+                    LocalReminder.cancel(this@MainActivity, task)
+                    localTasks = LocalTaskStore.load(this@MainActivity)
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            CloudSync.push(this@MainActivity, LocalTaskStore.load(this@MainActivity))
+                        }
+                    }
+                },
+                onToggle = { task ->
+                    val updated = task.copy(enabled = !task.enabled)
+                    LocalTaskStore.upsert(this@MainActivity, updated)
+                    LocalReminder.rescheduleAll(this@MainActivity)
+                    localTasks = LocalTaskStore.load(this@MainActivity)
+                },
+                onSync = { task ->
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            val all = LocalTaskStore.load(this@MainActivity)
+                            val updated = all.map { if (it.id == task.id) it.copy(syncToCloud = !it.syncToCloud) else it }
+                            LocalTaskStore.save(this@MainActivity, updated)
+                            CloudSync.push(this@MainActivity, updated)
+                        }
+                        localTasks = LocalTaskStore.load(this@MainActivity)
+                        Toast.makeText(this@MainActivity, if (ok) "云端备份已更新" else "同步失败，请检查网络", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+        }
+        // 首次启动的保活引导：叠加在任意页面上，点"去设置"跳系统应用详情。
+        if (showPushGuide) {
+            PushGuideDialog(
+                onGoSettings = {
+                    try {
+                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = android.net.Uri.parse("package:" + packageName)
+                        }
+                        startActivity(intent)
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "请在系统设置中允许昊动自启动与通知", Toast.LENGTH_LONG).show()
+                    }
+                    Preferences.markPushGuideShown(this@MainActivity)
+                },
+                onDismiss = { Preferences.markPushGuideShown(this@MainActivity); showPushGuide = false }
+            )
+        }
+    }
+
+    /** 缓存里的报告 URI（不联网），供结果页秒开。 */
+    private fun cachedReports(): Map<String, String> = mapOf(
+        "weather" to CloudData.cachedReportUri(this, "weather"),
+        "etf" to CloudData.cachedReportUri(this, "etf"),
+        "flight" to CloudData.cachedReportUri(this, "flight")
+    )
+
+    /** 过滤本地已隐藏的通知（滑走/清空的卡片），云端数据不动。 */
+    private fun visibleNotices(all: List<NoticeRow>): List<NoticeRow> {
+        val hidden = Preferences.getHiddenNoticeIds(this)
+        return if (hidden.isEmpty()) all else all.filterNot { it.id in hidden }
+    }
+
+    /** 并行拉取云端数据与三份报告，全部在 IO 线程，避免点击卡顿。 */
+    private fun loadCloudData(
+        onStart: () -> Unit,
+        onCache: (List<CloudTask>, List<NoticeRow>, Map<String, String>) -> Unit,
+        onDone: (List<CloudTask>, List<NoticeRow>, Map<String, String>) -> Unit
+    ) {
+        onStart()
+        lifecycleScope.launch {
+            // 全程兜底：缓存损坏/网络异常只允许退化为"无数据"，绝不能崩到首屏之外。
+            try {
+            // 第一阶段：本地缓存立即上屏，避免等待网络时的空白/转圈。
+            val snap = withContext(Dispatchers.IO) { CloudData.cachedSnapshot(this@MainActivity) }
+            if (snap != null && (snap.tasks.isNotEmpty() || snap.notices.isNotEmpty())) {
+                onCache(snap.tasks, visibleNotices(snap.notices), cachedReports())
+            }
+            // 第二阶段：后台并行拉取最新数据并刷新缓存。
+            val result = coroutineScope {
+                val t = async(Dispatchers.IO) { CloudTaskStore.load(this@MainActivity) }
+                val n = async(Dispatchers.IO) { CloudData.loadNotices(this@MainActivity) }
+                val w = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "weather") }
+                val e = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "etf") }
+                val f = async(Dispatchers.IO) { CloudData.loadReportHtml(this@MainActivity, "flight") }
+                val plan = async(Dispatchers.IO) { CloudData.loadWeatherPlan(this@MainActivity) }
+                val tasks = t.await()
+                // 拉取失败时保留上次成功的通知缓存，绝不写空快照覆盖本地数据。
+                val notices = when (val nr = n.await()) {
+                    is CloudResult.Success -> nr.data
+                    is CloudResult.Failure -> snap?.notices ?: emptyList()
+                }
+                val reports = mapOf("weather" to w.await(), "etf" to e.await(), "flight" to f.await())
+                withContext(Dispatchers.IO) { CloudData.saveSnapshot(this@MainActivity, tasks, notices) }
+                // 用早晨窗口计划排"窗口前 1 小时"本地核准闹钟（完全不依赖电脑）。
+                WeatherRecheckScheduler.schedule(this@MainActivity, plan.await())
+                Triple(tasks, visibleNotices(notices), reports)
+            }
+            onDone(result.first, result.second, result.third)
+            } catch (e: Exception) {
+                android.util.Log.w("ButlerCloud", "load failed, keep cached UI: ${e.message}")
+                onDone(emptyList(), emptyList(), cachedReports())
+            }
+        }
+    }
+}

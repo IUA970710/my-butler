@@ -1,0 +1,94 @@
+package com.example.butler.notify
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import com.example.butler.data.NoticeRepository
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import retrofit2.HttpException
+import java.util.concurrent.TimeUnit
+
+/** A76（2026-12-01 用户拍板每次出包同改）：每 5 分钟轮询云端通知（原 15 分钟）。
+ *  ① 云端执行结果通知 ② 本地任务到点提醒由 AlarmManager 独立负责，两条链路互不影响。
+ *  5 分钟是量化后的推荐值：最坏延迟从 15min 降到 5min；3min 边际收益低、耗电多 60%。 */
+class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
+    override fun doWork(): Result = runBlocking {
+        // 云端执行结果通知（本地任务提醒由 AlarmManager 独立负责）
+        try {
+            val repo = NoticeRepository(applicationContext)
+            val fresh = repo.fetchNew()
+            for (n in fresh) {
+                val target = Notifier.targetForTitle(n.title)
+                // 2026-11-27 漏弹事故：REPLACE 会取消正在跑的 worker，
+                // 若取消发生在 fetchNew 之后、notify 之前，旧实现会把水位提前推走 → 永久漏弹。
+                // 这里用 NonCancellable 把「弹窗 + 记账」做成一个不可打断的原子动作；
+                // 记账只发生在真正 notify 成功之后，失败的下次轮询还会重试。
+                try {
+                    withContext(NonCancellable) {
+                        // 2026-11-28：云端标题带「机会分 N」时，高分票走强提醒渠道。
+                        // 用标题解析而非新增 Gson 字段，兼容旧通知条目（缺失字段不崩）。
+                        val strong = runCatching {
+                            val m = Regex("机会分\\s*(\\d+)").find(n.title)
+                            m != null && m.groupValues[1].toInt() >= 75
+                        }.getOrDefault(false)
+                        Notifier.show(applicationContext, n.id.hashCode(), n.title, n.body,
+                            createdAt = n.created_at, target = target, strong = strong)
+                        // A105：弹窗成功即落一条本地执行记录，保证「每个弹窗在执行动态里都有对应一条」。
+                        // 用云端 n.id 作记录 id（与云端条目同源，合并时按 id 去重只剩一条）；
+                        // created_at 用云端原始时间，与通知详情口径一致。写失败静默不影响投递台账。
+                        com.example.butler.data.LocalNoticeStore.add(
+                            applicationContext, n.id, n.title, n.body, n.level, n.created_at)
+                        // A107：投递成功后发信号，让执行动态页立即重算、对应报告戳立即刷新。
+                        // 不依赖用户 onResume / 下一轮云同步——解决「弹窗了但动态空、戳还是旧」。
+                        // emit 内部 tryEmit 不抛异常，绝不影响投递台账。
+                        NoticeEventBus.emit(NoticeEvent(target, n.created_at))
+                        repo.markProcessed(listOf(n))
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("PollWorker", "notify failed for ${n.id}: ${e.message}")
+                }
+            }
+            Result.success()
+        } catch (e: Exception) {
+            // 401/403/404 是永久失败（token 失效/仓库错），重试只会空耗电。
+            if (e is HttpException && e.code() in setOf(401, 403, 404)) Result.failure() else Result.retry()
+        }
+    }
+
+    companion object {
+        private const val WORK_NAME = "butler_poll"
+        private const val WORK_NOW = "butler_poll_now"
+
+        fun schedule(context: Context) {
+            // 本 worker 只做云端拉取（本地提醒由 AlarmManager 独立负责），加网络约束避免无网空转。
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED).build()
+            val request = PeriodicWorkRequestBuilder<PollWorker>(5, TimeUnit.MINUTES)
+                .setConstraints(constraints).build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request
+            )
+        }
+
+        /** 立即执行一次轮询（APP 启动/前台服务每 5 分钟调用）。
+         *  2026-11-27 起改为 APPEND_OR_REPLACE：REPLACE 会掐掉正在投递通知的 worker，
+         *  造成"执行动态有、通知栏没有"。追加不打断在跑的那次，重复触发由投递台账去重。 */
+        fun triggerNow(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED).build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                WORK_NOW, ExistingWorkPolicy.APPEND_OR_REPLACE,
+                OneTimeWorkRequestBuilder<PollWorker>().setConstraints(constraints).build()
+            )
+        }
+    }
+}

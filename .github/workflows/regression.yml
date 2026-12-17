@@ -1,0 +1,65 @@
+name: Regression Tests
+
+# 自动化回归闭环：每次代码变更 + 每日定时跑全量测试，防止功能回退。
+
+on:
+  push:
+    paths:
+      - 'backend/**'
+      - 'app/**'          # 改 Kotlin/Compose 也必须跑守卫（历史教训：改 app 不触发任何测试）
+      - '.github/**'
+      # 数据发布（notices/reports/manifest）不跑守卫：发布器逐文件提交，
+      # 中间态会因 hash 未同步而假失败，GitHub 每次 push 都发失败邮件（11-25~27 共 50 封）。
+      # 数据正确性由 manifest 校验 + 每日定时全量回归保证，无需每次数据 push 触发。
+      - '!backend/data/**'
+  pull_request:
+  schedule:
+    - cron: '0 18 * * *'   # 02:00 CST 每日全量回归
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    # 默认 6h 太长：历史上挂住的 job 会白烧机器。实测全量守卫约 12s、总 run 约 45s，
+    # 20min 留足 buffer 且能在卡住时早失败早重跑（与 build-apk 30min、refresh 12min 同口径）。
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+      # 2026-12-01 耗时分布实测：Install 平均 27.6s 占本 workflow 45s 的 61%，大头是
+      # 每次重下 150MB chromium。build-apk / refresh-report 早已缓存、唯本 workflow 漏了。
+      # 与两者共用同 key；install --with-deps 幂等，版本对了跳过下载、版本变了自动更新。
+      - name: Cache Playwright chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ hashFiles('backend/requirements.txt') }}-v1
+      - name: Install
+        run: |
+          # 两个守卫需额外依赖：test_etf_fetch_parallel_guard 顶部 import akshare；
+          # test_kotlin_split_gate_guard 用 yaml.safe_load 读 workflow。
+          # 此前只在 refresh-report / scheduled / build-apk 装，本 workflow 漏装
+          # → 全新 CI 环境 ModuleNotFoundError（本地有包故假绿）。
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxml2-dev libxslt1-dev zlib1g-dev
+          pip install -r backend/requirements.txt
+          pip install -q pyyaml akshare
+          pip install playwright
+          playwright install --with-deps chromium   # L2 产物渲染守卫需要真实浏览器内核
+      - name: Run tests
+        working-directory: backend
+        env:
+          PYTHONPATH: src
+          # A189：test_cloud_task_preset_safety_guard 的 check(local=False) 会走
+          # cloud_watchdog._api_read → github_token()。此前 push 触发的 regression
+          # 没注入 token，必然 78 秒空转失败（今天 26 run 里 6 个 0 秒 + 多个此类失败）。
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m pytest tests/ -q -m "" --cov=butler --cov-report=term-missing
+      - name: Validate task registry
+        working-directory: backend
+        env:
+          PYTHONPATH: src
+        run: python -m butler.cli list

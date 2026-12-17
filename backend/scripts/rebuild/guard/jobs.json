@@ -1,0 +1,264 @@
+{
+ "version": 1,
+ "_note": "唯一注册表：新增定时任务只需在 jobs 里加一项，保障程序自动接管（保活/重试/幂等/告警/体检）。每个 job 可用 window 覆盖全局窗口，用 at 指定时点。",
+ "defaults": {
+  "window": [
+   "06:00",
+   "11:00"
+  ],
+  "grace_min": 150,
+  "max_session_sec": 2700,
+  "settle_sec": 120,
+  "retry": 1,
+  "retry_delay": 20,
+  "keep_alive_tick": 20,
+  "net_wait_sec": 180,
+  "wait_due_max_min": 15,
+  "alert_on_fail": true,
+  "history_days": 30
+ },
+ "tasks": {
+  "main": {
+   "name": "每日早报(ETF+天气)",
+   "slots": [
+    "08:25",
+    "08:40"
+   ],
+   "wake": true,
+   "event_trigger": true,
+   "action": "guard",
+   "jobs": [
+    "etf",
+    "weather"
+   ]
+  },
+  "alarm": {
+   "name": "早报闹钟-0822",
+   "time": "08:22",
+   "wake": true,
+   "action": "none"
+  },
+  "window_recheck": {
+   "name": "窗口到点复核",
+   "slots": [
+    "06:15",
+    "07:15",
+    "08:15",
+    "09:15",
+    "10:15",
+    "11:15",
+    "12:15",
+    "13:15",
+    "14:15",
+    "15:15",
+    "16:15",
+    "17:15",
+    "18:15",
+    "19:15",
+    "20:15",
+    "21:15"
+   ],
+   "wake": false,
+   "action": "script",
+   "script_path": "{WEATHER}/window_recheck.py",
+   "script_args": "",
+   "_note": "脚本内部按窗口临近时点精准判定，不临近则静默退出；每类每日期 flag 去重。"
+  },
+  "audit": {
+   "name": "早报巡检-1200",
+   "time": "12:00",
+   "wake": false,
+   "action": "doctor"
+  },
+  "flight_night": {
+   "name": "机票监控（23:30/16:00/06:30）",
+   "slots": [
+    "23:30",
+    "16:00",
+    "06:30"
+   ],
+   "wake": true,
+   "event_trigger": false,
+   "action": "guard",
+   "jobs": [
+    "flight_2330",
+    "custom-mxo2n7d8",
+    "custom-mxo2qkmo"
+   ]
+  }
+ },
+ "jobs": [
+  {
+   "id": "etf",
+   "name": "ETF 看板与日报",
+   "enabled": true,
+   "order": 10,
+   "at": "08:25",
+   "net": [
+    "qt.gtimg.cn:443",
+    "push2his.eastmoney.com:443"
+   ],
+   "steps": [
+    {
+     "name": "看板更新",
+     "cmd": [
+      "{PY}",
+      "{ROOT}/daily_update.py"
+     ],
+     "cwd": "{ROOT}",
+     "timeout": 480,
+     "expect": [
+      "=== 每日更新完成",
+      "静默结束"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "weather",
+   "name": "天气日报",
+   "enabled": true,
+   "order": 20,
+   "at": "08:25",
+   "net": [
+    "api.open-meteo.com:443"
+   ],
+   "steps": [
+    {
+     "name": "天气日报",
+     "cmd": [
+      "{PY}",
+      "{WEATHER}/build_report.py",
+      "--out",
+      "C:/tmp/report_mail.html",
+      "--send"
+     ],
+     "cmd_dry": [
+      "{PY}",
+      "{WEATHER}/build_report.py",
+      "--out",
+      "C:/tmp/report_mail.html"
+     ],
+     "cwd": "{WEATHER}",
+     "timeout": 420,
+     "expect": [
+      "SENT"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "flight_2330",
+   "name": "机票监控·夜间",
+   "enabled": true,
+   "order": 50,
+   "at": "23:30",
+   "window": [
+    "23:10",
+    "23:59"
+   ],
+   "net": [
+    "api.travelpayouts.com:443"
+   ],
+   "steps": [
+    {
+     "name": "查价并提醒",
+     "cmd": [
+      "{PY}",
+      "{ROOT}/flight/check.py"
+     ],
+     "cmd_dry": [
+      "{PY}",
+      "{ROOT}/flight/check.py",
+      "--dry"
+     ],
+     "cwd": "{ROOT}/flight",
+     "timeout": 300,
+     "expect": [
+      "FLIGHT_OK",
+      "FLIGHT_NO_SOURCE"
+     ]
+    }
+   ],
+   "start_date": "2026-11-26"
+  },
+  {
+   "id": "custom-mxo2n7d8",
+   "name": "机票监控",
+   "enabled": true,
+   "order": 50,
+   "at": "16:00",
+   "window": [
+    "15:40",
+    "17:20"
+   ],
+   "net": [
+    "api.travelpayouts.com:443"
+   ],
+   "steps": [
+    {
+     "name": "查价并提醒",
+     "cmd": [
+      "{PY}",
+      "{ROOT}/flight/check.py",
+      "--task-id",
+      "custom-mxo2n7d8"
+     ],
+     "cmd_dry": [
+      "{PY}",
+      "{ROOT}/flight/check.py",
+      "--dry",
+      "--task-id",
+      "custom-mxo2n7d8"
+     ],
+     "cwd": "{ROOT}/flight",
+     "timeout": 300,
+     "expect": [
+      "FLIGHT_OK",
+      "FLIGHT_NO_SOURCE"
+     ]
+    }
+   ],
+   "start_date": "2026-11-26"
+  },
+  {
+   "id": "custom-mxo2qkmo",
+   "name": "机票监控",
+   "enabled": true,
+   "order": 50,
+   "at": "06:30",
+   "window": [
+    "06:10",
+    "07:50"
+   ],
+   "net": [
+    "api.travelpayouts.com:443"
+   ],
+   "steps": [
+    {
+     "name": "查价并提醒",
+     "cmd": [
+      "{PY}",
+      "{ROOT}/flight/check.py",
+      "--task-id",
+      "custom-mxo2qkmo"
+     ],
+     "cmd_dry": [
+      "{PY}",
+      "{ROOT}/flight/check.py",
+      "--dry",
+      "--task-id",
+      "custom-mxo2qkmo"
+     ],
+     "cwd": "{ROOT}/flight",
+     "timeout": 300,
+     "expect": [
+      "FLIGHT_OK",
+      "FLIGHT_NO_SOURCE"
+     ]
+    }
+   ],
+   "start_date": "2026-11-26"
+  }
+ ]
+}

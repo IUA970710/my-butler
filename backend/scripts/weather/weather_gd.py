@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""广东应急气象（gd121.cn / 缤纷微天气同款）数据适配器。
+
+设计原则（只读、可降级、零侵入）：
+1. 只依赖标准库；抓两个数位点（示范绿道、示范花园2栋），按经纬度取 JSONP。
+2. 归一化输出统一结构，缓存到 C:/tmp/gd121_cache.json。
+3. 任何失败都返回 None 或空结构，调用方据此降级到原有 Open-Meteo 链路，
+   绝不因为本适配器异常而中断日报/提醒。
+
+字段能力（实测 2026-11-25）：
+- 实况 sk_*: 气温 sk_t、体感 sk_t_feel、湿度 sk_h、风 sk_w/sk_wp(m/s)/sk_wd(度)、
+  气压 sk_p、站点 sk_name、距站点 sk_to_you_meter、分钟降水 sk_r5m/sk_r1h。
+- 湿度口径（A72 2026-12-01 认知翻转）：反编译小程序同款 H5（wxc.gd121.cn）确认——
+  小程序湿度 = Ra 引擎 nowWeather.humidity（去掉 %）优先，失败才回退老 sk_h，
+  **根本不做露点反算**。A32 历史"露点反算≈小程序"只是两次巧合吻合，
+  2026-12-01 sk_V12310=sk_t=22.5 → 反算必然 100% 暴露错误。
+  Ra 接口：w.gd121.cn/dmz/pm2/output/getDataInterface（ak/nano/encrypted=0）。
+  归一化到 now.rh_miniprogram（Ra 真值优先，sk_h 兜底），rh 保留老 sk_h 供排查。
+- 逐小时 g[]: dt/t(℃)/h(%)/r(mm)/c(码)/s(文本)/aqi_v/w(风文本)。约 38 小时。
+- 分钟降水 qpf6min[]: dt/r(mm)。未来约 2 小时。
+- 空气质量 pm_*: aqi/pm25/pm10/co/no2/o3/so2 + 等级 pm_q。两点同格。
+- 紫外线：接口全字段扫描确认【没有】，需由 Open-Meteo 提供。
+
+官方来源标注：广东应急气象（gd121.cn）；访问量限制 15000 次/天。
+本机 Python 需忽略证书校验（证书链问题），已在 http_json 内处理。
+"""
+import os
+import re
+import ssl
+import json
+import math
+import time
+import urllib.parse
+import urllib.request
+
+BASE_URL = "https://wxc.gd121.cn/gdecloud/servlet/servletcityweatherall4"
+DISTRICT = "441300"
+CACHE = os.path.join(os.environ.get("WB_TMP_DIR") or "C:/tmp", "gd121_cache.json")
+
+# A72：缤纷微天气小程序同款 Ra 引擎（反编译 wxc.gd121.cn 的 main.js 得到）。
+# 小程序湿度直接取 nowWeather.humidity（带 %），不是露点反算。
+RA_BASE = "https://w.gd121.cn/dmz/pm2/output/getDataInterface"
+RA_AK = "YOUR_QWEATHER_KEY"
+RA_NANO = "YOUR_QWEATHER_NANO_ID"
+
+# 站点：与 build_report.py 保持一致
+POINTS = {
+    "ride": {"lat": 22.655012, "lon": 114.503388, "name": "滨海—示范绿道"},
+    "home": {"lat": 22.70081, "lon": 114.50123, "name": "示范花园2栋"},
+}
+
+# 中文天气描述 -> WMO 码（与主脚本 WMO 表对齐，用于"天气码"交叉验证展示）
+TEXT_TO_WMO = {
+    "晴": 0, "晴间多云": 1, "多云": 2, "阴": 3,
+    "雾": 45, "轻雾": 45, "霾": 45,
+    "毛毛雨": 51, "小雨": 53, "中雨": 63, "大雨": 65, "暴雨": 65,
+    "阵雨": 80, "强阵雨": 82, "雷阵雨": 95, "雷雨": 95,
+}
+# 广东气象内部码 c -> 中文（实测 c 取值 3/3.1/3.3/7/10，映射以 s 文本为准，此处仅兜底）
+CODE_TO_WMO = {3: 2, 7: 2, 10: 3}
+
+
+def _num(v, default=None, cast=float):
+    try:
+        if v is None or v == "" or v == "NA":
+            return default
+        return cast(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_jsonp(raw):
+    """JSONP: getdata({...}) -> dict。"""
+    s = (raw or "").strip()
+    m = re.search(r"[^(]+\((.*)\)\s*;?\s*$", s, re.S)
+    body = m.group(1) if m else s.strip().rstrip(";")
+    return json.loads(body)
+
+
+def _http(url, timeout=20):
+    ctx = ssl._create_unverified_context()   # 该域名证书链不完整
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+        return r.read().decode("utf-8", "ignore")
+
+
+def fetch_ra_now(lat, lon, timeout=20):
+    """A72：抓小程序同款 Ra 引擎 nowWeather（湿度真值来源）。
+
+    返回 {"humidity": int|None, "temperature":..., "weatherTime":...}；失败返回 None。
+    走过的接口：w.gd121.cn/dmz/pm2/output/getDataInterface（encrypted=0 明文）。
+    注意 Ra 用两位小数经纬度；与小程序 JS 的 Number(i).toFixed(2) 一致。
+    """
+    try:
+        q = urllib.parse.urlencode({
+            "ak": RA_AK, "nano": RA_NANO, "encrypted": "0",
+            "longitude": "%.2f" % float(lon), "latitude": "%.2f" % float(lat),
+        })
+        raw = _http(RA_BASE + "?" + q, timeout)
+        obj = json.loads(raw)
+        data = obj.get("data")
+        nw = data.get("nowWeather") if isinstance(data, dict) else None
+        if not isinstance(nw, dict):
+            return None
+        hum_raw = nw.get("humidity")
+        hum = None
+        if hum_raw is not None:
+            v = _num(str(hum_raw).replace("%", "").strip())
+            if v is not None and 0.0 <= v <= 100.0:
+                hum = int(math.floor(v + 0.5))  # 与 Kotlin roundToInt 一致
+        return {
+            "humidity": hum,
+            "temperature": nw.get("temperature"),
+            "weather": nw.get("weather"),
+            "weatherTime": nw.get("weatherTime"),
+        }
+    except Exception:  # noqa - 适配器永不中断主流程
+        return None
+
+
+def fetch_point(key, point=None, timeout=20, ra_now=None):
+    """抓单个点位，返回归一化 dict；失败返回 None。
+
+    ra_now 可外部注入（fetch_both 并发抓 Ra 一次复用两点的湿度）；不注入则内部抓。
+    """
+    point = point or POINTS[key]
+    q = urllib.parse.urlencode({
+        "DISTRICTCODE": DISTRICT,
+        "FROM": "gd121_" + DISTRICT,
+        "LNG": point["lon"], "LAT": point["lat"],
+        "jsoncallback": "jsonp",
+    })
+    try:
+        obj = _parse_jsonp(_http(BASE_URL + "?" + q, timeout))
+        rows = obj.get("rows") or []
+        if not rows:
+            return None
+        ra = ra_now if ra_now is not None else fetch_ra_now(point["lat"], point["lon"], timeout)
+        return normalize(rows[0], key, point, ra)
+    except Exception:  # noqa - 适配器永不中断主流程
+        return None
+
+
+def normalize(row, key, point, ra_now=None):
+    """把接口 row 归一化为统一结构。
+
+    A72：湿度以小程序同款 Ra nowWeather.humidity 为准；Ra 缺失/非法回退老 sk_h。
+    """
+    # ---- 实况 ----
+    t = _num(row.get("sk_t"))
+    feel = _num(row.get("sk_t_feel"))
+    rh = _num(row.get("sk_h"))
+    # A72：小程序湿度 = Ra nowWeather.humidity（反编译小程序 H5 确认，直接读百分比字段，
+    # 不露点反算）。Ra 缺失/非法时回退老 sk_h，绝不显示"—"（A37 精神延续）。
+    rh_mini = None
+    if isinstance(ra_now, dict):
+        cand = ra_now.get("humidity")
+        if cand is not None and 0 <= cand <= 100:
+            rh_mini = int(cand)
+    if rh_mini is None:
+        rh_mini = rh  # Ra 失败回退老 sk_h（与小程序 JS 的 ?? u.sk_h 兜底一致）
+    wp = _num(row.get("sk_wp"))          # m/s（瞬时风）
+    ss_wp = _num(row.get("sk_ss_wp"))    # m/s（十分钟平均风，缤纷微天气小程序同款字段）
+    ss_wd = _num(row.get("sk_ss_wd"))    # 十分钟平均风向度数
+    wd = _num(row.get("sk_wd"))          # 瞬时风向度数
+    press = _num(row.get("sk_p"))        # hPa
+    now = {
+        "temp": t, "feel": feel, "rh": rh, "rh_miniprogram": rh_mini,
+        "wind_kmh": wp * 3.6 if wp is not None else None,
+        "wind_ms": wp, "wind_dir": wd,
+        "wind_text": row.get("sk_w") or "",
+        # 十分钟平均风：用户要求骑行地(示范绿道)展示此值，区别于瞬时风。
+        "wind_10m_avg_ms": ss_wp,
+        "wind_10m_avg_kmh": ss_wp * 3.6 if ss_wp is not None else None,
+        "wind_10m_avg_dir": ss_wd,
+        "press": press,
+        "station": row.get("sk_name") or "",
+        "dist_m": _num(row.get("sk_to_you_meter")),
+        "time": row.get("sk_time") or "",
+        "weather_text": row.get("sk_s") or "",
+        "visi": _num(row.get("sk_visi")),
+        "rain_5m": _num(row.get("sk_r5m")),
+        "rain_1h": _num(row.get("sk_r1h")),
+    }
+
+    # ---- 空气质量（两点同格，取到即为基准）----
+    aqi = {
+        "us_aqi": _num(row.get("pm_aqi")),
+        "pm2_5": _num(row.get("pm_pm25")),
+        "pm10": _num(row.get("pm_pm10")),
+        "co": _num(row.get("pm_co")),
+        "no2": _num(row.get("pm_no2")),
+        "o3": _num(row.get("pm_o3")),
+        "so2": _num(row.get("pm_so2")),
+        "grade": row.get("pm_q") or "",
+        "time": row.get("pm_time") or "",
+    }
+
+    # ---- 逐小时 g[] ----
+    hourly = []
+    for x in row.get("g") or []:
+        dt = x.get("dt") or ""
+        # "2026-11-25 18:00:00" -> "2026-11-25T18:00:00"
+        iso = dt.replace(" ", "T")[:16] + ":00" if dt else ""
+        s = x.get("s") or ""
+        c = _num(x.get("c"))
+        wmo = TEXT_TO_WMO.get(s)
+        if wmo is None and c is not None:
+            wmo = CODE_TO_WMO.get(int(c))
+        hourly.append({
+            "time": iso,
+            "temp": _num(x.get("t")),
+            "rh": _num(x.get("h")),
+            "precip": _num(x.get("r")),
+            "code": wmo,
+            "code_text": s,
+            "aqi": _num(x.get("aqi_v")),
+            "wind_text": x.get("w") or "",
+        })
+
+    # ---- 分钟降水 qpf6min[] ----
+    minute = []
+    for x in row.get("qpf6min") or []:
+        dt = x.get("dt") or ""
+        iso = dt.replace(" ", "T")[:19] if dt else ""
+        minute.append({"time": iso, "precip": _num(x.get("r"))})
+    minute_summary = row.get("qpf6min_summary") or ""
+
+    return {
+        "key": key,
+        "name": point.get("name", key),
+        "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "now": now, "aqi": aqi,
+        "hourly": hourly, "minute": minute,
+        "minute_summary": minute_summary,
+        "release": row.get("f_release") or "",
+    }
+
+
+def fetch_both(timeout=20):
+    """抓两个点位。返回 {"ride":..., "home":..., "fetched_at":...}；任一点失败记 None。
+
+    A72：Ra 湿度按 home 经纬度抓一次（小程序实况条展示的就是 home 点），两点共用。
+    """
+    out = {"ride": None, "home": None,
+           "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    h = POINTS["home"]
+    ra = fetch_ra_now(h["lat"], h["lon"], timeout)
+    for key, point in POINTS.items():
+        out[key] = fetch_point(key, point, timeout, ra_now=ra)
+    return out
+
+
+def load_cache():
+    if not os.path.exists(CACHE):
+        return None
+    try:
+        with open(CACHE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if (d.get("ride") or d.get("home")) else None
+    except Exception:  # noqa
+        return None
+
+
+def save_cache(data):
+    try:
+        with open(CACHE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        return True
+    except Exception:  # noqa
+        return False
+
+
+def load(offline=False, timeout=20):
+    """统一入口：在线先抓，失败回落缓存；离线只读缓存。
+
+    返回 data 或 None。调用方据此决定是否启用基准。
+    """
+    if not offline:
+        data = fetch_both(timeout)
+        if data.get("ride") or data.get("home"):
+            if data.get("ride") and data.get("home"):
+                save_cache(data)
+            return data
+    return load_cache()
+
+
+def aqi_baseline(data):
+    """返回可直接替换报告 AQI 的基准 dict（优先 home，两点同格）。"""
+    if not data:
+        return None
+    p = data.get("home") or data.get("ride")
+    if not p:
+        return None
+    return p.get("aqi")
+
+
+def now_baseline(data, key):
+    if not data:
+        return None
+    p = data.get(key) or data.get("home") or data.get("ride")
+    return p.get("now") if p else None
+
+
+def nearest_hour(data, key, date, hour, tol=2):
+    """在 GD121 逐小时里取最接近 date+hour 的一条，返回 dict 或 None。"""
+    if not data:
+        return None
+    p = data.get(key) or {}
+    target = f"{date}T{hour:02d}:00"
+    best, bestd = None, 1e9
+    for x in p.get("hourly") or []:
+        if not x.get("time"):
+            continue
+        try:
+            d = abs((int(x["time"][11:13]) + int(date[:4]) * 0) - hour)
+        except (ValueError, IndexError):
+            continue
+        if not x["time"].startswith(date):
+            continue
+        if d < bestd:
+            best, bestd = x, d
+    return best if bestd <= tol else None

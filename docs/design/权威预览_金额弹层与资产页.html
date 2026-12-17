@@ -1,0 +1,88 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>权威预览 · 金额弹层与资产页（令牌生成）</title>
+<style>:root{
+  --sheet:#14171A; --sheet-r:14px; --input:#15181B;
+  --input-bd:#333B41; --input-r:9px; --card:#181C1F;
+  --key:#20262A; --key-bd:#394147; --key-fg:#E4E8EA;
+  --fn-a:#2A3540; --fn-b:#233038; --fn-c:#3A2326;
+  --confirm:#243630; --confirm-fg:#CFD5D9; --confirm-bd:#CFD5D9;
+  --txt:#E4E8EA; --sub:#969FA5; --up:#E5484D;
+  --amt-sp:30px; --amt-w:700;
+  --title-sp:16px; --title-w:700;
+  --key-sp:20px; --key-w:400;
+  --fn-sp:14px; --fn-w:500;
+  --sign-sp:17px; --sign-w:500;
+  --ok-sp:17px; --ok-w:500;
+  --pad-h:14px; --pad-v:14px;
+  --gap:6px; --row-gap:8px;
+  --key-h:44px; --fn-h:40px; --ok-h:194px;
+  --ok-w:90px; --input-h:36px; --input-padv:0px;
+  --frame-w:409px;
+  --asof-w:104px;
+}
+@font-face{font-family:"FinanceSans";src:url("fonts/finance_sans_regular.otf") format("opentype");font-weight:400;font-display:block}
+@font-face{font-family:"FinanceSans";src:url("fonts/finance_sans_medium.otf") format("opentype");font-weight:500;font-display:block}
+@font-face{font-family:"FinanceSans";src:url("fonts/finance_sans_bold.otf") format("opentype");font-weight:700;font-display:block}
+*{box-sizing:border-box}
+body{margin:0;background:#14191D;color:var(--txt);font-family:"FinanceSans",sans-serif;padding:24px}
+.frame{width:var(--frame-w);margin:0 auto}
+.cap{color:var(--confirm-fg);font-size:13px;margin-bottom:10px}
+.sheet{width:100%;background:var(--sheet);border-radius:var(--sheet-r) var(--sheet-r) 0 0;
+  padding:var(--pad-v) var(--pad-h)}
+.t{font-size:var(--title-sp);font-weight:var(--title-w);margin-bottom:10px}
+.f{background:var(--input);border:1px solid var(--input-bd);border-radius:var(--input-r);
+  padding:var(--input-padv) 12px;display:flex;align-items:center;min-height:var(--input-h);margin-bottom:10px}
+.amt{font-size:var(--amt-sp);font-weight:var(--amt-w)}
+.caret{display:inline-block;width:2px;height:27px;background:var(--confirm-fg);margin-left:2px}
+/* A142 方案A：键盘 3 列 + 右侧竖跨确定键 */
+.kb{display:flex;gap:var(--gap);align-items:stretch}
+.keys{flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:var(--gap)}
+.k{background:var(--key);border:1px solid var(--key-bd);border-radius:9px;height:var(--key-h);
+  display:flex;align-items:center;justify-content:center;font-size:var(--key-sp);font-weight:var(--key-w);color:var(--key-fg)}
+.fnrow{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--gap);margin-top:var(--row-gap)}
+.fn{border-radius:9px;height:var(--fn-h);display:flex;align-items:center;justify-content:center;
+  font-size:var(--fn-sp);font-weight:var(--fn-w)}
+.fn.a{background:var(--fn-a);color:var(--txt)} .fn.b{background:var(--fn-b);color:var(--sub)}
+.fn.c{background:var(--fn-c);color:var(--up)}
+.fn.sign{font-size:var(--sign-sp);font-weight:var(--sign-w)}
+/* A146：预览用浏览器 flex 按字形视觉居中，不套 Compose 的 fnTextOffsetY 行高盒补偿。 */
+.ok{flex:none;width:var(--ok-w);border-radius:9px;background:var(--confirm);color:var(--confirm-fg);
+  border:1px solid var(--confirm-bd);height:var(--ok-h);display:flex;align-items:center;justify-content:center;text-align:center;
+  line-height:1.6;letter-spacing:1px;font-size:var(--ok-sp);font-weight:var(--ok-w)}
+/* A145 资产页：数据截至整行居中 + 日期框固定宽 + 文本居中 */
+.netpad{padding:8px 18px 12px;text-align:center}
+.netpad .hd{font-size:16px;font-weight:700;color:var(--sub);margin-bottom:2px}
+.netpad .big{font-size:30px;font-weight:700;letter-spacing:.5px}
+.netpad .row{display:flex;justify-content:center;gap:26px;margin-top:10px;font-size:12px}
+.netpad .row b{display:block;font-size:15px;margin-top:2px}
+.netpad .row b.neg{color:var(--up)}
+.asof{display:flex;align-items:center;justify-content:center;gap:8px;padding:6px 16px;font-size:11px;color:var(--sub)}
+.asof .box{background:var(--input);border:1px solid var(--input-bd);border-radius:7px;color:var(--txt);
+  padding:5px 8px;text-align:center;width:var(--asof-w)}
+.two{display:flex;gap:26px;align-items:flex-start;flex-wrap:wrap}
+.two .frame{margin:0}
+.note{color:var(--sub);font-size:12px;margin:10px 0 24px;line-height:1.8}
+.note b{color:var(--confirm-fg)}</style></head><body>
+<div class="note"><b>权威预览</b> · 本页由 editor_tokens.json 自动生成，与实机逐字同源；手绘预览稿一律作废。金额格式：无千分位逗号。</div>
+<div class="two">
+<div>
+<div class="cap">① 金额编辑弹层</div>
+<div class="frame"><div class="sheet">
+  <div class="t">修改金额 · 东方财富</div>
+  <div class="f"><span class="amt">+228340.56<span class="caret"></span></span></div>
+  <div class="kb"><div class="keys"><div class="k">1</div><div class="k">2</div><div class="k">3</div><div class="k">4</div><div class="k">5</div><div class="k">6</div><div class="k">7</div><div class="k">8</div><div class="k">9</div><div class="k">.</div><div class="k">0</div><div class="k">⌫</div></div><div class="ok">确<br>定</div></div>
+  <div class="fnrow"><div class="fn a sign"><span>+/−</span></div><div class="fn b"><span>改名</span></div><div class="fn c"><span>删除此账户</span></div></div>
+</div></div>
+</div>
+<div>
+<div class="cap">② 资产页（数据截至行）</div>
+<div class="frame"><div class="sheet">
+  <div class="netpad">
+    <div class="hd">净资产</div><div class="big">299820.14</div>
+    <div class="row"><div>总资产<b>310450.28</b></div><div>总负债<b class="neg">13420.66</b></div></div>
+  </div>
+  <div class="asof"><span>数据截至</span><span class="box">2026-12-08</span></div>
+</div></div>
+</div>
+</div>
+</body></html>

@@ -1,0 +1,14 @@
+name: Weather Window Recheck (DISABLED · A21)
+
+# A21（2026-11-28 用户拍板，2026-11-30 补齐 APP 端后彻底停用）：
+# 骑行/开窗/晾晒的「提前 1 小时复核」全部取消——不发复核邮件、不写 APP 通知、
+# 不注册唤醒、不接受 dispatch。三大建议随天气报告刷新实时重算。
+# 保留空文件只为 GitHub UI 不再出现可误触发的 workflow；on: {} 表示无任何触发器。
+on: {}
+
+jobs:
+  disabled:
+    runs-on: ubuntu-latest
+    steps:
+      - name: A21 disabled
+        run: echo "Weather window recheck disabled by A21; no-op."

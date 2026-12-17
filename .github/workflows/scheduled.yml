@@ -1,0 +1,283 @@
+name: Butler Scheduled Tasks
+
+# GitHub Actions cron 使用 UTC。北京时间(CST)=UTC+8。
+# 2026-11-29 提前补偿：GitHub cron 实测延迟 40-80 分钟（机票 14:00 槽稳定 56-62 分），
+# 若按目标时刻排 cron，通知会晚 1 小时。故所有触发时刻提前 60 分钟（LEAD），
+# 调度器用 `--lead 60` 识别"未来槽"提前执行，让通知落回设定时间附近（约 ±20 分钟）。
+#   ETF 目标 08:30 CST  -> 触发 07:30 CST -> 23:30 UTC (前一日)
+#   天气目标 08:35 CST  -> 触发 07:35 CST -> 23:35 UTC (前一日)
+#   机票①目标 14:00 CST -> 触发 13:00 CST -> 05:00 UTC
+#   巡检目标 20:00 CST  -> 触发 19:00 CST -> 11:00 UTC
+#   机票②目标 23:30 CST -> 触发 22:30 CST -> 14:30 UTC
+#   机票③目标 01:00 CST -> 触发 00:00 CST -> 16:00 UTC (前一日)
+# 每次触发后由调度器按 CST 窗口判定具体到期任务，避免硬编码。
+
+on:
+  schedule:
+    - cron: '30 23 * * *'
+    - cron: '35 23 * * *'
+    - cron: '0 5 * * *'
+    - cron: '0 11 * * *'
+    - cron: '30 14 * * *'
+    - cron: '0 16 * * *'
+    # A242（2026-12-15 用户 APP 改任务）：16:00 / 06:30 两个新槽补原生触发点。
+    # 目标 16:00 CST -> 07:00 UTC；目标 06:30 CST -> 21:30 UTC（前一日）。
+    # 缺这两个点会让依赖原生兜底的槽只能等 */30 触发，通知晚 30 分钟以上。
+    - cron: '0 7 * * *'
+    - cron: '30 21 * * *'
+    # A226（2026-12-13 用户拍板「任意时间都要真生效+双源兜底」）：每 30 分钟原生兜底触发。
+    # 用户可设任意 HH:mm，cron-job.org 是准点主触发；若它挂了，本触发走原生兜底分支
+    # （catch_up150+lead60+sweep720+_slot_done 幂等），30min 内必把任意槽真正执行+写通知。
+    # 每 30min 仅 48 次/天，原生 6 槽触发照常保留（不删、不动 A93 契约）。
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: '手动指定任务ID（留空则跑所有到期任务）'
+        required: false
+        default: ''
+      trigger_source:
+        description: 'external=cron-job.org准点主触发（走run_due带幂等，不传=手动补跑走run_one）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: butler-scheduled
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      # A50：与 refresh-report.yml 同款缓存——机票龙江/南航官网查价依赖 chromium。
+      # 2026-11-30 事故：本 workflow 漏装 playwright，云端报告只有春秋单源。
+      - name: Cache Playwright chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ hashFiles('backend/requirements.txt') }}-v1
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt && playwright install --with-deps chromium
+
+      - name: Prepare runtime paths
+        run: |
+          BASE="$(pwd)/backend"
+          echo "PYTHON=python" >> $GITHUB_ENV
+          echo "REBUILD_DIR=$BASE/scripts/rebuild" >> $GITHUB_ENV
+          echo "WEATHER_DIR=$BASE/scripts/weather" >> $GITHUB_ENV
+          echo "SHARED_DIR=$BASE/scripts/shared" >> $GITHUB_ENV
+          echo "RUN_DIR=$BASE/data" >> $GITHUB_ENV
+          echo "DATA_DIR=$BASE/data" >> $GITHUB_ENV
+          echo "REPORTS_DIR=$BASE/data/reports" >> $GITHUB_ENV
+          echo "NOTICES_FILE=$BASE/data/notifications/notices.json" >> $GITHUB_ENV
+          echo "WB_SHARED=$BASE/scripts/shared" >> $GITHUB_ENV
+          echo "WB_REBUILD=$BASE/scripts/rebuild" >> $GITHUB_ENV
+          echo "WB_WEATHER=$BASE/scripts/weather" >> $GITHUB_ENV
+          echo "WB_GUARD_DIR=$BASE/scripts/rebuild/guard" >> $GITHUB_ENV
+          echo "WB_GUARD_STATE=$BASE/scripts/rebuild/guard/state.json" >> $GITHUB_ENV
+          echo "WB_MONITOR_STATE=$BASE/data/monitor-state.json" >> $GITHUB_ENV
+          echo "WB_TMP_DIR=$BASE/data/tmp" >> $GITHUB_ENV
+          echo "STORAGE_BACKEND=github" >> $GITHUB_ENV
+          echo "GITHUB_REPO=${{ github.repository }}" >> $GITHUB_ENV
+          echo "GITHUB_BRANCH=${{ github.ref_name }}" >> $GITHUB_ENV
+          echo "GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}" >> $GITHUB_ENV
+          mkdir -p "$BASE/data" "$BASE/data/tmp" "$BASE/data/reports" "$BASE/scripts/rebuild/guard/logs" "$BASE/scripts/rebuild/flight" "$BASE/scripts/weather"
+
+      - name: Generate mail config from secret
+        env:
+          MAIL_AUTH_CODE: ${{ secrets.MAIL_AUTH_CODE }}
+        run: |
+          python - <<'PY'
+          import json, os
+          cfg = {
+              "smtp_host": "smtp.qq.com",
+              "smtp_port": 465,
+              "use_ssl": True,
+              "sender": "1073135424@qq.com",
+              "auth_code": os.environ.get("MAIL_AUTH_CODE", ""),
+              "to": ["1073135424@qq.com"],
+          }
+          for d in ["backend/scripts/shared", "backend/scripts/rebuild", "backend/scripts/weather"]:
+              with open(os.path.join(d, "mail_config.json"), "w", encoding="utf-8") as f:
+                  json.dump(cfg, f, ensure_ascii=False, indent=2)
+          print("mail_config.json generated:", "OK" if cfg["auth_code"] else "NO AUTH CODE (mail skipped)")
+          PY
+
+      - name: Generate flight config from secret
+        env:
+          FLIGHT_TOKEN: ${{ secrets.FLIGHT_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json, os
+          src = "backend/scripts/rebuild/flight/config.template.json"
+          dst = "backend/scripts/rebuild/flight/config.json"
+          with open(src, encoding="utf-8") as f:
+              cfg = json.load(f)
+          token = os.environ.get("FLIGHT_TOKEN", "")
+          cfg.setdefault("sources", {}).setdefault("travelpayouts", {})["token"] = token
+          with open(dst, "w", encoding="utf-8") as f:
+              json.dump(cfg, f, ensure_ascii=False, indent=2)
+          print("flight config generated:", "OK" if token else "NO TOKEN (flight will skip)")
+          PY
+
+      - name: Install script dependencies
+        # A52（2026-11-30）：akshare→lxml 在 Python 3.13 可能源码构建，先补系统头文件
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxml2-dev libxslt1-dev zlib1g-dev && pip install -q requests aiohttp akshare
+
+      - name: Run due tasks
+        env:
+          TASK_ID: ${{ github.event.inputs.task_id }}
+          TRIGGER_SOURCE: ${{ github.event.inputs.trigger_source }}
+          # 云端只做数据更新/APP 报告/通知，不发邮件。
+          # 2026-12-01 用户拍板全停邮件（验证彻底摆脱电脑）：本机早报计划任务
+          # 已全部禁用，云端 ETF/机票子任务均设 NO_MAIL 停发信；
+          # APP 弹窗通知照常生产，关机也弹（A58 不变）。
+          ETF_NO_MAIL: '1'
+          FLIGHT_NO_MAIL: '1'
+          # A115：APP「天气日报」预设 command 写死 --send，新增天气任务会恢复发信；
+          # 云端统一注入本开关让 --send 只生成报告不发信（A71 全停邮件）。
+          WEATHER_NO_MAIL: '1'
+        working-directory: backend
+        run: |
+          export PYTHONPATH=src:$PYTHONPATH
+          # A100 外部准点主触发（cron-job.org）：按目标时刻准点调 dispatch，
+          # 走 run_due(window6, lead60) —— 当前槽命中；lead60 只用于 _slot_done
+          # 下界放宽到 slot-60min，与原生 schedule(lead60) 的幂等窗口对齐，
+          # 保证"原生提前先跑/外部准点先跑"双向都不双弹。
+          # 不带 catch_up/sweep：外部准点无需迟到补偿（那是原生兜底的职责）。
+          # trigger_source 留空=手动补跑，维持原 run_one --force 语义不变。
+          if [ "$TRIGGER_SOURCE" = "external" ]; then
+            # A255（2026-12-17 09:30 机票 08:32 抢跑）：external 通道也会被别的槽的
+            # 准点触发连带唤醒 —— 08:30 天气/ETF 准点 dispatch 走本分支时，lead60
+            # 把 09:30 机票槽识别成未来槽抢跑写通知。准点自身的 ahead≈0（<3min）
+            # 不受影响，故 external 同样加 --punctual-wait 3 挡连带抢跑。
+            python -m butler.cli run --window 6 --catch-up 0 --lead 60 --sweep 0 --punctual-wait 3
+          elif [ -n "$TASK_ID" ]; then
+            python -m butler.cli run --task "$TASK_ID" --force
+          else
+            # 2026-11-29 漏跑补执行：GitHub Actions cron 实测延迟 80 分钟，
+            # 旧 --window 6 导致 delta=80>6 全部 due_count=0 空跑，APP 断更。
+            # catch-up 150 分钟（=config grace_min）让迟到触发补跑本该执行的槽；
+            # lead 60 配合上方 cron 提前 60 分钟，识别未来槽提前执行，
+            # 抵消 GitHub 延迟，让通知回到设定时间附近。
+            # 两者都由 slot 幂等挡住重复；上限不会误抓跨时段任务。
+            # A77（2026-12-01 23:30 夜间机票整槽漏跑事故）：--sweep 720 额外扫描过去
+            # 12 小时"应跑但整槽未触发"的任务，靠 _slot_done 幂等挡住已跑槽，
+            # 补回被 GitHub cron 直接丢弃的调度（catch_up 只补迟到触发，补不了整槽丢失）。
+            # A114 准点让路：原生 cron 自身也延迟 40-80min，排程提前 60min 后，
+            # 若实际只延迟 50min 会在目标前约 10min 被判成提前执行而抢跑写通知，
+            # 占住槽幂等 → 14:00 准点通道到达被跳过，用户提前 8 分钟收到。
+            # --punctual-wait 3：距槽 >3 分钟的提前执行跳过，通知权留给准点通道；
+            # 距槽 <=3 分钟视为临近准点照常执行。catch_up/sweep 兜底不受影响。
+            python -m butler.cli run --window 6 --catch-up 150 --lead 60 --sweep 720 --punctual-wait 3
+          fi
+
+      # 本地 WorkBuddy 任务会通过 GitHub API 直接往 notices.json 追加通知。
+      # 若其在 Actions checkout 之后写入，直接 commit 会把那条通知覆盖掉；
+      # 这里在提交前按 id 合并远程最新版本，保证两条链路的通知都不丢。
+      - name: Merge remote notices
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python - <<'PY'
+          import base64, json, os, requests
+          path = "backend/data/notifications/notices.json"
+          with open(path, encoding="utf-8") as f:
+              local = json.load(f)
+          repo = os.environ.get("GITHUB_REPO", "")
+          branch = os.environ.get("GITHUB_BRANCH", "master")
+          token = os.environ.get("GH_TOKEN", "")
+          if not repo or not token:
+              print("merge skipped: no repo or token")
+              raise SystemExit(0)
+          url = f"https://api.github.com/repos/{repo}/contents/{path}"
+          headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+          try:
+              r = requests.get(url, headers=headers, params={"ref": branch}, timeout=20)
+              if r.status_code != 200:
+                  print("merge skipped: remote read", r.status_code)
+                  raise SystemExit(0)
+              remote = json.loads(base64.b64decode(r.json()["content"].replace("\n", "")).decode("utf-8"))
+          except Exception as exc:
+              print("merge skipped:", type(exc).__name__, str(exc)[:120])
+              raise SystemExit(0)
+          known = {n.get("id") for n in local}
+          merged = [n for n in remote if n.get("id") not in known] + local
+          merged.sort(key=lambda n: n.get("created_at", ""))
+          merged = merged[-500:]
+          with open(path, "w", encoding="utf-8", newline="\n") as f:
+              json.dump(merged, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          print("notices merged:", len(local), "local +", len(merged) - len(local), "remote =", len(merged))
+          PY
+
+      # A22 漏项（2026-11-30 用户截图）：本写链此前只有 manifest 重建、没有盖章，
+      # 所以天气/ETF 由 scheduled 重算出的报告根本没有「更新时间」，APP 只能显示
+      # APK 内置版旧戳。必须在 manifest 之前盖章，与 refresh-report.yml 同口径。
+      - name: Stamp report update time
+        # A22：盖章失败必须红灯——continue-on-error 会把未盖章报告入库，
+        # 用户又看到旧戳/无戳却没有任何告警（与 refresh-report.yml 同口径）。
+        run: python backend/scripts/shared/stamp_update_time.py all
+
+      # A47-2（2026-11-29 P0）：scheduled 任务改了 reports/*.html 后必须重建 manifest，
+      # 否则报告戳更新了、manifest 还记旧 sha，下次 CI preflight（test_artifact_freshness）
+      # 直接红灯。2026-11-29 23:09 flight_2330 更新报告后就把 manifest 落下，导致 v28 构建失败。
+      # 与 refresh-report.yml 的「Rebuild artifact manifest」保持同一写法。
+      # 2026-12-09：去掉 continue-on-error。manifest 重建失败必须让 workflow 红灯，
+      # 静默吞掉会让下次 build-apk 的 test_artifact_freshness 才暴露（迟到一次发布）。
+      - name: Rebuild artifact manifest
+        run: python backend/scripts/shared/artifact_manifest.py write
+
+      # A70（2026-11-30 P0 通知丢失根治）：本步骤此前用裸 git push + continue-on-error，
+      # 本机 publish_app.py 在 checkout 后抢推时 push 被拒(fetch first)，失败被吞 →
+      # 写好的机票命中通知整批丢失（23:34 邮件到了、APP 没弹、戳没变）。
+      # 改为 Git Data API 原子提交（重取 HEAD 重试 3 次 + 按 id 合并云端通知，同 A26/A35），
+      # 失败非零退出红灯；仅当工具本身异常才降级到 git push（保留兜底，不再吞失败）。
+      - name: Commit results
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_BRANCH: ${{ github.ref_name }}
+        run: |
+          if ! python tools/ci_commit_results.py --message "chore: task results $(date -u +%Y-%m-%dT%H:%M:%SZ)"; then
+            echo "原子提交失败，降级 git push（不再静默吞）"
+            git config user.name "butler-bot"
+            git config user.email "butler-bot@users.noreply.github.com"
+            git add backend/data/
+            # A246：降级路径也要收 flight 水位——否则原子工具异常时 state 静默漏云，
+            # 返程去重/突破分在下次 checkout 读旧值（与 A245 同属提交层盲区）。
+            for st in backend/scripts/rebuild/flight/state.json \
+                      backend/scripts/rebuild/flight/state_return.json; do
+              if [ -f "$st" ]; then git add "$st"; fi
+            done
+            if git diff --staged --quiet; then
+              echo "No new results to commit"
+            else
+              git commit -m "chore: task results $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              git push
+            fi
+          fi
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: butler-results-${{ github.run_number }}
+          path: backend/data/
+          # A249：与 cleanup_actions_storage.py 的 3 天策略对齐（结果已落仓库，
+          # artifact 仅作短期调试）；原 7 天 × 每日多次任务累积 111 份。
+          retention-days: 3

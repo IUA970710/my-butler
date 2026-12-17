@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "note": "A241 同类推广合同：对象 × 层级 的唯一权威清单。新增/修改任何一家官网航司的保护时，必须在这里登记并让 test_same_class_rollout_guard.py 全层通过，禁止只改一处就宣布完成。",
+  "sources": {
+    "travelpayouts": {
+      "kind": "aggregate",
+      "module": "travelpayouts.py"
+    },
+    "amadeus": {
+      "kind": "aggregate",
+      "module": "amadeus.py"
+    },
+    "csair": {
+      "kind": "official",
+      "module": "csair.py",
+      "fallback_airline": "CZ"
+    },
+    "spring": {
+      "kind": "official",
+      "module": "spring.py",
+      "fallback_airline": "9C"
+    },
+    "longjiang": {
+      "kind": "official",
+      "module": "longjiang.py",
+      "fallback_airline": "LT"
+    },
+    "hainan": {
+      "kind": "official",
+      "module": "hainan.py",
+      "fallback_airline": "HU"
+    },
+    "loongair": {
+      "kind": "official",
+      "module": "loongair.py",
+      "fallback_airline": "GJ"
+    }
+  },
+  "official_required_layers": [
+    "source_retry_resilience",
+    "fallback_in_config_json",
+    "fallback_in_config_template_json",
+    "coverage_in_channel_guard",
+    "coverage_in_three_airlines_guard"
+  ],
+  "layer_guards": {
+    "coverage_in_channel_guard": "test_flight_channel_resilience_guard.py",
+    "coverage_in_three_airlines_guard": "test_flight_three_airlines_resilience_guard.py"
+  }
+}

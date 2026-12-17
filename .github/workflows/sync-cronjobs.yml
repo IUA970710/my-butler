@@ -1,0 +1,45 @@
+name: Sync cron-job.org triggers
+
+# A101（2026-12-02 用户质疑"APP 新增任务还要手动开网页配？毫无用户体验"）：
+# tasks.json 是唯一真源。APP 里新增/改时段/启停/删任务 → 写 tasks.json →
+# 本 workflow 自动把 cron-job.org 的定时任务增删到与之一致。用户只配一次密钥，
+# 以后再也不用打开 cron-job.org 网页。
+#
+# 触发三条：
+#   1. push tasks.json（APP 保存任务走 Contents API，用用户 token，会触发）
+#   2. 每日定时兜底（GitHub cron 延迟不可靠，但本 workflow 只做同步、错过一天无损失）
+#   3. 手动 dispatch（首次配置后立刻建 5 条，不用等 push）
+on:
+  push:
+    branches: [master]
+    paths: ['backend/config/tasks.json']
+  schedule:
+    - cron: '17 3 * * *'   # 每日 11:17 CST 兜底对账
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-cronjobs
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Sync jobs from tasks.json
+        env:
+          CRONJOB_API_KEY: ${{ secrets.CRONJOB_API_KEY }}
+          DISPATCH_PAT: ${{ secrets.DISPATCH_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python tools/sync_cronjobs.py --cloud-tasks --apply --json

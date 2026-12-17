@@ -581,12 +581,20 @@ internal fun ReportPage(
                 )
             }
         }
-        // A262：仅天气页显示本机坐标导入入口。点按后从手机文件选择器读 JSON，
-        // 失败静默（P0 铁律：不崩主线程）；导入成功立刻重抓实况。
+        if (reports[activeKey].isNullOrBlank()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("$label 报告尚未生成，等待云端任务执行后自动出现",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            ReportHost(pool = pool, activeKey = activeKey)
+        }
+        // A262：天气页本机坐标入口。必须声明在 WebView 之后——Box 子项后绘制者在上层，
+        // 否则 AndroidView(fillMaxSize) 会盖住按钮导致用户看不到入口（v118 实测事故）。
         if (activeKey == "weather") {
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = if (reportMetaState.source.contains("失败")) 44.dp else 6.dp, end = 12.dp)
@@ -608,14 +616,6 @@ internal fun ReportPage(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
-        }
-        if (reports[activeKey].isNullOrBlank()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("$label 报告尚未生成，等待云端任务执行后自动出现",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else {
-            ReportHost(pool = pool, activeKey = activeKey)
         }
         // 下拉刷新 indicator：拖拽时跟手下移显示进度圈，松手后由 refreshing 接管持续转圈。
         // 只在这四页有效（ReportPage 只被 1/2/3/4 组合），执行动态页/云端任务页不显示。

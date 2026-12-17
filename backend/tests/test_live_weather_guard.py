@@ -52,6 +52,11 @@ def test_live_weather_config_is_local_only_and_city_placeholder():
     assert "OutlinedTextField" in ui, "输入面板必须有输入框"
     assert "输入本机坐标" in ui and "真坐标·点按还原" in ui, "缺输入/还原可见入口"
     assert "weatherImportLauncher" not in ui, "APP 内输入版不应再残留系统文件选择器"
+    # v118 事故：按钮声明在 ReportHost 之前被 WebView(fillMaxSize) 盖住，用户看不到入口。
+    report_host_at = ui.find("ReportHost(pool = pool, activeKey = activeKey)")
+    entry_at = ui.find("if (activeKey == \"weather\") {", ui.find("fun ReportPage("))
+    assert report_host_at > 0 and entry_at > report_host_at, \
+        "天气坐标入口必须声明在 ReportHost 之后（否则被 WebView 遮挡）"
 
 
 def test_cloud_weather_scripts_have_no_near_real_points_or_place_names():

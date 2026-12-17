@@ -159,3 +159,15 @@ def test_screenshot_snapshot_aggregate_only():
     for leak in ("中信证券", "立讯精密", "168420.00", "15720.00", "628****3041", "231560.42"):
         assert leak not in html, f"明细 {leak} 泄漏到云端（违 A6）"
     assert "截图识别" in html and "更新时间：" in html, "快照结构须保留，戳须存在"
+
+
+def test_local_finance_import_entry_is_present_in_source():
+    """A262 复盘：本机真报告导入的 UI/存储代码必须存在于源码（曾整段漏推远端）。"""
+    cloud = _s(KT / "data" / "CloudData.kt")
+    assert "fun importLocalReport(" in cloud, "CloudData 缺本机真报告导入方法"
+    assert "fun hasLocalReport(" in cloud, "CloudData 缺本机真报告判存方法"
+    assert 'name == "finance"' in cloud, "finance 报告必须优先读本机导入版"
+    ui = _s(FINANCE_KT)
+    assert "导入本机真报告" in ui and "真数据·点按还原云端" in ui, \
+        "财务页缺本机导入/还原可见入口（v118 APK 实测整段缺失）"
+    assert "onImport = { importLauncher.launch" in ui, "财务页缺文件选择器入口"

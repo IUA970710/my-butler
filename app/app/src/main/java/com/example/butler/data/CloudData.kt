@@ -149,6 +149,35 @@ object CloudData {
     private fun reportCacheFile(ctx: Context, name: String) =
         File(ctx.filesDir, "report_${name}.html")
 
+    /** A261 本机真数据报告：用户从本机导入的财务 HTML（含真实资产），只存本机，
+     *  永不上传公开仓库。存在即对 finance 报告优先于云端脱敏版。 */
+    private fun localReportFile(ctx: Context, name: String) =
+        File(ctx.filesDir, "report_${name}_local.html")
+
+    fun hasLocalReport(ctx: Context, name: String): Boolean {
+        val f = localReportFile(ctx, name)
+        return f.exists() && f.length() > 0L
+    }
+
+    /** 导入本机真实报告内容；写入私有缓存并标记来源。返回是否成功。 */
+    fun importLocalReport(ctx: Context, name: String, content: String): Boolean {
+        if (content.isBlank()) return false
+        return try {
+            atomicWrite(localReportFile(ctx, name), content)
+            setMeta(name, "本机真数据（已导入，不上云）", stampOf(content))
+            true
+        } catch (e: Exception) {
+            android.util.Log.w("ButlerReport", "import local report failed: ${e.message}")
+            false
+        }
+    }
+
+    /** 移除已导入的本机报告，恢复云端版。 */
+    fun clearLocalReport(ctx: Context, name: String): Boolean {
+        val f = localReportFile(ctx, name)
+        return if (f.exists()) { f.delete() } else true
+    }
+
     /** 报告统一用 file:// 加载：WebView 直接读本地文件，避免把几百 KB HTML 编码成
      *  data URI 再跨进程传递/解析（这是切标签卡顿的主因）。无缓存返回空串。
      *  URI 带 lastModified 版本号，文件被云端更新覆写后 WebView 才会重新加载。 */
@@ -201,6 +230,12 @@ object CloudData {
     /** 本地缓存报告 URI（不联网），用于秒开。升级时先刷新为内置版，绝不返回被否的旧版。
      *  degraded=true 用于云端拉取超时/失败后的兜底——必须把来源标成失败，让横幅显示。 */
     fun cachedReportUri(ctx: Context, name: String, degraded: Boolean = false): String {
+        if (name == "finance" && hasLocalReport(ctx, name)) {
+            val lf = localReportFile(ctx, name)
+            setMeta(name, "本机真数据（已导入，不上云）", stampOf(lf.readText(Charsets.UTF_8)))
+            return Uri.fromFile(lf).buildUpon()
+                .appendQueryParameter("v", lf.lastModified().toString()).build().toString()
+        }
         ensureFreshCache(ctx, name)
         if (degraded) {
             val f = reportCacheFile(ctx, name)
@@ -237,6 +272,13 @@ object CloudData {
      *  ②URI 改用内容摘要做版本号（稳定、不随 mtime 抖动）。这样文件从创建到更新始终
      *  存在，旧版也不会越权停留。 */
     fun loadReportHtml(ctx: Context, name: String = "weather"): String {
+        // A261：本机导入的真报告优先，绝不拉云端脱敏版覆盖。
+        if (name == "finance" && hasLocalReport(ctx, name)) {
+            val lf = localReportFile(ctx, name)
+            setMeta(name, "本机真数据（已导入，不上云）", stampOf(lf.readText(Charsets.UTF_8)))
+            return Uri.fromFile(lf).buildUpon()
+                .appendQueryParameter("v", lf.lastModified().toString()).build().toString()
+        }
         val f = reportCacheFile(ctx, name)
         // 升级刷新必须先于任何读取：原子写入当前版本内置版，不删文件、不留空窗。
         ensureFreshCache(ctx, name)

@@ -139,6 +139,37 @@ jobs:
             cp "$BASE/scripts/weather/wx_cache.baseline.json" "$BASE/data/tmp/wx_cache.json"
           fi
 
+      - name: Generate weather secrets from secret
+        env:
+          WX_RIDE_LAT: ${{ secrets.WX_RIDE_LAT }}
+          WX_RIDE_LON: ${{ secrets.WX_RIDE_LON }}
+          WX_HOME_LAT: ${{ secrets.WX_HOME_LAT }}
+          WX_HOME_LON: ${{ secrets.WX_HOME_LON }}
+          WX_HOME_ELEV: ${{ secrets.WX_HOME_ELEV }}
+          WX_RA_AK: ${{ secrets.WX_RA_AK }}
+          WX_RA_NANO: ${{ secrets.WX_RA_NANO }}
+        run: |
+          python - <<'PY'
+          import json, os
+          d = {}
+          ride = {}
+          if os.environ.get("WX_RIDE_LAT") and os.environ.get("WX_RIDE_LON"):
+              ride = {"lat": float(os.environ["WX_RIDE_LAT"]), "lon": float(os.environ["WX_RIDE_LON"]), "elev": 0}
+          home = {}
+          if os.environ.get("WX_HOME_LAT") and os.environ.get("WX_HOME_LON"):
+              home = {"lat": float(os.environ["WX_HOME_LAT"]), "lon": float(os.environ["WX_HOME_LON"]),
+                      "elev": int(os.environ.get("WX_HOME_ELEV") or 70)}
+          if ride: d["ride"] = ride
+          if home: d["home"] = home
+          if os.environ.get("WX_RA_AK"): d["ra_ak"] = os.environ["WX_RA_AK"]
+          if os.environ.get("WX_RA_NANO"): d["ra_nano"] = os.environ["WX_RA_NANO"]
+          d["display_ride"] = "骑行点"
+          d["display_home"] = "居家点"
+          with open("backend/scripts/weather/weather_secrets.json", "w", encoding="utf-8") as f:
+              json.dump(d, f, ensure_ascii=False)
+          print("weather secrets generated:", "OK" if (ride or home) else "NO COORDS (use desensitized defaults)")
+          PY
+
       - name: Generate flight config from secret
         if: steps.task.outputs.id == 'flight'
         env:

@@ -36,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.normpath(os.path.join(HERE, '..'))
 sys.path.insert(0, HERE)
 from _common import (GITHUB_API, DEFAULT_REPO, github_token, gh_headers)  # noqa: E402
+from pii_enforce import enforce_files, PIIBlocked  # noqa: E402  A263 PII 门禁
 
 REPO = os.environ.get('GITHUB_REPO', DEFAULT_REPO)
 BRANCH = os.environ.get('GITHUB_BRANCH', 'master')
@@ -151,6 +152,15 @@ def main(argv):
     files = collect_files(a.files, with_notices=not a.no_notices,
                           with_state=not a.no_state)
     log('提交文件(%d): %s' % (len(files), ', '.join(files)))
+
+    # A263 PII 门禁：CI 通道走 Git Data API，pre-push 不触发。上传前逐文件拦截，
+    # CI 无本地黑名单时靠通用模式（邮箱/坐标字段）兜底，命中即拒绝提交。
+    try:
+        scanned = enforce_files(files)
+        log('PII 门禁通过：%d 文件零命中' % scanned)
+    except PIIBlocked as exc:
+        log('ERROR: %s' % exc)
+        return 2
 
     base = GITHUB_API + '/repos/' + REPO
     headers = gh_headers(tok, 'ci-commit-results')

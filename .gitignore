@@ -54,3 +54,8 @@ backend/scripts/rebuild/cache/
 backend/scripts/rebuild/*.log
 backend/scripts/rebuild/*.lock
 tools/device_smoke/out/
+
+# 本地脱敏复核材料：含真实个人信息，绝不入库/推云（A263）
+_review/
+_desensitize*.py
+_rebuild_via_api.py

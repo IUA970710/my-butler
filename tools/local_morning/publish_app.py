@@ -33,6 +33,8 @@ STATE = os.path.join(BACKEND, 'scripts', 'rebuild', 'guard', 'state.json')
 
 sys.path.insert(0, os.path.join(BACKEND, 'src'))
 sys.path.insert(0, os.path.join(BACKEND, 'scripts', 'shared'))
+sys.path.insert(0, os.path.join(PROJECT, 'tools'))  # A263 PII 门禁
+from pii_enforce import enforce_files, PIIBlocked  # noqa: E402
 
 CST = timezone(timedelta(hours=8))
 
@@ -377,6 +379,16 @@ def push_data(expect_ids=None):
     核验失败必须非零退出，让 run_local / 巡检能感知，不许再静默。
     """
     files = _data_files()
+
+    # A263 PII 门禁：两条推送路径（Git Data API / REST）都走这里，统一在入口拦截。
+    # 发布的是脱敏报告，若生成器漏脱敏（真金额/坐标/邮箱），在此拒绝，绝不上云。
+    try:
+        scanned = enforce_files(files)
+        log('PII 门禁通过：%d 文件零命中' % scanned)
+    except PIIBlocked as exc:
+        log('PII-BLOCKED: %s' % exc)
+        raise
+
     pushed_via = None
 
     # A53：彻底移除 git 子进程快路径。2026-11-30 自动化环境里 git 不在 PATH，

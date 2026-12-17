@@ -63,3 +63,20 @@ jobs:
         env:
           PYTHONPATH: src
         run: python -m butler.cli list
+
+  # A263 PII 全树扫描：CI 是"新 clone 也受保护"的唯一控制点。
+  # 本地 pre-commit/pre-push 钩子可被跳过、新 clone 不带，服务端扫描才是硬门禁。
+  # 用通用模式（QQ邮箱/邮箱/坐标字段）扫活跃源码，不依赖本地黑名单；
+  # 命中即红灯，阻止含真实个人信息的代码合入。
+  pii-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: PII 全树扫描
+        run: |
+          python tools/pii_enforce.py
+          python tools/pii_enforce.py --all

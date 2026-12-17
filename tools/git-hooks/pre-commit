@@ -1,0 +1,38 @@
+#!/bin/sh
+# A263 pre-commit PII 拦截：比 pre-push 更早——在 `git add` 之后、`git commit` 之前
+# 扫描暂存区内容，含脱敏前真实个人信息即拒绝提交，不让真值进入任何 commit。
+#
+# 安装：python tools/install_pii_guard.py
+# 逻辑：单进程 Python 取暂存文件列表并逐个 scan（真值黑名单+通用模式双层），
+#       命中即非零退出。整段在一个 python 进程内完成，避开 shell 子 shell 状态丢失。
+
+REPO=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+ENF="$REPO/tools/pii_enforce.py"
+[ -f "$ENF" ] || exit 0
+
+cd "$REPO" && python -c "
+import subprocess, sys
+sys.path.insert(0, 'tools')
+from pii_enforce import enforce_bytes, PIIBlocked
+out = subprocess.run(['git','diff','--cached','--name-only','--diff-filter=ACM'],
+                     text=True, capture_output=True).stdout
+files = [f for f in out.splitlines() if f.strip()]
+blocked = []
+for f in files:
+    try:
+        raw = open(f, 'rb').read()
+    except OSError:
+        continue
+    try:
+        enforce_bytes(raw, source=f)
+    except PIIBlocked as e:
+        blocked.append(str(e))
+if blocked:
+    print('[PII-GUARD] 已阻止本次 commit：暂存区含真实个人信息')
+    for b in blocked[:8]:
+        print('  ' + b[:200])
+    print('  真实信息只允许留在本机 _review/，禁止进入公开仓库。')
+    sys.exit(1)
+print('[PII-GUARD] pre-commit 通过：%d 暂存文件零命中' % len(files))
+"
+exit $?

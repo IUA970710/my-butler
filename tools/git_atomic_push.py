@@ -26,6 +26,9 @@ import urllib.error
 import urllib.request
 
 from _common import GITHUB_API as API_BASE, DEFAULT_REPO, github_token, make_logger
+# A263：PII 强制门禁——Git Data API 绕过 git push，pre-push 钩子不触发，
+# 必须在 blob 上传前逐文件内容拦截，真实个人信息不得进公开仓库。
+from pii_enforce import enforce_bytes, PIIBlocked
 
 PROJECT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 # 本地同步台账（A方案·2026-11-28）：记录每个已推送文件的本地 sha256 与云端 blob sha。
@@ -178,6 +181,13 @@ def push(repo, branch, message, files, tok, skip_ci=False, dry_run=False, delete
     if drifted:
         log('WARN: 显式放行云端漂移：%s' % detail)
 
+    # 1.5) A263 PII 门禁：blob 上传前逐文件扫描，命中即拒绝（非 warn）。
+    #      仅扫本次要推的文件，不去全树，避免历史豁免文件的旧值误伤。
+    if rels:
+        from pii_enforce import enforce_files
+        scanned = enforce_files(rel_names)
+        log('PII 门禁通过：%d 文件零命中' % scanned)
+
     # 2) 所有文件内容做成 blob（不提交，不触发 CI）
     tree_items = []
     blob_shas = []
@@ -241,6 +251,9 @@ def main(argv):
 if __name__ == '__main__':
     try:
         main(sys.argv[1:])
+    except PIIBlocked as e:
+        log('PII-BLOCKED: %s' % e)
+        sys.exit(2)   # 门禁命中必须非零退出，让 CI/调用方感知拒绝
     except Exception as e:
         log('FAIL: %s' % e)
         sys.exit(1)

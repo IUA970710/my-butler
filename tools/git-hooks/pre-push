@@ -1,0 +1,43 @@
+#!/bin/sh
+# A260 pre-push 拦截：任何从本地工作区推云的操作，先扫一遍"即将推送的提交"里
+# 是否含脱敏前的真实个人信息；命中即拒绝 push，防止本地真实数据误推公开仓库。
+#
+# 安装：python tools/install_pii_guard.py
+# 逻辑：pre-push 收到 <local_sha> <local_ref> <remote_sha> <remote_ref>（可多组），
+#       逐组取新增提交涉及的文件内容，交给 tools/pii_scan.py 判断。
+
+REPO=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+SCAN="$REPO/tools/pii_scan.py"
+[ -f "$SCAN" ] || exit 0
+
+zero=0000000000000000000000000000000000000000
+blocked=0
+
+while read -r local_sha local_ref remote_sha remote_ref; do
+    [ "$local_sha" = "$zero" ] && continue
+    base=$remote_sha
+    [ "$remote_sha" = "$zero" ] && base=$(git rev-list --max-parents=0 HEAD 2>/dev/null | head -1)
+    # 取本次推送新增/改动的文件（含历史重写场景的全部本地文件）
+    files=$(git diff --name-only "$base" "$local_sha" 2>/dev/null)
+    [ -z "$files" ] && files=$(git ls-files)
+    for f in $files; do
+        [ -f "$REPO/$f" ] || continue
+        out=$(cd "$REPO" && python "$SCAN" --file "$f" 2>&1)
+        case "$out" in
+            *BLOCKED*)
+                echo "[PII-GUARD] 拒绝推送：$f 含脱敏前真实信息"
+                echo "$out" | sed -n '2,8p'
+                blocked=1
+                ;;
+        esac
+    done
+done
+
+if [ "$blocked" -eq 1 ]; then
+    echo ""
+    echo "[PII-GUARD] 已阻止本次 push。真实个人信息只允许留在本地，"
+    echo "           云端的脱敏基线请通过 CI/受控流程更新，勿从本地真实数据区直推。"
+    echo "           如确属误报且必须推送，先核对 _review/pii_blocklist.txt。"
+    exit 1
+fi
+exit 0

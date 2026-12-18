@@ -1,8 +1,8 @@
 {
-  "versionCode": 119,
-  "versionName": "0.3.98",
+  "versionCode": 120,
+  "versionName": "0.3.99",
   "asset": "haodong.apk",
-  "sha256": "50edd6a7b07f20c67a3b6dca2d458875915990e8182d4ee31c651a2330428c99",
-  "size": 12963985,
-  "notes": "A253 修复：点数据看板进天气日报的零点几秒延迟。WebView 池提升到 AppRoot 跨进出保活，首帧后预热天气报告，进页只 attach 不重载；财务页同类一并根治。深浅主题/首帧预热/零重载全部保留。"
+  "sha256": "6c21efcc8ce32e1157d19ce911c3523bbc91d217d37808320c3a977ebd1a619d",
+  "size": 12979893,
+  "notes": "真坐标/真数据入口从报告页移到首页独立设置页，消除误触；清除加二次确认"
 }

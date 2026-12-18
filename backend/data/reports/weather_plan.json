@@ -1,49 +1,39 @@
 {
- "date": "2026-12-17",
- "created_at": "2026-12-17T20:39:37+08:00",
- "aqi": 71,
+ "date": "2026-12-18",
+ "created_at": "2026-12-18T08:32:24+08:00",
+ "aqi": 74,
  "ride": {
-  "ok": true,
+  "ok": false,
   "best": {
-   "start": 16.5,
-   "end": 18.0,
-   "risk": "low",
-   "pop": 24.0,
-   "feel": 15.6,
-   "temp": 15.8,
-   "wind": 13.0
+   "start": 9.5,
+   "end": 11.0,
+   "risk": "high",
+   "pop": 71.0,
+   "feel": 16.6,
+   "temp": 15.6,
+   "wind": 9.2
   },
   "second": {
-   "start": 13.5,
-   "end": 15.0,
-   "risk": "low",
-   "pop": 34.0,
-   "feel": 15.9,
-   "temp": 16.6,
-   "wind": 13.9
+   "start": 13.0,
+   "end": 14.5,
+   "risk": "high",
+   "pop": 82.0,
+   "feel": 17.7,
+   "temp": 16.7,
+   "wind": 14.8
   },
-  "reason": ""
+  "reason": "多雨或风况差"
  },
  "vent": {
-  "ok": true,
-  "windows": [
-   {
-    "start": 16,
-    "end": 17
-   }
-  ],
-  "day_rh": 77.6,
-  "reason": ""
+  "ok": false,
+  "windows": [],
+  "day_rh": 87.5,
+  "reason": "有降水或湿度偏高"
  },
  "dry": {
-  "ok": true,
-  "windows": [
-   {
-    "start": 14,
-    "end": 16
-   }
-  ],
-  "sunny": true,
-  "reason": ""
+  "ok": false,
+  "windows": [],
+  "sunny": false,
+  "reason": "全天阴天或湿度高"
  }
 }

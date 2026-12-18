@@ -1,11 +1,8 @@
 package com.example.butler.ui
 
-import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -116,26 +113,7 @@ fun FinanceScreen(
         reportMetaState = CloudData.reportMeta("finance")
         localImported = CloudData.hasLocalReport(ctx, "finance")
     }
-    // A261 文件选择器：导入本机生成的真 finance.html（活动返回 ComponentActivity，直接用 Activity Result API）。
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    val text = try {
-                        ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    } catch (e: Exception) { null }
-                    text != null && CloudData.importLocalReport(ctx, "finance", text)
-                }
-                if (ok) {
-                    localImported = true
-                    val u = CloudData.cachedReportUri(ctx, "finance")
-                    reportUri = u
-                    activePool.get("finance", u)
-                    reportMetaState = CloudData.reportMeta("finance")
-                }
-            }
-        }
-    }
+    // A266：财务真数据入口与导入已收敛到首页「本机真值设置」独立页。
     LaunchedEffect(dark) { activePool.configureDark(dark) }
     LaunchedEffect(Unit) { activePool.get("finance", reportUri) }
     LaunchedEffect(Unit) {
@@ -156,14 +134,6 @@ fun FinanceScreen(
                 }
                 reportUri = uri; activePool.get("finance", uri); refreshing = false
             }
-        }
-    }
-    // A261 清除本机导入的真报告，恢复云端脱敏版（refreshReport 已定义）。
-    val clearLocalReport: () -> Unit = {
-        scope.launch {
-            withContext(Dispatchers.IO) { CloudData.clearLocalReport(ctx, "finance") }
-            localImported = false
-            refreshReport()
         }
     }
     Column(Modifier.fillMaxSize().background(t.Card)) {
@@ -218,9 +188,6 @@ fun FinanceScreen(
                         onRefresh = refreshReport,
                         firstFrameReady = firstFrameReady,
                         degradeSource = reportMetaState.source,
-                        localImported = localImported,
-                        onImport = { importLauncher.launch("text/html") },
-                        onClearLocal = clearLocalReport,
                         onSwipePage = { dir ->
                             val target = (page + dir).coerceIn(0, 1)
                             if (target != page) scope.launch { pagerState.animateScrollToPage(target) }
@@ -774,10 +741,7 @@ private fun FinanceReportScreen(
     onRefresh: () -> Unit,
     onSwipePage: (Int) -> Unit,
     firstFrameReady: Boolean,
-    degradeSource: String,
-    localImported: Boolean,
-    onImport: () -> Unit,
-    onClearLocal: () -> Unit
+    degradeSource: String
 ) {
     val t = FinanceTokens
     val web = pool.get("finance", "") // uri 已在页面级预热，这里只取视图，绝不 loadUrl
@@ -802,31 +766,7 @@ private fun FinanceReportScreen(
             },
             modifier = Modifier.fillMaxSize()
         )
-        // A261 本机真数据入口：导入本机生成的真 finance.html（只留本机，永不进公开仓库/云）。
-        // 置于右上，点击热区 48dp；已导入时显示"真数据"并可点按还原云端脱敏版。
-        Row(
-            Modifier.align(Alignment.TopEnd).padding(end = 6.dp, top = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = t.Bg.copy(alpha = 0.82f),
-                modifier = Modifier
-                    .heightIn(min = AppChrome.MIN_HIT_DP.dp)
-                    .clickable { if (localImported) onClearLocal() else onImport() }
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FTxt(
-                        if (localImported) "真数据·点按还原云端" else "导入本机真报告",
-                        fs(t.SmallSp),
-                        if (localImported) t.Down else t.Sub
-                    )
-                }
-            }
-        }
+        // A266：右上真数据入口已移除，收敛到独立页，避免浏览时误触。
         // A127 骨架：首帧前盖同报告色骨架消除白屏；onFirstFrame 到即撤，无人为 delay。
         if (!firstFrameReady) {
             Box(Modifier.fillMaxSize().background(t.Bg)) {

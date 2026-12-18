@@ -75,6 +75,7 @@ fun HomeScreen(
     onOpenResults: () -> Unit,
     onOpenFinance: () -> Unit = {},
     onOpenGold: () -> Unit = {},
+    onOpenLocalConfig: () -> Unit = {},
     onOpenCloudTasks: () -> Unit,
     onAdd: () -> Unit,
     onEdit: (LocalTask) -> Unit,
@@ -183,7 +184,7 @@ fun HomeScreen(
             }
 
             // 常用入口（A153 抽出真实组件 + 增高到令牌高度，截图测试同源）
-            WorkspacePrimaryButtons(onOpenResults = onOpenResults, onOpenFinance = onOpenFinance, onOpenGold = onOpenGold)
+            WorkspacePrimaryButtons(onOpenResults = onOpenResults, onOpenFinance = onOpenFinance, onOpenGold = onOpenGold, onOpenLocalConfig = onOpenLocalConfig)
             Spacer(Modifier.height(20.dp))
 
             // 本地提醒（方案A 时间流清单：按到期分组 + 提前量徽章）
@@ -343,6 +344,7 @@ internal fun WorkspacePrimaryButtons(
     onOpenResults: () -> Unit,
     onOpenFinance: () -> Unit,
     onOpenGold: () -> Unit = {},
+    onOpenLocalConfig: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
@@ -352,6 +354,9 @@ internal fun WorkspacePrimaryButtons(
         HomeEntryRow(1, "财务统计", "净资产 · 账户明细", onOpenFinance, cs)
         Spacer(Modifier.height(HomeCardTokens.PrimaryBtnGap))
         HomeEntryRow(2, "黄金行情", "现货黄金 · K线走势", onOpenGold, cs)
+        // A266：本机真值设置（天气坐标/财务真数据）从业务页收敛到独立页，避免误触。
+        Spacer(Modifier.height(HomeCardTokens.PrimaryBtnGap))
+        HomeEntryRow(3, "本机真值设置", "天气坐标 · 财务真数据", onOpenLocalConfig, cs)
     }
 }
 

@@ -167,7 +167,16 @@ def test_local_finance_import_entry_is_present_in_source():
     assert "fun importLocalReport(" in cloud, "CloudData 缺本机真报告导入方法"
     assert "fun hasLocalReport(" in cloud, "CloudData 缺本机真报告判存方法"
     assert 'name == "finance"' in cloud, "finance 报告必须优先读本机导入版"
+    # A266（2026-12-18）：真数据入口从财务页右上收敛到「本机真值设置」独立页。
+    lc = KT / "ui" / "ScreensLocalConfig.kt"
+    assert lc.exists(), "缺本机真值设置独立页 ScreensLocalConfig.kt"
+    cfg_ui = _s(lc)
+    assert "导入本机真报告" in cfg_ui, "独立页缺本机导入入口"
+    assert "ActivityResultContracts.GetContent" in cfg_ui, "独立页缺文件选择器"
+    assert "清除本机真数据" in cfg_ui and "确认清除本机真值" in cfg_ui, \
+        "独立页清除需二次确认（A266 用户拍板）"
+    assert "财务真数据" in cfg_ui and "未配置" in cfg_ui, "独立页须显示财务区状态标签"
+    # 财务报告页不得再残留右上角易误触的小字入口。
     ui = _s(FINANCE_KT)
-    assert "导入本机真报告" in ui and "真数据·点按还原云端" in ui, \
-        "财务页缺本机导入/还原可见入口（v118 APK 实测整段缺失）"
-    assert "onImport = { importLauncher.launch" in ui, "财务页缺文件选择器入口"
+    assert "真数据·点按还原云端" not in ui and "onImport = { importLauncher.launch" not in ui, \
+        "财务报告页不得残留易误触的小字入口（A266）"

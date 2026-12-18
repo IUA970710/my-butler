@@ -203,7 +203,7 @@ class MainActivity : ComponentActivity() {
         var showResults by remember { mutableStateOf(false) }
         // P1 财务统计 / 黄金行情：独立入口，不复用 showResults 的 5 页 Pager（零回归面）。
         var showFinance by remember { mutableStateOf(false) }
-        var showGold by remember { mutableStateOf(false) }
+        var showGold by remember { mutableStateOf(false) }; var showLocalConfig by remember { mutableStateOf(false) } // A266
         var cloudTasks by remember { mutableStateOf<List<CloudTask>>(emptyList()) }
         // A90：云端任务读取失败的真实原因（compose state，保证错误变化触发重组）
         var cloudReadError by remember { mutableStateOf("") }
@@ -381,7 +381,7 @@ class MainActivity : ComponentActivity() {
 
         Box(Modifier.fillMaxSize()) {
         when {
-            showGold -> GoldScreen(onBack = { showGold = false })
+            showGold -> GoldScreen(onBack = { showGold = false }); showLocalConfig -> com.example.butler.ui.LocalConfigScreen({ showLocalConfig = false })
             showFinance -> FinanceScreen(onBack = { showFinance = false }, hoistedWebPool = reportWebHost.pool, hoistedFirstFrame = reportWebHost.financeFirstFrame)
             showUpdate && updateInfo != null -> UpdateScreen(
                 info = updateInfo!!,
@@ -584,7 +584,7 @@ class MainActivity : ComponentActivity() {
                 // A186：提升态跨进出保留，入口必须显式回天气页；只置 jumpTab 不会切页（jumpToken=0 不滚动）。
                 onOpenResults = { jumpTab = -1; jumpReport = -1; resultsPagerState.requestScrollToPage(1); showResults = true; jumpToken++ },
                 onOpenFinance = { showFinance = true },
-                onOpenGold = { showGold = true },
+                onOpenGold = { showGold = true }, onOpenLocalConfig = { showLocalConfig = true },
                 onOpenCloudTasks = { showResults = true; jumpTab = 2; jumpReport = -1; jumpToken++ },
                 onAdd = { editing = null; showEdit = true },
                 onEdit = { editing = it; showEdit = true },

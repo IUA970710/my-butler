@@ -47,16 +47,24 @@ def test_live_weather_config_is_local_only_and_city_placeholder():
     assert "PLACEHOLDER_LAT" in s and "PLACEHOLDER_LON" in s, "缺城市级占位坐标"
     assert "YOUR_QWEATHER_KEY" in s and "YOUR_QWEATHER_NANO_ID" in s, "缺占位 key"
     ui = SCREENS
-    assert "LiveWeatherConfig.savePoints" in ui, "天气页缺 APP 内输入保存调用"
-    assert "showWeatherEdit" in ui and "AlertDialog" in ui, "天气页缺输入面板 Dialog"
-    assert "OutlinedTextField" in ui, "输入面板必须有输入框"
-    assert "输入本机坐标" in ui and "真坐标·点按还原" in ui, "缺输入/还原可见入口"
+    # A266（2026-12-18）：真值入口从天气页收敛到首页「本机真值设置」独立页，
+    # 消除报告浏览时的误触。断言对象从「天气页」改为「独立页 + 首页入口 + 天气页无残留」。
+    lc = APP / "ui" / "ScreensLocalConfig.kt"
+    assert lc.exists(), "缺本机真值设置独立页 ScreensLocalConfig.kt"
+    cfg_ui = lc.read_text(encoding="utf-8")
+    assert "LiveWeatherConfig.savePoints" in cfg_ui, "独立页缺 APP 内输入保存调用"
+    assert "LiveWeatherConfig.current" in cfg_ui, "独立页缺当前值预填（编辑态）"
+    assert "OutlinedTextField" in cfg_ui, "独立页输入面板必须有输入框"
+    assert "清除本机配置" in cfg_ui and "确认清除本机真值" in cfg_ui, \
+        "独立页清除需二次确认（A266 用户拍板）"
+    assert "天气真坐标" in cfg_ui and "未配置" in cfg_ui and "已配置" in cfg_ui, \
+        "独立页须显示分区状态标签"
+    # 首页必须有可见入口；天气报告页不得再残留小字热区。
+    home = (APP / "ui" / "ScreensHome.kt").read_text(encoding="utf-8")
+    assert "本机真值设置" in home, "首页缺本机真值设置入口"
+    assert "真坐标·点按还原" not in ui and "输入本机坐标" not in ui, \
+        "天气报告页不得残留易误触的小字入口（A266）"
     assert "weatherImportLauncher" not in ui, "APP 内输入版不应再残留系统文件选择器"
-    # v118 事故：按钮声明在 ReportHost 之前被 WebView(fillMaxSize) 盖住，用户看不到入口。
-    report_host_at = ui.find("ReportHost(pool = pool, activeKey = activeKey)")
-    entry_at = ui.find("if (activeKey == \"weather\") {", ui.find("fun ReportPage("))
-    assert report_host_at > 0 and entry_at > report_host_at, \
-        "天气坐标入口必须声明在 ReportHost 之后（否则被 WebView 遮挡）"
 
 
 def test_cloud_weather_scripts_have_no_near_real_points_or_place_names():

@@ -2,7 +2,7 @@
   "versionCode": 122,
   "versionName": "0.4.1",
   "asset": "haodong.apk",
-  "sha256": "5ae91e9f6efda709e05e4194f8f5078ecaad234b8775180f659f2c2605e2e780",
+  "sha256": "e8d251c00595fcb69a8323816a3306fdb07cd24c9cd06d1426767570f27f0ad9",
   "size": 12979889,
   "notes": "总览页卡片标题显式高对比色，修复实机截图暗灰问题"
 }

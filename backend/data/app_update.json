@@ -1,8 +1,8 @@
 {
-  "versionCode": 122,
-  "versionName": "0.4.1",
+  "versionCode": 123,
+  "versionName": "0.4.2",
   "asset": "haodong.apk",
-  "sha256": "e8d251c00595fcb69a8323816a3306fdb07cd24c9cd06d1426767570f27f0ad9",
-  "size": 12979889,
-  "notes": "总览页卡片标题显式高对比色，修复实机截图暗灰问题"
+  "sha256": "925752787e091045fd751aa6c1df7a3735e4bd5afa8a48063ae31bad90733a88",
+  "size": 12980313,
+  "notes": "机票强制重抓去程+返程一次完成，轮询提速到1秒"
 }

@@ -1,8 +1,8 @@
 {
-  "versionCode": 121,
-  "versionName": "0.4.0",
+  "versionCode": 122,
+  "versionName": "0.4.1",
   "asset": "haodong.apk",
-  "sha256": "7dbb0b84cf23c5723d0ed7482586a34b05d1243fa14420b0ded4ca433ed7b61f",
+  "sha256": "5ae91e9f6efda709e05e4194f8f5078ecaad234b8775180f659f2c2605e2e780",
   "size": 12979889,
-  "notes": "首页入口改名数据导入与配置并补图标，三个设置页标题对比度提升"
+  "notes": "总览页卡片标题显式高对比色，修复实机截图暗灰问题"
 }

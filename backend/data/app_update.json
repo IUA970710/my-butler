@@ -2,7 +2,7 @@
   "versionCode": 123,
   "versionName": "0.4.2",
   "asset": "haodong.apk",
-  "sha256": "925752787e091045fd751aa6c1df7a3735e4bd5afa8a48063ae31bad90733a88",
+  "sha256": "deb949aca785fef891b131d8619a2d2082a2f75aef85986ab24e85284716ed0e",
   "size": 12980313,
   "notes": "机票强制重抓去程+返程一次完成，轮询提速到1秒"
 }

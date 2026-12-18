@@ -298,6 +298,12 @@ private fun EntryLineIcon(kind: Int, color: androidx.compose.ui.graphics.Color, 
                 for (i in 0 until pts.size - 1) drawLine(color, pts[i], pts[i + 1], sw)
                 drawLine(color, Offset(w * .1f, h * .86f), Offset(w * .9f, h * .86f), sw)
             }
+            3 -> { // 数据导入与配置：向下导入箭头 + 托盘
+                drawLine(color, Offset(w * .5f, h * .18f), Offset(w * .5f, h * .6f), sw)
+                drawLine(color, Offset(w * .32f, h * .43f), Offset(w * .5f, h * .61f), sw)
+                drawLine(color, Offset(w * .68f, h * .43f), Offset(w * .5f, h * .61f), sw)
+                drawLine(color, Offset(w * .2f, h * .8f), Offset(w * .8f, h * .8f), sw)
+            }
         }
     }
 }
@@ -356,7 +362,7 @@ internal fun WorkspacePrimaryButtons(
         HomeEntryRow(2, "黄金行情", "现货黄金 · K线走势", onOpenGold, cs)
         // A266：本机真值设置（天气坐标/财务真数据）从业务页收敛到独立页，避免误触。
         Spacer(Modifier.height(HomeCardTokens.PrimaryBtnGap))
-        HomeEntryRow(3, "本机真值设置", "天气坐标 · 财务真数据", onOpenLocalConfig, cs)
+        HomeEntryRow(3, "数据导入与配置", "天气坐标 · 财务真数据", onOpenLocalConfig, cs)
     }
 }
 

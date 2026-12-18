@@ -61,7 +61,8 @@ def test_live_weather_config_is_local_only_and_city_placeholder():
         "独立页须显示分区状态标签"
     # 首页必须有可见入口；天气报告页不得再残留小字热区。
     home = (APP / "ui" / "ScreensHome.kt").read_text(encoding="utf-8")
-    assert "本机真值设置" in home, "首页缺本机真值设置入口"
+    assert "数据导入与配置" in home, "首页缺数据导入与配置入口（A266→A267 更名）"
+    assert "3 -> { // 数据导入与配置" in home, "新入口必须有图标（kind=3 分支，A267）"
     assert "真坐标·点按还原" not in ui and "输入本机坐标" not in ui, \
         "天气报告页不得残留易误触的小字入口（A266）"
     assert "weatherImportLauncher" not in ui, "APP 内输入版不应再残留系统文件选择器"

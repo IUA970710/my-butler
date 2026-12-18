@@ -143,7 +143,8 @@ private fun ConfigTopBar(title: String, onBack: () -> Unit) {
         Text(
             title, modifier = Modifier.weight(1f),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(Modifier.padding(end = 48.dp))
     }
@@ -206,7 +207,7 @@ private fun ConfigEntryCard(
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(
                 subtitle, style = MaterialTheme.typography.labelSmall,
-                color = cs.onSurfaceVariant
+                color = cs.onSurface
             )
             Text(
                 if (configured) "已配置" else "未配置",

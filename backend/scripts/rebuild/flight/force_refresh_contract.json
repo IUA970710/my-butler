@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "note": "A271/A272 机票强制重抓避让合同：1A=时间窗±20min + 实跑检测双保险；A272=flight_both 一次 dispatch 并行重抓去程+返程。APP Kotlin 与 Python 守卫共用此唯一权威清单。新增/改动槽位、窗口、workflow 名必须先改本文件并让 test_flight_force_refresh_guard.py 全绿。",
+  "task_id": "flight_both",
+  "workflow": "refresh-report.yml",
+  "scheduled_workflow": "scheduled.yml",
+  "avoid_window_minutes": 20,
+  "flight_slots_cst": ["01:00", "06:30", "14:00", "16:00", "23:30"],
+  "poll_interval_ms": 1000,
+  "timeout_ms": 150000,
+  "no_mail": true,
+  "report_key": "flight",
+  "report_keys": ["flight", "flight_return"],
+  "degraded_marker": "渠道降级提醒"
+}

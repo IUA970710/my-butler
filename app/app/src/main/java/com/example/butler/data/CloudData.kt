@@ -52,6 +52,16 @@ object CloudData {
     fun reportMeta(name: String): ReportMeta =
         reportMetas[name] ?: ReportMeta("未加载", "")
 
+    /** A271：报告 HTML 内是否含「渠道降级提醒」横幅（机票页强制重抓按钮的显示信号）。
+     *  与 report_html.py 的 channel_health_html 同标记；只读本地缓存文件，不联网。
+     *  用缓存文件而非云端原始响应，保证判定与用户当前看到的内容一致。 */
+    fun channelDegraded(ctx: Context, name: String): Boolean = try {
+        val f = reportCacheFile(ctx, name)
+        f.exists() && f.length() > 0L && f.readText(Charsets.UTF_8).contains("渠道降级提醒")
+    } catch (_: Exception) {
+        false
+    }
+
     /** 读取上次成功的任务+通知快照，无缓存返回 null。 */
     fun cachedSnapshot(ctx: Context): CloudSnapshot? = try {
         val f = File(ctx.filesDir, SNAPSHOT_FILE)

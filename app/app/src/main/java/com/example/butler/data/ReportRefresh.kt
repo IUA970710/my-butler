@@ -31,7 +31,89 @@ object ReportRefresh {
     // ETF 与其余统一超时：ETF 境内源在境外 runner 偶发慢，绝不能再 40 秒就放弃——
     // 用户下拉就是等最新数据，提前放弃等于白刷（14:xx 实测时间戳停在 13:35 的根因）。
     private const val ETF_TIMEOUT_MS = 150_000L
-    private const val POLL_INTERVAL_MS = 3_000L // 每 3 秒查一次 run 状态
+    // A272：等待时间尽可能短——轮询 1s（原 3s）。GitHub 轮询是轻量 API，
+    // 1s 不增加云端负担，但把「run 已完成→用户看到新报告」的滞后从最多 3s 压到 1s。
+    private const val POLL_INTERVAL_MS = 1_000L
+
+    // A271（2026-12-18）：机票强制重抓避让。合同 backend/scripts/rebuild/flight/force_refresh_contract.json
+    // 为唯一权威；槽位为 CST 分钟（01:00=60 / 06:30=390 / 14:00=840 / 16:00=960 / 23:30=1410）。
+    private val FLIGHT_SLOTS_CST = intArrayOf(60, 390, 840, 960, 1410)
+    private const val AVOID_WINDOW_MIN = 20
+    private const val SCHEDULED_WORKFLOW = "scheduled.yml"
+
+    /** A271 强制重抓结果：ok=已避开双写并完成/发起；reason=给用户看的 toast 文案。 */
+    data class ForceResult(val ok: Boolean, val reason: String)
+
+    /** A271 纯函数：CST 分钟是否落在任一槽 ±20min 内（环形距离，跨午夜正确）。非法输入保守拒绝。 */
+    fun inAvoidWindow(cstMinutes: Int): Boolean {
+        if (cstMinutes < 0 || cstMinutes > 1439) return true
+        for (slot in FLIGHT_SLOTS_CST) {
+            val d = kotlin.math.abs(cstMinutes - slot)
+            if (kotlin.math.min(d, 1440 - d) <= AVOID_WINDOW_MIN) return true
+        }
+        return false
+    }
+
+    /** 下次可抓时刻（CST HH:mm）：取最近一个「槽 + 窗口」结束点。 */
+    private fun nextSlotText(cstMinutes: Int): String {
+        val ends = FLIGHT_SLOTS_CST.map { (it + AVOID_WINDOW_MIN) % 1440 }
+        val next = ends.filter { it > cstMinutes }.minOrNull() ?: (ends.minOrNull() ?: 0)
+        return "%02d:%02d".format(next / 60, next % 60)
+    }
+
+    /** A271 实跑检测：scheduled.yml 是否有 in_progress run。null=查询失败（不永久挡用户重抓）。 */
+    private fun scheduledRunning(owner: String, repo: String, token: String): Boolean? {
+        val url = URL("https://api.github.com/repos/$owner/$repo/actions/workflows/$SCHEDULED_WORKFLOW/runs?status=in_progress&per_page=1")
+        val conn = url.openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 15_000
+            conn.setRequestProperty("Authorization", "Bearer $token")
+            conn.setRequestProperty("Accept", ACCEPT)
+            if (conn.responseCode !in 200..299) null
+            else {
+                val txt = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val runs = JSONObject(txt).optJSONArray("workflow_runs") ?: return null
+                runs.length() > 0
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("ReportRefresh", "scheduledRunning failed: ${e.message}")
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * A271/A272 机票强制重抓：双保险避让（时间窗 + 实跑检测）→ dispatch flight_both → 轮询完成。
+     * 任一避让命中即拒绝、绝不 dispatch（A119 双写治理红线）。在 IO 线程调用。
+     * A272：去程/返程统一走 flight_both——云端一次 dispatch 并行重抓两程、
+     * 共用已初始化的 Python/chromium 环境，用户一次等待两页都更新，且不发信（B13）。
+     * @param reportKey "flight" 或 "flight_return"（仅用于提示文案，重抓任务统一）。
+     */
+    suspend fun forceRefreshFlight(ctx: Context, reportKey: String = "flight"): ForceResult = withContext(Dispatchers.IO) {
+        val token = Preferences.getToken(ctx)
+        val repo = Preferences.getRepo(ctx)
+        val parts = repo.split("/")
+        if (token.isBlank() || parts.size != 2) {
+            return@withContext ForceResult(false, "未配置云端仓库凭证，无法强制重抓")
+        }
+        // 避让①：本地 CST 是否在机票定时槽 ±20min 内
+        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai"))
+        val nowMin = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+        if (inAvoidWindow(nowMin)) {
+            return@withContext ForceResult(false,
+                "正处机票定时抓取窗口（±20分钟），为避免覆盖准点数据已取消；约 ${nextSlotText(nowMin)} 后可重试")
+        }
+        // 避让②：scheduled.yml 是否正在跑（双写实跑检测）
+        if (scheduledRunning(parts[0], parts[1], token) == true) {
+            return@withContext ForceResult(false, "云端定时任务正在运行，为避免双写覆盖已取消；请稍后重试")
+        }
+        // 双重通过才 dispatch：A272 两程统一任务，一次等待去程+返程都更新。
+        val ok = refresh(ctx, "flight_both")
+        ForceResult(ok, if (ok) "去程+返程已重抓，报告已更新" else "重抓失败或超时，已保留原报告")
+    }
 
     /** 报告页面 key -> workflow task_id（当前一致，显式映射便于以后调整）。 */
     fun taskIdFor(reportKey: String): String = when (reportKey) {

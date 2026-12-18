@@ -36,7 +36,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 REPORTS = os.path.join(REPO, 'backend', 'data', 'reports')
 
-REPORT_NAMES = ('weather', 'etf', 'flight')
+# A272：返程报告由 flight_both 重算分支写入，盖章必须与去程同链（否则 APP 显示旧戳）。
+REPORT_NAMES = ('weather', 'etf', 'flight', 'flight_return')
 # 匹配已有的「更新时间：2026-11-28 01:00」，保留后面的「 · 深圳 → 哈尔滨」等后缀。
 STAMP_RE = re.compile(r'(更新时间：)(\d{4}-\d{2}-\d{2} \d{2}:\d{2})')
 BODY_RE = re.compile(r'(<body[^>]*>)')

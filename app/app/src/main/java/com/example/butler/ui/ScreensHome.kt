@@ -145,6 +145,8 @@ fun HomeScreen(
                         .clickable { onOpenUpdate() }.padding(horizontal = 4.dp))
             }
 
+            Spacer(Modifier.height(12.dp))
+
             // 概览卡（A153 抽出真实组件，截图测试与实机同源）
             WorkspaceStatCard(
                 localCount = localTasks.count { it.enabled },

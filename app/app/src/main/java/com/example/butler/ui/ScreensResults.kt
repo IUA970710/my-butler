@@ -65,6 +65,7 @@ fun ResultsScreen(
     liveWeather: com.example.butler.data.LiveWeather.Now? = null,
     onBack: () -> Unit,
     onReportRefresh: (String) -> Unit = {},
+    onForceRefresh: (String) -> Unit = {},   // A271/A272：机票渠道降级「↻ 重抓报价（强制）」，参数是当前报告 key
     onDismissNotice: (NoticeRow) -> Unit,
     onClearNotices: () -> Unit,
     onEditCloud: (CloudTask) -> Unit,
@@ -196,7 +197,9 @@ fun ResultsScreen(
                         refreshEnabled = true,
                         onRefresh = {
                             onReportRefresh(if (page == 3) flightActiveKey else REPORT_KEYS[page - 1])
-                        }
+                        },
+                        // A271/A272：机票页（去程/返程共用）渠道降级时暴露强制重抓入口
+                        onForceRefresh = { if (page == 3) onForceRefresh(flightActiveKey) }
                     )
                     4 -> CloudTaskList(tasks, cloudReadError, onEditCloud, { pendingDelete = it }, onAddCloud,
                         listState = hoistedCloudListState)
@@ -419,6 +422,7 @@ internal fun ReportPage(
     refreshing: Boolean = false,
     refreshEnabled: Boolean = true,
     onRefresh: () -> Unit = {},
+    onForceRefresh: () -> Unit = {},
     firstFrame: Boolean = false
 ) {
     // 下拉刷新：手指下拉距离(px) 与是否正在拖拽。刷新 indicator 只在真正拖拽时显示，
@@ -444,11 +448,19 @@ internal fun ReportPage(
     // A47 报告来源可观测：刷新完成后重读来源/戳，降级（缓存/内置版）必须让用户看见。
     // 用 reportRefreshing/reports 作为触发 key，拉取完成后 state 更新即重组合。
     var reportMetaState by remember { mutableStateOf(CloudData.reportMeta(activeKey)) }
+    // A271：渠道降级信号（机票页强制重抓按钮显示条件）。降级横幅在 HTML 内部，
+    // Compose 层通过 CloudData 读缓存文件里的降级标记判定；只机票页关心。
+    var channelDegraded by remember { mutableStateOf(false) }
+    val localCtx = LocalContext.current
+    // A272：去程页与返程页都显示。flight_both 一次 dispatch 并行重抓两程，
+    // 两页报告同时更新（返程不再「重抓去程、返程不变」）。
+    val isFlightPage = activeKey == "flight" || activeKey == "flight_return"
     // A47 补漏：file:// URI 不变时 reports Map 相同，单靠它做 key 会让降级横幅停在旧值。
     // metaEpoch 每次来源/戳变化都递增，确保横幅立刻刷新。
     val metaEpoch = CloudData.metaEpoch()
     LaunchedEffect(reports, refreshing, metaEpoch) {
         reportMetaState = CloudData.reportMeta(activeKey)
+        channelDegraded = isFlightPage && CloudData.channelDegraded(localCtx, activeKey)
     }
     // A266：真坐标配置已收敛到首页「本机真值设置」独立页，本页不再持有配置状态。
     // 阈值 dp 化：不同 density 设备手感一致（硬编码 px 在 mdpi=16dp、xxhdpi=5dp 差异过大）。
@@ -565,6 +577,14 @@ internal fun ReportPage(
         } else {
             ReportHost(pool = pool, activeKey = activeKey)
         }
+        // A271：渠道降级时「↻ 重抓报价（强制）」——只机票页 + 降级时出现（决策3）。
+        // 必须后于 ReportHost 声明：AndroidView/WebView 会盖住先声明的 Compose 元素（真机验证）。
+        // 冷银描边按钮，沿用主按钮语言，不引入日盈青绿。点按走 MainActivity 的
+        // 双保险避让 → dispatch --force → 轮询（B13 不发信、A119 不双写）。
+        if (channelDegraded && isFlightPage) {
+            ForceRefreshCard(refreshing = refreshing, onClick = onForceRefresh,
+                modifier = Modifier.align(Alignment.TopCenter))
+        }
         // A266：天气页真坐标入口已收敛到首页「本机真值设置」独立页，此处不再放小字热区，
         // 避免浏览报告时误触。配置逻辑保留在独立页，复用 LiveWeatherConfig 同一套 API。
         // 下拉刷新 indicator：拖拽时跟手下移显示进度圈，松手后由 refreshing 接管持续转圈。
@@ -597,6 +617,44 @@ internal fun ReportPage(
                         strokeWidth = 2.dp
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * A271 机票渠道降级「↻ 重抓报价（强制）」卡片——独立抽出供报告页与真预览快照共用（真代码同源）。
+ * 冷银描边、沿用主按钮语言，不引入日盈青绿。仅降级时显示；refreshing 时禁用点击并显示转圈。
+ */
+@Composable
+internal fun ForceRefreshCard(
+    refreshing: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
+            .clickable(enabled = !refreshing) { onClick() },
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f)),
+        border = CardDefaults.outlinedCardBorder()
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("↻", fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f)) {
+                Text("重抓报价（强制）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface)
+                Text("渠道降级时立刻重新抓取五家官网，避开定时抓取窗口后生效",
+                    fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (refreshing) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
             }
         }
     }

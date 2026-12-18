@@ -171,7 +171,7 @@ jobs:
           PY
 
       - name: Generate flight config from secret
-        if: steps.task.outputs.id == 'flight'
+        if: steps.task.outputs.id == 'flight' || steps.task.outputs.id == 'flight_both'
         env:
           FLIGHT_TOKEN: ${{ secrets.FLIGHT_TOKEN }}
         run: |
@@ -185,6 +185,23 @@ jobs:
           json.dump(cfg, open(dst, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
           print("flight config:", "OK" if tok else "NO TOKEN")
           PY
+
+      # A272：返程重抓的日期窗口从云端任务回读。云端若没有独立返程任务
+      # （USER_MANAGED_OPTIONAL_TASKS），退回首个启用的去程机票任务 id，
+      # 保证 check.py --route return 的 apply_return_route 能读到合法窗口。
+      - name: Resolve return task id
+        if: steps.task.outputs.id == 'flight_both'
+        run: |
+          TID=$(python - <<'PY'
+          import json
+          tasks = json.load(open('backend/config/tasks.json', encoding='utf-8')).get('tasks', [])
+          ret = [t for t in tasks if 'return' in (t.get('tags') or []) and t.get('enabled', True)]
+          out = [t for t in tasks if 'flight' in (t.get('tags') or []) and t.get('enabled', True)]
+          print((ret or out or [{}])[0].get('id', 'flight_2330'))
+          PY
+          )
+          echo "RETURN_TASK_ID=$TID" >> $GITHUB_ENV
+          echo "A272 return task id: $TID"
 
       - name: Refresh weather report (no mail)
         if: steps.task.outputs.id == 'weather'
@@ -231,23 +248,44 @@ jobs:
           exit 1
 
       - name: Refresh flight report (no mail)
-        if: steps.task.outputs.id == 'flight'
+        if: steps.task.outputs.id == 'flight' || steps.task.outputs.id == 'flight_both'
         working-directory: backend/scripts/rebuild/flight
         run: |
           # check.py 会 import guard/notify.py，后者 import wb_common（在 scripts/shared/）。
           # check.py 自己只把 guard/ 和 scripts/ 加进 sys.path，没加 scripts/shared/，
           # 直接调它必须显式补 shared 的绝对路径，否则 No module named 'wb_common'。
           export PYTHONPATH="$GITHUB_WORKSPACE/backend/scripts/shared:$PYTHONPATH"
+          # B13：重算链路全程不发信、不写 APP 通知（A272 两程并发时更必须，
+          # 否则两个 check.py 并发写同一 notices.json 会互相覆盖）。
+          export FLIGHT_NO_MAIL=1
+          export FLIGHT_NO_NOTICE=1
+          if [ "${{ steps.task.outputs.id }}" = "flight_both" ]; then
+            # A272：一次 dispatch 并行重抓去程+返程，共用已初始化的 Python/chromium 环境，
+            # 比两次 dispatch 少付一次 apt/pip/浏览器准备，用户等待时间最短。
+            # 去程写 flight.html+state.json，返程写 flight_return.html+state_return.json，产物隔离。
+            LOGS="$RUNNER_TEMP/flight_check.log $RUNNER_TEMP/flight_return_check.log"
+            python check.py --dry --force > "$RUNNER_TEMP/flight_check.log" 2>&1 & p1=$!
+            python check.py --dry --force --route return --task-id "$RETURN_TASK_ID" \
+              > "$RUNNER_TEMP/flight_return_check.log" 2>&1 & p2=$!
+            rc1=0; wait $p1 || rc1=$?
+            rc2=0; wait $p2 || rc2=$?
+            echo "A272 flight rc=$rc1 / return rc=$rc2"
+            cat "$RUNNER_TEMP/flight_check.log"
+            cat "$RUNNER_TEMP/flight_return_check.log"
+          else
+            LOGS="$RUNNER_TEMP/flight_check.log"
+            python check.py --dry --force 2>&1 | tee "$RUNNER_TEMP/flight_check.log"
+          fi
           # A43：捕获输出，检测到机会榜全同分退化（state 缺失）时让本步红灯，
           # 绝不把坏报告 commit 上云覆盖好版本。
-          python check.py --dry --force 2>&1 | tee "$RUNNER_TEMP/flight_check.log"
-          if grep -q 'FLIGHT_SCORE_DEGENERATE' "$RUNNER_TEMP/flight_check.log"; then
-            echo "ERROR: 机会分退化（state.json 缺失导致价格/突破分归零），拒绝覆盖好报告"
-            exit 1
-          fi
-          # 主流程标记必须出现，否则等于静默空跑。
-          grep -qE 'FLIGHT_OK|FLIGHT_NO_SOURCE|FLIGHT_NO_DATA' "$RUNNER_TEMP/flight_check.log" \
-            || { echo "ERROR: check.py 未产出结束标记"; exit 1; }
+          for log in $LOGS; do
+            if grep -q 'FLIGHT_SCORE_DEGENERATE' "$log"; then
+              echo "ERROR: 机会分退化（state 缺失导致价格/突破分归零），拒绝覆盖好报告"
+              exit 1
+            fi
+            grep -qE 'FLIGHT_OK|FLIGHT_NO_SOURCE|FLIGHT_NO_DATA' "$log" \
+              || { echo "ERROR: check.py 未产出结束标记: $log"; exit 1; }
+          done
 
       # A195/F14 最后闸门（2026-12-11）：ETF 重建完成后独立校验落地报告两日期。
       # 即使前面的份额门禁因边界情况漏过，这一步也能拦住"行情新/净申赎旧"的残缺
@@ -277,7 +315,11 @@ jobs:
       # 盖上「更新时间：YYYY-MM-DD HH:MM」（北京时间）。时间前进 = 本次重算真的落地。
       # 必须在 manifest 重建之前，否则清单记的是盖章前的 sha，下次 freshness 守卫失败。
       - name: Stamp report update time
-        run: python backend/scripts/shared/stamp_update_time.py "${{ steps.task.outputs.id }}"
+        run: |
+          python backend/scripts/shared/stamp_update_time.py "${{ steps.task.outputs.id }}"
+          if [ "${{ steps.task.outputs.id }}" = "flight_both" ]; then
+            python backend/scripts/shared/stamp_update_time.py flight_return
+          fi
 
       - name: Rebuild artifact manifest
         # 重算脚本改了 reports/*.html 但不会更新 .manifest.json；
@@ -288,11 +330,13 @@ jobs:
       # A111 效率改造（2026-12-10）：云端重算在同一个 job 内同时产出 backend 与
       # APP 内置两份报告，根治 v73 那次「workflow 只更新 backend、app assets 留旧
       # CSS → CI preflight 两份排版比对失败」的人工同步盲区。只同步本 workflow
-      # 负责的三份重算产物；flight_return 等不由本 workflow 写入的文件不碰。
+      # 负责的重算产物；A272 flight_both 额外同步返程，其余任务不碰 flight_return。
       - name: Sync APP asset reports
         run: |
           mkdir -p app/app/src/main/assets/reports
-          for name in weather etf flight; do
+          NAMES="weather etf flight"
+          if [ "${{ steps.task.outputs.id }}" = "flight_both" ]; then NAMES="$NAMES flight_return"; fi
+          for name in $NAMES; do
             cp "backend/data/reports/${name}.html" "app/app/src/main/assets/reports/${name}.html"
             cmp -s "backend/data/reports/${name}.html" "app/app/src/main/assets/reports/${name}.html" \
               || { echo "ERROR: ${name}.html 两份产物不同步"; exit 1; }

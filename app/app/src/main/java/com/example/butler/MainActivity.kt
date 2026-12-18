@@ -446,27 +446,16 @@ class MainActivity : ComponentActivity() {
                 hoistedWebPool = reportWebHost.pool,
                 hoistedFirstFrame = reportWebHost.reportFirstFrame,
                 onBack = { showResults = false; jumpReport = -1; jumpTab = -1 },
-                // 下拉刷新（2026-11-28 用户新方案）：
-                //  - 天气：APP 直抓 gd121 实况，1-3 秒更新实况条 + 时间戳（秒级）；
-                //  - ETF/机票：下拉手势已禁用，数据由云端定时拉取（ETF 每天1次、机票每天3次）。
-                // 转圈只在报告页顶部，不遮全屏；任何失败都不卡死。
+                // 下拉刷新：天气秒级直抓；ETF/机票只重拉云端已生成报告（不发信、不重抓）。
                 onReportRefresh = { key ->
                     if (!reportRefreshGuard.compareAndSet(false, true)) return@ResultsScreen
                     reportRefreshing = true
                     lifecycleScope.launch {
                         try {
                             if (key == "weather") {
-                                // 天气实况秒级直抓（不触发云端重算、不发邮件）。
                                 val now = com.example.butler.data.LiveWeather.fetch(this@MainActivity)
-                                if (now == null) {
-                                    Toast.makeText(this@MainActivity, "实况获取失败，数据源暂时不可用", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    val unchanged = liveWeather?.signature() == now.signature()
-                                    liveWeather = now
-                                    val msg = if (unchanged) "实况无变化（${now.stamp} 已核对）"
-                                              else "实况已更新 ${now.stamp}"
-                                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                                }
+                                if (now == null) Toast.makeText(this@MainActivity, "实况获取失败，数据源暂时不可用", Toast.LENGTH_SHORT).show()
+                                else { val same = liveWeather?.signature() == now.signature(); liveWeather = now; Toast.makeText(this@MainActivity, if (same) "实况无变化（${now.stamp} 已核对）" else "实况已更新 ${now.stamp}", Toast.LENGTH_SHORT).show() }
                             } else {
                                 // A88 P0：loadReportHtml 内含阻塞网络 IO 最长 20s，必须切 IO 线程，否则 ANR。
                                 val before = reports[key]
@@ -488,10 +477,21 @@ class MainActivity : ComponentActivity() {
                             }
                         } catch (e: Exception) {
                             android.util.Log.w("ButlerRefresh", "refresh failed: ${e.message}")
-                        } finally {
-                            reportRefreshGuard.set(false)
-                            reportRefreshing = false
-                        }
+                        } finally { reportRefreshGuard.set(false); reportRefreshing = false }
+                    }
+                },
+                // A271/A272：机票降级强制重抓——避让在 ReportRefresh；一次重抓两程都拉回上屏。
+                onForceRefresh = { key ->
+                    if (!reportRefreshGuard.compareAndSet(false, true)) return@ResultsScreen
+                    reportRefreshing = true
+                    lifecycleScope.launch {
+                        try {
+                            val r = withContext(Dispatchers.IO) { com.example.butler.data.ReportRefresh.forceRefreshFlight(this@MainActivity, key) }
+                            Toast.makeText(this@MainActivity, r.reason, Toast.LENGTH_LONG).show()
+                            if (r.ok) { val f = withContext(Dispatchers.IO) { com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, "flight") }; val b = withContext(Dispatchers.IO) { com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, "flight_return") }; if (f.isNotBlank()) reports = reports + ("flight" to f); if (b.isNotBlank()) reports = reports + ("flight_return" to b) }
+                        } catch (e: Exception) {
+                            android.util.Log.w("ButlerForceRefresh", "force failed: ${e.message}")
+                        } finally { reportRefreshGuard.set(false); reportRefreshing = false }
                     }
                 },
                 onDismissNotice = { row ->

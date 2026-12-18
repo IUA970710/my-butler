@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.butler.DarkColors
 import com.example.butler.data.CloudTask
 import com.example.butler.data.LocalTask
@@ -147,5 +148,40 @@ class HomeCardSnapshotTest {
             }
         }
         composeRule.onRoot().captureRoboImage("${shots}AppStateView_dark.png")
+    }
+
+    @Test
+    fun forceRefreshCard_dark_renderedFromRealCode() {
+        // A271：机票渠道降级「重抓报价」按钮真渲染（深色），与报告页共用同一个 ForceRefreshCard。
+        composeRule.setContent {
+            MaterialTheme(colorScheme = DarkColors) {
+                Column(Modifier.background(MaterialTheme.colorScheme.background).padding(12.dp)) {
+                    Text("机票监控 · 渠道降级", color = MaterialTheme.colorScheme.error,
+                        fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    ForceRefreshCard(refreshing = false, onClick = {})
+                    Spacer(Modifier.height(8.dp))
+                    ForceRefreshCard(refreshing = true, onClick = {})
+                }
+            }
+        }
+        composeRule.onRoot().captureRoboImage("${shots}ForceRefreshCard_dark.png")
+    }
+
+    @Test
+    fun forceRefreshCard_light_renderedFromRealCode() {
+        composeRule.setContent {
+            MaterialTheme(colorScheme = LightColorsProposal) {
+                Column(Modifier.background(MaterialTheme.colorScheme.background).padding(12.dp)) {
+                    Text("机票监控 · 渠道降级", color = MaterialTheme.colorScheme.error,
+                        fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    ForceRefreshCard(refreshing = false, onClick = {})
+                    Spacer(Modifier.height(8.dp))
+                    ForceRefreshCard(refreshing = true, onClick = {})
+                }
+            }
+        }
+        composeRule.onRoot().captureRoboImage("${shots}ForceRefreshCard_light.png")
     }
 }

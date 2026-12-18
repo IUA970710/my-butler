@@ -1,8 +1,8 @@
 {
-  "versionCode": 120,
-  "versionName": "0.3.99",
+  "versionCode": 121,
+  "versionName": "0.4.0",
   "asset": "haodong.apk",
-  "sha256": "6c21efcc8ce32e1157d19ce911c3523bbc91d217d37808320c3a977ebd1a619d",
-  "size": 12979893,
-  "notes": "真坐标/真数据入口从报告页移到首页独立设置页，消除误触；清除加二次确认"
+  "sha256": "7dbb0b84cf23c5723d0ed7482586a34b05d1243fa14420b0ded4ca433ed7b61f",
+  "size": 12979889,
+  "notes": "首页入口改名数据导入与配置并补图标，三个设置页标题对比度提升"
 }

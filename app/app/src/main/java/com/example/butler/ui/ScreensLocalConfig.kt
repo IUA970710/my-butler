@@ -204,7 +204,7 @@ private fun ConfigEntryCard(
         Text(icon, style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.padding(horizontal = 8.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(title, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
             Text(
                 subtitle, style = MaterialTheme.typography.labelSmall,
                 color = cs.onSurface

@@ -59,6 +59,12 @@ def test_live_weather_config_is_local_only_and_city_placeholder():
         "独立页清除需二次确认（A266 用户拍板）"
     assert "天气真坐标" in cfg_ui and "未配置" in cfg_ui and "已配置" in cfg_ui, \
         "独立页须显示分区状态标签"
+    # A268：标题/副标题对比度。未显式设色的 Text 继承 LocalContentColor，在深色卡片上偏暗
+    # （用户实机截图反馈）。卡片标题、副标题、ConfigTopBar 三处都必须显式 onSurface。
+    assert "Text(title, fontWeight = FontWeight.SemiBold, color = cs.onSurface)" in cfg_ui, \
+        "配置卡片标题必须显式 onSurface，否则深色卡片上对比度低（A268）"
+    assert cfg_ui.count("color = MaterialTheme.colorScheme.onSurface") >= 2, \
+        "标题栏与说明文字须显式高对比色（A268）"
     # 首页必须有可见入口；天气报告页不得再残留小字热区。
     home = (APP / "ui" / "ScreensHome.kt").read_text(encoding="utf-8")
     assert "数据导入与配置" in home, "首页缺数据导入与配置入口（A266→A267 更名）"

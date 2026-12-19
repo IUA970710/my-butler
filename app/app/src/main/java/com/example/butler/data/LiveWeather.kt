@@ -41,6 +41,29 @@ object LiveWeather {
     private const val RA_BASE = "https://w.gd121.cn/dmz/pm2/output/getDataInterface"
     // A262：真坐标/真 key 不再硬编码，统一从 LiveWeatherConfig（本机导入）读取。
 
+    // A278：气象缺测哨兵值。gd121 实测 5 位 99999；国标 QX/T 515-2019 通用特征值
+    // 999999（缺测）/999998（不观测）/999996（无数据）同样拦截。
+    private val SENTINELS = setOf(99999.0, 999999.0, 999998.0, 999996.0,
+        -999.0, -9999.0, -99999.0)
+
+    /**
+     * A278：数值有效性判定。缺测/哨兵/物理越界一律视为无效。
+     * 与 Python weather_gd._num 同口径，保证 APP 秒更条与云端报告一致。
+     */
+    private fun validDouble(raw: String?, lo: Double, hi: Double): Double? {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty() || s == "null" || s == "NA") return null
+        val v = s.toDoubleOrNull() ?: return null
+        if (v in SENTINELS || v < lo || v > hi) return null
+        return v
+    }
+
+    /** 保留接口原字符串（零视觉变化），仅拦截无效值。 */
+    private fun validText(raw: String?, lo: Double, hi: Double): String {
+        val s = raw?.trim().orEmpty()
+        return if (validDouble(s, lo, hi) != null) s else "—"
+    }
+
     /** 实况数据快照。 */
     data class Now(
         val homeTemp: String,      // 启航 气温
@@ -72,18 +95,22 @@ object LiveWeather {
                 Log.w(TAG, "fetch failed home=${h != null} ride=${r != null}")
                 return@withContext null
             }
+            // A278：十分钟平均风缺测（99999）时降级瞬时风 sk_wp；两者都无效显示 —。
+            // 与 Python 报告 ten_min_txt 降级口径一致。
             val wind10m = formatWind10m(
-                r.optString("sk_ss_wp", ""), r.optString("sk_ss_wd", "")
+                r.optString("sk_ss_wp", ""),
+                r.optString("sk_wp", "")
             )
             // A72：湿度以小程序同款 Ra nowWeather.humidity 为准（真正和小程序一致）；
             // Ra 失败回退老 sk_h（与小程序 JS 的 ?? u.sk_h 兜底一致），绝不显示"—"。
             val rhFromRa = ra.await()
             Now(
-                homeTemp = nvl(h.optString("sk_t", "")),
-                homeFeel = nvl(h.optString("sk_t_feel", "")),
-                homeRh = rhFromRa ?: nvl(h.optString("sk_h", "")),
+                // A278：气温/体感/湿度/AQI 全部经有效值过滤，缺测显示 —，不臆造 99999。
+                homeTemp = validText(h.optString("sk_t", ""), -90.0, 60.0),
+                homeFeel = validText(h.optString("sk_t_feel", ""), -90.0, 60.0),
+                homeRh = rhFromRa ?: validText(h.optString("sk_h", ""), 0.0, 100.0),
                 rideWind10m = wind10m,
-                aqi = nvl(h.optString("pm_aqi", "")),
+                aqi = validText(h.optString("pm_aqi", ""), 0.0, 1000.0),
                 weatherText = nvl(h.optString("sk_s", "")),
                 obsTime = nvl(h.optString("sk_time", "")),
                 stamp = beijingHm()
@@ -123,9 +150,13 @@ object LiveWeather {
         null
     }
 
-    /** 十分钟平均风：m/s + 蒲福风力级（与 Python 端 formatWind10m 口径一致）。 */
-    private fun formatWind10m(msRaw: String, dirRaw: String): String {
-        val ms = msRaw.toDoubleOrNull() ?: return "—"
+    /**
+     * 十分钟平均风：m/s + 蒲福风力级（与 Python 端口径一致）。
+     * A278：ss_wp 缺测时降级瞬时风 sk_wp；两者都无效返回 —。
+     * 物理上限 150 m/s（超此值视为缺测，绝不显示 99999 m/s 12 级）。
+     */
+    private fun formatWind10m(ssRaw: String, wpRaw: String): String {
+        val ms = validDouble(ssRaw, 0.0, 150.0) ?: validDouble(wpRaw, 0.0, 150.0) ?: return "—"
         val level = when {
             ms < 0.3 -> 0
             ms < 1.6 -> 1

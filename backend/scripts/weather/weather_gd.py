@@ -62,13 +62,32 @@ TEXT_TO_WMO = {
 CODE_TO_WMO = {3: 2, 7: 2, 10: 3}
 
 
+# A278：气象缺测哨兵值。gd121 实测 5 位 99999（本次事故根因）；
+# 国标 QX/T 515-2019 通用特征值 999999（缺测）/999998（不观测）/999996（无数据）同样拦截。
+# 这些值一旦漏过就会被当成真值展示（99999 m/s → 12 级），必须全局过滤。
+_MISSING_SENTINELS = frozenset((99999.0, 999999.0, 999998.0, 999996.0,
+                                -999.0, -9999.0, -99999.0))
+
+
 def _num(v, default=None, cast=float):
+    """数值解析：空/NA/缺测哨兵一律返回 default。A278 全局生效，覆盖所有字段。"""
     try:
         if v is None or v == "" or v == "NA":
             return default
-        return cast(v)
+        n = cast(v)
+        if n in _MISSING_SENTINELS:
+            return default
+        return n
     except (TypeError, ValueError):
         return default
+
+
+def _bounded(v, lo, hi, default=None):
+    """A278：物理边界检查。缺测哨兵由 _num 拦截；此处再拦截越界值。"""
+    n = _num(v, default=default)
+    if n is None or n < lo or n > hi:
+        return default
+    return n
 
 
 def _parse_jsonp(raw):
@@ -149,9 +168,10 @@ def normalize(row, key, point, ra_now=None):
     A72：湿度以小程序同款 Ra nowWeather.humidity 为准；Ra 缺失/非法回退老 sk_h。
     """
     # ---- 实况 ----
-    t = _num(row.get("sk_t"))
-    feel = _num(row.get("sk_t_feel"))
-    rh = _num(row.get("sk_h"))
+    # A278：物理边界（气温 -90~60℃ / 湿度 0~100% / 风 0~150m/s / 气压 800~1100hPa）。
+    t = _bounded(row.get("sk_t"), -90, 60)
+    feel = _bounded(row.get("sk_t_feel"), -90, 60)
+    rh = _bounded(row.get("sk_h"), 0, 100)
     # A72：小程序湿度 = Ra nowWeather.humidity（反编译小程序 H5 确认，直接读百分比字段，
     # 不露点反算）。Ra 缺失/非法时回退老 sk_h，绝不显示"—"（A37 精神延续）。
     rh_mini = None
@@ -161,11 +181,13 @@ def normalize(row, key, point, ra_now=None):
             rh_mini = int(cand)
     if rh_mini is None:
         rh_mini = rh  # Ra 失败回退老 sk_h（与小程序 JS 的 ?? u.sk_h 兜底一致）
-    wp = _num(row.get("sk_wp"))          # m/s（瞬时风）
-    ss_wp = _num(row.get("sk_ss_wp"))    # m/s（十分钟平均风，缤纷微天气小程序同款字段）
-    ss_wd = _num(row.get("sk_ss_wd"))    # 十分钟平均风向度数
-    wd = _num(row.get("sk_wd"))          # 瞬时风向度数
-    press = _num(row.get("sk_p"))        # hPa
+    wp = _bounded(row.get("sk_wp"), 0, 150)        # m/s（瞬时风）
+    # A278：缺测哨兵由 _num 全局拦截；此处再加物理上界。降级到瞬时风由报告端
+    # weather_report_html.ten_min_txt 处理，保持 normalize 数据语义不变。
+    ss_wp = _bounded(row.get("sk_ss_wp"), 0, 150)  # m/s（十分钟平均风，缤纷微天气小程序同款字段）
+    ss_wd = _bounded(row.get("sk_ss_wd"), 0, 360)  # 十分钟平均风向度数
+    wd = _bounded(row.get("sk_wd"), 0, 360)        # 瞬时风向度数
+    press = _bounded(row.get("sk_p"), 800, 1100)   # hPa
     now = {
         "temp": t, "feel": feel, "rh": rh, "rh_miniprogram": rh_mini,
         "wind_kmh": wp * 3.6 if wp is not None else None,
@@ -186,14 +208,15 @@ def normalize(row, key, point, ra_now=None):
     }
 
     # ---- 空气质量（两点同格，取到即为基准）----
+    # A278：AQI 0~1000、污染物浓度非负且给物理上界，缺测哨兵由 _num 拦截。
     aqi = {
-        "us_aqi": _num(row.get("pm_aqi")),
-        "pm2_5": _num(row.get("pm_pm25")),
-        "pm10": _num(row.get("pm_pm10")),
-        "co": _num(row.get("pm_co")),
-        "no2": _num(row.get("pm_no2")),
-        "o3": _num(row.get("pm_o3")),
-        "so2": _num(row.get("pm_so2")),
+        "us_aqi": _bounded(row.get("pm_aqi"), 0, 1000),
+        "pm2_5": _bounded(row.get("pm_pm25"), 0, 5000),
+        "pm10": _bounded(row.get("pm_pm10"), 0, 10000),
+        "co": _bounded(row.get("pm_co"), 0, 50000),
+        "no2": _bounded(row.get("pm_no2"), 0, 5000),
+        "o3": _bounded(row.get("pm_o3"), 0, 5000),
+        "so2": _bounded(row.get("pm_so2"), 0, 5000),
         "grade": row.get("pm_q") or "",
         "time": row.get("pm_time") or "",
     }

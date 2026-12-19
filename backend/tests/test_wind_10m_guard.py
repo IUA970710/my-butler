@@ -27,8 +27,9 @@ def _body(src, start, end):
 
 def test_normalize_exposes_ten_min_avg_wind():
     body = _body(GD, "def normalize(", "def fetch_both(")
-    assert 'ss_wp = _num(row.get("sk_ss_wp"))' in body, \
-        "normalize 必须抓 sk_ss_wp（十分钟平均风）"
+    # A278：必须抓 sk_ss_wp 且带物理边界（0~150 m/s），缺测哨兵由 _num 全局拦截。
+    assert 'ss_wp = _bounded(row.get("sk_ss_wp"), 0, 150)' in body, \
+        "normalize 必须抓 sk_ss_wp（十分钟平均风）并做物理边界检查"
     assert '"wind_10m_avg_ms": ss_wp' in body, \
         "归一化结构必须暴露 wind_10m_avg_ms 供报告取用"
     assert '"wind_10m_avg_kmh"' in body, "必须同时给出 km/h 供风级换算"

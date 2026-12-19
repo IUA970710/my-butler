@@ -44,8 +44,9 @@ def test_android_reads_ra_humidity_miniprogram_true_value():
     assert "encrypted=0" in s, "Ra 接口必须明文取数"
     assert "nowWeather" in s and 'optString("humidity"' in s, \
         "APP 必须直接读 nowWeather.humidity（小程序真值）"
-    assert "homeRh = rhFromRa ?: nvl(h.optString(\"sk_h\"" in s, \
-        "homeRh 必须 Ra 优先、失败回退 sk_h（与小程序 ?? u.sk_h 一致）"
+    # A278：回退 sk_h 仍须 Ra 优先，但改走 validText 过滤缺测哨兵（防 99999% 湿度）。
+    assert 'homeRh = rhFromRa ?: validText(h.optString("sk_h"' in s, \
+        "homeRh 必须 Ra 优先、失败回退 sk_h 且经有效值过滤（与小程序 ?? u.sk_h 一致）"
     # 禁止露点反算再冒充小程序口径（历史 A32 手段已证伪）
     assert "17.625" not in s, "禁止 Magnus 露点反算系数残留"
     assert "243.04" not in s, "禁止 Magnus 露点反算系数残留"

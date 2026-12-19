@@ -29,6 +29,7 @@ import json
 import time
 import datetime
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)                 # rebuild/
@@ -336,7 +337,9 @@ def collect(cfg, dates, only=None):
       2. 兜底结果写独立 status 键 travelpayouts_fallback_<code>，可追溯。
     """
     offers, status, active = [], {}, []
-    for mod in sources.load_all():
+    all_mods = sources.load_all()
+    jobs = []
+    for mod in all_mods:
         name = getattr(mod, 'NAME', mod.__name__)
         if only and name != only:
             continue
@@ -345,19 +348,34 @@ def collect(cfg, dates, only=None):
             status[name] = why
             continue
         active.append(name)
+        jobs.append((name, mod))
+
+    def _run(job):
+        """单渠道失败只影响自己；各渠道 fetch 内自建 playwright 实例（官方线程规则）。"""
+        name, mod = job
         t0 = time.time()
         try:
             got, note = mod.fetch(cfg, dates)
         except Exception:
             got, note = [], '异常 %s' % traceback.format_exc()[-120:]
-        status[name] = '%s（%d 条，%.1fs）' % (note, len(got), time.time() - t0)
+        return name, got, note, time.time() - t0
+
+    # A276：7 个渠道原本串行，实测单源 0.3–26s、合计 ~60s；不同渠道不同 host，
+    # 有界并发 4 不会给任一站点加压。map 保序，status/offers 顺序与串行版完全一致。
+    if len(jobs) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
+            results = list(pool.map(_run, jobs))
+    else:
+        results = [_run(j) for j in jobs]
+    for name, got, note, elapsed in results:
+        status[name] = '%s（%d 条，%.1fs）' % (note, len(got), elapsed)
         for o in got:
             o['source'] = name
             offers.append(o)
 
     # A73：官网航司渠道掉线 → 聚合源单航司兜底。config 里 sources.<name> 可配
     # fallback_airline 指定兜底航司；未配置则不启用（保持旧行为，零副作用）。
-    tp_mod = next((m for m in sources.load_all()
+    tp_mod = next((m for m in all_mods
                    if getattr(m, 'NAME', '') == 'travelpayouts'), None)
     if tp_mod is not None and tp_mod.ready(cfg)[0]:
         for name, s in (cfg.get('sources') or {}).items():

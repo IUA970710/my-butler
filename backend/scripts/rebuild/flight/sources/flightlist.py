@@ -21,8 +21,13 @@
   新增航司只需加一个查询器 + @_register(code)，不动主流程。
 """
 import re
+from concurrent.futures import ThreadPoolExecutor
 
 NAME = 'flightlist'
+# A276：同一航司官网是单 host，并发上限 2（成熟爬虫惯例：按 host 限流，
+# 不把 8 个 worker 全砸到一个站点）。Playwright 官方要求多线程下每线程自建
+# playwright 实例——_query_hainan 每次调用都 `with sync_playwright()`，合规。
+MAX_DATE_WORKERS = 2
 _QUERY = {}
 
 
@@ -127,7 +132,16 @@ def _query_hainan(cfg, date):
             dp.press('Tab')
             page.wait_for_timeout(300)
             page.get_by_text('搜索航班', exact=True).first.click()
-            page.wait_for_timeout(12000)
+            # A276：原固定 sleep 12s 是最大耗时点。改为等结果卡片出现（成熟做法：
+            # wait_for_selector 而非盲等），快则 2–4s 返回；无结果仍等到 12s 上限，
+            # 语义与旧版一致（空列表 → 保留原报价或剔除，视有无直飞而定）。
+            try:
+                page.wait_for_function(
+                    "() => document.querySelectorAll('.flight-info').length > 0",
+                    timeout=12000)
+                page.wait_for_timeout(300)   # 价格文本异步补齐的短稳定窗
+            except Exception:
+                pass
             rows = page.evaluate(_HAINAIN_CARD_JS)
             return parse_hainan_cards(rows)
         finally:
@@ -149,7 +163,8 @@ def verify_offers(cfg, offers, threshold=None):
         return offers, '精查不可用（%s）' % why
     cache, out = {}, []
     replaced = dropped = failed = 0
-    for o in offers:
+
+    def _candidate(o):
         code = str(o.get('airline') or '').upper()
         date = o.get('date')
         try:
@@ -157,15 +172,38 @@ def verify_offers(cfg, offers, threshold=None):
         except (TypeError, ValueError):
             price = 0
         if code not in _QUERY or not date or price > threshold:
+            return None
+        return (code, date), price
+
+    # A276：先收集唯一「航司+日期」键，再按 host 上限并发查询；
+    # 结果按原键回填，判定/替换/剔除逻辑与串行版逐字一致（零语义改动）。
+    keys = []
+    for o in offers:
+        hit = _candidate(o)
+        if hit and hit[0] not in keys:
+            keys.append(hit[0])
+
+    def _query(key):
+        try:
+            return _QUERY[key[0]](cfg, key[1])
+        except Exception:
+            return None
+
+    if len(keys) > 1:
+        with ThreadPoolExecutor(max_workers=min(MAX_DATE_WORKERS, len(keys))) as pool:
+            for key, result in zip(keys, pool.map(_query, keys)):
+                cache[key] = result
+    else:
+        for key in keys:
+            cache[key] = _query(key)
+
+    for o in offers:
+        hit = _candidate(o)
+        if not hit:
             out.append(o)
             continue
-        key = (code, date)
-        if key not in cache:
-            try:
-                cache[key] = _QUERY[code](cfg, date)
-            except Exception:
-                cache[key] = None
-        flights = cache[key]
+        key, price = hit
+        flights = cache.get(key)
         if flights is None:
             failed += 1
             out.append(o)

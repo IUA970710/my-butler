@@ -1,0 +1,26 @@
+# gitleaks 凭证形状扫描配置（A273，2026-12-19）
+#
+# 与现有 PII 门禁分工：
+#   - tools/pii_enforce.py / pii_scan.py = 真值黑名单（邮箱/坐标/财务），防「本人真实信息」外流
+#   - gitleaks = 凭证形状（AWS key / GitHub PAT / 私钥头 / 通用 high-entropy token），
+#     防「任何人的机器凭证」误提交，个人黑名单抓不到这一类
+# 两道闸独立、互不替代；命中即阻断，不静默放行。
+#
+# 误报处理铁律：只允许「按路径或精确模式」窄 allowlist，禁止全局 useDefault=false 或大范围放行。
+# 真命中先轮换凭证再改历史，allowlist 只给已确认的测试夹具/示例值。
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "已审阅的测试夹具与文档示例，不含真实凭证"
+# 测试 fixture 里允许出现明显假的凭证形状（以 FAKE/EXAMPLE/TEST/SAMPLE 为标识）
+regexes = [
+    '''(FAKE|EXAMPLE|TEST|SAMPLE|PLACEHOLDER|YOUR_[A-Z_]+)[A-Za-z0-9_\-]*''',
+    '''ghp_[A-Za-z0-9]{0,6}(FAKE|TEST|EXAMPLE)[A-Za-z0-9]*''',
+]
+paths = [
+    '''_review/''',
+    '''\.workbuddy/''',
+    '''release_local_v[0-9]+\.log''',
+]

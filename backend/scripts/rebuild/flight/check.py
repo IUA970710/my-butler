@@ -113,8 +113,13 @@ def slot_tag(task_id):
 
 def append_app_notice(notices_path, ident_prefix, task_id, title, body, level,
                       score=None, decision_suffix='-flighthit', ident_suffix=''):
-    """追加一条 APP 通知，created_at 严格递增（C2）；写入失败抛异常由调用方兜底。"""
+    """追加一条 APP 通知，created_at 严格递增（C2）；写入失败抛异常由调用方兜底。
+
+    A274：写入前过手机行宽守卫——标题超宽逐级降级、正文按语义折行，恒保价格/航班/判据。
+    """
     import json as _json
+    from shared.notice_width import guard_notice
+    title, body = guard_notice(title, body)
     os.makedirs(os.path.dirname(notices_path), exist_ok=True)
     try:
         with open(notices_path, encoding='utf-8') as f:

@@ -35,4 +35,12 @@ if blocked:
     sys.exit(1)
 print('[PII-GUARD] pre-commit 通过：%d 暂存文件零命中' % len(files))
 "
-exit $?
+pii_rc=$?
+[ "$pii_rc" -ne 0 ] && exit "$pii_rc"
+
+# A273 凭证形状闸（与 PII 真值闸互补）：AWS key / GitHub PAT / 私钥头 / 高熵 token。
+# 纯标准库、无外部依赖；CI 侧由 gitleaks-action 做全树权威扫描。
+cd "$REPO" || exit 1
+python tools/secret_shape_scan.py
+secret_rc=$?
+exit "$secret_rc"

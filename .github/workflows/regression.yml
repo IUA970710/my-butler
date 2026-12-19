@@ -80,3 +80,22 @@ jobs:
         run: |
           python tools/pii_enforce.py
           python tools/pii_enforce.py --all
+
+  # A273 gitleaks 凭证形状扫描：与 PII 黑名单互补——个人黑名单抓不到「通用凭证形状」，
+  # gitleaks 抓不到「本人真实邮箱/坐标」。两道闸独立，缺一不可。
+  # 用官方 action（个人仓库免费；组织仓库才需 license），扫 checkout 全树，
+  # 命中即红灯，不吞失败。allowlist 只在 .gitleaks.toml 按路径/精确模式窄放行。
+  secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks 凭证形状全树扫描
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+          GITLEAKS_ENABLE_COMMENTS: false
+          GITLEAKS_ENABLE_SUMMARY: true

@@ -36,12 +36,12 @@ object LocalNoticeStore {
      * 留空则取当前时间（本地闹钟提醒沿用旧行为）。
      */
     fun add(ctx: Context, id: String, title: String, body: String,
-            level: String = "info", createdAt: String = "") {
+            level: String = "info", createdAt: String = "", taskId: String = "") {
         try {
             val items = all(ctx).toMutableList()
             val created = if (createdAt.isNotBlank()) createdAt else isoNow()
             items.add(NoticeRow(id = id, title = title, body = body,
-                level = level, created_at = created))
+                level = level, created_at = created, task_id = taskId))
             // 去重上限：只保留最近 MAX 条，按时间倒序取前 MAX。
             val trimmed = items.sortedByDescending { it.created_at }.take(MAX)
             prefs(ctx).edit().putString(KEY, gson.toJson(trimmed)).apply()

@@ -47,7 +47,7 @@ def test_finance_does_not_touch_report_pager():
 def test_notice_target_mapping_unchanged():
     """通知点击直达映射保持三类，不因 finance 新增而改写。"""
     src = _s(MAIN)
-    assert "Notifier.targetForTitle(n.title)" in src
+    assert "Notifier.targetForNotice(n.task_id, n.title)" in src
     assert "jumpReport = when (d.target)" in src
     assert '"flight_return" -> 2' in src
 

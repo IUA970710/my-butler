@@ -31,7 +31,7 @@ def test_single_target_mapping_in_notifier():
 def test_pollworker_uses_shared_mapping():
     """真实通知入口必须调用共享映射，禁止散落重复的 when contains。"""
     src = _read("notify/PollWorker.kt")
-    assert "Notifier.targetForTitle(n.title)" in src
+    assert "Notifier.targetForNotice(n.task_id, n.title)" in src
     assert "n.title.contains(" not in src, "PollWorker 不得保留散落的标题映射"
 
 
@@ -39,11 +39,11 @@ def test_all_notice_entries_pass_target():
     """测试弹窗、首页通知卡两个入口都必须带 target，否则点通知只弹窗不跳。"""
     src = _read("MainActivity.kt")
     # 测试弹窗入口 Notifier.show 必须传 target
-    assert "target = Notifier.targetForTitle(n.title)" in src, (
+    assert "target = Notifier.targetForNotice(n.task_id, n.title)" in src, (
         "测试弹窗入口未传 target"
     )
     # 两处共用 → 源码里至少出现两次（测试入口 + 通知卡）
-    assert src.count("Notifier.targetForTitle(n.title)") >= 2, (
+    assert src.count("Notifier.targetForNotice(n.task_id, n.title)") >= 2, (
         "通知卡入口 onOpenNotice 未传 target（应共用 targetForTitle）"
     )
     assert "IncomingNotice(n.title, n.body, n.created_at," in src, (

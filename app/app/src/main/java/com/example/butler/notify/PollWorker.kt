@@ -41,7 +41,7 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
                 runCatching { CloudPollAlarm.cancelConfirmPoll(applicationContext, slot) }
             }
             for (n in fresh) {
-                val target = Notifier.targetForTitle(n.title)
+                val target = Notifier.targetForNotice(n.task_id, n.title)
                 // 2026-11-27 漏弹事故：REPLACE 会取消正在跑的 worker，
                 // 若取消发生在 fetchNew 之后、notify 之前，旧实现会把水位提前推走 → 永久漏弹。
                 // 这里用 NonCancellable 把「弹窗 + 记账」做成一个不可打断的原子动作；
@@ -60,7 +60,8 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
                         // 用云端 n.id 作记录 id（与云端条目同源，合并时按 id 去重只剩一条）；
                         // created_at 用云端原始时间，与通知详情口径一致。写失败静默不影响投递台账。
                         com.example.butler.data.LocalNoticeStore.add(
-                            applicationContext, n.id, n.title, n.body, n.level, n.created_at)
+                            applicationContext, n.id, n.title, n.body, n.level, n.created_at,
+                            taskId = n.task_id)
                         // A107：投递成功后发信号，让执行动态页立即重算、对应报告戳立即刷新。
                         // 不依赖用户 onResume / 下一轮云同步——解决「弹窗了但动态空、戳还是旧」。
                         // emit 内部 tryEmit 不抛异常，绝不影响投递台账。

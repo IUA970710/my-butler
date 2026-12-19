@@ -40,10 +40,13 @@ def _has_critical(s: str) -> bool:
 
 # 逐级降级：从轻到重，每级只删修饰、不动判据。
 _TITLE_DEGRADES = [
-    (re.compile(r"机票比价 无新低 "), "比价无新低 "),
-    (re.compile(r"机票比价 未取到报价"), "比价未取到报价"),
+    # A279：降级绝不能删「机票/ETF/天气」这类类型关键词——APP 曾用标题猜跳转 target，
+    # 旧规则「机票比价→比价」把机票二字删掉，点「查看详情」直接不跳。
+    # 改为删修饰词「最低 」（省 4 半角），类型关键词一条不动。
+    (re.compile(r" 最低 "), " "),
     (re.compile(r"档·复核"), "档复核"),
-    (re.compile(r"【机票复核】"), "【复核】"),
+    (re.compile(r"机票比价 无新低 "), "机票比价无新低 "),
+    (re.compile(r"机票比价 未取到报价"), "机票比价未取到报价"),
 ]
 
 
@@ -63,7 +66,17 @@ def guard_title(title: str, max_width: int = TITLE_MAX_WIDTH) -> str:
     if m and _has_critical(m.group(1)) and display_width(m.group(1)) <= max_width:
         return m.group(1)
     # 兜底：只保留宽度内的末尾（Python 切片按字符，退化时至少不空）。
-    return out[-max_width // 2:]
+    # A279：极端超宽时也必须保住类型关键词，否则 APP 的标题兜底映射失效、点卡片不跳。
+    limit = max_width // 2
+    tail = out[-limit:]
+    for token in ("返程机票", "ETF", "天气", "机票"):
+        if token in out and token not in tail:
+            frag = out[out.index(token):]
+            while len(frag) > len(token) and display_width(frag) > limit:
+                frag = frag[:-1]
+            tail = frag
+            break
+    return tail
 
 
 def guard_body(body: str, line_width: int = BODY_LINE_WIDTH) -> str:
@@ -74,15 +87,19 @@ def guard_body(body: str, line_width: int = BODY_LINE_WIDTH) -> str:
     """
     if not body or display_width(body) <= line_width:
         return body
-    kept, lines = [], []
+    lines, cur = [], ""
     for seg in re.split(r"(?<=[。；])|(?<=，)", body):
         if not seg:
             continue
-        cur = lines[-1] if lines else ""
         if cur and display_width(cur) + display_width(seg) > line_width:
-            lines.append(seg)
+            # 旧实现把 seg 直接 append 后，下一轮又拿 lines[-1] 当 cur 再拼一次，
+            # 导致该段重复（A279 发现）。用独立 cur 变量，push 后从 seg 重新开始。
+            lines.append(cur)
+            cur = seg
         else:
-            lines.append((cur + seg) if cur else seg)
+            cur += seg
+    if cur:
+        lines.append(cur)
     result = "\n".join(lines)
     # 无损校验：去掉换行后必须与原串逐字相同。
     assert result.replace("\n", "") == body, "正文降级不得增删任何字符"

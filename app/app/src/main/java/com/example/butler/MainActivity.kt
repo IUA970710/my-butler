@@ -542,7 +542,7 @@ class MainActivity : ComponentActivity() {
                             Toast.makeText(this@MainActivity, "读取通知失败，请检查网络", Toast.LENGTH_SHORT).show()
                         } else {
                             Notifier.show(this@MainActivity, n.id.hashCode() + 9999, n.title, n.body,
-                                createdAt = n.created_at, target = Notifier.targetForTitle(n.title))
+                                createdAt = n.created_at, target = Notifier.targetForNotice(n.task_id, n.title))
                             // 同时往「执行动态」列表注入一条可见测试卡，方便真机验证左滑删除手势。
                             // 仅内存态、不写云端快照：下次刷新会被真实数据覆盖，不污染单一数据源。
                             // id 用 test- 前缀 + 时间戳保证唯一，避免与真实通知 id 冲突导致去重误伤。
@@ -551,8 +551,7 @@ class MainActivity : ComponentActivity() {
                                 title = n.title,
                                 body = n.body,
                                 level = n.level,
-                                created_at = n.created_at
-                            )
+                                created_at = n.created_at, task_id = n.task_id)
                             notices = listOf(testCard) + notices.filterNot { it.id.startsWith("test-") }
                             showResults = true
                             jumpTab = -1      // 测试卡落在执行动态页（页0），不跳云端任务
@@ -571,7 +570,7 @@ class MainActivity : ComponentActivity() {
                 latestNotice = latestNotice,
                 onOpenNotice = { n ->
                     incomingNotice.value = IncomingNotice(n.title, n.body, n.created_at,
-                        target = Notifier.targetForTitle(n.title))
+                        target = Notifier.targetForNotice(n.task_id, n.title))
                 },
                 onRefresh = {
                     val gen = sync.gen

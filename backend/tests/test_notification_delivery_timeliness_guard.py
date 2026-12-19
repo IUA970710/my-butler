@@ -134,8 +134,8 @@ def test_main_collects_event_and_refreshes_activity_and_report():
 def test_event_target_uses_notifier_mapping():
     """target 口径必须与通知点击跳转一致（复用 Notifier.targetForTitle）。"""
     s = _read(WORKER)
-    assert "val target = Notifier.targetForTitle(n.title)" in s, \
-        "事件 target 必须与通知详情同源，否则报告刷错页"
+    assert "val target = Notifier.targetForNotice(n.task_id, n.title)" in s, \
+        "事件 target 必须与通知详情同源（优先云端 task_id），否则报告刷错页"
     from pathlib import Path as P
     notifier = _read(NOTIFY / "Notifier.kt")
     for key in ("etf", "flight", "flight_return", "weather"):

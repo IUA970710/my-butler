@@ -37,7 +37,30 @@ object Notifier {
         title.contains("ETF") -> "etf"
         title.contains("机票") -> "flight"
         title.contains("天气") || title.contains("窗口复核") || title.contains("窗口核准") -> "weather"
+        // A279：A274 行宽降级会把「机票」二字删掉（「比价无新低」「【复核】」），
+        // 旧云端条目/旧本地缓存仍是这类标题，必须能兜底识别，否则点卡片不跳。
+        title.contains("比价无新低") || title.contains("比价未取到报价") ||
+            (title.contains("比价") && title.contains("未取到报价")) ||
+            (title.contains("档复核") && title.contains("¥")) ||
+            (title.startsWith("【复核】") && title.contains("比价")) -> "flight"
         else -> ""
+    }
+
+    /**
+     * A279 唯一跳转映射（优先于 targetForTitle）：后端 notices.json 本来就有 task_id，
+     * 显式字段不受行宽降级/文案改写影响。未知 task_id（custom-* / manual）回退标题。
+     * 返程机票标题强特征优先，避免 flight_hit 这类 task_id 把返程截成去程。
+     */
+    fun targetForNotice(taskId: String?, title: String): String {
+        if (title.contains("返程机票")) return "flight_return"
+        val byTask = when {
+            taskId.isNullOrBlank() -> ""
+            taskId == "flight_hit" || taskId.startsWith("flight_") -> "flight"
+            taskId == "etf" || taskId.startsWith("etf_") -> "etf"
+            taskId == "weather" || taskId.startsWith("weather_") -> "weather"
+            else -> ""
+        }
+        return byTask.ifBlank { targetForTitle(title) }
     }
 
     fun ensureChannel(context: Context) {

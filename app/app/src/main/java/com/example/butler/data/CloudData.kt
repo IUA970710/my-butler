@@ -13,7 +13,10 @@ data class NoticeRow(
     val title: String,
     val body: String,
     val level: String,
-    val created_at: String
+    val created_at: String,
+    // A279：云端 notices.json 本来就有 task_id，旧代码丢弃导致首页通知卡只能靠标题猜 target
+    // → A274 行宽降级删掉「机票」二字后点「查看详情」不跳。可空以兼容旧本地缓存/旧云端条目。
+    val task_id: String? = null
 )
 
 /** 云端拉取结果：失败时不返回空数据覆盖本地缓存。 */

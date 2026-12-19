@@ -1,8 +1,8 @@
 {
-  "versionCode": 125,
-  "versionName": "0.4.4",
+  "versionCode": 126,
+  "versionName": "0.4.5",
   "asset": "haodong.apk",
-  "sha256": "46955928231d45305ffb1693cae108b414310a2d760e4ca77271a8709a160fb8",
-  "size": 12979865,
-  "notes": "修复16:00机票18点才弹；机票抓数39s→24s提速38.5%；7渠道并发+等条件非盲等"
+  "sha256": "73c2942f175478d4ec54b784262f686da25a9e0c4f30bb0b5e07a08f79fc053f",
+  "size": 12980049,
+  "notes": "修复真机风速99999.0m/s 12级；Kotlin+Python双端过滤99999/国标哨兵+物理边界；风速缺测降级瞬时风"
 }

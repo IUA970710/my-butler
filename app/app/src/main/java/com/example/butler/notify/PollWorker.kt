@@ -2,6 +2,7 @@ package com.example.butler.notify
 
 import android.content.Context
 import androidx.work.Constraints
+import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -22,10 +23,23 @@ import java.util.concurrent.TimeUnit
  *  5 分钟是量化后的推荐值：最坏延迟从 15min 降到 5min；3min 边际收益低、耗电多 60%。 */
 class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
     override fun doWork(): Result = runBlocking {
+        // A275：只有闹钟触发的轮询带 slot；APP 启动/前台服务/周期轮询不带，
+        // 不会意外展开二次确认链。
+        val slot = inputData.getString(CloudPollReceiver.EXTRA_SLOT).orEmpty()
+        val confirm = inputData.getBoolean(CloudPollReceiver.EXTRA_CONFIRM, false)
         // 云端执行结果通知（本地任务提醒由 AlarmManager 独立负责）
         try {
             val repo = NoticeRepository(applicationContext)
             val fresh = repo.fetchNew()
+            if (fresh.isEmpty()) {
+                // 主闹钟拉空：2 分钟后确认一次；确认阶段仍空则到此为止（不无限续排）。
+                if (slot.isNotBlank() && !confirm) {
+                    runCatching { CloudPollAlarm.scheduleConfirmPoll(applicationContext, slot) }
+                }
+            } else if (slot.isNotBlank()) {
+                // 其它路径已投递成功，撤掉可能残留的确认闹钟，避免无意义二次拉取。
+                runCatching { CloudPollAlarm.cancelConfirmPoll(applicationContext, slot) }
+            }
             for (n in fresh) {
                 val target = Notifier.targetForTitle(n.title)
                 // 2026-11-27 漏弹事故：REPLACE 会取消正在跑的 worker，
@@ -82,12 +96,19 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
         /** 立即执行一次轮询（APP 启动/前台服务每 5 分钟调用）。
          *  2026-11-27 起改为 APPEND_OR_REPLACE：REPLACE 会掐掉正在投递通知的 worker，
          *  造成"执行动态有、通知栏没有"。追加不打断在跑的那次，重复触发由投递台账去重。 */
-        fun triggerNow(context: Context) {
+        fun triggerNow(context: Context, slot: String = "", confirm: Boolean = false) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED).build()
+            val input = Data.Builder()
+                .putString(CloudPollReceiver.EXTRA_SLOT, slot)
+                .putBoolean(CloudPollReceiver.EXTRA_CONFIRM, confirm)
+                .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
                 WORK_NOW, ExistingWorkPolicy.APPEND_OR_REPLACE,
-                OneTimeWorkRequestBuilder<PollWorker>().setConstraints(constraints).build()
+                OneTimeWorkRequestBuilder<PollWorker>()
+                    .setInputData(input)
+                    .setConstraints(constraints)
+                    .build()
             )
         }
     }

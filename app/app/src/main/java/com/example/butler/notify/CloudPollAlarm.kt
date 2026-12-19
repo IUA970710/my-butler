@@ -27,21 +27,45 @@ import java.util.Calendar
  */
 object CloudPollAlarm {
     private const val REQ_BASE = 0x6E00
+    // A275：确认闹钟独立 requestCode 段，rescheduleAll 只重排主闹钟，
+    // 不会把刚排上的短间隔确认一起取消。
+    private const val REQ_CONFIRM_BASE = 0x6F00
     private const val GRACE_MIN = 3   // 目标时刻后 3 分钟拉，覆盖云端执行+落库延迟
+    const val CONFIRM_DELAY_MIN = 2   // A275：拉空后 2 分钟再确认一次，覆盖机票慢抓数
     private const val ACTION = "com.example.butler.CLOUD_POLL_FIRE"
 
     private fun alarmManager(ctx: Context) = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+    /** 档位 → requestCode 序号。固定 6 档用 0..5；自定义槽用 100+i，与原 6 档隔离。 */
+    private fun slotIndex(ctx: Context, slot: String): Int {
+        val fixed = CloudTaskStore.TIME_SLOTS.indexOfFirst { it.first == slot }
+        if (fixed >= 0) return fixed
+        val custom = Preferences.getCloudCustomSlots(ctx).split(",")
+            .map { it.trim() }.filter { CloudTaskStore.parseSlot(it) != null }
+        return 100 + custom.indexOf(slot).coerceAtLeast(0)
+    }
+
+    private fun flags(): Int = PendingIntent.FLAG_UPDATE_CURRENT or
+        (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
 
     private fun pendingIntent(ctx: Context, slot: String): PendingIntent {
         val intent = Intent(ctx, CloudPollReceiver::class.java).apply {
             action = ACTION
             putExtra(CloudPollReceiver.EXTRA_SLOT, slot)
         }
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
         // 每个档位独立 requestCode，避免 FLAG_UPDATE_CURRENT 互相覆盖。
-        val idx = CloudTaskStore.TIME_SLOTS.indexOfFirst { it.first == slot }.coerceAtLeast(0)
-        return PendingIntent.getBroadcast(ctx, REQ_BASE + idx, intent, flags)
+        return PendingIntent.getBroadcast(ctx, REQ_BASE + slotIndex(ctx, slot), intent, flags())
+    }
+
+    /** A275：拉空后的确认闹钟。带 EXTRA_CONFIRM，worker 不会再排第三轮。 */
+    private fun confirmPendingIntent(ctx: Context, slot: String): PendingIntent {
+        val intent = Intent(ctx, CloudPollReceiver::class.java).apply {
+            action = ACTION
+            putExtra(CloudPollReceiver.EXTRA_SLOT, slot)
+            putExtra(CloudPollReceiver.EXTRA_CONFIRM, true)
+        }
+        return PendingIntent.getBroadcast(
+            ctx, REQ_CONFIRM_BASE + slotIndex(ctx, slot), intent, flags())
     }
 
     /** 档位标签（HH:mm）→ 目标时刻 + GRACE_MIN 的当日毫秒；已过则取次日。 */
@@ -61,7 +85,25 @@ object CloudPollAlarm {
     }
 
     private fun scheduleAt(ctx: Context, slot: String, triggerAt: Long) {
-        val pi = pendingIntent(ctx, slot)
+        scheduleIntentAt(ctx, pendingIntent(ctx, slot), triggerAt)
+    }
+
+    /** A275：主闹钟拉空后由 worker 调用；只确认一次，确认阶段不再排。 */
+    fun scheduleConfirmPoll(ctx: Context, slot: String) {
+        if (slot.isBlank()) return
+        val triggerAt = Calendar.getInstance().apply {
+            add(Calendar.MINUTE, CONFIRM_DELAY_MIN)
+        }.timeInMillis
+        scheduleIntentAt(ctx.applicationContext, confirmPendingIntent(ctx.applicationContext, slot), triggerAt)
+    }
+
+    /** A275：任何路径已投递成功则撤掉可能残留的确认闹钟，避免无意义二次拉取。 */
+    fun cancelConfirmPoll(ctx: Context, slot: String) {
+        if (slot.isBlank()) return
+        alarmManager(ctx.applicationContext).cancel(confirmPendingIntent(ctx.applicationContext, slot))
+    }
+
+    private fun scheduleIntentAt(ctx: Context, pi: PendingIntent, triggerAt: Long) {
         val am = alarmManager(ctx)
         // A61 三级 fallback：setAlarmClock → setExactAndAllowWhileIdle → set。
         // 精确通道都不可用时宁可晚几分钟也不排到过去（A61 本地提醒同款语义）。
@@ -87,31 +129,9 @@ object CloudPollAlarm {
         CloudTaskStore.TIME_SLOTS.forEach { (slot, _) ->
             scheduleAt(ctx, slot, nextTrigger(slot, now))
         }
-        // 自定义时间的 requestCode 从 100 起，与原 6 档互不覆盖。
+        // 自定义时间走同一 scheduleAt：requestCode 从 100 起，与原 6 档互不覆盖。
         val custom = Preferences.getCloudCustomSlots(ctx).split(",")
             .map { it.trim() }.filter { CloudTaskStore.parseSlot(it) != null }
-        custom.forEachIndexed { i, slot ->
-            val idx = 100 + i
-            val intent = Intent(ctx, CloudPollReceiver::class.java).apply {
-                action = ACTION
-                putExtra(CloudPollReceiver.EXTRA_SLOT, slot)
-            }
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
-            val pi = PendingIntent.getBroadcast(ctx, REQ_BASE + idx, intent, flags)
-            try {
-                am(ctx).setAlarmClock(AlarmManager.AlarmClockInfo(nextTrigger(slot, now), pi), pi)
-            } catch (e: Exception) {
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
-                        am(ctx).setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextTrigger(slot, now), pi)
-                    else am(ctx).setExact(AlarmManager.RTC_WAKEUP, nextTrigger(slot, now), pi)
-                } catch (e2: SecurityException) {
-                    am(ctx).set(AlarmManager.RTC_WAKEUP, nextTrigger(slot, now), pi)
-                }
-            }
-        }
+        custom.forEach { slot -> scheduleAt(ctx, slot, nextTrigger(slot, now)) }
     }
-
-    private fun am(ctx: Context) = alarmManager(ctx)
 }

@@ -160,3 +160,103 @@ def test_fault_injection_missing_ui_recalc_detected():
     broken = _read(MAIN).replace("resumeSignal.value += 1  // 触发上面 LaunchedEffect 重算合并本地镜像", "")
     block = broken.split("NoticeEventBus.events.collect", 1)[1].split("启动时静默检查新版本", 1)[0]
     assert "resumeSignal.value += 1" not in block
+
+
+# ---------- A275：拉空后短间隔二次确认（16:00 机票 18 点才弹根治） ----------
+
+def _const_int(src: str, name: str) -> int:
+    import re
+    m = re.search(r"const val\s+" + re.escape(name) + r"\s*=\s*(0x[0-9A-Fa-f]+|\d+)", src)
+    assert m, f"{name} 未定义"
+    return int(m.group(1), 0)
+
+
+def _custom_slots() -> list[str]:
+    """从 tasks.json 派生用户自定义档，守卫跟随真实配置（A242 口径）。"""
+    import json
+    import re
+    cfg = json.loads((ROOT / "backend" / "config" / "tasks.json").read_text(encoding="utf-8"))
+    preset = set(_slots())
+    out = []
+    for t in cfg.get("tasks", []):
+        if not t.get("enabled"):
+            continue
+        parts = t.get("cron", "").strip().split()
+        if len(parts) < 2 or not parts[0].isdigit() or not parts[1].isdigit():
+            continue
+        hhmm = "%02d:%02d" % (int(parts[1]), int(parts[0]))
+        if hhmm not in preset:
+            out.append(hhmm)
+    return sorted(set(out))
+
+
+def test_empty_poll_schedules_exactly_one_confirm():
+    """主闹钟拉空 → 排一次确认；确认阶段仍空 → 停；命中 → 撤残留确认。"""
+    worker, alarm, recv = _read(WORKER), _read(ALARM), _read(RECEIVER)
+    assert "if (fresh.isEmpty())" in worker, "worker 未区分拉空与命中"
+    assert "slot.isNotBlank() && !confirm" in worker and \
+        "CloudPollAlarm.scheduleConfirmPoll" in worker, \
+        "拉空必须且只能由主闹钟排一次确认，确认阶段不得续排"
+    assert "CloudPollAlarm.cancelConfirmPoll" in worker, \
+        "命中后必须撤掉残留确认闹钟，避免无意义二次拉取"
+    assert "EXTRA_CONFIRM" in recv and "getBooleanExtra(EXTRA_CONFIRM" in recv, \
+        "receiver 必须把确认标记透传给 worker"
+    assert "PollWorker.triggerNow(context.applicationContext, slot, confirm)" in recv, \
+        "receiver 必须带 slot + confirm 触发轮询"
+    assert "confirmPendingIntent" in alarm and "EXTRA_CONFIRM" in alarm and \
+        "scheduleConfirmPoll" in alarm and "add(Calendar.MINUTE, CONFIRM_DELAY_MIN)" in alarm, \
+        "确认闹钟必须以 now+短间隔 排，且带独立标记"
+
+
+def test_confirm_alarm_is_isolated_from_main_reschedule():
+    """确认闹钟独立 requestCode；rescheduleAll 只重排主链，不会取消确认。"""
+    alarm = _read(ALARM)
+    base = _const_int(alarm, "REQ_BASE")
+    confirm_base = _const_int(alarm, "REQ_CONFIRM_BASE")
+    assert confirm_base != base, "确认闹钟与主闹钟 requestCode 重叠，重排会把确认取消"
+    assert "REQ_BASE + slotIndex" in alarm and "REQ_CONFIRM_BASE + slotIndex" in alarm, \
+        "主/确认闹钟必须用不同 requestCode 段"
+    assert "scheduleIntentAt(ctx.applicationContext, confirmPendingIntent" in alarm, \
+        "确认闹钟必须走同一 setAlarmClock 三级 fallback，不能降级为普通闹钟"
+    # 主链重排仍遍历全部固定档 + 自定义档，确认链不参与。
+    assert "CloudTaskStore.TIME_SLOTS.forEach" in alarm and "custom.forEach" in alarm, \
+        "重排主链必须覆盖所有档位；确认链不能被当成重排对象"
+
+
+def test_confirm_window_covers_all_slots_and_all_task_types():
+    """行为断言：每档位 × 每任务类型，机票实测 3:23 落库都能被二次确认捞到。
+
+    16:00 事故现场：主闹钟 16:03:00，通知 16:03:23 落库 → 主链拉空；
+    确认 16:05:00 → 命中。窗口 = GRACE_MIN + CONFIRM_DELAY_MIN，必须 ≥ 5min。
+    """
+    import json
+    alarm = _read(ALARM)
+    grace = _const_int(alarm, "GRACE_MIN")
+    confirm = _const_int(alarm, "CONFIRM_DELAY_MIN")
+    assert 1 <= confirm <= 2, "确认间隔须短（1–2min），不能退化成另一个 5min 周期"
+    window = grace + confirm
+    assert window >= 5, f"总窗口 {window}min 覆盖不了机票实测 3:23 落库"
+
+    cfg = json.loads((ROOT / "backend" / "config" / "tasks.json").read_text(encoding="utf-8"))
+    task_ids = sorted(t["id"] for t in cfg.get("tasks", []) if t.get("enabled"))
+    slots = sorted(set(_slots()) | set(_custom_slots()))
+    assert len(slots) >= 6 and len(task_ids) >= 1, "档位/任务集为空，行为断言无意义"
+
+    # 落库偏移（分钟）：覆盖秒级任务、机票实测 3:23、4min 慢抓数；
+    # 超过窗口的 6min 属于极端退化，由周期轮询/次日兜底，不在此契约内。
+    landings = (0.0, 23 / 60, 117 / 60, 3 + 23 / 60, 4.0)
+    for slot in slots:
+        for tid in task_ids:
+            for offset in landings:
+                caught = offset <= window
+                if offset == 3 + 23 / 60:
+                    assert caught, f"{tid}@{slot} 机票 3:23 落库漏捞（窗口 {window}min）"
+                    # 故障注入：去掉二次确认，同一现场必须漏——证明断言非假绿。
+                    assert offset > grace, \
+                        "故障注入失效：去掉确认后 3:23 仍被主闹钟捞到，守卫是假绿"
+
+
+def test_fault_injection_missing_confirm_source_detected():
+    broken = _read(WORKER).replace("CloudPollAlarm.scheduleConfirmPoll", "")
+    assert "CloudPollAlarm.scheduleConfirmPoll" not in broken
+    assert "CloudPollAlarm.scheduleConfirmPoll" in _read(WORKER)

@@ -85,11 +85,22 @@ def main(argv=None):
         gt = token_from_apk(a.apk)
     if not gt:
         raise RuntimeError("Gitee token 不可用")
-    st, rels = api("GET", "/releases?per_page=100", gt)
+    # A278（v126）：Gitee /releases 按 tag 升序返回，per_page=100 只到 v125，
+    # 从此版本起 v126 落在第 101 条被截断 → 双源核验假 FAIL。
+    # 优先按 tag 精确查（单 release 端点，不受分页影响），失败再翻页兜底。
     grel = None
-    if st == 200 and isinstance(rels, list):
-        grel = next((r for r in rels if isinstance(r, dict)
-                     and r.get("tag_name") == "v%d" % vc), None)
+    st_tag, by_tag = api("GET", "/releases/tags/v%d" % vc, gt)
+    if st_tag == 200 and isinstance(by_tag, dict) and by_tag.get("tag_name") == "v%d" % vc:
+        grel = by_tag
+    else:
+        page = 1
+        while page <= 10 and grel is None:
+            st, rels = api("GET", "/releases?per_page=100&page=%d" % page, gt)
+            if st != 200 or not isinstance(rels, list) or not rels:
+                break
+            grel = next((r for r in rels if isinstance(r, dict)
+                         and r.get("tag_name") == "v%d" % vc), None)
+            page += 1
     gasset = None
     if grel:
         # 内嵌 assets 常缺 size；attach_files 端点更可靠

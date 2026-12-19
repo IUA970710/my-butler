@@ -2,7 +2,7 @@
   "versionCode": 125,
   "versionName": "0.4.4",
   "asset": "haodong.apk",
-  "sha256": "f86d97b8f117dd9be5ba27e9236674716739bc17d149b182e986bf09ab98ea91",
+  "sha256": "46955928231d45305ffb1693cae108b414310a2d760e4ca77271a8709a160fb8",
   "size": 12979865,
   "notes": "修复16:00机票18点才弹；机票抓数39s→24s提速38.5%；7渠道并发+等条件非盲等"
 }

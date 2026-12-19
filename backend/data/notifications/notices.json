@@ -1890,5 +1890,15 @@
     "level": "info",
     "created_at": "2026-12-19T16:03:23+08:00",
     "consumed": false
+  },
+  {
+    "id": "flight-review-20261219233149",
+    "decision_id": "20261219233149-flightreview",
+    "task_id": "flight_hit",
+    "title": "【23:30档·复核】比价无新低 最低 ¥1070",
+    "body": "23:30档比价完成：本档无新增达标票；\n当前最低含税 ¥1070（龙江航空 12-28 · 直飞/经停）。\n详情见机票报告。",
+    "level": "info",
+    "created_at": "2026-12-19T23:31:49+08:00",
+    "consumed": false
   }
 ]

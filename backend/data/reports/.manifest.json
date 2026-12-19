@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-19T20:01:27+08:00",
+  "generated_at": "2026-12-19T20:21:26+08:00",
   "files": {
     "weather.html": {
       "sha256": "2369d394d9c468db1501a2f7003f6432a64e42dc8d8dfbfaa4263b9193be34ff",
@@ -43,11 +43,11 @@
       "theme_tracked": true
     },
     "flight.html": {
-      "sha256": "3c5ba0f18123d4ffe6778a0f6e46248c25f4891dd1c2f5b4d43340063f127040",
-      "bytes": 131796,
+      "sha256": "04bd5bf7e8a76ef8742922ac6a79137d39e5aaed2a744011a7630367e86c0870",
+      "bytes": 131721,
       "data_date": "2027-01-01",
       "generators": {
-        "backend/scripts/rebuild/flight/check.py": "a6c660e26b1f2580b7254b4335641dc70752c5d58194a5db42c46a1f7e0e15af",
+        "backend/scripts/rebuild/flight/check.py": "a9ac066a74a05e7fbc89eb171595a7193460b6c236292eda8320ec18db78a9d8",
         "backend/scripts/rebuild/flight/report_html.py": "ce6359b7fd265207ade25886b5a4a1573fef6273b3cc4d432e0d25cf325d454d",
         "backend/scripts/shared/report_theme.py": "6086577f5ce4be9627da61684c7706bb5e70ff52ae5f24970e1890f221d5f828"
       },
@@ -59,7 +59,7 @@
       "bytes": 140853,
       "data_date": "2026-12-16",
       "generators": {
-        "backend/scripts/rebuild/flight/check.py": "a6c660e26b1f2580b7254b4335641dc70752c5d58194a5db42c46a1f7e0e15af",
+        "backend/scripts/rebuild/flight/check.py": "a9ac066a74a05e7fbc89eb171595a7193460b6c236292eda8320ec18db78a9d8",
         "backend/scripts/rebuild/flight/report_html.py": "ce6359b7fd265207ade25886b5a4a1573fef6273b3cc4d432e0d25cf325d454d",
         "backend/scripts/shared/report_theme.py": "6086577f5ce4be9627da61684c7706bb5e70ff52ae5f24970e1890f221d5f828"
       },

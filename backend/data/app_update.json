@@ -1,8 +1,8 @@
 {
-  "versionCode": 126,
-  "versionName": "0.4.5",
+  "versionCode": 127,
+  "versionName": "0.4.6",
   "asset": "haodong.apk",
-  "sha256": "73c2942f175478d4ec54b784262f686da25a9e0c4f30bb0b5e07a08f79fc053f",
-  "size": 12980049,
-  "notes": "修复真机风速99999.0m/s 12级；Kotlin+Python双端过滤99999/国标哨兵+物理边界；风速缺测降级瞬时风"
+  "sha256": "d469d261ecc8684e7fe366c1f21fa0520a381c3fedac380f89694a7b13303805",
+  "size": 12979821,
+  "notes": "修复23:30机票复核通知点查看详情不跳; task_id显式映射+行宽降级保关键词; 天气ETF同类覆盖"
 }

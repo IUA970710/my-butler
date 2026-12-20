@@ -1,8 +1,8 @@
 {
-  "versionCode": 133,
-  "versionName": "0.4.12",
+  "versionCode": 134,
+  "versionName": "0.4.13",
   "asset": "haodong.apk",
-  "sha256": "bcb29a031f4904f1aaa775eb3c4220a9f276d491eb0ead60c9007dd3e007fe5f",
-  "size": 12996553,
-  "notes": "机票抓取提速25.5s→20.8s；黄金现价东财+昨收新浪融合；CI依赖锁版本"
+  "sha256": "c256b33ff5c4984693e5ff46f75b5886595b8fd2f161cf9f198659d7af378048",
+  "size": 12996549,
+  "notes": "黄金休市改新浪收盘快照标注交易日；机票下拉真正重抓更新时间前进"
 }

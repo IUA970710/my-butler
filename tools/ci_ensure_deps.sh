@@ -27,7 +27,11 @@ if ! install_python_deps || ! "$PY" -c 'import lxml.html' >/dev/null 2>&1; then
 fi
 
 cached_chrome=''
-for f in "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux/chrome; do
+# Playwright 1.65 headless 模式实际用 chromium_headless_shell-*/chrome-linux/headless_shell，
+# 只查 chromium-*/chrome-linux/chrome 会误判 cache miss（A299 云端 run 50584729153 实证）。
+for f in "$HOME"/.cache/ms-playwright/*chrom*/chrome-linux/chrome \
+         "$HOME"/.cache/ms-playwright/*chrom*/chrome-linux/headless_shell \
+         "$HOME"/.cache/ms-playwright/*chrom*/chrome-linux64/chrome; do
   if [ -x "$f" ]; then cached_chrome="$f"; break; fi
 done
 if [ -n "$cached_chrome" ]; then

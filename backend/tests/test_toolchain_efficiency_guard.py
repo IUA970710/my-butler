@@ -201,6 +201,8 @@ def test_a299_ci_deps_fastpath_all_workflows():
     script = (ROOT / "tools/ci_ensure_deps.sh").read_text(encoding="utf-8")
     assert "chromium-*/chrome-linux/chrome" in script and "[ -x \"$f\" ]" in script, \
         "缓存命中判定必须查可执行文件，不是只看目录"
+    assert "headless_shell" in script, \
+        "Playwright 1.65 headless 用 headless_shell，漏判会白跑 with-deps（run 50584729153）"
     assert "skip playwright install --with-deps" in script, "缺缓存命中快路径日志"
     assert "playwright install --with-deps chromium" in script, "缓存缺失时仍须完整安装"
     assert "import lxml.html" in script, "pip 成功但 lxml 不可导入时未补 apt 头文件"

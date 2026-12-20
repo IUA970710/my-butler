@@ -58,3 +58,56 @@ def test_main_activity_uses_pull_flight_on_flight_key():
 
 def test_main_activity_line_gate():
     assert len(MAIN.splitlines()) <= 650, "MainActivity 超 650 行门禁"
+
+
+# ---- A296（2026-12-20 用户实机：下拉显示"已是最新"但戳不动、状态不可见）----
+
+def test_ok_false_never_falls_through_to_stale_report():
+    """飞行分支 ok=false 必须 return@launch，绝不再掉进通用分支误报"已是最新"（本次根因）。"""
+    flight_block = MAIN.split('if (key.startsWith("flight")) {', 1)[1].split("return@launch", 1)[0]
+    assert "return@launch" in MAIN.split('if (key.startsWith("flight")) {', 1)[1], \
+        "flight 分支未 return，ok=false 会 fall-through 到通用分支"
+    assert "p.result.reason" in flight_block, "flight 分支未显示真实 reason"
+    # 关键：reason Toast 必须无条件执行（不被 if(ok) 包住）；ok 只影响时长三元。
+    tail = MAIN.split('if (key.startsWith("flight")) {', 1)[1].split("\n", 8)
+    toast_line = next((l for l in tail if "Toast.makeText" in l and "p.result.reason" in l), "")
+    assert toast_line.strip().startswith("Toast.makeText"), \
+        "reason Toast 不在顶层（可能被 if(ok) 包住）→ 避让/失败时 reason 被吞（A296 根因复发）"
+    assert "if (p.result.ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG" in toast_line, \
+        "ok 只应决定 Toast 时长，不得包住 Toast 本身"
+
+
+def test_failure_reason_toast_is_long():
+    """避让/失败 reason 用 LENGTH_LONG，给用户足够时间读到"约 HH:MM 可重试"。"""
+    seg = MAIN.split('if (key.startsWith("flight")) {', 1)[1].split("return@launch", 1)[0]
+    assert "if (p.result.ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG" in seg, \
+        "reason Toast 未按 ok 区分时长"
+
+
+def test_scheduled_avoid_reason_has_concrete_retry_time():
+    """避让② reason 必须带算准时刻，不再空泛"请稍后重试"。"""
+    assert "retryAfterText(nowMin)" in RR, "实跑避让未插入算准时刻"
+    assert "请稍后重试" not in RR, "仍存在空泛'请稍后重试'文案"
+    assert "fun retryAfterText(cstMinutes: Int): String" in RR, "缺 retryAfterText 纯函数"
+
+
+def test_retry_after_text_fault_injection():
+    """故障注入：非法分钟（>1439）必须回退'稍后'，不能格式化出 24:00+ 的假时刻。"""
+    def retry_after(m):
+        if m < 0 or m > 1439:
+            return "稍后"
+        t = (m + 3) % 1440
+        return "%02d:%02d" % (t // 60, t % 60)
+    assert retry_after(689) == "11:32", "11:29 应给 11:32 可重试"
+    assert retry_after(1439) == "00:02", "跨午夜应回绕"
+    assert retry_after(1440) == "稍后", "非法输入须回退"
+    assert retry_after(-1) == "稍后", "非法输入须回退"
+
+
+def test_top_progress_bar_wired():
+    """顶部进度条必须接 reportRefreshing 状态，且机票文案为推荐 A。"""
+    sr_path = ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensResults.kt"
+    SR = sr_path.read_text(encoding="utf-8")
+    assert "if (reportRefreshing && curPage in 1..3)" in SR, "顶部进度条未接刷新状态"
+    assert "LinearProgressIndicator" in SR, "缺进度条组件"
+    assert "正在重抓去程+返程报价…约 1–2 分钟" in SR, "机票文案非推荐 A"

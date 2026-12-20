@@ -61,6 +61,15 @@ object ReportRefresh {
         return "%02d:%02d".format(next / 60, next % 60)
     }
 
+    /** A296：实跑避让（scheduled 正在跑）的下次可重试时刻（CST HH:mm）。
+     *  scheduled 单次 run 实测 60–90s，保守取当前 +3 分钟；非法输入回退"稍后"。
+     */
+    fun retryAfterText(cstMinutes: Int): String {
+        if (cstMinutes < 0 || cstMinutes > 1439) return "稍后"
+        val t = (cstMinutes + 3) % 1440
+        return "%02d:%02d".format(t / 60, t % 60)
+    }
+
     /** A271 实跑检测：scheduled.yml 是否有 in_progress run。null=查询失败（不永久挡用户重抓）。 */
     private fun scheduledRunning(owner: String, repo: String, token: String): Boolean? {
         val url = URL("https://api.github.com/repos/$owner/$repo/actions/workflows/$SCHEDULED_WORKFLOW/runs?status=in_progress&per_page=1")
@@ -108,7 +117,7 @@ object ReportRefresh {
         }
         // 避让②：scheduled.yml 是否正在跑（双写实跑检测）
         if (scheduledRunning(parts[0], parts[1], token) == true) {
-            return@withContext ForceResult(false, "云端定时任务正在运行，为避免双写覆盖已取消；请稍后重试")
+            return@withContext ForceResult(false, "云端定时任务正在运行，为避免双写覆盖已取消；约 ${retryAfterText(nowMin)} 可重试")
         }
         // 双重通过才 dispatch：A272 两程统一任务，一次等待去程+返程都更新。
         val ok = refresh(ctx, "flight_both")

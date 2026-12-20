@@ -453,16 +453,17 @@ class MainActivity : ComponentActivity() {
                                 if (now == null) Toast.makeText(this@MainActivity, "实况获取失败，数据源暂时不可用", Toast.LENGTH_SHORT).show()
                                 else { val same = liveWeather?.signature() == now.signature(); liveWeather = now; Toast.makeText(this@MainActivity, if (same) "实况无变化（${now.stamp} 已核对）" else "实况已更新 ${now.stamp}", Toast.LENGTH_SHORT).show() }
                             } else {
-                                // A292：机票下拉=真正重抓（更新时间前进）；避让窗口内降级只拉报告。
+                                // A296：机票下拉无论 ok 与否都显示真实 reason，绝不再 fall-through 误报"已是最新"。
                                 if (key.startsWith("flight")) {
                                     val p = withContext(Dispatchers.IO) { com.example.butler.data.ReportRefresh.pullFlight(this@MainActivity, key) }
-                                    if (p.result.ok) { reports = reports + p.reports; Toast.makeText(this@MainActivity, p.result.reason, Toast.LENGTH_SHORT).show(); return@launch }
+                                    if (p.result.ok) reports = reports + p.reports
+                                    else { val h = withContext(Dispatchers.IO) { com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, key) }; if (h.isNotBlank()) reports = reports + (key to h) }
+                                    Toast.makeText(this@MainActivity, p.result.reason, if (p.result.ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+                                    return@launch
                                 }
                                 // A88 P0：loadReportHtml 内含阻塞网络 IO 最长 20s，必须切 IO 线程，否则 ANR。
                                 val before = reports[key]
-                                val html = withContext(Dispatchers.IO) {
-                                    com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, key)
-                                }
+                                val html = withContext(Dispatchers.IO) { com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, key) }
                                 if (html.isNotBlank()) reports = reports + (key to html)
                                 // A95：toast 如实区分 已是最新 / 已更新 / 云端较旧（防误导诊断）。
                                 val meta = com.example.butler.data.CloudData.reportMeta(key)
@@ -519,11 +520,7 @@ class MainActivity : ComponentActivity() {
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) { CloudTaskStore.save(this@MainActivity, next) }
                         val reason = Preferences.getLastCloudSaveError(this@MainActivity)
-                        Toast.makeText(
-                            this@MainActivity,
-                            if (ok) "云端任务已删除" else "删除失败：$reason",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        Toast.makeText(this@MainActivity, if (ok) "云端任务已删除" else "删除失败：$reason", Toast.LENGTH_LONG).show()
                         if (ok) {
                             // A44：删成功写本地快照，冷启动秒显正确列表；不重新拉云端覆盖。
                             val latest = cloudTasks

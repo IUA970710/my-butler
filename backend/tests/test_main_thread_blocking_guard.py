@@ -36,6 +36,27 @@ def test_refresh_offload_notice_branch_to_io():
         "通知直达重拉必须在 IO 线程（A66 旧戳根治）"
 
 
+def assert_no_main_thread_load(else_body: str):
+    """A88 纯函数：else 分支内每一处 loadReportHtml 调用都必须被 withContext(IO) 包裹。
+
+    A296（2026-12-20）机票降级分支新增第二处 loadReportHtml（ok=false 仍拉一次报告），
+    守卫从"只允许第一处"升级为"逐点检查全部调用"，意图更强而非放宽——
+    任一处裸调用（主线程阻塞网络）都会红。
+    """
+    lines = else_body.splitlines()
+    for i, ln in enumerate(lines):
+        head = ln.split("loadReportHtml")[0]
+        if "loadReportHtml" not in ln or "//" in head:
+            continue  # 纯注释里提到函数名是说明，不是调用
+        # 同行包裹（单行形态）或紧邻上一行以 withContext 开头（多行形态）才算 IO 线程。
+        # 不向上看两行——否则前一处调用的 withContext 会掩盖后一处的裸调用（故障注入证伪）。
+        same_line = "withContext(Dispatchers.IO)" in ln
+        prev_line = (lines[i - 1].strip().startswith("withContext(Dispatchers.IO)")
+                     if i > 0 else False)
+        assert same_line or prev_line, \
+            "禁止在主线程直接调用 loadReportHtml（ANR 根因，A88）：%s" % ln.strip()
+
+
 def test_refresh_etf_flight_branch_offloaded_to_io():
     """A88 P0：ETF/机票下拉分支必须切 IO 线程，禁止主线程阻塞网络。"""
     body = _on_report_refresh_body()
@@ -48,15 +69,22 @@ def test_refresh_etf_flight_branch_offloaded_to_io():
     io_block = body[io_start:io_end]
     assert "CloudData.loadReportHtml" in io_block, \
         "withContext(IO) 块内必须实际调用 loadReportHtml"
-    # 禁止旧形态：在主线程直接调用（withContext 之前、else 分支内）。
-    # 剥离 // 注释再判断——注释里提到函数名是说明，不是调用。
-    import re
     else_start = body.index("} else {")
-    old_direct = "\n".join(
-        re.sub(r"//.*$", "", ln) for ln in body[else_start:io_start].splitlines()
-    )
-    assert "loadReportHtml" not in old_direct, \
-        "禁止在主线程直接调用 loadReportHtml（ANR 根因，A88）"
+    assert_no_main_thread_load(body[else_start:])
+
+
+def test_fault_injection_bare_load_turns_red():
+    """故障注入：裸调用必须红——证明 assert_no_main_thread_load 非假绿。"""
+    good = """val h = withContext(Dispatchers.IO) { CloudData.loadReportHtml(ctx, key) }
+val html = withContext(Dispatchers.IO) { CloudData.loadReportHtml(ctx, key) }"""
+    assert_no_main_thread_load(good)  # 两处都在 IO 块内，放行
+    bad = """val h = withContext(Dispatchers.IO) { CloudData.loadReportHtml(ctx, key) }
+val html = CloudData.loadReportHtml(ctx, key)"""  # 第二处裸调用（A296 降级若漏 withContext 的形态）
+    try:
+        assert_no_main_thread_load(bad)
+    except AssertionError:
+        return  # 如期变红
+    raise AssertionError("故障注入未变红——守卫是假绿")
 
 
 def test_empty_task_result_does_not_overwrite_cache():

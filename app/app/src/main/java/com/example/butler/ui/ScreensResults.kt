@@ -153,6 +153,20 @@ fun ResultsScreen(
         if (checkingUpdate) {
             LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
         }
+        // A296（2026-12-20 用户实机：下拉后状态不明显、无法确认是否真在重抓）：
+        // 报告页刷新期间，TabRow 上方横贯一条不确定进度条 + 状态文案，让"正在重抓/正在拉取"
+        // 显式可见。文案随报告类型区分；进度条由 reportRefreshing 单一状态驱动，失败/避让同样
+        // 立即消失（不晾用户），真实原因由 Toast 透传。
+        if (reportRefreshing && curPage in 1..3) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp)) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
+                Text(
+                    text = if (curPage == 3) "正在重抓去程+返程报价…约 1–2 分钟" else "正在拉取最新报告…",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         // A179（2026-12-10 用户拍板）：天气/ETF/机票三页平级横滑，15sp 文字+符号同步放大。
         // 云端任务页只由首页统计卡直达，整条 TabRow 不渲染；底层仍复用 5 页 Pager 的 1/2/3/4 页，
         // 页0 执行动态保留代码但无入口且不可滑达。

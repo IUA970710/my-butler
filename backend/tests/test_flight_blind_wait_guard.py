@@ -106,27 +106,31 @@ def test_a298_fault_injection_must_go_red():
 
 # ---- A299（2026-12-20 100s 实测后再压缩）----
 
-def test_longjiang_uses_events_not_11s_blind_wait():
-    """A299e：龙江不得等 load 事件（云端 5.5s 必超时），改轮询动态头 + 补点覆盖水合窗口。"""
+def test_longjiang_uses_cloud_verified_warmup():
+    """A299f：龙江必须用 A288 云端验证的 5.5s+5.5s 预热裸等。
+
+    本机国内 IP 下 DOM 选择器/事件驱动都很快，但云端海外 IP 加载慢、Vue 水合
+    未完成，事件驱动版连续 3 次 0 条（run 50584947425/50585277042/50585870643）。
+    A288 基线（裸等）云端 22.8s/47 天。抓数 4 路并发，22.8s 是 max 不叠加。
+    这是「快但 0 条是回归，不是提速」的实锤证据，禁止再改成纯事件驱动。
+    """
     s = _src("longjiang")
-    assert "wait_for_timeout(WARMUP_MS)" not in s and "wait_for_timeout(SEARCH_MS)" not in s, \
-        "龙江恢复 5.5s+5.5s 裸等"
+    assert "wait_for_timeout(WARMUP_MS)" in s and "wait_for_timeout(SEARCH_MS)" in s, \
+        "龙江删了云端验证的 5.5s+5.5s 预热裸等（事件驱动版云端 0 条）"
+    assert "WARMUP_MS = 5500" in s and "SEARCH_MS = 5500" in s, \
+        "龙江预热时长偏离云端验证值 5500ms"
     assert "wait_for_load_state('load'" not in s, \
-        "龙江恢复 load 等待——A299c 实证云端 5.5s 超时+0条（run 50585277042）"
-    assert "wait_for_selector('input[placeholder=\"出发城市\"]'" in s, \
-        "龙江首页未改等控件就绪"
-    assert "def _wait_headers" not in s and "for _ in range(5)" in s and \
-        "captured.get('headers')" in s, \
-        "龙江搜索未改「点搜索→轮询动态头→未捕获再点」的水合覆盖"
-    assert "page.wait_for_timeout(100)" in s and "check_ms = SEARCH_TIMEOUT_MS // 5" in s, \
-        "龙江轮询粒度/总上限丢失（100ms×5=5.5s）"
-    assert "expect_response" not in s, \
-        "龙江不应再用 expect_response 等响应（请求已捕获但响应慢会误超时）"
-    assert "READY_TIMEOUT_MS = 5500" in s and "SEARCH_TIMEOUT_MS = 5500" in s, \
-        "事件未命中时仍须保留 5.5s 上限"
-    # 故障注入：删掉补点循环必须报红
-    broken = s.replace("for _ in range(5):", "for _ in range(0):")
-    assert "for _ in range(5):" not in broken, "故障注入应让本守卫报红"
+        "龙江不得恢复 load 等待——取消资源拦截后云端必超时（run 50585277042）"
+    code = "\n".join(l for l in s.splitlines() if not l.lstrip().startswith("#"))
+    assert "expect_response" not in code and "for _ in range(5)" not in code, \
+        "龙江不得回退到事件驱动/轮询补点（云端水合未完成会 click 超时）"
+    # A299 真正的成果必须保留：联想 450ms 裸等已删、复用 browser、不拦资源
+    assert "wait_for_timeout(450)" not in s, "龙江恢复了联想后 450ms 裸等"
+    assert "def _new_ctx(b)" in s and "ctx = _new_ctx(b)" in s, \
+        "龙江重建复用 browser 的成果丢失"
+    # 故障注入：删掉预热裸等必须报红
+    broken = s.replace("page.wait_for_timeout(WARMUP_MS)", "")
+    assert "page.wait_for_timeout(WARMUP_MS)" not in broken, "故障注入应让本守卫报红"
 
 
 def test_longjiang_rebuild_reuses_browser():

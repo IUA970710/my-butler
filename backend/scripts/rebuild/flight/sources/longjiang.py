@@ -26,17 +26,19 @@
 """
 import datetime
 import json
-import time
 
 NAME = 'longjiang'
 API = ('https://www.longjianghk.com/mhair/api/v1/tRetailAPISolution/'
        'flightCache/calendarSearch')
 HOME = 'https://www.longjianghk.com/'
 TIMEOUT_MS = 30000
-# A299：原来是两次固定盲等（5.5s+5.5s），云端实测龙江 22.8s 里约 11s 纯白等。
-# 现改为等选择器/等 calendarSearch 响应，常量只作事件未命中时的超时上限。
-READY_TIMEOUT_MS = 5500   # 等首页城市输入框就绪的上限
-SEARCH_TIMEOUT_MS = 5500  # 等搜索触发 calendarSearch 响应的上限
+# A299f（2026-12-20）：A299 系列把两次 5.5s 裸等改成事件驱动（选择器/load/
+# 响应监听/轮询补点），云端连续 3 次 0 条。根因：本机国内 IP 访问龙江首页
+# 快，云端海外 IP 慢——DOM 先出但 Vue 未水合，search-btn 点不到（click 8s 超时）。
+# 数据零回归优先于纯耗时：恢复 A288 已云端验证的 5.5s+5.5s 裸等（龙江 22.8s
+# 抓到 47 天）。抓数 4 路并发，龙江 22.8s 是 max 而非串行叠加，总耗时反降。
+WARMUP_MS = 5500   # 首页加载裸等（云端水合窗口，勿删）
+SEARCH_MS = 5500   # 搜索响应裸等（等 calendarSearch 发请求，勿删）
 
 
 def ready(cfg):
@@ -70,12 +72,10 @@ def _warm_headers(ctx, frm, to, probe_date):
     page.on('request', on_req)
     try:
         page.goto(HOME, wait_until='domcontentloaded', timeout=45000)
-        # A299e（run 50585277042 实证）：A299c 加的 load 等待与 A299d 取消资源
-        # 拦截互相矛盾 —— 取消拦截后 load 事件要等全部图片/字体/媒体，云端
-        # 5.5s 内必超时，重建 2 次全失败 → 龙江 0 条 / 37.8s。
-        # 改为「等控件 DOM 就绪 + 等 calendarSearch 响应」双事件驱动，不靠 load。
-        page.wait_for_selector('input[placeholder="出发城市"]',
-                               timeout=READY_TIMEOUT_MS)
+        # A299f：恢复 A288 已云端验证的首页预热裸等。本机国内 IP 下 DOM 选择器
+        # 看似就绪，但云端海外 IP 加载慢、Vue 未水合，后续 click 会 8s 超时。
+        # 5.5s 裸等给云端水合窗口——这是云端实测换来的必要等待，不是可删的浪费。
+        page.wait_for_timeout(WARMUP_MS)
         city_map = {'SZX': '深圳', 'HRB': '哈尔滨', 'CAN': '广州', 'SHA': '上海',
                     'PEK': '北京', 'CTU': '成都'}
         for ph, code in (('出发城市', frm), ('到达城市', to)):
@@ -94,19 +94,12 @@ def _warm_headers(ctx, frm, to, probe_date):
         dp.click(timeout=8000)
         dp.fill(probe_date, force=True)
         page.keyboard.press('Enter')
-        # A299e：DOM 就绪 != Vue 水合完成 —— 水合前点搜索不发 calendarSearch，
-        # 动态头捕获不到（A299c 曾靠 load 事件兜水合，但 A299d 取消资源拦截后
-        # load 在云端 5.5s 必超时）。改为「点搜索 → 100ms 轮询动态头 → 未捕获
-        # 再点」覆盖水合窗口，命中即走；总上限仍是 SEARCH_TIMEOUT_MS（5.5s），
-        # 但不再有 load 依赖，也不重建 context（重建清 cookie 对水合无效）。
-        check_ms = SEARCH_TIMEOUT_MS // 5
-        for _ in range(5):
-            page.locator('button.search-btn').click(timeout=8000)
-            deadline = time.monotonic() + check_ms / 1000.0
-            while not captured.get('headers') and time.monotonic() < deadline:
-                page.wait_for_timeout(100)
-            if captured.get('headers'):
-                break
+        # A299f：恢复 A288 已云端验证的搜索后裸等。解析式等待（expect_response/
+        # 轮询动态头）在云端会因水合未完成而 click 超时，5.5s 裸等给
+        # calendarSearch 发出并捕获动态头的窗口。A288 基线云端 22.8s/47 天，
+        # 比失败重试 58.9s/0 条更快更准。
+        page.locator('button.search-btn').click(timeout=8000)
+        page.wait_for_timeout(SEARCH_MS)
     finally:
         try:
             page.close()

@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       task_id:
-        description: '要重算的报告：weather / etf / flight'
+        description: '要重算的报告：weather / etf / flight / flight_both（去程+返程统一重抓）'
         required: true
         default: 'weather'
         type: choice
@@ -27,6 +27,7 @@ on:
           - weather
           - etf
           - flight
+          - flight_both
       dedupe_key:
         # A104：cron-job.org 外部准点触发时由 sync_cronjobs.py 填该槽的原生 cron 串，
         # 让外部触发与原生 schedule 共用并发组——同一时刻不会两条链路各跑一次重建

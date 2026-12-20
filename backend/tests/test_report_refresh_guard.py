@@ -104,6 +104,54 @@ def test_app_dispatches_and_waits():
         assert f'"{k}" ->' in RR or f'"{k}" ->' in RR, f"taskIdFor 缺 {k}"
 
 
+# ---- A297（2026-12-20）：APP dispatch 的 task_id 必须是 workflow choice 合法值 ----
+# 根因：APP forceRefreshFlight dispatch "flight_both"，但 workflow 的 task_id
+# 是 type: choice 且 options 只有 weather/etf/flight → GitHub 返回 422
+# 「Provided value 'flight_both' ... not in the list of allowed values」→ 0.x 秒失败，
+# 用户下拉永远"重抓失败或超时"。两个文件各写一半、无契约守卫是根因。
+import re
+
+WF_CHOICE_BLOCK = re.compile(
+    r"task_id:.*?type:\s*choice\s*\n\s*options:\s*\n((?:\s*-\s*\w+\s*\n)+)",
+    re.S,
+)
+
+
+def _choice_options(wf: str) -> set[str]:
+    m = WF_CHOICE_BLOCK.search(wf)
+    if not m:
+        return set()
+    return set(re.findall(r"-\s*(\w+)", m.group(1)))
+
+
+def _app_dispatch_ids(rr: str) -> set[str]:
+    """APP 端实际会 dispatch 的 task_id 全集：refresh(ctx, X) 字面量 + taskIdFor 映射右值。"""
+    ids = set(re.findall(r'refresh\(ctx,\s*"(\w+)"\)', rr))
+    # taskIdFor: "key" -> "value"， else -> reportKey 是恒等映射（调用方传字面量已覆盖）
+    for _k, v in re.findall(r'"(\w+)"\s*->\s*"(\w+)"', rr):
+        ids.add(v)
+    return ids
+
+
+def test_app_dispatch_ids_within_workflow_choice_options():
+    """A297：APP dispatch 的每个 task_id 都必须在 workflow choice options 内，否则 422。"""
+    options = _choice_options(WF)
+    dispatched = _app_dispatch_ids(RR)
+    assert "flight_both" in options, \
+        "workflow choice options 缺 flight_both → 机票下拉 dispatch 422 秒失败（A297 根因）"
+    missing = dispatched - options
+    assert missing == set(), \
+        f"APP 会 dispatch 的 task_id 不在 workflow choice options：{sorted(missing)} → GitHub 422"
+
+
+def test_a297_fault_injection_must_go_red():
+    """故障注入：删掉 choice 里的 flight_both，守卫必须报红（证明非假绿）。"""
+    broken = WF.replace("          - flight_both\n", "", 1)
+    assert "flight_both" not in _choice_options(broken), "故障注入未生效"
+    assert _app_dispatch_ids(RR) - _choice_options(broken) == {"flight_both"}, \
+        "fault injection 应精确报出 flight_both 漏配"
+
+
 def test_app_no_java_time_on_minsdk24():
     """minSdk 24 无 java.time；审查已抓一次 NoClassDefFoundError，必须锁定不用。"""
     assert "java.time.Instant" not in RR, "禁止用 java.time（minSdk 24 无此类，真机崩溃）"

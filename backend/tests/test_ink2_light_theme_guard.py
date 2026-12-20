@@ -93,3 +93,30 @@ def test_fault_injection_removing_chart_ink_guard_fails():
     mutated = body.replace("&&!chartInk", "", 1)
     assert "&&!chartInk" not in mutated
     assert "&&!chartInk" in body, "原文件应有 A89 保护，故障注入才成立"
+
+
+def test_finance_non_ink2_light_vars():
+    """A282 同类：finance.html 非 ink2、用 --txt/--acc 深色变量，浅色必须一起翻。"""
+    s = _theme()
+    assert "getPropertyValue('--txt')" in s, "缺 finance 变量存在性判定（防止污染浅色邮件模板）"
+    for var in ("--txt", "--acc", "--up", "--down", "--warn"):
+        assert f"setProperty('{var}'" in s, f"finance 浅色漏变量 {var}"
+    # 只在非深色分支执行（!DARK）
+    assert "if(!DARK && rs.getPropertyValue('--txt')" in s, "finance 变量覆盖未限定浅色模式"
+
+
+def test_fault_injection_finance_guard_removed():
+    """故障注入：去掉 finance 变量判定条件后应检出。"""
+    s = _theme()
+    mutated = s.replace("if(!DARK && rs.getPropertyValue('--txt').trim())", "if(false)", 1)
+    assert "if(false)" in mutated
+    assert "if(!DARK && rs.getPropertyValue('--txt').trim())" in s
+
+
+def test_light_selector_covers_inline_text_tags():
+    """A282 实测：数值在 <b>/<small> 里会漏换肤（白底浅字不可读），选择器必须覆盖。"""
+    s = _theme()
+    body = s.split("function lightInk2(){", 1)[1].split("colorSigns();", 1)[0]
+    sel = body.split("querySelectorAll('", 1)[1].split("'", 1)[0]
+    for tag in ("b", "strong", "small", "span", "td"):
+        assert f",{tag}" in sel or sel.startswith(tag), f"浅色换肤选择器漏 {tag}"

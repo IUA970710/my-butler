@@ -135,7 +135,7 @@ object ReportTheme {
     rs.setProperty('--sub',SUB2,'important');
     rs.setProperty('--line',LINE2,'important');
     // 2) DOM 层：inline !important 只覆盖中性深色底/浅色字。
-    var all=document.querySelectorAll('body,div,section,article,table,td,th,span,p,h1,h2,h3,h4,li,ul,ol,header,footer');
+    var all=document.querySelectorAll('body,div,section,article,table,td,th,span,p,h1,h2,h3,h4,li,ul,ol,header,footer,b,strong,small,a,em,i');
     for(var i=0;i<all.length;i++){
       var el=all[i], cs=window.getComputedStyle(el);
       var grad=cs.backgroundImage&&cs.backgroundImage.indexOf('gradient')>=0;
@@ -211,6 +211,18 @@ object ReportTheme {
   rs.setProperty('--ink', TEXT, 'important');
   rs.setProperty('--sub', DARK?'#969FA5':'#616A70', 'important');
   rs.setProperty('--line', DARK?'#333B41':'#D5DBDE', 'important');
+  // A282（同类）：finance.html 非 ink2、用 --txt/--acc/--up/--down/--warn 一套深色变量。
+  // 浅色模式必须把这些也翻成 C 浅色，否则财务页外壳浅色、内容仍整片深色。
+  // 仅当报告确实定义了 --txt（finance 专属变量）时才覆盖，避免污染浅色邮件模板。
+  if(!DARK && rs.getPropertyValue('--txt').trim()){
+    rs.setProperty('--txt', TEXT, 'important');
+    rs.setProperty('--sub', '#616A70', 'important');
+    rs.setProperty('--line', '#D5DBDE', 'important');
+    rs.setProperty('--acc', '#2E363B', 'important');
+    rs.setProperty('--up', '#C0392B', 'important');    // 红涨（浅底加深保对比）
+    rs.setProperty('--down', '#1E8E6B', 'important');  // 绿跌
+    rs.setProperty('--warn', '#8A6D1F', 'important');
+  }
   colorSigns();
 })()
 """.trimIndent()

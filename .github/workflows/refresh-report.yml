@@ -318,8 +318,14 @@ jobs:
       # 必须在 manifest 重建之前，否则清单记的是盖章前的 sha，下次 freshness 守卫失败。
       - name: Stamp report update time
         run: |
-          python backend/scripts/shared/stamp_update_time.py "${{ steps.task.outputs.id }}"
-          if [ "${{ steps.task.outputs.id }}" = "flight_both" ]; then
+          # A297：task_id 是「任务名」，stamp 脚本只认「报告名」。flight_both 是任务名，
+          # 直接传会触发「未知报告: flight_both」→ stamp 失败→报告不上云→更新时间不动。
+          # 先映射：flight_both→flight，返程另盖 flight_return（step 322）。
+          TASK_ID="${{ steps.task.outputs.id }}"
+          REPORT_NAME="$TASK_ID"
+          if [ "$TASK_ID" = "flight_both" ]; then REPORT_NAME="flight"; fi
+          python backend/scripts/shared/stamp_update_time.py "$REPORT_NAME"
+          if [ "$TASK_ID" = "flight_both" ]; then
             python backend/scripts/shared/stamp_update_time.py flight_return
           fi
 

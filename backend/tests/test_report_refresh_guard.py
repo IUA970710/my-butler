@@ -152,6 +152,27 @@ def test_a297_fault_injection_must_go_red():
         "fault injection 应精确报出 flight_both 漏配"
 
 
+def test_a297_stamp_maps_task_name_to_report_name():
+    """A297：stamp 脚本只认报告名；flight_both 任务名必须先映射成 flight，返程另盖。"""
+    i = WF.index("- name: Stamp report update time")
+    j = WF.find("\n      - name: ", i + 5)
+    step = WF[i:j if j > 0 else len(WF)]
+    assert "stamp_update_time.py \"${{ steps.task.outputs.id }}\"" not in step, \
+        "禁止把任务名直接传给 stamp 脚本（flight_both 会触发未知报告→报告不上云）"
+    assert 'REPORT_NAME="flight"' in step and 'if [ "$TASK_ID" = "flight_both" ]' in step, \
+        "缺 flight_both→flight 映射"
+    assert "stamp_update_time.py flight_return" in step, "flight_both 必须另盖返程报告"
+
+
+def test_a297_stamp_fault_injection_must_go_red():
+    """故障注入：把映射删掉、直接传任务名，守卫必须报红。"""
+    broken = WF.replace('          if [ "$TASK_ID" = "flight_both" ]; then REPORT_NAME="flight"; fi\n', "", 1)
+    i = broken.index("- name: Stamp report update time")
+    j = broken.find("\n      - name: ", i + 5)
+    step = broken[i:j if j > 0 else len(broken)]
+    assert 'REPORT_NAME="flight"' not in step, "故障注入未生效"
+
+
 def test_app_no_java_time_on_minsdk24():
     """minSdk 24 无 java.time；审查已抓一次 NoClassDefFoundError，必须锁定不用。"""
     assert "java.time.Instant" not in RR, "禁止用 java.time（minSdk 24 无此类，真机崩溃）"

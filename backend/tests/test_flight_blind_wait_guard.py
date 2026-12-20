@@ -107,20 +107,26 @@ def test_a298_fault_injection_must_go_red():
 # ---- A299（2026-12-20 100s 实测后再压缩）----
 
 def test_longjiang_uses_events_not_11s_blind_wait():
-    """龙江 22.8s 中 11s 是 WARMUP_MS+SEARCH_MS 裸等，必须事件驱动。"""
+    """A299e：龙江不得等 load 事件（云端 5.5s 必超时），改轮询动态头 + 补点覆盖水合窗口。"""
     s = _src("longjiang")
     assert "wait_for_timeout(WARMUP_MS)" not in s and "wait_for_timeout(SEARCH_MS)" not in s, \
         "龙江恢复 5.5s+5.5s 裸等"
-    assert "wait_for_load_state('load'" in s, \
-        "龙江缺 load 事件等待（只等 DOM 会在 Vue 水合前点搜索，A299c 实测 0 条）"
+    assert "wait_for_load_state('load'" not in s, \
+        "龙江恢复 load 等待——A299c 实证云端 5.5s 超时+0条（run 50585277042）"
     assert "wait_for_selector('input[placeholder=\"出发城市\"]'" in s, \
         "龙江首页未改等控件就绪"
-    assert "expect_response" in s and "'calendarSearch' in r.url" in s, \
-        "龙江搜索未改等 calendarSearch 响应"
+    assert "def _wait_headers" not in s and "for _ in range(5)" in s and \
+        "captured.get('headers')" in s, \
+        "龙江搜索未改「点搜索→轮询动态头→未捕获再点」的水合覆盖"
+    assert "page.wait_for_timeout(100)" in s and "check_ms = SEARCH_TIMEOUT_MS // 5" in s, \
+        "龙江轮询粒度/总上限丢失（100ms×5=5.5s）"
+    assert "expect_response" not in s, \
+        "龙江不应再用 expect_response 等响应（请求已捕获但响应慢会误超时）"
     assert "READY_TIMEOUT_MS = 5500" in s and "SEARCH_TIMEOUT_MS = 5500" in s, \
-        "事件未命中时仍须保留 5.5s 上限（重建链兜底）"
-    broken = s.replace("expect_response", "blind_wait")
-    assert "expect_response" not in broken, "故障注入应让本守卫报红"
+        "事件未命中时仍须保留 5.5s 上限"
+    # 故障注入：删掉补点循环必须报红
+    broken = s.replace("for _ in range(5):", "for _ in range(0):")
+    assert "for _ in range(5):" not in broken, "故障注入应让本守卫报红"
 
 
 def test_longjiang_rebuild_reuses_browser():

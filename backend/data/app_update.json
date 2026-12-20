@@ -1,8 +1,8 @@
 {
-  "versionCode": 137,
-  "versionName": "0.4.16",
+  "versionCode": 138,
+  "versionName": "0.4.17",
   "asset": "haodong.apk",
-  "sha256": "735de3b2ac32f7b866248a12c50513eb09effb4d2a831f5ffaa9874de7ee481d",
-  "size": 13001033,
-  "notes": "去程页只抓去程返程页只抓返程，不再两程同抓；WAF拒绝重建复用browser只换context+20s快速超时，抓取耗时大幅缩短"
+  "sha256": "a148eb584eb1acf33150f65d9b715859c5934c24082af1a4b46b084aff1ef157",
+  "size": 13000037,
+  "notes": "只保留顶部进度条；CI依赖快路径+抓数事件驱动+单程拉取，端到端目标约50秒"
 }

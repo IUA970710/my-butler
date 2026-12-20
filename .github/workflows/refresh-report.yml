@@ -97,12 +97,13 @@ jobs:
           key: playwright-chromium-${{ hashFiles('backend/requirements.txt') }}-v1
 
       - name: Install dependencies
-        # akshare 是 ETF fetch_all.py 必需（不在 backend/requirements.txt 里）；
-        # playwright 供机票龙江/南航官网查价，失败自动降级。
-        # install 幂等：版本对了跳过下载、版本变了自动更新，可无条件执行。
+        # akshare（ETF fetch_all.py 必需）与 playwright（机票官网查价）均已锁版本并入
+        # backend/requirements.txt（A290）；原先额外的 `pip install -q requests aiohttp akshare playwright`
+        # 无版本会每次重新解析、拖慢 install，已删除——一次 pip install -r 全命中缓存。
+        # install 幂等：版本对了跳过下载、版本变了自动更新，可无条件执行（playwright install 不跳过）。
         # A52（2026-11-30）：akshare 会拉 lxml；云端 Python 3.13 无预编译 wheel 时
         # 会退到源码构建，缺 libxml2/libxslt 头文件直接让整条写链红灯。
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxml2-dev libxslt1-dev zlib1g-dev && pip install -r backend/requirements.txt && pip install -q requests aiohttp akshare playwright && playwright install --with-deps chromium
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxml2-dev libxslt1-dev zlib1g-dev && pip install -r backend/requirements.txt && playwright install --with-deps chromium
 
       - name: Prepare runtime paths
         run: |

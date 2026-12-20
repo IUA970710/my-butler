@@ -51,6 +51,31 @@ object GoldMarket {
         fromEastmoney() ?: fromSina()
     }
 
+    // A289（2026-12-20 用户拍板）：现价用东财（实时好），昨收用新浪 f[1]（更准、与金十口径接近）。
+    // 1 秒轮询下昨收若每次都拉新浪会让请求翻倍，故 60s 缓存；日切后最多延迟 60s 才切换。
+    // 新浪昨收失败一律回退东财 f60——绝不让昨收源抖动打断现价链（A210 隔离铁律）。
+    private data class PrevCache(val value: Double, val atMs: Long)
+    @Volatile private var prevCache: PrevCache? = null
+    private const val PREV_TTL_MS = 60_000L
+
+    private fun sinaPrevClose(): Double? {
+        val c = prevCache
+        val now = System.currentTimeMillis()
+        if (c != null && now - c.atMs < PREV_TTL_MS) return c.value
+        return try {
+            val txt = http("https://hq.sinajs.cn/list=hf_XAU", referer = "https://finance.sina.com.cn")
+            val body = txt.substringAfter('"').substringBefore('"')
+            val v = body.split(",").getOrNull(1)?.toDoubleOrNull()
+            if (v != null && v > 0.0) {
+                prevCache = PrevCache(v, now)
+                v
+            } else null
+        } catch (e: Exception) {
+            Log.w(TAG, "sina prevClose: ${e.message}")
+            null
+        }
+    }
+
     private fun fromEastmoney(): Quote? = run labeled@ {
         try {
         val url = "https://push2.eastmoney.com/api/qt/stock/get?secid=122.XAU" +
@@ -59,16 +84,22 @@ object GoldMarket {
         val d = JSONObject(txt).optJSONObject("data") ?: return@labeled null
         val price = d.optDouble("f43", Double.NaN) / 100.0
         if (!price.isFinite() || price <= 0.0) return@labeled null
+        val emPrev = d.optDouble("f60", Double.NaN) / 100.0
+        val sinaPrev = sinaPrevClose()
+        // 昨收取新浪（更准），失败回退东财；涨跌额/幅统一按同一昨收重算，
+        // 绝不出现「现价东财、涨跌幅东财、昨收新浪」三口径打架（A289）。
+        val prev = if (sinaPrev != null && sinaPrev > 0.0) sinaPrev else emPrev
+        val chg = if (prev > 0.0) price - prev else Double.NaN
         Quote(
             price = price,
             high = d.optDouble("f44", Double.NaN) / 100.0,
             low = d.optDouble("f45", Double.NaN) / 100.0,
             open = d.optDouble("f46", Double.NaN) / 100.0,
-            prevClose = d.optDouble("f60", Double.NaN) / 100.0,
-            change = d.optDouble("f169", Double.NaN) / 100.0,
-            changePct = d.optDouble("f170", Double.NaN) / 100.0,
+            prevClose = prev,
+            change = chg,
+            changePct = if (prev > 0.0) chg / prev * 100.0 else Double.NaN,
             timeText = fmtClock(d.optLong("f86", 0L)),
-            source = "东方财富"
+            source = if (sinaPrev != null) "东方财富价·新浪昨收" else "东方财富"
         )
         } catch (e: Exception) {
             Log.w(TAG, "eastmoney quote: ${e.message}")

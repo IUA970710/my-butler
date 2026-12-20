@@ -76,19 +76,17 @@ def _warm_headers(ctx, frm, to, probe_date):
             inp.click(timeout=8000)
             page.wait_for_timeout(450)
             inp.fill(name)
-            page.wait_for_timeout(950)
+            # A288：原 950ms 等联想列表改用 locator auto-wait（click 自带等待），
+            # 联想出现即继续；保留原 try/except 语义（无联想不阻断）。
             try:
                 page.locator('.city-item.city-search-item').filter(
                     has_text=name).first.click(timeout=3000)
             except Exception:
                 pass
-            page.wait_for_timeout(250)
         dp = page.locator('input[placeholder="出发日期"]')
         dp.click(timeout=8000)
-        page.wait_for_timeout(500)
         dp.fill(probe_date, force=True)
         page.keyboard.press('Enter')
-        page.wait_for_timeout(350)
         page.locator('button.search-btn').click(timeout=8000)
         page.wait_for_timeout(SEARCH_MS)
     finally:

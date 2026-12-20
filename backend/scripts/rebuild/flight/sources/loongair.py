@@ -78,11 +78,19 @@ def _open_ctx(p):
 
 
 def _post(ctx, frm, to):
-    """打开官网首页让 JS 完成风控初始化，再在页面上下文内 fetch 低价接口。"""
+    """打开官网首页让 JS 完成风控初始化，再在页面上下文内 fetch 低价接口。
+
+    A288（2026-12-20 极致提速）：原固定 wait_for_timeout(2500) 盲等改为
+    wait_for_load_state('load') + 短 std 兜底；load 触发即风控脚本就绪。
+    后续 fetch 失败仍走 fetch() 的重建重试链（A99 同款），不牺牲稳定性。
+    """
     page = ctx.new_page()
     try:
         page.goto(HOME, wait_until='domcontentloaded', timeout=TIMEOUT_MS)
-        page.wait_for_timeout(WARMUP_MS)
+        try:
+            page.wait_for_load_state('load', timeout=WARMUP_MS)
+        except Exception:
+            pass  # 慢网络下 load 超时仍继续，失败由重建重试兜底
         res = page.evaluate(
             """async (body) => {
                 const r = await fetch('/webhandler.ashx', {

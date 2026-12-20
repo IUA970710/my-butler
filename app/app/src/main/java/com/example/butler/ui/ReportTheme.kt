@@ -102,6 +102,39 @@ object ReportTheme {
 (function(){
   var DARK = $dark;
   var BG = '$bg', CARD = '$card', TEXT = '$text';
+  // A283（修B不破坏A）：每次注入前，把上一次注入写下的 inline !important 精确还原到后端首帧。
+  // 背景：lightInk2() 用 !important 改 DOM；旧逻辑切回深色走 `if(DARK) return`，
+  // 浅色污染不会被撤销 → 深色模式报告仍整片浅色（用户实测天气/ETF/机票三页）。
+  // 所有主题写入统一走 setThemeProp 记录原值；restoreThemeProps 先还原再注入当前主题，
+  // 保证 浅→深 / 深→浅 双向幂等，且不触碰 colorSigns 的语义色。
+  var ORIG = '__hdThemeOrig';
+  function setThemeProp(el, prop, val, prio){
+    if(!el || !el.style) return;
+    var bag = el[ORIG];
+    if(!bag){ bag = {}; el[ORIG] = bag; }
+    if(!Object.prototype.hasOwnProperty.call(bag, prop)){
+      bag[prop] = {
+        v: el.style.getPropertyValue(prop) || '',
+        p: el.style.getPropertyPriority(prop) || ''
+      };
+    }
+    el.style.setProperty(prop, val, prio || '');
+  }
+  function restoreThemeProps(){
+    var all = document.querySelectorAll('*');
+    for(var i=0;i<all.length;i++){
+      var el = all[i], bag = el[ORIG];
+      if(!bag) continue;
+      for(var prop in bag){
+        if(!Object.prototype.hasOwnProperty.call(bag, prop)) continue;
+        var rec = bag[prop];
+        if(rec.v) el.style.setProperty(prop, rec.v, rec.p);
+        else el.style.removeProperty(prop);
+      }
+      delete el[ORIG];
+    }
+  }
+  restoreThemeProps();
   // 红涨绿跌（中国习惯）：流入/上涨红，流出/下跌绿。
   // 报告末由后端 finalize 注入首帧深色，这里只补语义色，避免整体换肤。
   var POS = '#FF6B6B', NEG = '#3ED1A8';
@@ -126,14 +159,13 @@ object ReportTheme {
     }
     function lum2(r){ return 0.299*r[0]+0.587*r[1]+0.114*r[2]; }
     function neutral2(r){ return (Math.max(r[0],r[1],r[2])-Math.min(r[0],r[1],r[2]))<45; }
-    document.documentElement.style.setProperty('color-scheme','light');
+    setThemeProp(document.documentElement,'color-scheme','light');
     // 1) CSS 变量层（ETF 等用 var(--bg/--card/...) 的元素一次覆盖到位）
-    var rs=document.documentElement.style;
-    rs.setProperty('--bg',BG2,'important');
-    rs.setProperty('--card',CARD2,'important');
-    rs.setProperty('--ink',TEXT2,'important');
-    rs.setProperty('--sub',SUB2,'important');
-    rs.setProperty('--line',LINE2,'important');
+    setThemeProp(document.documentElement,'--bg',BG2,'important');
+    setThemeProp(document.documentElement,'--card',CARD2,'important');
+    setThemeProp(document.documentElement,'--ink',TEXT2,'important');
+    setThemeProp(document.documentElement,'--sub',SUB2,'important');
+    setThemeProp(document.documentElement,'--line',LINE2,'important');
     // 2) DOM 层：inline !important 只覆盖中性深色底/浅色字。
     var all=document.querySelectorAll('body,div,section,article,table,td,th,span,p,h1,h2,h3,h4,li,ul,ol,header,footer,b,strong,small,a,em,i');
     for(var i=0;i<all.length;i++){
@@ -145,7 +177,7 @@ object ReportTheme {
       if(!grad&&bgc&&neutral2(bgc)&&coolGray(bgc)&&lum2(bgc)<100){
         // 中性深色底：body/html 级换 BG，其余换 CARD（保留卡片层次）
         var isShell=(el===document.body||el===document.documentElement);
-        el.style.setProperty('background-color',isShell?BG2:CARD2,'important');
+        setThemeProp(el,'background-color',isShell?BG2:CARD2,'important');
       }
       // 有渐变底的元素（绿色头图/深灰 sumcard）：底与字都保持原配，
       // 否则深灰渐变上的白字被改深后不可读。
@@ -154,14 +186,14 @@ object ReportTheme {
       // A89：图表数值 #C4D0D9(196,208,217) 是唯一数值色，浅色模式也必须保留
       var chartInk=fg&&fg[0]>=188&&fg[0]<=204&&fg[1]>=200&&fg[1]<=216&&fg[2]>=209&&fg[2]<=225;
       if(fg&&neutral2(fg)&&lum2(fg)>150&&!chartInk){
-        el.style.setProperty('color',TEXT2,'important');
+        setThemeProp(el,'color',TEXT2,'important');
       }
     }
     // 3) html/body 的 inline background:#14191D!important 单独钉死（root 不在 querySelectorAll 内）
-    document.documentElement.style.setProperty('background-color',BG2,'important');
-    document.documentElement.style.setProperty('color',TEXT2,'important');
-    document.body.style.setProperty('background-color',BG2,'important');
-    document.body.style.setProperty('color',TEXT2,'important');
+    setThemeProp(document.documentElement,'background-color',BG2,'important');
+    setThemeProp(document.documentElement,'color',TEXT2,'important');
+    setThemeProp(document.body,'background-color',BG2,'important');
+    setThemeProp(document.body,'color',TEXT2,'important');
     colorSigns();
   }
   // A282：后端方案2终版（ink2 inline 深色）在 APP 切到浅色时必须反向换肤，
@@ -183,9 +215,9 @@ object ReportTheme {
   // 中性度：max-min 越小越接近灰阶；彩色（语义色）保留
   function neutral(rgb){ return (Math.max(rgb[0],rgb[1],rgb[2])-Math.min(rgb[0],rgb[1],rgb[2])) < 45; }
 
-  document.documentElement.style.setProperty('color-scheme', DARK?'dark':'light');
-  document.body.style.setProperty('background-color', BG, 'important');
-  document.body.style.setProperty('color', TEXT, 'important');
+  setThemeProp(document.documentElement,'color-scheme', DARK?'dark':'light');
+  setThemeProp(document.body,'background-color', BG, 'important');
+  setThemeProp(document.body,'color', TEXT, 'important');
 
   var all = document.querySelectorAll('body,div,section,article,table,td,th,span,p,h1,h2,h3,h4,li,ul,ol');
   for (var i=0;i<all.length;i++){
@@ -195,33 +227,33 @@ object ReportTheme {
     var hasGradient = cs.backgroundImage && cs.backgroundImage.indexOf('gradient')>=0;
     var bgc = parse(cs.backgroundColor);
     if(!hasGradient && bgc && neutral(bgc)){
-      if(DARK && lum(bgc) > 205){ el.style.setProperty('background-color', CARD, 'important'); }
-      else if(!DARK && lum(bgc) > 205 && lum(bgc) < 248){ el.style.setProperty('background-color', BG, 'important'); }
+      if(DARK && lum(bgc) > 205){ setThemeProp(el,'background-color', CARD, 'important'); }
+      else if(!DARK && lum(bgc) > 205 && lum(bgc) < 248){ setThemeProp(el,'background-color', BG, 'important'); }
     }
     // 文字：只把中性深色字改浅（深色模式），彩色字保留
     var fg = parse(cs.color);
     if(DARK && fg && neutral(fg) && lum(fg) < 110){
-      el.style.setProperty('color', TEXT, 'important');
+      setThemeProp(el,'color', TEXT, 'important');
     }
   }
   // ETF 用 CSS 变量换肤，覆盖变量即可（其语义色变量 --red/--green 不动）
   var rs = document.documentElement.style;
-  rs.setProperty('--bg', BG, 'important');
-  rs.setProperty('--card', CARD, 'important');
-  rs.setProperty('--ink', TEXT, 'important');
-  rs.setProperty('--sub', DARK?'#969FA5':'#616A70', 'important');
-  rs.setProperty('--line', DARK?'#333B41':'#D5DBDE', 'important');
+  setThemeProp(document.documentElement,'--bg', BG, 'important');
+  setThemeProp(document.documentElement,'--card', CARD, 'important');
+  setThemeProp(document.documentElement,'--ink', TEXT, 'important');
+  setThemeProp(document.documentElement,'--sub', DARK?'#969FA5':'#616A70', 'important');
+  setThemeProp(document.documentElement,'--line', DARK?'#333B41':'#D5DBDE', 'important');
   // A282（同类）：finance.html 非 ink2、用 --txt/--acc/--up/--down/--warn 一套深色变量。
   // 浅色模式必须把这些也翻成 C 浅色，否则财务页外壳浅色、内容仍整片深色。
   // 仅当报告确实定义了 --txt（finance 专属变量）时才覆盖，避免污染浅色邮件模板。
   if(!DARK && rs.getPropertyValue('--txt').trim()){
-    rs.setProperty('--txt', TEXT, 'important');
-    rs.setProperty('--sub', '#616A70', 'important');
-    rs.setProperty('--line', '#D5DBDE', 'important');
-    rs.setProperty('--acc', '#2E363B', 'important');
-    rs.setProperty('--up', '#C0392B', 'important');    // 红涨（浅底加深保对比）
-    rs.setProperty('--down', '#1E8E6B', 'important');  // 绿跌
-    rs.setProperty('--warn', '#8A6D1F', 'important');
+    setThemeProp(document.documentElement,'--txt', TEXT, 'important');
+    setThemeProp(document.documentElement,'--sub', '#616A70', 'important');
+    setThemeProp(document.documentElement,'--line', '#D5DBDE', 'important');
+    setThemeProp(document.documentElement,'--acc', '#2E363B', 'important');
+    setThemeProp(document.documentElement,'--up', '#C0392B', 'important');    // 红涨（浅底加深保对比）
+    setThemeProp(document.documentElement,'--down', '#1E8E6B', 'important');  // 绿跌
+    setThemeProp(document.documentElement,'--warn', '#8A6D1F', 'important');
   }
   colorSigns();
 })()

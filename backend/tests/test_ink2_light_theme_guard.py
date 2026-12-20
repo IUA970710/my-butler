@@ -12,6 +12,7 @@
 5) 五份报告都走 inject(WebViewPool.configureDark/onPageFinished 两入口)；
 6) 故障注入：删任一关键分支即红。
 """
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,16 +39,16 @@ def test_light_ink2_css_variables():
     s = _theme()
     body = s.split("function lightInk2(){", 1)[1].split("colorSigns();", 1)[0]
     for var in ("--bg", "--card", "--ink", "--sub", "--line"):
-        assert f"setProperty('{var}'" in body, f"浅色换肤漏 CSS 变量 {var}"
+        assert f"setThemeProp(document.documentElement,'{var}'" in body, f"浅色换肤漏 CSS 变量 {var}"
 
 
 def test_light_ink2_neutral_dark_bg_and_light_text():
     s = _theme()
     body = s.split("function lightInk2(){", 1)[1].split("colorSigns();", 1)[0]
     assert "lum2(bgc)<100" in body, "缺中性深色底判定"
-    assert "setProperty('background-color',isShell?BG2:CARD2" in body, "缺深色底→浅色"
+    assert "setThemeProp(el,'background-color',isShell?BG2:CARD2" in body, "缺深色底→浅色"
     assert "lum2(fg)>150" in body, "缺浅色字判定"
-    assert "setProperty('color',TEXT2" in body, "缺浅色字→深色"
+    assert "setThemeProp(el,'color',TEXT2" in body, "缺浅色字→深色"
 
 
 def test_semantic_colors_preserved():
@@ -100,7 +101,7 @@ def test_finance_non_ink2_light_vars():
     s = _theme()
     assert "getPropertyValue('--txt')" in s, "缺 finance 变量存在性判定（防止污染浅色邮件模板）"
     for var in ("--txt", "--acc", "--up", "--down", "--warn"):
-        assert f"setProperty('{var}'" in s, f"finance 浅色漏变量 {var}"
+        assert f"setThemeProp(document.documentElement,'{var}'" in s, f"finance 浅色漏变量 {var}"
     # 只在非深色分支执行（!DARK）
     assert "if(!DARK && rs.getPropertyValue('--txt')" in s, "finance 变量覆盖未限定浅色模式"
 
@@ -111,6 +112,30 @@ def test_fault_injection_finance_guard_removed():
     mutated = s.replace("if(!DARK && rs.getPropertyValue('--txt').trim())", "if(false)", 1)
     assert "if(false)" in mutated
     assert "if(!DARK && rs.getPropertyValue('--txt').trim())" in s
+
+
+def test_a283_theme_writes_are_reversible():
+    """A283：浅色写入必须可撤销——切回深色不能残留 !important 浅色样式。"""
+    s = _theme()
+    assert "function setThemeProp(el, prop, val, prio)" in s, "缺写入原值记录函数"
+    assert "function restoreThemeProps()" in s, "缺恢复首帧函数"
+    assert "restoreThemeProps();" in s.split("function restoreThemeProps()", 1)[1], "恢复函数未被调用"
+    # 恢复必须在 ink2 early-return 之前执行（否则深色分支直接 return 时残留浅色）
+    iife = s.split("function restoreThemeProps()", 1)[1].split("var finalized", 1)[0]
+    assert "restoreThemeProps();" in iife, "恢复未发生在 ink2 分支之前"
+    # 除 setThemeProp 自身与 colorSigns 语义色外，不允许裸 setProperty 写主题
+    body = s.split("function lightInk2(){", 1)[1]
+    direct = re.findall(r"(?<![A-Za-z])el\.style\.setProperty\('", body)
+    direct += re.findall(r"rs\.setProperty\('", body)
+    assert not direct, f"仍有未纳入原值记录的主题写入: {direct}"
+
+
+def test_a283_fault_injection_restore_call_removed():
+    """故障注入：删恢复调用后源码守卫必须检出。"""
+    s = _theme()
+    mutated = s.replace("  restoreThemeProps();\n", "", 1)
+    assert "restoreThemeProps();\n" not in mutated.split("function restoreThemeProps()", 1)[1]
+    assert "restoreThemeProps();" in s.split("function restoreThemeProps()", 1)[1]
 
 
 def test_light_selector_covers_inline_text_tags():

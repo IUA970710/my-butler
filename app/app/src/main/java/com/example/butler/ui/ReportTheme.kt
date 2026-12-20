@@ -151,7 +151,12 @@ object ReportTheme {
   // 只动中性深色底/浅色字；渐变头图、红涨绿跌、图表数值(#C4D0D9)、
   // 品牌绿(#2FB89A)等彩色/语义色一律保留。
   function lightInk2(){
+    // A284：浅色必须和首页一致——卡片「看得见」。原实现把中性深色底一律换纯白，
+    // 页面底也是近白(#F2F4F5)，卡片没边框/浅灰柱(#e2e8f0)在白底消失，用户反馈
+    // 「像卡片没加载出来、柱状图缺失」。修法：卡片底用比页面更亮的纯白 + 明确边框；
+    // 柱状浅灰条加深到可读灰；深绿语义块(#1E3A30)与渐变头图继续保留。
     var BG2='$bg', CARD2='$card', TEXT2='$text', SUB2='#616A70', LINE2='#D5DBDE';
+    var BAR2='#94A3B8', BARBG2='#EEF2F4';
     function parse2(c){
       if(!c) return null;
       var m=c.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
@@ -178,6 +183,20 @@ object ReportTheme {
         // 中性深色底：body/html 级换 BG，其余换 CARD（保留卡片层次）
         var isShell=(el===document.body||el===document.documentElement);
         setThemeProp(el,'background-color',isShell?BG2:CARD2,'important');
+        // A284：卡片必须可辨识。原底是深色(#242C32/#1D2429)的元素，换白后与页面
+        // #F2F4F5 几乎同色；补一层 1px 冷灰边框，和首页卡片描边一致。
+        // 只给「有圆角/有类名」的容器加，避免给每行 td 加框变格子表。
+        if(!isShell && (el.className || (cs.borderRadius && cs.borderRadius!=='0px'))){
+          setThemeProp(el,'border','1px solid '+LINE2,'important');
+        }
+      }
+      // A284：柱状图浅灰条(#e2e8f0/#dfe4ef…)在白底消失；只加深「细高纯色块」，
+      // 不动卡片/页面/渐变/语义色。判定：固定小高度(6~16px)、宽度较窄、中性浅灰。
+      if(!grad && bgc && neutral2(bgc) && lum2(bgc)>195){
+        var bh=el.getBoundingClientRect().height, bw=el.getBoundingClientRect().width;
+        if(bh>=6 && bh<=16 && bw>0 && bw<=40){
+          setThemeProp(el,'background-color',BAR2,'important');
+        }
       }
       // 有渐变底的元素（绿色头图/深灰 sumcard）：底与字都保持原配，
       // 否则深灰渐变上的白字被改深后不可读。

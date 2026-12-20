@@ -111,6 +111,8 @@ def test_longjiang_uses_events_not_11s_blind_wait():
     s = _src("longjiang")
     assert "wait_for_timeout(WARMUP_MS)" not in s and "wait_for_timeout(SEARCH_MS)" not in s, \
         "龙江恢复 5.5s+5.5s 裸等"
+    assert "wait_for_load_state('load'" in s, \
+        "龙江缺 load 事件等待（只等 DOM 会在 Vue 水合前点搜索，A299c 实测 0 条）"
     assert "wait_for_selector('input[placeholder=\"出发城市\"]'" in s, \
         "龙江首页未改等控件就绪"
     assert "expect_response" in s and "'calendarSearch' in r.url" in s, \
@@ -126,8 +128,9 @@ def test_longjiang_rebuild_reuses_browser():
     s = _src("longjiang")
     assert "def _new_ctx(b)" in s, "龙江缺复用 browser 的 _new_ctx"
     assert s.count("ctx = _new_ctx(b)") >= 2, "龙江两处重建路径未全部复用 browser"
-    assert "resource_type in ('image', 'font', 'media')" in s, \
-        "龙江未拦截无关资源"
+    # A299d：龙江不能照搬 csair/loongair 的资源拦截——实测会阻断水合导致 0 条。
+    assert "resource_type in ('image', 'font', 'media')" not in s, \
+        "龙江拦截 image/font/media 会打断官网水合（A299d 实测 0 条）"
     assert "b, ctx = _open_ctx(p)" in s, "首次启动路径丢失"
 
 

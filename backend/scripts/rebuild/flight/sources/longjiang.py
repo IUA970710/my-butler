@@ -69,7 +69,10 @@ def _warm_headers(ctx, frm, to, probe_date):
     page.on('request', on_req)
     try:
         page.goto(HOME, wait_until='domcontentloaded', timeout=45000)
-        # A299：等输入框出现即继续，不再固定睡 5.5s；超时走重建重试链。
+        # A299c（run 50584947425 实证）：只等 DOM 选择器会在 Vue 水合前点搜索，
+        # 结果没发出 calendarSearch → 动态头没捕获 → 龙江 0 条。改等 load 事件
+        # （已 route 拦图片/字体/媒体，通常很快）再等控件，仍是事件驱动不是裸等。
+        page.wait_for_load_state('load', timeout=READY_TIMEOUT_MS)
         page.wait_for_selector('input[placeholder="出发城市"]',
                                timeout=READY_TIMEOUT_MS)
         city_map = {'SZX': '深圳', 'HRB': '哈尔滨', 'CAN': '广州', 'SHA': '上海',
@@ -111,16 +114,10 @@ def _new_ctx(b):
     """A299：复用已启动 browser，仅换 context（全新 cookie jar + 动态头）。
 
     与 csair/loongair 的 WAF 重建同款：chromium.launch() 才是重头，new_context 廉价。
-    同时拦截图片/字体/媒体，低价日历只需 JSON 与动态头。
+    A299d：不拦截 image/font/media——龙江官网把部分水合/风控脚本挂在这些资源类型下，
+    拦截后 `calendarSearch` 不发、动态头捕获不到（run 50584947425 实测 0 条）。
     """
-    ctx = b.new_context(viewport={'width': 1440, 'height': 900})
-    try:
-        ctx.route('**/*', lambda route: (
-            route.abort() if route.request.resource_type in ('image', 'font', 'media')
-            else route.continue_()))
-    except Exception:
-        pass
-    return ctx
+    return b.new_context(viewport={'width': 1440, 'height': 900})
 
 
 def _open_ctx(p):

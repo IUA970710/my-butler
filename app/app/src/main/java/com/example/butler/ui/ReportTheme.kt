@@ -114,10 +114,66 @@ object ReportTheme {
     document.querySelectorAll('.pos').forEach(function(el){ el.style.setProperty('color', POS, 'important'); });
     document.querySelectorAll('.neg').forEach(function(el){ el.style.setProperty('color', NEG, 'important'); });
   }
-  // 后端已落地方案2终版（inline 深色 + 排版 CSS）：只着色涨跌，不重复换肤，
-  // 否则会把方案2 #14191D 覆盖成旧外壳色，产生割裂。
+  // A282：ink2 深色报告在浅色模式的反向换肤。
+  // 只动中性深色底/浅色字；渐变头图、红涨绿跌、图表数值(#C4D0D9)、
+  // 品牌绿(#2FB89A)等彩色/语义色一律保留。
+  function lightInk2(){
+    var BG2='$bg', CARD2='$card', TEXT2='$text', SUB2='#616A70', LINE2='#D5DBDE';
+    function parse2(c){
+      if(!c) return null;
+      var m=c.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+      return m?[parseInt(m[1]),parseInt(m[2]),parseInt(m[3])]:null;
+    }
+    function lum2(r){ return 0.299*r[0]+0.587*r[1]+0.114*r[2]; }
+    function neutral2(r){ return (Math.max(r[0],r[1],r[2])-Math.min(r[0],r[1],r[2]))<45; }
+    document.documentElement.style.setProperty('color-scheme','light');
+    // 1) CSS 变量层（ETF 等用 var(--bg/--card/...) 的元素一次覆盖到位）
+    var rs=document.documentElement.style;
+    rs.setProperty('--bg',BG2,'important');
+    rs.setProperty('--card',CARD2,'important');
+    rs.setProperty('--ink',TEXT2,'important');
+    rs.setProperty('--sub',SUB2,'important');
+    rs.setProperty('--line',LINE2,'important');
+    // 2) DOM 层：inline !important 只覆盖中性深色底/浅色字。
+    var all=document.querySelectorAll('body,div,section,article,table,td,th,span,p,h1,h2,h3,h4,li,ul,ol,header,footer');
+    for(var i=0;i<all.length;i++){
+      var el=all[i], cs=window.getComputedStyle(el);
+      var grad=cs.backgroundImage&&cs.backgroundImage.indexOf('gradient')>=0;
+      var bgc=parse2(cs.backgroundColor);
+      // 冷灰判定：绿通道不突出（排除 #1E3A30 这类深绿语义卡片，换白底会吃掉白字）
+      var coolGray=function(r){ return r[1]<=r[0]+8 && r[1]<=r[2]+8; };
+      if(!grad&&bgc&&neutral2(bgc)&&coolGray(bgc)&&lum2(bgc)<100){
+        // 中性深色底：body/html 级换 BG，其余换 CARD（保留卡片层次）
+        var isShell=(el===document.body||el===document.documentElement);
+        el.style.setProperty('background-color',isShell?BG2:CARD2,'important');
+      }
+      // 有渐变底的元素（绿色头图/深灰 sumcard）：底与字都保持原配，
+      // 否则深灰渐变上的白字被改深后不可读。
+      if(grad) continue;
+      var fg=parse2(cs.color);
+      // A89：图表数值 #C4D0D9(196,208,217) 是唯一数值色，浅色模式也必须保留
+      var chartInk=fg&&fg[0]>=188&&fg[0]<=204&&fg[1]>=200&&fg[1]<=216&&fg[2]>=209&&fg[2]<=225;
+      if(fg&&neutral2(fg)&&lum2(fg)>150&&!chartInk){
+        el.style.setProperty('color',TEXT2,'important');
+      }
+    }
+    // 3) html/body 的 inline background:#14191D!important 单独钉死（root 不在 querySelectorAll 内）
+    document.documentElement.style.setProperty('background-color',BG2,'important');
+    document.documentElement.style.setProperty('color',TEXT2,'important');
+    document.body.style.setProperty('background-color',BG2,'important');
+    document.body.style.setProperty('color',TEXT2,'important');
+    colorSigns();
+  }
+  // A282：后端方案2终版（ink2 inline 深色）在 APP 切到浅色时必须反向换肤，
+  // 否则外壳浅色、报告内容仍整片深色（用户实测四页反馈）。深色模式保留首帧深色，
+  // 只着色涨跌（原行为不变）；浅色模式走 lightInk2() 反向换肤。
   var finalized = document.querySelector('[data-hd-theme="ink2"]');
-  if(finalized){ colorSigns(); return; }
+  if(finalized){
+    colorSigns();
+    if(DARK) return;          // 深色：保留后端首帧，避免闪烁/割裂
+    lightInk2();              // 浅色：把 ink2 深色底/字换成 C 浅色，保住语义色
+    return;
+  }
   function parse(c){
     if(!c) return null;
     var m = c.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/);

@@ -1,8 +1,8 @@
 {
-  "versionCode": 136,
-  "versionName": "0.4.15",
+  "versionCode": 137,
+  "versionName": "0.4.16",
   "asset": "haodong.apk",
-  "sha256": "2be2300a4d04b8eb810f69eaaabddc1045c5ae4562da5a2407967d72796dd052",
-  "size": 13000569,
-  "notes": "修复机票下拉dispatch 422秒失败、stamp任务名映射、超时覆盖云端230s；下拉真正重抓并前进更新时间"
+  "sha256": "735de3b2ac32f7b866248a12c50513eb09effb4d2a831f5ffaa9874de7ee481d",
+  "size": 13001033,
+  "notes": "去程页只抓去程返程页只抓返程，不再两程同抓；WAF拒绝重建复用browser只换context+20s快速超时，抓取耗时大幅缩短"
 }

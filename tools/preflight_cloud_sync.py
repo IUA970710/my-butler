@@ -89,7 +89,7 @@ def critical_files():
                 "tools/quick_preview.py", "tools/quick_report_preview.py",
                 "tools/local_compile_gate.py", "tools/preflight_ci.py",
                 "tools/rebuild_report.py", "tools/retheme_reports.py",
-                "tools/local_test_tiers.py", "tools/release.py",
+                "tools/ci_ensure_deps.sh", "tools/local_test_tiers.py", "tools/release.py",
                 "tools/render_fullpage_variants.py", "tools/handoff.py",
                 "tools/release_local.py"):
         if (ROOT / rel).exists():

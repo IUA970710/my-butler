@@ -19,13 +19,15 @@ WAF 处理（关键）：首次请求会返回阿里云 acw_sc__v2 挑战 HTML�
 依赖：playwright + chromium；不可用时优雅降级，不影响其他渠道。
 """
 import json
+import time
 
 NAME = 'csair'
 API = 'https://b2c.csair.com/portal/minPrice/queryMinPriceInSeven'
 BOOKING = ('https://b2c.csair.com/B2C40/newTrips/static/main/page/booking/index.html'
            '?t=S&c1=%s&c2=%s&d1=%s&at=1&ct=0&it=0&b1=%s&b2=%s&orderChannel=ZXYH')
 TIMEOUT_MS = 30000
-WARMUP_MS = 12000
+WARMUP_MS = 12000   # A299：WAF 响应未命中时的总上限（不再是命中后再盲等 12s）
+POLL_MS = 100       # A299：事件轮询粒度 1s→100ms（WAF 响应通常 1-3s，省 0.9s/次）
 GOTO_TIMEOUT_MS = 20000   # A298：原 60000——预订页 WAF 挂起时白等；本机 1.5s 级别，20s 快速失败
 STEP_DAYS = 6          # 每次覆盖 ±3 天，6 天步长无缝覆盖窗口
 DROP_HEADERS = {'content-length', 'cookie', 'host', 'accept-encoding',
@@ -94,12 +96,11 @@ def _warm(ctx, cfg, first_date):
     page.on('response', on_resp)
     try:
         page.goto(url, wait_until='domcontentloaded', timeout=GOTO_TIMEOUT_MS)
-        for _ in range(20):
-            if state['json']:
-                break
-            page.wait_for_timeout(1000)
-        if not state['json']:
-            page.wait_for_timeout(WARMUP_MS)
+        # A299：on_resp 收到 queryMinPriceInSeven 成功响应即置 state['json']；
+        # 100ms 粒度轮询最多 WARMUP_MS，命中就走，不再"等 1s 粒度 + 再盲等 12s"。
+        deadline = time.monotonic() + WARMUP_MS / 1000.0
+        while not state['json'] and time.monotonic() < deadline:
+            page.wait_for_timeout(POLL_MS)
     finally:
         try:
             page.close()
@@ -146,7 +147,9 @@ def fetch(cfg, dates):
     最多 MAX_CTX_REBUILD 次；仍失败则 note 保留 "HTTP 405" 字样，
     channel_health 据此继续亮降级横幅（用户拍板：失败时必须提示）。
     """
-    ok, why = ready(cfg)
+    # A299：collect 已做过 ready() 探测（含 chromium 启动），本轮直接复用，省一次 launch。
+    _pre = globals().get('_check_ready_precheck')
+    ok, why = _pre if _pre else ready(cfg)
     if not ok:
         return [], why
     if not dates:

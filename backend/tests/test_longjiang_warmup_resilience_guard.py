@@ -43,6 +43,9 @@ def test_warmup_retry_rebuilds_on_click_timeout():
         def close(self):
             pass
 
+        def new_context(self, **kwargs):
+            return object()   # A299：重建复用 browser 只换 context
+
     def fake_warm(ctx, frm, to, probe):
         calls['warm'] += 1
         if calls['warm'] == 1:
@@ -68,6 +71,9 @@ def test_warmup_retry_rebuilds_on_click_timeout():
 class FakeBrowser:
     def close(self):
         pass
+
+    def new_context(self, **kwargs):
+        return object()   # A299：重建复用 browser 只换 context
 
 
 class FakeCtx:

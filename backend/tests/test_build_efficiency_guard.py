@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WF = (ROOT / ".github" / "workflows" / "build-apk.yml").read_text(encoding="utf-8")
 REGRESSION_WF = (ROOT / ".github" / "workflows" / "regression.yml").read_text(encoding="utf-8")
 GRADLE_PROPS = (ROOT / "app" / "gradle.properties").read_text(encoding="utf-8")
+CI_DEPS = (ROOT / "tools" / "ci_ensure_deps.sh").read_text(encoding="utf-8")
 
 
 def test_gradle_official_cache_action_present():
@@ -49,16 +50,17 @@ def test_build_cache_flag_enabled():
 
 
 def test_playwright_browser_cache_present():
-    """chromium 二进制约 150MB，缓存命中免重下。"""
+    """chromium 二进制约 150MB，缓存命中免重下；A299 连 with-deps 系统重装也跳过。"""
     assert "actions/cache@v4" in WF, "缺通用缓存 action"
     assert "~/.cache/ms-playwright" in WF, "未缓存 Playwright 浏览器目录"
-    # 必须用幂等的 install --with-deps：版本对了跳过下载（吃缓存）、版本错了自动下新 revision。
-    # 禁止 cache-hit 条件判断 + 裸 install 的写法——playwright 不在 requirements.txt，
-    # key 不含版本，升级后命中旧缓存会 revision 错配导致守卫必失败（审查 B2）。
-    assert "playwright install --with-deps chromium" in WF, \
-        "必须用幂等 install --with-deps，兼顾缓存命中与 playwright 升级"
+    assert "hashFiles('backend/requirements.txt')" in WF, \
+        "缓存 key 必须跟 requirements 版本绑定，升级后自动失效（避免 revision 错配）"
+    # A299：install 逻辑收敛到共用脚本，workflow 只调用；脚本内缓存缺失仍完整安装。
+    assert "bash tools/ci_ensure_deps.sh" in WF, "build-apk 未走共用依赖快路径"
+    assert "playwright install --with-deps chromium" in CI_DEPS, \
+        "共用脚本缺缓存 miss 时的完整安装兜底"
     assert "cache-hit" not in WF and "PW_VER" not in WF, \
-        "禁止按 cache-hit 跳过 install 的旧写法（版本错配定时炸弹 + 死代码）"
+        "禁止 workflow 内按 cache-hit 跳过 install 的旧写法（版本错配定时炸弹）"
 
 
 def test_gradle_jvm_heap_right_sized():
@@ -79,8 +81,8 @@ def test_regression_workflow_has_playwright_cache_and_timeout():
     assert "~/.cache/ms-playwright" in REGRESSION_WF, "回归 workflow 未缓存 chromium"
     assert "playwright-chromium-${{ hashFiles('backend/requirements.txt') }}-v1" in REGRESSION_WF, \
         "缓存 key 必须与 build-apk / refresh-report 一致，否则三份缓存不共享"
-    assert "playwright install --with-deps chromium" in REGRESSION_WF, \
-        "仍须幂等 install：版本对了吃缓存、版本变了自动下新 revision"
+    assert "bash tools/ci_ensure_deps.sh" in REGRESSION_WF, \
+        "回归 workflow 未走 A299 共用依赖快路径"
     assert "cache-hit" not in REGRESSION_WF, "禁止按 cache-hit 跳过 install（版本错配定时炸弹）"
     assert "timeout-minutes: 20" in REGRESSION_WF, "缺显式超时，挂住会烧满默认 6h"
 

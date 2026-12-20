@@ -141,14 +141,10 @@ object ReportRefresh {
      */
     data class PullResult(val result: ForceResult, val reports: Map<String, String>)
 
-    /** A292：重抓成功后拉回去程+返程最新报告（空串保护，A88 不回归）。 */
-    private suspend fun pullBothReports(ctx: Context): Map<String, String> {
-        val f = withContext(Dispatchers.IO) { CloudData.loadReportHtml(ctx, "flight") }
-        val b = withContext(Dispatchers.IO) { CloudData.loadReportHtml(ctx, "flight_return") }
-        val out = HashMap<String, String>()
-        if (f.isNotBlank()) out["flight"] = f
-        if (b.isNotBlank()) out["flight_return"] = b
-        return out
+    /** A299：A298 已单程 dispatch，只拉回本程报告（少一次云端往返；空串保护 A88 不回归）。 */
+    private suspend fun pullReport(ctx: Context, reportKey: String): Map<String, String> {
+        val html = withContext(Dispatchers.IO) { CloudData.loadReportHtml(ctx, reportKey) }
+        return if (html.isNotBlank()) mapOf(reportKey to html) else emptyMap()
     }
 
     suspend fun pullFlight(ctx: Context, reportKey: String): PullResult {
@@ -158,7 +154,7 @@ object ReportRefresh {
             return PullResult(ForceResult(false, "定时抓取窗口内，已拉取最新报告；${nextSlotText(nowMin)} 后可强制重抓"), emptyMap())
         }
         val r = forceRefreshFlight(ctx, reportKey)
-        return PullResult(r, if (r.ok) pullBothReports(ctx) else emptyMap())
+        return PullResult(r, if (r.ok) pullReport(ctx, reportKey) else emptyMap())
     }
 
     /** 报告页面 key -> workflow task_id（当前一致，显式映射便于以后调整）。 */

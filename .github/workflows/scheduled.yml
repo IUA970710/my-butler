@@ -71,7 +71,8 @@ jobs:
           key: playwright-chromium-${{ hashFiles('backend/requirements.txt') }}-v1
 
       - name: Install dependencies
-        run: pip install -r backend/requirements.txt && playwright install --with-deps chromium
+        # A299：与 refresh-report 共用缓存快速路径，chromium 命中时不再每次重装系统字体。
+        run: bash tools/ci_ensure_deps.sh
 
       - name: Prepare runtime paths
         run: |

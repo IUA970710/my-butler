@@ -84,7 +84,7 @@ def test_sync_guard_covers_toolchain_and_workflow_files():
     for pat in ("backend/scripts/shared/*.py", ".github/workflows/*.yml"):
         assert '"%s"' % pat in src, "同步守卫漏掉关键 pattern：%s" % pat
     for tool in ("tools/rebuild_report.py", "tools/retheme_reports.py",
-                 "tools/local_test_tiers.py"):
+                 "tools/ci_ensure_deps.sh", "tools/local_test_tiers.py"):
         assert '"%s"' % tool in src, "同步守卫漏掉工具：%s" % tool
 
 
@@ -194,3 +194,22 @@ def test_a218_fault_injection_must_go_red():
     for old, broken in cases:
         assert old in sync, "A218 故障注入锚点缺失：%s" % old
         assert old not in sync.replace(old, broken), "A218 故障注入未生效：%s" % old
+
+
+def test_a299_ci_deps_fastpath_all_workflows():
+    """A299：chromium 缓存命中时禁止每次 apt+with-deps 重装（实测 31s）。"""
+    script = (ROOT / "tools/ci_ensure_deps.sh").read_text(encoding="utf-8")
+    assert "chromium-*/chrome-linux/chrome" in script and "[ -x \"$f\" ]" in script, \
+        "缓存命中判定必须查可执行文件，不是只看目录"
+    assert "skip playwright install --with-deps" in script, "缺缓存命中快路径日志"
+    assert "playwright install --with-deps chromium" in script, "缓存缺失时仍须完整安装"
+    assert "import lxml.html" in script, "pip 成功但 lxml 不可导入时未补 apt 头文件"
+    # 四条调用链全覆盖：刷新/定时/出包/回归，不能只修用户点名的 refresh。
+    for name in ("refresh-report.yml", "scheduled.yml", "build-apk.yml", "regression.yml"):
+        wf = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+        assert "bash tools/ci_ensure_deps.sh" in wf, "%s 未走共用依赖快路径" % name
+    refresh = (ROOT / ".github/workflows/refresh-report.yml").read_text(encoding="utf-8")
+    assert "apt-get update -qq && sudo apt-get install" not in refresh, \
+        "refresh 仍在无条件 apt-get update（快路径失效）"
+    broken = script.replace("[ -x \"$f\" ]", "[ -e \"$f\" ]")
+    assert "[ -x \"$f\" ]" not in broken, "故障注入应让本守卫报红"

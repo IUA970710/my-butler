@@ -39,15 +39,10 @@ jobs:
           key: playwright-chromium-${{ hashFiles('backend/requirements.txt') }}-v1
       - name: Install
         run: |
-          # 两个守卫需额外依赖：test_etf_fetch_parallel_guard 顶部 import akshare；
-          # test_kotlin_split_gate_guard 用 yaml.safe_load 读 workflow。
-          # 此前只在 refresh-report / scheduled / build-apk 装，本 workflow 漏装
-          # → 全新 CI 环境 ModuleNotFoundError（本地有包故假绿）。
-          sudo apt-get update -qq && sudo apt-get install -y -qq libxml2-dev libxslt1-dev zlib1g-dev
-          pip install -r backend/requirements.txt
-          pip install -q pyyaml akshare
-          pip install playwright
-          playwright install --with-deps chromium   # L2 产物渲染守卫需要真实浏览器内核
+          # A299：requirements + chromium 走共用快速路径（命中缓存不再重装系统字体）。
+          bash tools/ci_ensure_deps.sh
+          # test_kotlin_split_gate_guard 用 yaml.safe_load 读 workflow，requirements 未含 pyyaml。
+          pip install -q pyyaml
       - name: Run tests
         working-directory: backend
         env:

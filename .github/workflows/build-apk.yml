@@ -112,7 +112,8 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ hashFiles('backend/requirements.txt') }}-v1
       - name: Install Playwright browsers
-        run: pip install -r backend/requirements.txt && pip install -q playwright && playwright install --with-deps chromium
+        # A299：requirements 已锁 playwright；缓存命中时跳过 with-deps 重装系统字体。
+        run: bash tools/ci_ensure_deps.sh
 
       # A105：守卫含真实浏览器渲染用例，必须在浏览器装好后跑。Kotlin 编译前置才是早停那一步。
       - name: Preflight guards (must pass before APK)

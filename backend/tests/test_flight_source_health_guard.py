@@ -20,6 +20,7 @@ TPL = ROOT / 'backend/scripts/rebuild/flight/config.template.json'
 REQ = ROOT / 'backend/requirements.txt'
 SCHED = ROOT / '.github/workflows/scheduled.yml'
 REFRESH = ROOT / '.github/workflows/refresh-report.yml'
+DEPS = ROOT / 'tools/ci_ensure_deps.sh'
 
 
 def _cfg(path):
@@ -77,23 +78,28 @@ def test_report_renders_channel_degradation_banner():
 
 
 def test_all_write_chains_install_playwright():
-    """两条报告写链都跑 check.py，必须都装 playwright + chromium。"""
+    """两条报告写链都跑 check.py，必须都经共用脚本装 playwright + chromium。"""
     req = REQ.read_text(encoding='utf-8')
     assert 'playwright' in req, 'requirements.txt 缺 playwright（本地有云端没有的根源）'
+    deps = DEPS.read_text(encoding='utf-8')
+    assert 'playwright install --with-deps chromium' in deps, \
+        '共用脚本缺 chromium 完整安装兜底，缓存 miss 时三源会静默降级'
     for path in (SCHED, REFRESH):
         yml = path.read_text(encoding='utf-8')
-        assert 'playwright install' in yml and 'chromium' in yml, (
-            '%s 未安装 chromium，龙江/南航渠道会静默降级' % path.name)
+        assert 'bash tools/ci_ensure_deps.sh' in yml, (
+            '%s 未走共用依赖脚本，龙江/南航渠道会静默降级' % path.name)
 
 
 def test_akshare_install_has_xml_build_deps():
     """A52（2026-11-30 云端重算失败）：akshare 拉 lxml，Python 3.13 无 wheel 时
-    源码构建缺 libxml2/libxslt 头文件 → Install dependencies 红灯、报告断更。"""
-    for path in (SCHED, REFRESH):
-        yml = path.read_text(encoding='utf-8')
-        assert 'akshare' in yml, '%s 不应缺 akshare（ETF 抓数）' % path.name
-        assert 'libxml2-dev' in yml and 'libxslt1-dev' in yml, (
-            '%s 未装 lxml 源码构建依赖，akshare 安装会失败' % path.name)
+    源码构建缺 libxml2/libxslt 头文件 → Install dependencies 红灯、报告断更。
+    A299：头文件改为条件补装（pip 失败或 import 失败才 apt），但兜底不能删。"""
+    deps = DEPS.read_text(encoding='utf-8')
+    assert 'libxml2-dev' in deps and 'libxslt1-dev' in deps, \
+        '共用脚本缺 lxml 源码构建依赖兜底，akshare 安装会失败'
+    assert "import lxml.html" in deps, 'pip 成功但 lxml 不可导入时未触发补装'
+    req = REQ.read_text(encoding='utf-8')
+    assert 'akshare' in req, 'requirements.txt 缺 akshare（ETF 抓数）'
 
 
 def test_handoff_has_cloud_read_mode():

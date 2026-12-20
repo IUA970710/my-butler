@@ -26,25 +26,21 @@ def _report_page_body() -> str:
 
 
 def test_report_page_has_pull_to_refresh_state_and_indicator():
-    """ReportPage 必须有下拉状态、阈值、indicator，否则功能未接入。"""
+    """ReportPage 必须有下拉状态/阈值/回调；A299 后 indicator 由顶部进度条统一承担。"""
     body = _report_page_body()
     for token in (
         "refreshing: Boolean = false",       # 刷新中状态入参
         "onRefresh: () -> Unit = {}",         # 刷新回调入参
         "pullOffset by remember",             # 下拉位移状态
-        "isPulling by remember",              # 拖拽中状态
         "rememberUpdatedState(refreshing)",   # 避免 pointerInput lambda 捕获旧值
         "rememberUpdatedState(onRefresh)",
         "pullTriggerPx",                      # 松手触发阈值
         "pullMaxPx",                          # 阻尼上限
-        "CircularProgressIndicator",          # 转圈 indicator
-        # A87：indicator 改 graphicsLayer 惰性读 state（绘制阶段），
-        # 原 .offset{IntOffset} 是 layout modifier 每帧重排整页 = 下拉卡顿真源。
-        ".graphicsLayer {",                   # 绘制层跟手（不重组父布局）
-        "translationY = if (refreshing) 0f else pullOffset",  # 跟手下移
-        "alpha = if (refreshing) 1f",         # 拖拽时渐显
     ):
         assert token in body, f"下拉刷新实现缺要素: {token}"
+    # A299 用户拍板：页内转圈/拖拽 indicator 全部移除，只留 ResultsScreen 顶部进度条。
+    for gone in ("isPulling by remember", "CircularProgressIndicator", ".graphicsLayer {"):
+        assert gone not in body, f"A299 禁止的下拉转圈残留: {gone}"
 
 
 def test_pull_refresh_only_when_webview_at_top():
@@ -107,11 +103,13 @@ def test_results_screen_passes_refresh_through():
 
 
 def test_a87_no_stale_at_top_cache_and_no_layout_modifier_indicator():
-    """A87（2026-12-01 二次修复）：A82 的 scrollY 缓存 + pullOffset 节流让卡顿更严重。
-    ① atTopCached 在纵向锁定首帧定格，惯性滚动时首帧未到顶 → 整个手势不进下拉分支；
-    ② pullOffset 节流让 indicator 跟手不连续；
-    ③ 真源是 .offset{IntOffset} layout modifier 每帧重排整页。
-    修法：回退 ①② 到 v38 行为，③ 改 graphicsLayer 惰性读 state。"""
+    """A87 手势语义保留；A299 直接删除页内 indicator，比 graphicsLayer 更彻底。
+
+    ① atTopCached 定格必须移除（惯性滚动首帧未到顶会让下拉失效）；
+    ② pullOffset 节流必须移除（跟手不连续）；
+    ③ 页内 indicator 已删除，so .offset/graphicsLayer 都不再存在，零每帧重排。
+    A87 历史依据注释保留，但原「indicator 必须 graphicsLayer」断言被 A299 取代。
+    """
     body = _report_page_body()
     # 只检查真实代码行，忽略注释里的历史说明（注释提到旧变量是为了解释为什么回退）
     code = "\n".join(ln.split("//")[0] for ln in body.splitlines())
@@ -119,7 +117,7 @@ def test_a87_no_stale_at_top_cache_and_no_layout_modifier_indicator():
     assert "pullStepPx" not in code, "A82 的 pullOffset 节流必须移除（跟手不连续）"
     assert "val atTop = webAtStart.scrollY <= 0" in body, "必须每帧读真实 scrollY"
     assert "pullOffset = (dy * 0.5f).coerceAtMost(pullMaxPx)" in body, "必须每帧写 pullOffset"
-    assert "graphicsLayer" in body, "indicator 必须用 graphicsLayer 惰性读 state"
+    assert "graphicsLayer" not in code, "A299 后 indicator 已删，绘制层残留会白耗每帧绘制"
     assert ".offset { IntOffset(0, pullOffset.roundToInt()) }" not in body, \
         "禁止 layout modifier 跟手（每帧重排 WebView = 卡顿）"
     assert "A87" in body, "必须标注 A87 依据"

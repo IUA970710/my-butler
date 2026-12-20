@@ -150,7 +150,9 @@ def _rows_from_text(text):
 
 def fetch(cfg, dates):
     """返回 (offers, note)。offer.price = 票面价（系统统一再加 190）。"""
-    ok, why = ready(cfg)
+    # A299：collect 已做过 ready() 探测（含 chromium 启动），本轮直接复用，省一次 launch。
+    _pre = globals().get('_check_ready_precheck')
+    ok, why = _pre if _pre else ready(cfg)
     if not ok:
         return [], why
     if not dates:

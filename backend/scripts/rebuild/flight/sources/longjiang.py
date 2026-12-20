@@ -32,8 +32,10 @@ API = ('https://www.longjianghk.com/mhair/api/v1/tRetailAPISolution/'
        'flightCache/calendarSearch')
 HOME = 'https://www.longjianghk.com/'
 TIMEOUT_MS = 30000
-WARMUP_MS = 5500      # 首页加载等待
-SEARCH_MS = 5500      # 触发搜索后的等待
+# A299：原来是两次固定盲等（5.5s+5.5s），云端实测龙江 22.8s 里约 11s 纯白等。
+# 现改为等选择器/等 calendarSearch 响应，常量只作事件未命中时的超时上限。
+READY_TIMEOUT_MS = 5500   # 等首页城市输入框就绪的上限
+SEARCH_TIMEOUT_MS = 5500  # 等搜索触发 calendarSearch 响应的上限
 
 
 def ready(cfg):
@@ -67,17 +69,18 @@ def _warm_headers(ctx, frm, to, probe_date):
     page.on('request', on_req)
     try:
         page.goto(HOME, wait_until='domcontentloaded', timeout=45000)
-        page.wait_for_timeout(WARMUP_MS)
+        # A299：等输入框出现即继续，不再固定睡 5.5s；超时走重建重试链。
+        page.wait_for_selector('input[placeholder="出发城市"]',
+                               timeout=READY_TIMEOUT_MS)
         city_map = {'SZX': '深圳', 'HRB': '哈尔滨', 'CAN': '广州', 'SHA': '上海',
                     'PEK': '北京', 'CTU': '成都'}
         for ph, code in (('出发城市', frm), ('到达城市', to)):
             name = city_map.get(code, code)
             inp = page.locator('input[placeholder="%s"]' % ph)
             inp.click(timeout=8000)
-            page.wait_for_timeout(450)
             inp.fill(name)
-            # A288：原 950ms 等联想列表改用 locator auto-wait（click 自带等待），
-            # 联想出现即继续；保留原 try/except 语义（无联想不阻断）。
+            # A288：联想列表用 locator auto-wait（click 自带等待），无联想不阻断；
+            # A299：去掉 click 后 450ms 裸等，auto-wait 已覆盖。
             try:
                 page.locator('.city-item.city-search-item').filter(
                     has_text=name).first.click(timeout=3000)
@@ -87,8 +90,15 @@ def _warm_headers(ctx, frm, to, probe_date):
         dp.click(timeout=8000)
         dp.fill(probe_date, force=True)
         page.keyboard.press('Enter')
-        page.locator('button.search-btn').click(timeout=8000)
-        page.wait_for_timeout(SEARCH_MS)
+        # A299：原 SEARCH_MS=5500 固定盲等改等 calendarSearch 响应。
+        # 响应到达即拿到动态头；事件未命中仍保留 5.5s 上限（由重建链兜底）。
+        try:
+            with page.expect_response(
+                    lambda r: 'calendarSearch' in r.url,
+                    timeout=SEARCH_TIMEOUT_MS):
+                page.locator('button.search-btn').click(timeout=8000)
+        except Exception:
+            pass
     finally:
         try:
             page.close()
@@ -97,11 +107,26 @@ def _warm_headers(ctx, frm, to, probe_date):
     return captured.get('headers') or {}
 
 
-def _open_ctx(p):
-    """A99：新建独立 browser/context —— 关键是全新 cookie jar + 动态头。"""
-    b = p.chromium.launch(headless=True, args=['--no-sandbox'])
+def _new_ctx(b):
+    """A299：复用已启动 browser，仅换 context（全新 cookie jar + 动态头）。
+
+    与 csair/loongair 的 WAF 重建同款：chromium.launch() 才是重头，new_context 廉价。
+    同时拦截图片/字体/媒体，低价日历只需 JSON 与动态头。
+    """
     ctx = b.new_context(viewport={'width': 1440, 'height': 900})
-    return b, ctx
+    try:
+        ctx.route('**/*', lambda route: (
+            route.abort() if route.request.resource_type in ('image', 'font', 'media')
+            else route.continue_()))
+    except Exception:
+        pass
+    return ctx
+
+
+def _open_ctx(p):
+    """首次启动 browser + context；重建走 _new_ctx 复用 browser。"""
+    b = p.chromium.launch(headless=True, args=['--no-sandbox', '--disable-gpu'])
+    return b, _new_ctx(b)
 
 
 def _warm_with_retry(p, b, ctx, frm, to, probe_date, notes):
@@ -134,11 +159,13 @@ def _warm_with_retry(p, b, ctx, frm, to, probe_date, notes):
                 rebuilds += 1
                 notes.append('页面预热超时，重建重试 %d/%d'
                              % (rebuilds, MAX_CTX_REBUILD))
+                # A299：与 csair/loongair 同款——复用 browser 只换 context，
+                # 不再 b.close()+launch（WAF 抖动时省一次完整 chromium 启动）。
                 try:
-                    b.close()
+                    ctx.close()
                 except Exception:
                     pass
-                b, ctx = _open_ctx(p)
+                ctx = _new_ctx(b)
                 continue
             # 耗尽：留 TimeoutError 字样让降级横幅亮（与 A73 同口径）
             notes.append('页面预热重建 %d/%d 次仍失败：%s'
@@ -155,7 +182,9 @@ def fetch(cfg, dates):
     动态头）重试，上限与南航统一（MAX_CTX_REBUILD）；仍失败 note 留 HTTP 字样
     让降级横幅亮起，恢复则不误报。
     """
-    ok, why = ready(cfg)
+    # A299：collect 已做过 ready() 探测（含 chromium 启动），本轮直接复用，省一次 launch。
+    _pre = globals().get('_check_ready_precheck')
+    ok, why = _pre if _pre else ready(cfg)
     if not ok:
         return [], why
     if not dates:
@@ -195,11 +224,12 @@ def fetch(cfg, dates):
                             # exhausted_note 留 HTTP 字样（与 A73 南航同口径）。
                             notes.append('会话被拒，重建重试 %d/%d'
                                          % (rebuilds, MAX_CTX_REBUILD))
+                            # A299：复用 browser，只换 context 清 cookie。
                             try:
-                                b.close()
+                                ctx.close()
                             except Exception:
                                 pass
-                            b, ctx = _open_ctx(p)
+                            ctx = _new_ctx(b)
                             hdrs = _warm_headers(ctx, frm, to, dates[0])
                             continue
                         notes.append(resilience.exhausted_note(

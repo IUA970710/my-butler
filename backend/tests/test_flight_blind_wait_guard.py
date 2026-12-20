@@ -42,13 +42,15 @@ def test_no_long_blind_wait_in_loongair():
 
 
 def test_csair_has_event_poll_before_warmup():
-    """南航：12000ms WARMUP_MS 可保留，但前面必须有 state['json'] 事件轮询。"""
+    """南航：12000ms 只作总上限，必须 100ms 轮询 state['json'] 事件命中即走。"""
     s = _src("csair")
     assert "state['json']" in s, "南航事件轮询标记丢失"
-    assert "wait_for_timeout(1000)" in s, "南航事件轮询（1s 粒度）丢失"
-    # 事件轮询必须在 WARMUP_MS 兜底之前（顺序锁死）
+    assert "POLL_MS = 100" in s, "南航轮询粒度未从 1s 压到 100ms"
+    assert "wait_for_timeout(POLL_MS)" in s, "南航事件轮询未接线"
+    assert "wait_for_timeout(1000)" not in s, "南航恢复 1s 粒度轮询"
+    # 事件轮询必须在 WARMUP_MS 上限之前（顺序锁死）
     assert s.index("state['json']") < s.index("WARMUP_MS", s.index("def _warm")), \
-        "南航事件轮询必须在 WARMUP_MS 兜底之前"
+        "南航事件轮询必须在 WARMUP_MS 上限之前"
 
 
 def test_flightlist_no_12s_blind_wait():
@@ -100,3 +102,51 @@ def test_a298_fault_injection_must_go_red():
         "恢复重启浏览器未报红，守卫假绿"
     assert "TIMEOUT_MS = 20000" in lo, "基线超时不健康"
     assert "TIMEOUT_MS = 20000" not in lo.replace("TIMEOUT_MS = 20000", "TIMEOUT_MS = 60000", 1)
+
+
+# ---- A299（2026-12-20 100s 实测后再压缩）----
+
+def test_longjiang_uses_events_not_11s_blind_wait():
+    """龙江 22.8s 中 11s 是 WARMUP_MS+SEARCH_MS 裸等，必须事件驱动。"""
+    s = _src("longjiang")
+    assert "wait_for_timeout(WARMUP_MS)" not in s and "wait_for_timeout(SEARCH_MS)" not in s, \
+        "龙江恢复 5.5s+5.5s 裸等"
+    assert "wait_for_selector('input[placeholder=\"出发城市\"]'" in s, \
+        "龙江首页未改等控件就绪"
+    assert "expect_response" in s and "'calendarSearch' in r.url" in s, \
+        "龙江搜索未改等 calendarSearch 响应"
+    assert "READY_TIMEOUT_MS = 5500" in s and "SEARCH_TIMEOUT_MS = 5500" in s, \
+        "事件未命中时仍须保留 5.5s 上限（重建链兜底）"
+    broken = s.replace("expect_response", "blind_wait")
+    assert "expect_response" not in broken, "故障注入应让本守卫报红"
+
+
+def test_longjiang_rebuild_reuses_browser():
+    """A298 同款反模式不得只在两家修：龙江重建也必须复用 browser 只换 context。"""
+    s = _src("longjiang")
+    assert "def _new_ctx(b)" in s, "龙江缺复用 browser 的 _new_ctx"
+    assert s.count("ctx = _new_ctx(b)") >= 2, "龙江两处重建路径未全部复用 browser"
+    assert "resource_type in ('image', 'font', 'media')" in s, \
+        "龙江未拦截无关资源"
+    assert "b, ctx = _open_ctx(p)" in s, "首次启动路径丢失"
+
+
+def test_flightlist_no_2s_blind_wait():
+    """海航精查 2s 裸等改等表单控件；fill/click 自带 auto-wait。"""
+    s = _src("flightlist")
+    assert "page.wait_for_timeout(2000)" not in s, "flightlist 恢复 2s 裸等"
+    assert "wait_for_selector(" in s, "flightlist 未改等控件出现"
+    assert "loc.fill(val)" in s, "flightlist 城市输入未用 locator auto-wait"
+
+
+def test_ready_precheck_reused_in_fetch():
+    """collect 已 ready() 启动过 chromium，fetch 不得再启动第二次。"""
+    check = (ROOT / "backend/scripts/rebuild/flight/check.py").read_text(encoding="utf-8")
+    assert "setattr(mod, '_check_ready_precheck', (ok, why))" in check, \
+        "collect 未把 ready 结果传给 fetch"
+    for name in ("longjiang", "csair", "loongair"):
+        s = _src(name)
+        assert "globals().get('_check_ready_precheck')" in s, \
+            "%s fetch 未在复用 collect 的 ready 结果（重复 launch）" % name
+        assert "ok, why = _pre if _pre else ready(cfg)" in s, \
+            "%s 直接调用 fetch 时未回退原 ready() 路径" % name

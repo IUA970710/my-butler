@@ -112,25 +112,24 @@ def _query_hainan(cfg, date):
             page = b.new_page(viewport={'width': 1440, 'height': 1200}, locale='zh-CN')
             page.goto('https://new.hnair.com/hainanair/ibe/common/flightSearch.do',
                       timeout=60000, wait_until='domcontentloaded')
-            page.wait_for_timeout(2000)
+            # A299：2s 裸等改等表单控件出现；fill/click 自带 auto-wait，去掉 700/300ms 盲等。
+            page.wait_for_selector(
+                '#Search-OriginDestinationInformation-Origin-location_input_location',
+                timeout=5000)
 
             def fill(sel, val):
                 loc = page.locator(sel)
-                loc.click()
+                loc.click()      # 保留原点击触发联想，auto-wait 已覆盖 700ms 盲等
                 loc.fill(val)
-                page.wait_for_timeout(700)
 
             fill('#Search-OriginDestinationInformation-Origin-location_input_location', frm)
             page.get_by_text(frm, exact=True).first.click()
-            page.wait_for_timeout(300)
             fill('#Search-OriginDestinationInformation-Destination-location_input_location', to)
             page.get_by_text(to, exact=True).first.click()
-            page.wait_for_timeout(300)
             dp = page.locator('input.calendar-input.depart-input').first
             dp.click()
             dp.fill(date)
             dp.press('Tab')
-            page.wait_for_timeout(300)
             page.get_by_text('搜索航班', exact=True).first.click()
             # A276：原固定 sleep 12s 是最大耗时点。改为等结果卡片出现（成熟做法：
             # wait_for_selector 而非盲等），快则 2–4s 返回；无结果仍等到 12s 上限，

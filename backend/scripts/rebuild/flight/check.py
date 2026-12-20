@@ -347,6 +347,10 @@ def collect(cfg, dates, only=None):
         if not ok:
             status[name] = why
             continue
+        # A299：ready() 对 Playwright 源会真启动一次 chromium 探测可用性。
+        # 同一轮 collect 里 fetch() 原本再启动一次，纯浪费。把已验证结果绑到模块上，
+        # fetch() 优先复用；直接单测 fetch() 时没有该属性，仍走原 ready() 路径。
+        setattr(mod, '_check_ready_precheck', (ok, why))
         active.append(name)
         jobs.append((name, mod))
 

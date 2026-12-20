@@ -25,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -442,7 +441,6 @@ internal fun ReportPage(
     // 下拉刷新：手指下拉距离(px) 与是否正在拖拽。刷新 indicator 只在真正拖拽时显示，
     // 松手/刷新中由 refreshing 状态接管转圈。用 mutableFloatStateOf 避免每帧分配。
     var pullOffset by remember { mutableFloatStateOf(0f) }
-    var isPulling by remember { mutableStateOf(false) }
     // pointerInput 的 key 是 activeKey；refreshing/onRefresh 会在不换页时变化，
     // 必须 rememberUpdatedState 才能在 lambda 里读到最新值（否则松手时拿到旧 refreshing）。
     val currentRefreshing by rememberUpdatedState(refreshing)
@@ -519,8 +517,8 @@ internal fun ReportPage(
             // 实测 A82 让卡顿「更严重」——atTopCached 在纵向锁定首帧就定格，
             // 若那一刻 WebView 因惯性还没到顶（scrollY>0），整个手势再也不进下拉分支；
             // pullOffset 节流又让 indicator 跟手 discontinuous。
-            // 真正的卡顿源是 indicator 用 .offset { pullOffset.roundToInt() } 触发重组，
-            // 已在下方改 graphicsLayer 惰性读 state（不重组）。手势本身回到已验证的 v38 行为。
+            // A299 后 indicator 已整体移除，手势回到已验证的 v38 行为；顶部进度条
+            // 由 ResultsScreen 单一状态驱动，不再有每帧重排 WebView 的绘制层。
             do {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -544,10 +542,10 @@ internal fun ReportPage(
                     // 在顶部时 WebView 已无内容可向上滚，overscroll 本就无效，consume 不伤滚动。
                     // A87：回到 v38 已验证行为——每帧读真实 scrollY、每帧写 pullOffset，
                     // 不再用 atTopCached 定格（惯性滚动时首帧未到顶会让下拉完全失效）。
-                    // 卡顿真源已在 indicator 侧用 graphicsLayer 解决，手势侧保持正确优先。
+                    // A299 后 indicator 不再绘制，手势侧只需保持已验证的判定与阈值。
                     val atTop = webAtStart.scrollY <= 0
                     if (atTop && dy > pullStartPx) {
-                        if (!pulling) { pulling = true; isPulling = true }
+                        pulling = true
                         change.consume()
                         // 阻尼 0.5：拉 100px 只显示 50px，手感"越拉越沉"。
                         pullOffset = (dy * 0.5f).coerceAtMost(pullMaxPx)
@@ -561,8 +559,6 @@ internal fun ReportPage(
             } else if (pulling && pullOffset >= pullTriggerPx && !currentRefreshing) {
                 currentOnRefresh()
             }
-            pulling = false
-            isPulling = false
             pullOffset = 0f
         }
     }
@@ -601,44 +597,16 @@ internal fun ReportPage(
         }
         // A266：天气页真坐标入口已收敛到首页「本机真值设置」独立页，此处不再放小字热区，
         // 避免浏览报告时误触。配置逻辑保留在独立页，复用 LiveWeatherConfig 同一套 API。
-        // 下拉刷新 indicator：拖拽时跟手下移显示进度圈，松手后由 refreshing 接管持续转圈。
-        // 只在这四页有效（ReportPage 只被 1/2/3/4 组合），执行动态页/云端任务页不显示。
-        val showIndicator = isPulling || refreshing
-        if (showIndicator) {
-            // A87 卡顿根治：下拉时 pullOffset 每帧变化。原 .offset{ IntOffset(...) }
-            // 是 layout modifier——每帧重跑 compose 的 measure/layout 并触发整页重组，
-            // WebView 跟着重排 = 用户感觉「小卡一下/更严重」。
-            // graphicsLayer 是绘制阶段惰性读 state：lambda 里直接读 pullOffset，
-            // Compose 不重组父布局，只重画这一层，WebView 内容零重排。
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 10.dp)
-                    .graphicsLayer {
-                        translationY = if (refreshing) 0f else pullOffset
-                        alpha = if (refreshing) 1f
-                                else (pullOffset / pullTriggerPx).coerceIn(0.35f, 1f)
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-                    shadowElevation = 4.dp
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).size(20.dp),
-                        strokeWidth = 2.dp
-                    )
-                }
-            }
-        }
+        // A299（2026-12-20 用户实机）：报告页刷新态只保留 ResultsScreen 顶部
+        // LinearProgressIndicator + 文案；这里不再画下拉转圈。pullOffset 仍驱动
+        // 下拉阈值判定，但不产生任何视觉反馈，避免同屏三个转圈互相干扰。
     }
 }
 
 /**
  * A271 机票渠道降级「↻ 重抓报价（强制）」卡片——独立抽出供报告页与真预览快照共用（真代码同源）。
- * 冷银描边、沿用主按钮语言，不引入日盈青绿。仅降级时显示；refreshing 时禁用点击并显示转圈。
+ * 冷银描边、沿用主按钮语言，不引入日盈青绿。仅降级时显示；refreshing 时禁用点击，
+ * 但不再画转圈（A299：刷新态只由 ResultsScreen 顶部进度条 + 文案表达）。
  */
 @Composable
 internal fun ForceRefreshCard(
@@ -666,9 +634,6 @@ internal fun ForceRefreshCard(
                     color = MaterialTheme.colorScheme.onSurface)
                 Text("渠道降级时立刻重新抓取五家官网，避开定时抓取窗口后生效",
                     fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (refreshing) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
             }
         }
     }

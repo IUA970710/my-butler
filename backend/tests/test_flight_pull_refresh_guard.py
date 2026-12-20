@@ -4,7 +4,7 @@
 用户：「机票页下拉刷新没运行新比价任务，更新时间也不变」。
 根因：onReportRefresh 对机票只 loadReportHtml 重拉已有报告，不 dispatch 重抓。
 修复：下拉机票页走 ReportRefresh.pullFlight → 避让窗口外 forceRefreshFlight
-重抓（更新时间前进）→ 拉回两程；窗口内降级只拉报告（不打断定时任务）。
+重抓（更新时间前进）→ 只拉回当前程；窗口内降级只拉报告（不打断定时任务）。
 
 行为断言：避让窗口决策纯函数 + 故障注入；代码链路上锁死接线。
 """
@@ -43,8 +43,10 @@ def test_code_wires_pull_to_force_refresh():
     assert "suspend fun pullFlight(ctx: Context" in RR
     assert "inAvoidWindow(nowMin)" in RR, "pullFlight 未判避让"
     assert "forceRefreshFlight(ctx, reportKey)" in RR, "窗口外未走真正重抓"
-    assert "pullBothReports" in RR, "重抓成功后未拉回两程报告"
-    assert "f.isNotBlank()" in RR and "b.isNotBlank()" in RR, "拉回缺空串保护（A88）"
+    # A299：A298 已单程 dispatch，只拉本程报告；另一程未被重抓，拉它纯浪费一次往返。
+    assert "pullReport(ctx, reportKey)" in RR, "重抓成功后未按当前程拉回报告"
+    assert "pullBothReports" not in RR, "A299 禁止重拉未被重抓的另一程"
+    assert "html.isNotBlank()" in RR, "拉回缺空串保护（A88）"
 
 
 def test_main_activity_uses_pull_flight_on_flight_key():
@@ -113,3 +115,17 @@ def test_top_progress_bar_wired():
     # A298：单程 dispatch 后文案改为中性"本程"（去程/返程页各抓各的），不再写"去程+返程"。
     assert "正在重抓本程报价…约 1 分钟" in SR, "机票文案未更新为 A298 单程表述"
     assert "正在重抓去程+返程报价" not in SR, "A298 禁止再显示两程同抓文案"
+
+
+def test_a299_only_one_refresh_animation():
+    """用户实机截图两个多余转圈（卡片内 + 悬浮）必须移除，只留顶部进度条。"""
+    sr_path = ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensResults.kt"
+    SR = sr_path.read_text(encoding="utf-8")
+    assert "CircularProgressIndicator" not in SR, \
+        "报告页仍有转圈组件（ForceRefreshCard 内或下拉 indicator）"
+    assert "showIndicator" not in SR, "下拉转圈 indicator 分支复活"
+    assert "graphicsLayer" not in SR, "下拉 indicator 的绘制层残留"
+    assert "LinearProgressIndicator" in SR, "顶部进度条被误删"
+    broken = SR.replace("LinearProgressIndicator", "CircularProgressIndicator")
+    assert "CircularProgressIndicator" in broken and "LinearProgressIndicator" not in broken, \
+        "故障注入应让本守卫报红"

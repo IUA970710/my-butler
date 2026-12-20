@@ -315,7 +315,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-
         // 启动时静默检查新版本；异常在 UpdateRepository 内吞掉，绝不影响首帧（P0 铁律）。
         LaunchedEffect(Unit) {
             val info = withContext(Dispatchers.IO) { UpdateRepository.check(this@MainActivity) }
@@ -342,7 +341,6 @@ class MainActivity : ComponentActivity() {
                 showPushGuide = true
             }
         }
-
         // 检查更新回调抽成局部函数：首页与执行动态页共用，两处入口行为一致。
         fun checkUpdateNow() {
             if (checkingUpdate) return
@@ -360,7 +358,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-
         // 派生值缓存：只在 notices 变化时重算，避免每次重组遍历列表。
         val latestNotice = remember(notices) { notices.maxByOrNull { it.created_at } }
         // 数据截至时间：取最新一条通知的时间，超过 24h 标"很久"。
@@ -378,7 +375,6 @@ class MainActivity : ComponentActivity() {
                 if (stale) "很久未更新（$t）" else "数据截至 $t"
             }
         }
-
         Box(Modifier.fillMaxSize()) {
         when {
             showGold -> GoldScreen(onBack = { showGold = false }); showLocalConfig -> com.example.butler.ui.LocalConfigScreen({ showLocalConfig = false })
@@ -457,6 +453,11 @@ class MainActivity : ComponentActivity() {
                                 if (now == null) Toast.makeText(this@MainActivity, "实况获取失败，数据源暂时不可用", Toast.LENGTH_SHORT).show()
                                 else { val same = liveWeather?.signature() == now.signature(); liveWeather = now; Toast.makeText(this@MainActivity, if (same) "实况无变化（${now.stamp} 已核对）" else "实况已更新 ${now.stamp}", Toast.LENGTH_SHORT).show() }
                             } else {
+                                // A292：机票下拉=真正重抓（更新时间前进）；避让窗口内降级只拉报告。
+                                if (key.startsWith("flight")) {
+                                    val p = withContext(Dispatchers.IO) { com.example.butler.data.ReportRefresh.pullFlight(this@MainActivity, key) }
+                                    if (p.result.ok) { reports = reports + p.reports; Toast.makeText(this@MainActivity, p.result.reason, Toast.LENGTH_SHORT).show(); return@launch }
+                                }
                                 // A88 P0：loadReportHtml 内含阻塞网络 IO 最长 20s，必须切 IO 线程，否则 ANR。
                                 val before = reports[key]
                                 val html = withContext(Dispatchers.IO) {

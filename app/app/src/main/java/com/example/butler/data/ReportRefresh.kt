@@ -115,6 +115,34 @@ object ReportRefresh {
         ForceResult(ok, if (ok) "去程+返程已重抓，报告已更新" else "重抓失败或超时，已保留原报告")
     }
 
+    /**
+     * A292（2026-12-20 用户实机：机票页下拉刷新「已是最新」、更新时间不动）：
+     * 下拉机票页改为真正重抓。避让窗口内不 dispatch（定时任务照常跑），
+     * 返回 ok=false + reason=窗口提示，由调用方降级为只拉已有报告（秒级、随时可用）。
+     * 窗口外走 forceRefreshFlight → 云端重算 → 更新时间前进。
+     */
+    data class PullResult(val result: ForceResult, val reports: Map<String, String>)
+
+    /** A292：重抓成功后拉回去程+返程最新报告（空串保护，A88 不回归）。 */
+    private suspend fun pullBothReports(ctx: Context): Map<String, String> {
+        val f = withContext(Dispatchers.IO) { CloudData.loadReportHtml(ctx, "flight") }
+        val b = withContext(Dispatchers.IO) { CloudData.loadReportHtml(ctx, "flight_return") }
+        val out = HashMap<String, String>()
+        if (f.isNotBlank()) out["flight"] = f
+        if (b.isNotBlank()) out["flight_return"] = b
+        return out
+    }
+
+    suspend fun pullFlight(ctx: Context, reportKey: String): PullResult {
+        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai"))
+        val nowMin = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+        if (inAvoidWindow(nowMin)) {
+            return PullResult(ForceResult(false, "定时抓取窗口内，已拉取最新报告；${nextSlotText(nowMin)} 后可强制重抓"), emptyMap())
+        }
+        val r = forceRefreshFlight(ctx, reportKey)
+        return PullResult(r, if (r.ok) pullBothReports(ctx) else emptyMap())
+    }
+
     /** 报告页面 key -> workflow task_id（当前一致，显式映射便于以后调整）。 */
     fun taskIdFor(reportKey: String): String = when (reportKey) {
         "weather" -> "weather"

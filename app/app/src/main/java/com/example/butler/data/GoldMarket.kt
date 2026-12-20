@@ -46,9 +46,24 @@ object GoldMarket {
 
     private val cnTz = TimeZone.getTimeZone("Asia/Shanghai")
 
-    /** 实时价：东财优先，失败转新浪。IO 线程调用。 */
+    /**
+     * A291（2026-12-20 用户实机：周日休市仍显示「东方财富价」误导为实时）：
+     * 休市判据——东财行情时间戳 f86 距今超过 STALE_QUOTE_MS 视为停更（周末/节假日）。
+     * 休市时不再用东财的陈旧收盘价冒充实时，改走新浪完整快照（新浪自带交易日 12-19
+     * 与收盘时刻 05:54），source 明确标「休市收盘」，杜绝「周日 11 点显示 04:44 实时价」。
+     * 开市时行为不变：东财现价 + 新浪昨收融合（A289）。
+     */
+    private const val STALE_QUOTE_MS = 10 * 60_000L
+
+    /** 实时价：东财（开市）/新浪收盘快照（休市）/新浪兜底。IO 线程调用。 */
     suspend fun fetchQuote(): Quote? = withContext(Dispatchers.IO) {
         fromEastmoney() ?: fromSina()
+    }
+
+    /** A291：行情是否停更（休市/节假日）。f86 为秒级 epoch，距今超阈值即停更。 */
+    internal fun isQuoteStale(epochSec: Long, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (epochSec <= 0L) return true
+        return nowMs - epochSec * 1000L > STALE_QUOTE_MS
     }
 
     // A289（2026-12-20 用户拍板）：现价用东财（实时好），昨收用新浪 f[1]（更准、与金十口径接近）。
@@ -82,6 +97,13 @@ object GoldMarket {
             "&fields=f43,f44,f45,f46,f60,f169,f170,f86,f57,f58"
         val txt = http(url, referer = null)
         val d = JSONObject(txt).optJSONObject("data") ?: return@labeled null
+        val ts = d.optLong("f86", 0L)
+        // A291：休市（f86 距今 >10min）时东财价是陈旧收盘价，不冒充实时——
+        // 返回 null 让主链降级到新浪完整快照（带交易日），source 明确标休市。
+        if (isQuoteStale(ts)) {
+            Log.d(TAG, "eastmoney quote stale (${fmtClock(ts)}), fallback sina closed snapshot")
+            return@labeled null
+        }
         val price = d.optDouble("f43", Double.NaN) / 100.0
         if (!price.isFinite() || price <= 0.0) return@labeled null
         val emPrev = d.optDouble("f60", Double.NaN) / 100.0
@@ -118,12 +140,18 @@ object GoldMarket {
         val prev = f[1].toDoubleOrNull() ?: return@labeled null
         if (price <= 0.0 || prev <= 0.0) return@labeled null
         val chg = price - prev
+        // A291：新浪自带交易日 f[12]（如 2026-12-19）与收盘时刻 f[6]（05:54:00）。
+        // 走新浪说明开市东财停更（休市）或东财断连——统一标注「收盘快照」+ 交易日，
+        // 绝不把周末/节假日的静态收盘价伪装成「实时」。
+        val clock = f.getOrNull(6) ?: "--:--:--"
+        val tradeDate = f.getOrNull(12).orEmpty()
+        val label = if (tradeDate.isNotBlank()) "$tradeDate $clock" else clock
         Quote(
             price = price, high = f.getOrNull(4)?.toDoubleOrNull() ?: price,
             low = f.getOrNull(5)?.toDoubleOrNull() ?: price,
             open = f.getOrNull(8)?.toDoubleOrNull() ?: prev, prevClose = prev,
             change = chg, changePct = chg / prev * 100.0,
-            timeText = f.getOrNull(6) ?: "--:--:--", source = "新浪财经"
+            timeText = label, source = "新浪财经·收盘快照"
         )
         } catch (e: Exception) {
             Log.w(TAG, "sina quote: ${e.message}")

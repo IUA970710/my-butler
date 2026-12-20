@@ -1,8 +1,8 @@
 {
-  "versionCode": 128,
-  "versionName": "0.4.7",
+  "versionCode": 129,
+  "versionName": "0.4.8",
   "asset": "haodong.apk",
-  "sha256": "d5a33b359d29ae836ffff5f8f62dace93f05793beb42735136ec2229905d4637",
-  "size": 12979757,
-  "notes": "修复浅色模式下天气/ETF/机票/财务报告页仍深色；ink2浅色反向换肤+语义色保护"
+  "sha256": "596c9b2458c970a4380b59f32ad4b6c88e924ca75a83b49d8f25608de89e64b4",
+  "size": 12996141,
+  "notes": "修复浅色模式报告页深色: ink2反向换肤+finance变量+数值标签可读性+语义色保护"
 }

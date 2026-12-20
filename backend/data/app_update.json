@@ -1,8 +1,8 @@
 {
-  "versionCode": 131,
-  "versionName": "0.4.10",
+  "versionCode": 132,
+  "versionName": "0.4.11",
   "asset": "haodong.apk",
-  "sha256": "1a5045a14598dc3d7e21ae45277a7644d8ca9ee1aea70916ef1f257354eb6a8f",
+  "sha256": "9845c9c026ce7076aceea347bea81bbb578fd9cdd6e835855131f75309e025b5",
   "size": 12996553,
-  "notes": "修复浅色污染深色详情页：所有主题写入可撤销，切回深色精确恢复后端首帧；天气/ETF/机票/财务报告双方向验证"
+  "notes": "浅色报告卡片补冷灰描边与首页一致；浅灰柱条加深可见；深色首帧零改动"
 }

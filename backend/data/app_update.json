@@ -1,8 +1,8 @@
 {
-  "versionCode": 132,
-  "versionName": "0.4.11",
+  "versionCode": 133,
+  "versionName": "0.4.12",
   "asset": "haodong.apk",
-  "sha256": "9845c9c026ce7076aceea347bea81bbb578fd9cdd6e835855131f75309e025b5",
+  "sha256": "bcb29a031f4904f1aaa775eb3c4220a9f276d491eb0ead60c9007dd3e007fe5f",
   "size": 12996553,
-  "notes": "浅色报告卡片补冷灰描边与首页一致；浅灰柱条加深可见；深色首帧零改动"
+  "notes": "机票抓取提速25.5s→20.8s；黄金现价东财+昨收新浪融合；CI依赖锁版本"
 }

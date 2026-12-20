@@ -1,8 +1,8 @@
 {
-  "versionCode": 134,
-  "versionName": "0.4.13",
+  "versionCode": 135,
+  "versionName": "0.4.14",
   "asset": "haodong.apk",
-  "sha256": "c256b33ff5c4984693e5ff46f75b5886595b8fd2f161cf9f198659d7af378048",
-  "size": 12996549,
-  "notes": "黄金休市改新浪收盘快照标注交易日；机票下拉真正重抓更新时间前进"
+  "sha256": "06b3c3b8193c5a5cd19415f563b19d9ca0a40758ba2891a57eaf8058f196b4f2",
+  "size": 12996553,
+  "notes": "机票下拉避让时不再误报已是最新，显示真实原因与可重试时刻；顶部等待进度条明示重抓状态"
 }

@@ -1,8 +1,8 @@
 {
-  "versionCode": 127,
-  "versionName": "0.4.6",
+  "versionCode": 128,
+  "versionName": "0.4.7",
   "asset": "haodong.apk",
-  "sha256": "d469d261ecc8684e7fe366c1f21fa0520a381c3fedac380f89694a7b13303805",
-  "size": 12979821,
-  "notes": "修复23:30机票复核通知点查看详情不跳; task_id显式映射+行宽降级保关键词; 天气ETF同类覆盖"
+  "sha256": "d5a33b359d29ae836ffff5f8f62dace93f05793beb42735136ec2229905d4637",
+  "size": 12979757,
+  "notes": "修复浅色模式下天气/ETF/机票/财务报告页仍深色；ink2浅色反向换肤+语义色保护"
 }

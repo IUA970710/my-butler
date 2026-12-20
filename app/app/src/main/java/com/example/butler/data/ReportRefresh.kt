@@ -31,6 +31,11 @@ object ReportRefresh {
     // ETF 与其余统一超时：ETF 境内源在境外 runner 偶发慢，绝不能再 40 秒就放弃——
     // 用户下拉就是等最新数据，提前放弃等于白刷（14:xx 实测时间戳停在 13:35 的根因）。
     private const val ETF_TIMEOUT_MS = 150_000L
+    // A297（2026-12-20 实测）：flight_both 一次并行重抓去程+返程（两程各查五家航司+共用 chromium），
+    // 云端端到端实测 230s（install 40s + 抓数 168s + 盖章提交），远超通用 150s。
+    // 超时不足会让 APP 在云端成功前提早放弃、误报"重抓失败"，而戳其实随后前进——体验割裂。
+    // 只给 flight_both 单独放宽到 300s（留余量）；weather/etf 单程 150s 够用，不动。
+    private const val FLIGHT_BOTH_TIMEOUT_MS = 300_000L
     // A272：等待时间尽可能短——轮询 1s（原 3s）。GitHub 轮询是轻量 API，
     // 1s 不增加云端负担，但把「run 已完成→用户看到新报告」的滞后从最多 3s 压到 1s。
     private const val POLL_INTERVAL_MS = 1_000L
@@ -178,7 +183,11 @@ object ReportRefresh {
         // 2) 轮询该 workflow 最近一次 run，等到 completed。
         //    dispatch 返回 204 不携带 run id，故按「触发后 created_at >= 触发时刻」锁定本次 run。
         val since = System.currentTimeMillis() - 10_000L   // 留 10s 时钟余量
-        val maxWait = if (taskId == "etf") ETF_TIMEOUT_MS else TIMEOUT_MS
+        val maxWait = when (taskId) {
+            "etf" -> ETF_TIMEOUT_MS
+            "flight_both" -> FLIGHT_BOTH_TIMEOUT_MS
+            else -> TIMEOUT_MS
+        }
         val deadline = System.currentTimeMillis() + maxWait
         while (System.currentTimeMillis() < deadline) {
             delay(POLL_INTERVAL_MS)

@@ -191,6 +191,22 @@ def test_timeout_covers_cloud_recompute():
     assert "ETF_TIMEOUT_MS = 150_000L" in RR, "ETF 不许再 40 秒提前放弃"
 
 
+def test_a297_flight_both_timeout_covers_230s_cloud_run():
+    """A297：flight_both 云端实测 230s（install40+抓数168+提交），APP 超时必须 >230s 留余量。"""
+    assert "FLIGHT_BOTH_TIMEOUT_MS = 300_000L" in RR, \
+        "flight_both 超时须覆盖云端 230s 实测，否则 APP 提前放弃误报失败"
+    assert '"flight_both" -> FLIGHT_BOTH_TIMEOUT_MS' in RR, \
+        "maxWait 分派必须把 flight_both 用到专属超时（定义了不用=假修）"
+    assert "TIMEOUT_MS = 150_000L" in RR, "weather/etf 单程 150s 不得被一起放宽"
+
+
+def test_a297_timeout_fault_injection_must_go_red():
+    """故障注入：把 flight_both 分派删掉退回通用 150s，守卫必须报红。"""
+    broken = RR.replace('            "flight_both" -> FLIGHT_BOTH_TIMEOUT_MS\n', "", 1)
+    assert '"flight_both" -> FLIGHT_BOTH_TIMEOUT_MS' not in broken
+    assert '            "flight_both" -> FLIGHT_BOTH_TIMEOUT_MS' in RR, "基线分派丢了"
+
+
 # ---- A124（2026-12-08）：ETF 数据重建 08:40 -> 08:25，通知时刻 08:30 不动 ----
 
 def _a124_sources() -> tuple[str, str, str, str]:

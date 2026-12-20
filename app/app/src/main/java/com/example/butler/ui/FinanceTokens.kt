@@ -118,4 +118,106 @@ object FinanceTokens {
 
     // A145：取消千分位逗号——权威预览与实机同口径，所有金额一律无分隔符。
     fun money(v: Double): String = String.format("%.2f", v)
+
+    // ---- A282：浅色模式配色（C 冷银浅色，与 MainTheme.LightColors / ReportTheme 一致） ----
+    // 深色常量（上方 val Bg/Card/...）逐字保留——守卫 test_p1_finance_ui_guard 锁定其与预览稿一致。
+    private val LightBg = Color(0xFFF2F4F5)
+    private val LightCard = Color(0xFFFFFFFF)
+    private val LightItem = Color(0xFFF7F9FA)
+    private val LightLine = Color(0xFFD5DBDE)
+    private val LightTxt = Color(0xFF171D21)
+    private val LightSub = Color(0xFF616A70)
+    private val LightAcc = Color(0xFF2E363B)
+    private val LightUp = Color(0xFFC0392B)      // 红涨（浅底加深保对比）
+    private val LightDown = Color(0xFF1E8E6B)    // 绿跌
+    private val LightWarn = Color(0xFF8A6D1F)
+    private val LightWarnBg = Color(0xFFFBF3DD)
+    private val LightEditorSheetBg = Color(0xFFEDF1F3)
+    private val LightEditorKeyBg = Color(0xFFFFFFFF)
+    private val LightEditorKeyBorder = Color(0xFFC7D0D5)
+    private val LightEditorConfirmBorder = Color(0xFF2E363B)
+
+    /**
+     * A282：按 APP 主题返回财务页令牌。成员名与 FinanceTokens object 完全一致，
+     * 各 composable 只需把 `val t = FinanceTokens` 换成 `val t = FinanceTokens.palette(dark)`，
+     * 其余引用零改动；深色取值逐字等于原常量，深色模式观感零回归。
+     */
+    fun palette(dark: Boolean) = FinancePalette(dark)
+}
+
+class FinancePalette(val dark: Boolean) {
+    val EDITOR_SHEET_MAX_H_FRACTION: Float get() = FinanceTokens.EDITOR_SHEET_MAX_H_FRACTION
+    val DESIGN_FRAME_DP: Int get() = FinanceTokens.DESIGN_FRAME_DP
+    val Bg get() = if (dark) FinanceTokens.Bg else Color(0xFFF2F4F5)
+    val Card get() = if (dark) FinanceTokens.Card else Color(0xFFFFFFFF)
+    val Item get() = if (dark) FinanceTokens.Item else Color(0xFFF7F9FA)
+    val Line get() = if (dark) FinanceTokens.Line else Color(0xFFD5DBDE)
+    val Txt get() = if (dark) FinanceTokens.Txt else Color(0xFF171D21)
+    val Sub get() = if (dark) FinanceTokens.Sub else Color(0xFF616A70)
+    val Acc get() = if (dark) FinanceTokens.Acc else Color(0xFF2E363B)
+    val Up get() = if (dark) FinanceTokens.Up else Color(0xFFC0392B)
+    val Down get() = if (dark) FinanceTokens.Down else Color(0xFF1E8E6B)
+    val Warn get() = if (dark) FinanceTokens.Warn else Color(0xFF8A6D1F)
+    val WarnBg get() = if (dark) FinanceTokens.WarnBg else Color(0xFFFBF3DD)
+
+    val EditorSheetBg get() = if (dark) FinanceTokens.EditorSheetBg else Color(0xFFEDF1F3)
+    val EditorKeyBg get() = if (dark) FinanceTokens.EditorKeyBg else Color(0xFFFFFFFF)
+    val EditorKeyBorder get() = if (dark) FinanceTokens.EditorKeyBorder else Color(0xFFC7D0D5)
+    val EditorConfirmBorder get() = if (dark) FinanceTokens.EditorConfirmBorder else Color(0xFF2E363B)
+    val EditorDeleteFg get() = FinanceTokens.EditorDeleteFg  // 删除红语义色两主题一致
+
+    // A282 同类审计补漏：按钮/分组的深色底原本硬编码在 ScreensFinance，浅色模式必须反向。
+    val ActionBg get() = if (dark) Color(0xFF243630) else Color(0xFFE6EFEA)
+    val NeutralBg get() = if (dark) Color(0xFF233038) else Color(0xFFEDF1F3)
+    val SignBg get() = if (dark) Color(0xFF2A3540) else Color(0xFFE4E9ED)
+    val DangerBg get() = if (dark) Color(0xFF3A2326) else Color(0xFFFBE9EA)
+
+    // 非颜色令牌：完全沿用 object，保证几何/字体/行为零改变。
+    val Font get() = FinanceTokens.Font
+    val TitleSp get() = FinanceTokens.TitleSp
+    val ArrowSp get() = FinanceTokens.ArrowSp
+    val BigSp get() = FinanceTokens.BigSp
+    val SmallSp get() = FinanceTokens.SmallSp
+    val RowSp get() = FinanceTokens.RowSp
+    val RowValueSp get() = FinanceTokens.RowValueSp
+    val AsofSp get() = FinanceTokens.AsofSp
+    val SummarySp get() = FinanceTokens.SummarySp
+    val SummaryValueSp get() = FinanceTokens.SummaryValueSp
+    val ItemSp get() = FinanceTokens.ItemSp
+    val BtnSp get() = FinanceTokens.BtnSp
+    val EditorAmountSp get() = FinanceTokens.EditorAmountSp
+    val EditorTitleSp get() = FinanceTokens.EditorTitleSp
+    val EditorKeySp get() = FinanceTokens.EditorKeySp
+    val EditorFnSp get() = FinanceTokens.EditorFnSp
+    val EditorSignSp get() = FinanceTokens.EditorSignSp
+    val EditorConfirmSp get() = FinanceTokens.EditorConfirmSp
+    val EditorKeyWeight get() = FinanceTokens.EditorKeyWeight
+    val EditorFnWeight get() = FinanceTokens.EditorFnWeight
+    val EditorSignWeight get() = FinanceTokens.EditorSignWeight
+    val EditorConfirmWeight get() = FinanceTokens.EditorConfirmWeight
+    val EditorSheetRadius get() = FinanceTokens.EditorSheetRadius
+    val EditorInputRadius get() = FinanceTokens.EditorInputRadius
+    val EditorPadH get() = FinanceTokens.EditorPadH
+    val EditorKeyPadV get() = FinanceTokens.EditorKeyPadV
+    val EditorFnPadV get() = FinanceTokens.EditorFnPadV
+    val EditorConfirmPadV get() = FinanceTokens.EditorConfirmPadV
+    val EditorFnTextOffsetY get() = FinanceTokens.EditorFnTextOffsetY
+    val EditorAmountTextOffsetY get() = FinanceTokens.EditorAmountTextOffsetY
+    val EditorCursorTopTransparent get() = FinanceTokens.EditorCursorTopTransparent
+    val EditorCursorBottomTransparent get() = FinanceTokens.EditorCursorBottomTransparent
+    val EditorKeyHeight get() = FinanceTokens.EditorKeyHeight
+    val EditorLongPressClearMs get() = FinanceTokens.EditorLongPressClearMs
+    val EditorFnHeight get() = FinanceTokens.EditorFnHeight
+    val EditorConfirmWidth get() = FinanceTokens.EditorConfirmWidth
+    val EditorConfirmHeight get() = FinanceTokens.EditorConfirmHeight
+    val EditorInputHeight get() = FinanceTokens.EditorInputHeight
+    val EditorInputPadV get() = FinanceTokens.EditorInputPadV
+    val AsOfInputWidth get() = FinanceTokens.AsOfInputWidth
+    val CardRadius get() = FinanceTokens.CardRadius
+    val InputRadius get() = FinanceTokens.InputRadius
+    val BtnRadius get() = FinanceTokens.BtnRadius
+    val Border get() = FinanceTokens.Border
+    val EditorSheetAlign get() = FinanceTokens.EditorSheetAlign
+    fun scaled(base: TextUnit, w: Int): TextUnit = FinanceTokens.scaled(base, w)
+    fun money(v: Double): String = FinanceTokens.money(v)
 }

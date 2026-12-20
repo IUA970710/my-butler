@@ -194,8 +194,10 @@ def test_only_bottom_borders_like_preview():
     scr = SCREEN.read_text(encoding="utf-8")
     css = _css()
     assert "internal fun Modifier.bottomBorder" in scr, "分组区仍需要 bottomBorder Modifier"
-    assert ".bottomBorder(t.Line)" not in scr, "A143：净资产/数据截至两条暗线必须删除"
-    assert ".bottomBorder(Color(0xFF333B41))" in scr, "分组区底部分隔线须保留"
+    # A282：分组分隔线改为 palette 的 t.Line，浅色/深色各取对应值；深色原值仍等于 0xFF333B41。
+    assert ".bottomBorder(t.Line)" in scr, "A143：分组区底部分隔线须保留（A282 起主题化）"
+    assert ".bottomBorder(Color(" not in scr, "分组分隔线不得硬编码深色（浅色模式会残留深色线）"
+    assert scr.count(".bottomBorder(") == 2, "只允许 Modifier 定义 + 分组区 1 处调用"
     for bad in (
         ".border(BorderStroke(t.Border, t.Line), RoundedCornerShape(0.dp))",
         ".border(BorderStroke(t.Border, Color(0xFF232C2F)), RoundedCornerShape(0.dp))",

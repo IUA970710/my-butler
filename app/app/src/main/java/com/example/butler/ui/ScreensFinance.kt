@@ -81,9 +81,9 @@ fun FinanceScreen(
     hoistedWebPool: WebViewPool? = null,
     hoistedFirstFrame: Boolean = false
 ) {
-    val t = FinanceTokens
-    val ctx = LocalContext.current
     val dark = com.example.butler.LocalAppDark.current
+    val t = FinanceTokens.palette(dark)
+    val ctx = LocalContext.current
     // A128：删除编辑模式——明细金额直接点开数字键盘改值，不需要 editing 开关。
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
@@ -173,6 +173,7 @@ fun FinanceScreen(
             ) { page ->
                 when (page) {
                     0 -> AssetOverviewScreen(
+                        dark = dark,
                         items = assetItems,
                         asOf = assetAsOf,
                         onAsOfChange = { v ->
@@ -183,6 +184,7 @@ fun FinanceScreen(
                         onAddAccount = { addingAccount = true }
                     )
                     1 -> FinanceReportScreen(
+                        dark = dark,
                         pool = activePool,
                         refreshing = refreshing,
                         onRefresh = refreshReport,
@@ -199,6 +201,7 @@ fun FinanceScreen(
     }
     editingAmount?.let { item ->
         AmountEditorDialog(
+            dark = dark,
             item = item,
             onDismiss = { editingAmount = null },
             onConfirm = { value ->
@@ -220,6 +223,7 @@ fun FinanceScreen(
     }
     if (addingAccount) {
         AddAccountDialog(
+            dark = dark,
             onDismiss = { addingAccount = false },
             onConfirm = { name, group, amount ->
                 persist(assetItems + AssetStore.Item(name, amount, group), AssetStore.today())
@@ -287,13 +291,14 @@ private fun financeReportSwipeModifier(
 
 @Composable
 private fun AssetOverviewScreen(
+    dark: Boolean,
     items: List<AssetStore.Item>,
     asOf: String,
     onAsOfChange: (String) -> Unit,
     onEditAmount: (AssetStore.Item) -> Unit,
     onAddAccount: () -> Unit
 ) {
-    val t = FinanceTokens
+    val t = FinanceTokens.palette(dark)
     val ctx = LocalContext.current
     // A132：折叠组从本机读回（A6 不上云），再次进入仍折叠。
     val collapsed = remember {
@@ -350,7 +355,7 @@ private fun AssetOverviewScreen(
             val isCollapsed = collapsed[group] == true
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                    .bottomBorder(Color(0xFF333B41))
+                    .bottomBorder(t.Line)
             ) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -397,7 +402,7 @@ private fun AssetOverviewScreen(
             }
         }
         FinanceButton(
-            "＋ 新增账户", Color(0xFF243630), t.Acc, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+            "＋ 新增账户", t.ActionBg, t.Acc, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
         ) { onAddAccount() }
         FTxt(
             "点金额可修改 · 资产明细只存本机，不上传云端（A6）。", fs(t.AsofSp), t.Sub,
@@ -467,9 +472,10 @@ internal fun AmountInputRow(
     negative: Boolean,
     focusRequester: FocusRequester,
     keyboard: androidx.compose.ui.platform.SoftwareKeyboardController?,
-    onValueChange: (TextFieldValue) -> Unit
+    onValueChange: (TextFieldValue) -> Unit,
+    dark: Boolean = true  // A282：默认深色保持快照基线；APP 弹层显式传当前主题
 ) {
-    val t = FinanceTokens
+    val t = FinanceTokens.palette(dark)
     Row(
         Modifier.fillMaxWidth().height(t.EditorInputHeight)
             .background(t.Item, RoundedCornerShape(t.EditorInputRadius))
@@ -512,13 +518,14 @@ internal fun AmountInputRow(
 
 @Composable
 private fun AmountEditorDialog(
+    dark: Boolean,
     item: AssetStore.Item,
     onDismiss: () -> Unit,
     onConfirm: (Double) -> Unit,
     onRename: (String) -> Unit,
     onDelete: () -> Unit
 ) {
-    val t = FinanceTokens
+    val t = FinanceTokens.palette(dark)
     val initial = plainAmount(item.amount)
     var field by remember(item) { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
     var negative by remember(item) { mutableStateOf(item.amount < 0) }
@@ -578,8 +585,8 @@ private fun AmountEditorDialog(
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FinanceButton("取消", Color(0xFF233038), t.Sub, Modifier.weight(1f), t.EditorFnSp, t.EditorFnWeight, t.EditorFnPadV, null, false) { renameMode = false }
-                    FinanceButton("保存名称", Color(0xFF243630), t.Acc, Modifier.weight(1f), t.EditorFnSp, t.EditorFnWeight, t.EditorFnPadV, null, false) {
+                    FinanceButton("取消", t.NeutralBg, t.Sub, Modifier.weight(1f), t.EditorFnSp, t.EditorFnWeight, t.EditorFnPadV, null, false) { renameMode = false }
+                    FinanceButton("保存名称", t.ActionBg, t.Acc, Modifier.weight(1f), t.EditorFnSp, t.EditorFnWeight, t.EditorFnPadV, null, false) {
                         if (name.isNotBlank()) onRename(name.trim()) else renameMode = false
                     }
                 }
@@ -621,7 +628,8 @@ private fun AmountEditorDialog(
                     negative = negative,
                     focusRequester = focusRequester,
                     keyboard = keyboard,
-                    onValueChange = { field = it }
+                    onValueChange = { field = it },
+                    dark = dark
                 )
                 Spacer(Modifier.height(10.dp))
                 // A142 方案A：键盘3列 + 右侧竖跨确定键（拇指零位移）。
@@ -638,7 +646,7 @@ private fun AmountEditorDialog(
                             }
                         }
                     }
-                    FinanceButton("确定", Color(0xFF243630), t.Acc,
+                    FinanceButton("确定", t.ActionBg, t.Acc,
                         Modifier.width(t.EditorConfirmWidth).height(t.EditorConfirmHeight),
                         t.EditorConfirmSp, t.EditorConfirmWeight, t.EditorConfirmPadV,
                         t.EditorConfirmBorder, false, vertical = true) {
@@ -651,11 +659,11 @@ private fun AmountEditorDialog(
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.height(t.EditorFnHeight), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FinanceButton("+/−", Color(0xFF2A3540), t.Txt, Modifier.weight(1f),
+                    FinanceButton("+/−", t.SignBg, t.Txt, Modifier.weight(1f),
                         t.EditorSignSp, t.EditorSignWeight, t.EditorFnPadV, null, false, t.EditorFnTextOffsetY) { negative = !negative; refocus() }
-                    FinanceButton("改名", Color(0xFF233038), t.Sub, Modifier.weight(1f),
+                    FinanceButton("改名", t.NeutralBg, t.Sub, Modifier.weight(1f),
                         t.EditorFnSp, t.EditorFnWeight, t.EditorFnPadV, null, false, t.EditorFnTextOffsetY) { renameMode = true }
-                    FinanceButton("删除此账户", Color(0xFF3A2326), t.EditorDeleteFg, Modifier.weight(1f),
+                    FinanceButton("删除此账户", t.DangerBg, t.EditorDeleteFg, Modifier.weight(1f),
                         t.EditorFnSp, t.EditorFnWeight, t.EditorFnPadV, null, false, t.EditorFnTextOffsetY) { confirmDelete = true }
                 }
             }
@@ -665,10 +673,11 @@ private fun AmountEditorDialog(
 
 @Composable
 private fun AddAccountDialog(
+    dark: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (String, String, Double) -> Unit
 ) {
-    val t = FinanceTokens
+    val t = FinanceTokens.palette(dark)
     var name by remember { mutableStateOf("") }
     var group by remember { mutableStateOf(AssetStore.GROUPS.first()) }
     var amount by remember { mutableStateOf("0.00") }
@@ -702,7 +711,7 @@ private fun AddAccountDialog(
             AssetStore.GROUPS.forEach { g ->
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                        .background(if (g == group) Color(0xFF243630) else t.Item, RoundedCornerShape(t.InputRadius))
+                        .background(if (g == group) t.ActionBg else t.Item, RoundedCornerShape(t.InputRadius))
                         .border(t.Border, if (g == group) t.Acc else t.Line, RoundedCornerShape(t.InputRadius))
                         .heightIn(min = AppChrome.MIN_HIT_DP.dp)
                         .clickable { group = g }.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -724,8 +733,8 @@ private fun AddAccountDialog(
             )
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FinanceButton("取消", Color(0xFF233038), t.Sub, Modifier.weight(1f)) { onDismiss() }
-                FinanceButton("确定新增", Color(0xFF243630), t.Acc, Modifier.weight(1f)) {
+                FinanceButton("取消", t.NeutralBg, t.Sub, Modifier.weight(1f)) { onDismiss() }
+                FinanceButton("确定新增", t.ActionBg, t.Acc, Modifier.weight(1f)) {
                     if (name.isNotBlank()) onConfirm(name.trim(), group, amount.toDoubleOrNull() ?: 0.0)
                 }
             }
@@ -736,6 +745,7 @@ private fun AddAccountDialog(
 // 投资净值：复用页面级 WebViewPool（进页即预热）只 attach 已渲染视图；刷新改顶部下拉（同结果页）。
 @Composable
 private fun FinanceReportScreen(
+    dark: Boolean,
     pool: WebViewPool,
     refreshing: Boolean,
     onRefresh: () -> Unit,
@@ -743,7 +753,7 @@ private fun FinanceReportScreen(
     firstFrameReady: Boolean,
     degradeSource: String
 ) {
-    val t = FinanceTokens
+    val t = FinanceTokens.palette(dark)
     val web = pool.get("finance", "") // uri 已在页面级预热，这里只取视图，绝不 loadUrl
     val pullOffset = remember { mutableStateOf(0f) }
     val isPulling = remember { mutableStateOf(false) }

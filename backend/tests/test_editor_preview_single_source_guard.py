@@ -123,7 +123,8 @@ def test_guard_fails_when_delete_color_drifts_again():
     """故障注入：删除键字色退回 t.Down 绿（v62 事故）必须红。"""
     import re
     scr = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "ui" / "ScreensFinance.kt").read_text(encoding="utf-8")
-    assert 'FinanceButton("删除此账户", Color(0xFF3A2326), t.EditorDeleteFg' in scr, \
+    # A282：底色改为语义令牌 t.DangerBg（深色原值仍为 0xFF3A2326）；字色仍必须是 EditorDeleteFg。
+    assert 'FinanceButton("删除此账户", t.DangerBg, t.EditorDeleteFg' in scr, \
         "删除键字色回归（不得再用 t.Down 绿）"
 
 

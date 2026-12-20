@@ -1994,5 +1994,15 @@
     "consumed": false,
     "opportunity_score": 26.1,
     "opportunity_level": "info"
+  },
+  {
+    "id": "20261221063306-2a5ba82b-custom-mxo2qkmo",
+    "decision_id": "20261221063306-2a5ba82b",
+    "task_id": "custom-mxo2qkmo",
+    "title": "机票监控",
+    "body": "机票监控2 执行成功（耗时 33.5s）",
+    "level": "info",
+    "created_at": "2026-12-21T06:33:40+08:00",
+    "consumed": false
   }
 ]

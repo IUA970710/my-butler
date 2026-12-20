@@ -161,7 +161,7 @@ fun ResultsScreen(
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp)) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
                 Text(
-                    text = if (curPage == 3) "正在重抓去程+返程报价…约 1–2 分钟" else "正在拉取最新报告…",
+                    text = if (curPage == 3) "正在重抓本程报价…约 1 分钟" else "正在拉取最新报告…",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

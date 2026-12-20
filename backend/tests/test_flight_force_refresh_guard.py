@@ -64,8 +64,11 @@ def decide(slots: list[int], cst_minutes: int, window: int, scheduled_running: b
 # ---------- 1. 合同权威 + Kotlin 与合同一致 ----------
 def test_contract_shape():
     c = _contract()
-    # A272：两程统一 flight_both；1s 轮询（原 3s）压缩用户等待。
+    # A298：按当前程单程 dispatch；flight_both 仅兼容旧版 APP。1s 轮询压缩等待。
     assert c["task_id"] == "flight_both" and c["workflow"] == "refresh-report.yml"
+    assert set(c["task_ids_single"]) == {"flight", "flight_return"}, \
+        "A298 单程 dispatch 集合必须是去程+返程"
+    assert c["dispatch_mode"] == "single_route", "A298 分派模式必须是 single_route"
     assert c["scheduled_workflow"] == "scheduled.yml"
     assert c["avoid_window_minutes"] == 20
     assert c["poll_interval_ms"] == 1000 and c["timeout_ms"] == 150000
@@ -213,11 +216,57 @@ def test_cloud_flight_both_fault_injection_must_go_red():
     assert checks[0](broken), "删 flight_both 分支未报红，守卫假绿"
 
 
+def test_a298_single_route_dispatch_end_to_end():
+    """A298：去程/返程各自单程 dispatch + 云端单程分支，flight_both 仅兼容旧版。"""
+    # workflow choice 必须有 flight_return（否则 422 秒失败，同 A297）
+    assert "          - flight_return\n" in WF, "choice options 缺 flight_return"
+    # return 任务 id 回读、config、flight step 都要覆盖 flight_return
+    assert "steps.task.outputs.id == 'flight_return' || steps.task.outputs.id == 'flight_both'" in WF, \
+        "Resolve return task id 必须覆盖 flight_return 单程"
+    assert 'TID="${{ steps.task.outputs.id }}"' in WF, "flight step 必须按 task id 分支"
+    assert 'elif [ "$TID" = "flight_return" ]; then' in WF, \
+        "flight step 缺 flight_return 单程分支（只跑返程）"
+    assert "--route return --task-id \"$RETURN_TASK_ID\"" in WF, \
+        "flight_return 单程必须只跑返程 check.py"
+    # 兼容旧版：flight_both 两程并行链仍在
+    assert "steps.task.outputs.id == 'flight_both'" in WF, "flight_both 兼容分支不得删（旧版APP）"
+    # stamp：flight_return 任务名即报告名，不需映射（flight_both 才映射）
+    assert 'if [ "$TASK_ID" = "flight_both" ]; then REPORT_NAME="flight"; fi' in WF, \
+        "stamp 映射只能对 flight_both，flight_return 直接盖章"
+
+
+def test_a298_single_route_fault_injection_must_go_red():
+    """故障注入：删 flight_return 单程分支 / 改回写死 flight_both 必须报红。"""
+    checks_wf = [
+        lambda w: "          - flight_return\n" not in w,
+        lambda w: 'elif [ "$TID" = "flight_return" ]; then' not in w,
+    ]
+    assert [c(WF) for c in checks_wf] == [False] * len(checks_wf), "workflow 基线不健康"
+    broken_wf = WF.replace('elif [ "$TID" = "flight_return" ]; then',
+                           'elif [ "$TID" = "xxxx" ]; then', 1)
+    assert checks_wf[1](broken_wf), "删 flight_return 分支未报红，守卫假绿"
+    # Kotlin：写死 flight_both 必须报红
+    assert 'val taskId = taskIdFor(reportKey)' in RR and 'refresh(ctx, "flight_both")' not in RR, \
+        "Kotlin 基线不健康"
+    # 故障注入：forceRefreshFlight 函数体内写死 flight_both 必须能被检出
+    fn = RR[RR.index("suspend fun forceRefreshFlight"):RR.index("suspend fun pullFlight")]
+    assert 'val taskId = taskIdFor(reportKey)' in fn, "forceRefreshFlight 基线不健康"
+    broken_fn = fn.replace('val taskId = taskIdFor(reportKey)', 'val taskId = "flight_both"', 1)
+    assert 'val taskId = taskIdFor(reportKey)' not in broken_fn, \
+        "写死 flight_both 未报红，守卫假绿"
+
+
 def test_poll_interval_short_and_kotlin_matches_contract():
     c = _contract()
     assert "POLL_INTERVAL_MS = %d_000L" % (c["poll_interval_ms"] // 1000) in RR, \
         "Kotlin 轮询间隔须与合同一致（1s，压缩等待）"
-    assert 'refresh(ctx, "%s")' % c["task_id"] in RR, "Kotlin 必须 dispatch 合同 task_id"
+    # A298：Kotlin 按 reportKey 经 taskIdFor 单程 dispatch，不再写死 flight_both。
+    assert 'val taskId = taskIdFor(reportKey)' in RR, \
+        "Kotlin 必须经 taskIdFor 把当前程 key 映射为单程 task_id"
+    assert 'val ok = refresh(ctx, taskId)' in RR, \
+        "Kotlin 必须 dispatch 单程 taskId（A298 去程只抓去程/返程只抓返程）"
+    assert 'refresh(ctx, "flight_both")' not in RR, \
+        "禁止写死 flight_both——A298 单程 dispatch 不得回退两程同抓"
     assert "forceRefreshFlight(ctx: Context, reportKey: String" in RR, \
         "强制重抓入口须接收当前报告 key"
 

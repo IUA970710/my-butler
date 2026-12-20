@@ -110,4 +110,6 @@ def test_top_progress_bar_wired():
     SR = sr_path.read_text(encoding="utf-8")
     assert "if (reportRefreshing && curPage in 1..3)" in SR, "顶部进度条未接刷新状态"
     assert "LinearProgressIndicator" in SR, "缺进度条组件"
-    assert "正在重抓去程+返程报价…约 1–2 分钟" in SR, "机票文案非推荐 A"
+    # A298：单程 dispatch 后文案改为中性"本程"（去程/返程页各抓各的），不再写"去程+返程"。
+    assert "正在重抓本程报价…约 1 分钟" in SR, "机票文案未更新为 A298 单程表述"
+    assert "正在重抓去程+返程报价" not in SR, "A298 禁止再显示两程同抓文案"

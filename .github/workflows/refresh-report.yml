@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       task_id:
-        description: '要重算的报告：weather / etf / flight / flight_both（去程+返程统一重抓）'
+        description: '要重算的报告：weather / etf / flight（去程）/ flight_return（返程）/ flight_both（兼容旧版APP两程同抓）'
         required: true
         default: 'weather'
         type: choice
@@ -27,6 +27,7 @@ on:
           - weather
           - etf
           - flight
+          - flight_return
           - flight_both
       dedupe_key:
         # A104：cron-job.org 外部准点触发时由 sync_cronjobs.py 填该槽的原生 cron 串，
@@ -173,7 +174,7 @@ jobs:
           PY
 
       - name: Generate flight config from secret
-        if: steps.task.outputs.id == 'flight' || steps.task.outputs.id == 'flight_both'
+        if: steps.task.outputs.id == 'flight' || steps.task.outputs.id == 'flight_return' || steps.task.outputs.id == 'flight_both'
         env:
           FLIGHT_TOKEN: ${{ secrets.FLIGHT_TOKEN }}
         run: |
@@ -192,7 +193,7 @@ jobs:
       # （USER_MANAGED_OPTIONAL_TASKS），退回首个启用的去程机票任务 id，
       # 保证 check.py --route return 的 apply_return_route 能读到合法窗口。
       - name: Resolve return task id
-        if: steps.task.outputs.id == 'flight_both'
+        if: steps.task.outputs.id == 'flight_return' || steps.task.outputs.id == 'flight_both'
         run: |
           TID=$(python - <<'PY'
           import json
@@ -250,7 +251,7 @@ jobs:
           exit 1
 
       - name: Refresh flight report (no mail)
-        if: steps.task.outputs.id == 'flight' || steps.task.outputs.id == 'flight_both'
+        if: steps.task.outputs.id == 'flight' || steps.task.outputs.id == 'flight_return' || steps.task.outputs.id == 'flight_both'
         working-directory: backend/scripts/rebuild/flight
         run: |
           # check.py 会 import guard/notify.py，后者 import wb_common（在 scripts/shared/）。
@@ -261,10 +262,9 @@ jobs:
           # 否则两个 check.py 并发写同一 notices.json 会互相覆盖）。
           export FLIGHT_NO_MAIL=1
           export FLIGHT_NO_NOTICE=1
-          if [ "${{ steps.task.outputs.id }}" = "flight_both" ]; then
-            # A272：一次 dispatch 并行重抓去程+返程，共用已初始化的 Python/chromium 环境，
-            # 比两次 dispatch 少付一次 apt/pip/浏览器准备，用户等待时间最短。
-            # 去程写 flight.html+state.json，返程写 flight_return.html+state_return.json，产物隔离。
+          TID="${{ steps.task.outputs.id }}"
+          if [ "$TID" = "flight_both" ]; then
+            # A272：兼容旧版 APP（v135/v136 仍 dispatch flight_both）——两程并行。
             LOGS="$RUNNER_TEMP/flight_check.log $RUNNER_TEMP/flight_return_check.log"
             python check.py --dry --force > "$RUNNER_TEMP/flight_check.log" 2>&1 & p1=$!
             python check.py --dry --force --route return --task-id "$RETURN_TASK_ID" \
@@ -274,7 +274,13 @@ jobs:
             echo "A272 flight rc=$rc1 / return rc=$rc2"
             cat "$RUNNER_TEMP/flight_check.log"
             cat "$RUNNER_TEMP/flight_return_check.log"
+          elif [ "$TID" = "flight_return" ]; then
+            # A298：返程页只抓返程（A79 互斥——去程任务此刻停用，抓它纯浪费）。
+            LOGS="$RUNNER_TEMP/flight_return_check.log"
+            python check.py --dry --force --route return --task-id "$RETURN_TASK_ID" 2>&1 \
+              | tee "$RUNNER_TEMP/flight_return_check.log"
           else
+            # A298：去程页只抓去程。
             LOGS="$RUNNER_TEMP/flight_check.log"
             python check.py --dry --force 2>&1 | tee "$RUNNER_TEMP/flight_check.log"
           fi
@@ -325,6 +331,7 @@ jobs:
           REPORT_NAME="$TASK_ID"
           if [ "$TASK_ID" = "flight_both" ]; then REPORT_NAME="flight"; fi
           python backend/scripts/shared/stamp_update_time.py "$REPORT_NAME"
+          # A298：flight_return 单程任务名即报告名，上面已盖章；flight_both 需额外盖返程。
           if [ "$TASK_ID" = "flight_both" ]; then
             python backend/scripts/shared/stamp_update_time.py flight_return
           fi
@@ -343,7 +350,7 @@ jobs:
         run: |
           mkdir -p app/app/src/main/assets/reports
           NAMES="weather etf flight"
-          if [ "${{ steps.task.outputs.id }}" = "flight_both" ]; then NAMES="$NAMES flight_return"; fi
+          if [ "${{ steps.task.outputs.id }}" = "flight_both" ] || [ "${{ steps.task.outputs.id }}" = "flight_return" ]; then NAMES="$NAMES flight_return"; fi
           for name in $NAMES; do
             cp "backend/data/reports/${name}.html" "app/app/src/main/assets/reports/${name}.html"
             cmp -s "backend/data/reports/${name}.html" "app/app/src/main/assets/reports/${name}.html" \

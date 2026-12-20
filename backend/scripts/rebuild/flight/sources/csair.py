@@ -26,6 +26,7 @@ BOOKING = ('https://b2c.csair.com/B2C40/newTrips/static/main/page/booking/index.
            '?t=S&c1=%s&c2=%s&d1=%s&at=1&ct=0&it=0&b1=%s&b2=%s&orderChannel=ZXYH')
 TIMEOUT_MS = 30000
 WARMUP_MS = 12000
+GOTO_TIMEOUT_MS = 20000   # A298：原 60000——预订页 WAF 挂起时白等；本机 1.5s 级别，20s 快速失败
 STEP_DAYS = 6          # 每次覆盖 ±3 天，6 天步长无缝覆盖窗口
 DROP_HEADERS = {'content-length', 'cookie', 'host', 'accept-encoding',
                 'sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site'}
@@ -92,7 +93,7 @@ def _warm(ctx, cfg, first_date):
     page.on('request', on_req)
     page.on('response', on_resp)
     try:
-        page.goto(url, wait_until='domcontentloaded', timeout=60000)
+        page.goto(url, wait_until='domcontentloaded', timeout=GOTO_TIMEOUT_MS)
         for _ in range(20):
             if state['json']:
                 break
@@ -118,11 +119,22 @@ except ImportError:
     from resilience import is_transient_http_failure, MAX_CTX_REBUILD
 
 
-def _open_ctx(p):
-    """A73：新建一套独立 browser/context —— 关键是带来全新 cookie jar。"""
-    b = p.chromium.launch(headless=True, args=['--no-sandbox'])
+def _new_ctx(b):
+    """A298：复用 browser 只换 context（全新 cookie jar 过 WAF），省去 launch 重头开销。"""
     ctx = b.new_context(viewport={'width': 1440, 'height': 900})
-    return b, ctx
+    try:
+        ctx.route('**/*', lambda route: (
+            route.abort() if route.request.resource_type in ('image', 'font', 'media')
+            else route.continue_()))
+    except Exception:
+        pass
+    return ctx
+
+
+def _open_ctx(p):
+    """A73：新建 browser + context（首次）；重建走 _new_ctx 复用 browser。"""
+    b = p.chromium.launch(headless=True, args=['--no-sandbox', '--disable-gpu'])
+    return b, _new_ctx(b)
 
 
 def fetch(cfg, dates):
@@ -167,11 +179,12 @@ def fetch(cfg, dates):
                             rebuilds += 1
                             notes.append('%s 会话被拒，重建重试 %d/%d'
                                          % (probe, rebuilds, MAX_CTX_REBUILD))
+                            # A298：复用 browser 只换 context（新 cookie jar），不重新 launch。
                             try:
-                                b.close()
+                                ctx.close()
                             except Exception:
                                 pass
-                            b, ctx = _open_ctx(p)
+                            ctx = _new_ctx(b)
                             hdrs = _warm(ctx, cfg, probe)
                             continue       # 不推进 i：用新会话重试同一 probe
                         notes.append('%s 官网返回非 JSON（HTTP %d，重建 %d 次仍失败）'

@@ -124,9 +124,13 @@ object ReportRefresh {
         if (scheduledRunning(parts[0], parts[1], token) == true) {
             return@withContext ForceResult(false, "云端定时任务正在运行，为避免双写覆盖已取消；约 ${retryAfterText(nowMin)} 可重试")
         }
-        // 双重通过才 dispatch：A272 两程统一任务，一次等待去程+返程都更新。
-        val ok = refresh(ctx, "flight_both")
-        ForceResult(ok, if (ok) "去程+返程已重抓，报告已更新" else "重抓失败或超时，已保留原报告")
+        // A298（2026-12-20 用户拍板推翻 A272 两程同抓）：去程页只抓去程、返程页只抓返程。
+        // A79 去程返程互斥——用户只会启用一程，抓另一程纯属浪费（实测返程 csair 91.5s +
+        // loongair 130s）。按 reportKey 单程 dispatch，云端只跑对应一程，耗时减半。
+        val taskId = taskIdFor(reportKey)
+        val ok = refresh(ctx, taskId)
+        val label = if (reportKey == "flight_return") "返程" else "去程"
+        ForceResult(ok, if (ok) "${label}报价已重抓，报告已更新" else "重抓失败或超时，已保留原报告")
     }
 
     /**
@@ -162,6 +166,7 @@ object ReportRefresh {
         "weather" -> "weather"
         "etf" -> "etf"
         "flight" -> "flight"
+        "flight_return" -> "flight_return"   // A298：返程单程 dispatch（A79 互斥）
         else -> reportKey
     }
 

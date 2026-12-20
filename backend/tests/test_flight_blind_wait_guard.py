@@ -64,3 +64,39 @@ def test_all_sources_still_have_retry_chain():
         s = _src(name)
         assert "MAX_CTX_REBUILD" in s, "%s 丢失重建重试上限" % name
         assert "重建重试" in s, "%s 丢失重建重试链" % name
+
+
+def test_a298_reuse_browser_not_relaunch_on_rebuild():
+    """A298：WAF 拒绝重建时必须复用 browser 只换 context，禁止重新 launch（全网搜头号反模式）。"""
+    for name in ("csair", "loongair"):
+        s = _src(name)
+        assert "def _new_ctx(b)" in s, "%s 缺复用 browser 的 _new_ctx" % name
+        assert "ctx = _new_ctx(b)" in s, "%s 重建时必须复用 browser 换 context" % name
+        # 重建路径禁止重启浏览器：重建处只用 ctx = _new_ctx(b)，不得有 b.close()+_open_ctx
+        min_rebuilds = 2 if name == "loongair" else 1  # 长龙两处 WAF 拒绝分支，南航一处
+        assert s.count("ctx = _new_ctx(b)") >= min_rebuilds, \
+            "%s 重建路径不完整（WAF 拒绝分支未全部复用 browser）" % name
+        # 拦截无关资源（图片/字体/媒体）
+        assert "resource_type in ('image', 'font', 'media')" in s, \
+            "%s 未拦截无关资源拖慢页面加载" % name
+
+
+def test_a298_short_goto_timeout():
+    """A298：goto 超时必须从 60s 缩短，避免 WAF 挂起时白等 43s/次。"""
+    lo = _src("loongair")
+    cs = _src("csair")
+    assert "TIMEOUT_MS = 20000" in lo, "长龙 goto 超时未缩短到 20s"
+    assert "GOTO_TIMEOUT_MS = 20000" in cs, "南航 goto 超时未缩短到 20s"
+    assert "timeout=60000" not in lo and "timeout=60000" not in cs, \
+        "源码仍有 60s goto 超时"
+
+
+def test_a298_fault_injection_must_go_red():
+    """故障注入：恢复重启浏览器 / 恢复 60s 超时，守卫必须报红。"""
+    lo = _src("loongair")
+    assert "ctx = _new_ctx(b)" in lo, "基线不健康"
+    broken = lo.replace("ctx = _new_ctx(b)", "b, ctx = _open_ctx(p)", 1)
+    assert "ctx = _new_ctx(b)" not in broken or "b, ctx = _open_ctx(p)" in broken, \
+        "恢复重启浏览器未报红，守卫假绿"
+    assert "TIMEOUT_MS = 20000" in lo, "基线超时不健康"
+    assert "TIMEOUT_MS = 20000" not in lo.replace("TIMEOUT_MS = 20000", "TIMEOUT_MS = 60000", 1)

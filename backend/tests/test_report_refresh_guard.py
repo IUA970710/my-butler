@@ -137,19 +137,26 @@ def test_app_dispatch_ids_within_workflow_choice_options():
     """A297：APP dispatch 的每个 task_id 都必须在 workflow choice options 内，否则 422。"""
     options = _choice_options(WF)
     dispatched = _app_dispatch_ids(RR)
+    # A297：flight_both 兼容旧版 APP；A298：flight_return 是现版单程返程 dispatch
     assert "flight_both" in options, \
-        "workflow choice options 缺 flight_both → 机票下拉 dispatch 422 秒失败（A297 根因）"
+        "workflow choice options 缺 flight_both → 旧版 APP dispatch 422（A297 根因）"
+    assert "flight_return" in options, \
+        "workflow choice options 缺 flight_return → 现版返程下拉 dispatch 422（A298）"
     missing = dispatched - options
     assert missing == set(), \
         f"APP 会 dispatch 的 task_id 不在 workflow choice options：{sorted(missing)} → GitHub 422"
 
 
 def test_a297_fault_injection_must_go_red():
-    """故障注入：删掉 choice 里的 flight_both，守卫必须报红（证明非假绿）。"""
-    broken = WF.replace("          - flight_both\n", "", 1)
-    assert "flight_both" not in _choice_options(broken), "故障注入未生效"
-    assert _app_dispatch_ids(RR) - _choice_options(broken) == {"flight_both"}, \
-        "fault injection 应精确报出 flight_both 漏配"
+    """故障注入：删掉 choice 里的 flight_return / flight_both，守卫必须报红（证明非假绿）。"""
+    dispatched = _app_dispatch_ids(RR)
+    # A298：删 flight_return → 现版返程 dispatch 漏配，必须精确报红
+    broken_ret = WF.replace("          - flight_return\n", "", 1)
+    assert dispatched - _choice_options(broken_ret) == {"flight_return"}, \
+        "fault injection 应精确报出 flight_return 漏配（A298）"
+    # A297：删 flight_both → 旧版兼容项漏配（合同要求保留）
+    broken_both = WF.replace("          - flight_both\n", "", 1)
+    assert "flight_both" not in _choice_options(broken_both), "故障注入未生效"
 
 
 def test_a297_stamp_maps_task_name_to_report_name():

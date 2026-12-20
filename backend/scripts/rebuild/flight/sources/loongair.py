@@ -30,7 +30,7 @@ import re
 NAME = 'loongair'
 HOME = 'https://www.loongair.cn/'
 API_PATH = '/webhandler.ashx'
-TIMEOUT_MS = 60000
+TIMEOUT_MS = 20000   # A298：原 60000——WAF 拒绝时页面挂起 43s/次；本机实测 1.5s，20s 够用且快速失败
 WARMUP_MS = 2500
 
 
@@ -70,11 +70,24 @@ def _payload(frm, to):
     return 'paras=' + json.dumps(paras)
 
 
-def _open_ctx(p):
-    """新建独立 browser/context（全新 cookie jar，过 WAF 后带动态签名）。"""
-    b = p.chromium.launch(headless=True, args=['--no-sandbox'])
+def _new_ctx(b):
+    """A298：复用已启动的 browser，仅新建 context（全新 cookie jar 过 WAF）。
+    全网搜共识：browser.new_context() 廉价且隔离 cookie，chromium.launch() 才是重头。
+    拦截图片/字体/媒体（低价接口只需 JSON，这些资源拖慢 domcontentloaded）。"""
     ctx = b.new_context(viewport={'width': 1440, 'height': 900})
-    return b, ctx
+    try:
+        ctx.route('**/*', lambda route: (
+            route.abort() if route.request.resource_type in ('image', 'font', 'media')
+            else route.continue_()))
+    except Exception:
+        pass
+    return ctx
+
+
+def _open_ctx(p):
+    """新建 browser + context（首次启动）；重建走 _new_ctx 复用 browser。"""
+    b = p.chromium.launch(headless=True, args=['--no-sandbox', '--disable-gpu'])
+    return b, _new_ctx(b)
 
 
 def _post(ctx, frm, to):
@@ -169,11 +182,12 @@ def fetch(cfg, dates):
                             # 或 exhausted_note 的 "HTTP " 让横幅亮起。
                             notes.append('页面加载失败，重建重试 %d/%d'
                                          % (rebuilds, MAX_CTX_REBUILD))
+                            # A298：复用 browser，仅换 context（新 cookie jar），不重新 launch。
                             try:
-                                b.close()
+                                ctx.close()
                             except Exception:
                                 pass
-                            b, ctx = _open_ctx(p)
+                            ctx = _new_ctx(b)
                             continue
                         notes.append('长龙官网页面加载异常（重建 %d/%d 次仍失败）：%s'
                                      % (rebuilds, MAX_CTX_REBUILD,
@@ -186,11 +200,12 @@ def fetch(cfg, dates):
                             # exhausted_note 留 HTTP 字样（与 csair/longjiang 同口径）。
                             notes.append('会话被拒，重建重试 %d/%d'
                                          % (rebuilds, MAX_CTX_REBUILD))
+                            # A298：同上，复用 browser 只换 context。
                             try:
-                                b.close()
+                                ctx.close()
                             except Exception:
                                 pass
-                            b, ctx = _open_ctx(p)
+                            ctx = _new_ctx(b)
                             continue
                         notes.append(resilience.exhausted_note(
                             '长龙航空', dates[0], status, rebuilds))

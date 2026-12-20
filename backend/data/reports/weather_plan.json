@@ -1,36 +1,49 @@
 {
- "date": "2026-12-19",
- "created_at": "2026-12-19T21:17:21+08:00",
- "aqi": 67,
+ "date": "2026-12-20",
+ "created_at": "2026-12-20T08:36:16+08:00",
+ "aqi": 42,
  "ride": {
-  "ok": false,
+  "ok": true,
   "best": {
-   "start": 13.5,
-   "end": 15.0,
-   "risk": "mid",
-   "pop": 32.0,
-   "feel": 8.9,
-   "temp": 11.5,
-   "wind": 18.2
+   "start": 16.5,
+   "end": 18.0,
+   "risk": "low",
+   "pop": 0.0,
+   "feel": 5.0,
+   "temp": 9.6,
+   "wind": 21.3
   },
-  "second": null,
-  "reason": "多雨或风况差"
+  "second": {
+   "start": 20.0,
+   "end": 21.5,
+   "risk": "low",
+   "pop": 0.0,
+   "feel": 2.8,
+   "temp": 7.0,
+   "wind": 17.6
+  },
+  "reason": ""
  },
  "vent": {
   "ok": true,
   "windows": [
    {
-    "start": 15,
-    "end": 16
+    "start": 14,
+    "end": 15
    }
   ],
-  "day_rh": 85.1,
+  "day_rh": 65.0,
   "reason": ""
  },
  "dry": {
-  "ok": false,
-  "windows": [],
-  "sunny": false,
-  "reason": "全天阴天或湿度高"
+  "ok": true,
+  "windows": [
+   {
+    "start": 13,
+    "end": 16
+   }
+  ],
+  "sunny": true,
+  "reason": ""
  }
 }

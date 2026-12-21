@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -60,7 +61,7 @@ fun ResultsScreen(
     notices: List<NoticeRow>,
     reports: Map<String, String>,
     loading: Boolean,
-    reportRefreshing: Boolean = false,
+    refreshingKeys: Set<String> = emptySet(),   // A301：按报告 key 隔离刷新态，机票重抓不阻塞天气/ETF
     liveWeather: com.example.butler.data.LiveWeather.Now? = null,
     onBack: () -> Unit,
     onReportRefresh: (String) -> Unit = {},
@@ -156,8 +157,9 @@ fun ResultsScreen(
         // A296 把范围写成 curPage in 1..3 波及天气/ETF，用户没要求改这两页）：
         // 进度条只在机票页显示（机票下拉=云端重抓约 1 分钟，需要可见等待态）。
         // 天气/ETF 下拉只重拉云端已有报告（秒级），恢复原状、不显示任何进度条/转圈。
-        // 进度条由 reportRefreshing 单一状态驱动，失败/避让 likewise 立即消失。
-        if (reportRefreshing && curPage == 3) {
+        // A301：进度条由「当前机票 key 是否在刷新集合」驱动，天气/ETF 的刷新不点亮它；
+        // 机票重抓期间也不让天气/ETF 的 refreshing 变 true（per-key 隔离）。
+        if (curPage == 3 && flightActiveKey in refreshingKeys) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp)) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
                 Text(
@@ -202,7 +204,7 @@ fun ResultsScreen(
                         activeKey = if (page == 3) flightActiveKey else REPORT_KEYS[page - 1],
                         reports = reports, pool = activePool,
                         onSwipePage = { dir -> swiftPageBy(pagerState, coroutineScope, page, dir) },
-                        refreshing = reportRefreshing,
+                        refreshing = (if (page == 3) flightActiveKey else REPORT_KEYS[page - 1]) in refreshingKeys,
                         firstFrame = firstFrame,
                         // A83(2026-12-01 用户拍板)：ETF 下拉刷新回归——用户实测"ETF 下拉没反应"
                         // 与"要求回归"不符，恢复为与天气/机票同款。三页下拉均只重拉云端
@@ -442,6 +444,11 @@ internal fun ReportPage(
     // 下拉刷新：手指下拉距离(px) 与是否正在拖拽。刷新 indicator 只在真正拖拽时显示，
     // 松手/刷新中由 refreshing 状态接管转圈。用 mutableFloatStateOf 避免每帧分配。
     var pullOffset by remember { mutableFloatStateOf(0f) }
+    // A301（2026-12-21 用户实机）：天气/ETF 恢复下拉圆圈转圈动效。A299 删除页内
+    // indicator 时三页共用 ReportPage，把天气/ETF 一并删掉——用户当时只要求去掉机票
+    // 同屏多余的转圈。本次按页区分：weather/etf 保留 indicator，flight/flight_return
+    // 仍只有顶部进度条（A300），不重复出现转圈。
+    var isPulling by remember { mutableStateOf(false) }
     // pointerInput 的 key 是 activeKey；refreshing/onRefresh 会在不换页时变化，
     // 必须 rememberUpdatedState 才能在 lambda 里读到最新值（否则松手时拿到旧 refreshing）。
     val currentRefreshing by rememberUpdatedState(refreshing)
@@ -459,7 +466,7 @@ internal fun ReportPage(
     }
     val label = REPORT_LABELS[REPORT_KEYS.indexOf(activeKey).coerceIn(0, 3)]
     // A47 报告来源可观测：刷新完成后重读来源/戳，降级（缓存/内置版）必须让用户看见。
-    // 用 reportRefreshing/reports 作为触发 key，拉取完成后 state 更新即重组合。
+    // 用 refreshingKeys/reports 作为触发 key，拉取完成后 state 更新即重组合。
     var reportMetaState by remember { mutableStateOf(CloudData.reportMeta(activeKey)) }
     // A271：渠道降级信号（机票页强制重抓按钮显示条件）。降级横幅在 HTML 内部，
     // Compose 层通过 CloudData 读缓存文件里的降级标记判定；只机票页关心。
@@ -546,7 +553,7 @@ internal fun ReportPage(
                     // A299 后 indicator 不再绘制，手势侧只需保持已验证的判定与阈值。
                     val atTop = webAtStart.scrollY <= 0
                     if (atTop && dy > pullStartPx) {
-                        pulling = true
+                        if (!pulling) { pulling = true; isPulling = true }
                         change.consume()
                         // 阻尼 0.5：拉 100px 只显示 50px，手感"越拉越沉"。
                         pullOffset = (dy * 0.5f).coerceAtMost(pullMaxPx)
@@ -561,6 +568,7 @@ internal fun ReportPage(
                 currentOnRefresh()
             }
             pullOffset = 0f
+            isPulling = false
         }
     }
     Box(Modifier.fillMaxSize().then(swipeModifier)) {
@@ -598,9 +606,38 @@ internal fun ReportPage(
         }
         // A266：天气页真坐标入口已收敛到首页「本机真值设置」独立页，此处不再放小字热区，
         // 避免浏览报告时误触。配置逻辑保留在独立页，复用 LiveWeatherConfig 同一套 API。
-        // A299（2026-12-20 用户实机）：报告页刷新态只保留 ResultsScreen 顶部
-        // LinearProgressIndicator + 文案；这里不再画下拉转圈。pullOffset 仍驱动
-        // 下拉阈值判定，但不产生任何视觉反馈，避免同屏三个转圈互相干扰。
+        // A301：天气/ETF 恢复下拉圆圈转圈动效（手指下拉跟手显示，松手后 refreshing
+        // 期间持续转）。机票页（flight/flight_return）不显示——A299 已把机票刷新态
+        // 收敛为 ResultsScreen 顶部 LinearProgressIndicator，避免同屏多个转圈。
+        // 白名单按 activeKey 判定，天气/ETF 与机票各自独立，互不影响。
+        val showIndicator = (isPulling || refreshing) &&
+            (activeKey == "weather" || activeKey == "etf")
+        if (showIndicator) {
+            // A87 卡顿根治：graphicsLayer 是绘制阶段惰性读 state——lambda 里直接读
+            // pullOffset，Compose 不重组父布局，只重画这一层，WebView 内容零重排。
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp)
+                    .graphicsLayer {
+                        translationY = if (refreshing) 0f else pullOffset
+                        alpha = if (refreshing) 1f
+                                else (pullOffset / pullTriggerPx).coerceIn(0.35f, 1f)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                    shadowElevation = 4.dp
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).size(20.dp),
+                        strokeWidth = 2.dp
+                    )
+                }
+            }
+        }
     }
 }
 

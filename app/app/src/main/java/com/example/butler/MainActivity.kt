@@ -219,12 +219,13 @@ class MainActivity : ComponentActivity() {
             cloudReadError = Preferences.getLastCloudReadError(this@MainActivity)
             notices = n; reports = r; loading = false
         }
-        // 下拉刷新只驱动顶部 indicator（onDone 才关），不用全屏遮罩盖住 WebView。
-        var reportRefreshing by remember { mutableStateOf(false) }
+        // A301：刷新态与去重按 key 隔离——旧单 Boolean/单 CAS 被机票 60s 重抓独占，
+        // 期间切天气/ETF 下拉 CAS 直接 return + !currentRefreshing 恒 false → 无反应。
+        var refreshingKeys by remember { mutableStateOf(setOf<String>()) }
         // 天气实况秒更：下拉抓到的实况快照，传给 ResultsScreen 注入到报告页。
         var liveWeather by remember { mutableStateOf<com.example.butler.data.LiveWeather.Now?>(null) }
-        // 原子去重：Compose 状态在连续点击的同帧内可能都读到 false，导致重复触发。
-        val reportRefreshGuard = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+        // 原子去重按 key 独立：同页连续下拉仍去重，不同页互不阻塞。
+        val refreshGuards = remember { java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean>() }
         var loaded by remember { mutableStateOf(false) }
         var cloudEditing by remember { mutableStateOf<CloudTask?>(null) }
         var showCloudEdit by remember { mutableStateOf(false) }
@@ -432,7 +433,7 @@ class MainActivity : ComponentActivity() {
                 notices = notices,
                 reports = reports,
                 loading = loading,
-                reportRefreshing = reportRefreshing,
+                refreshingKeys = refreshingKeys,
                 liveWeather = liveWeather,
                 initialReportTab = jumpReport,
                 initialTab = jumpTab,
@@ -444,8 +445,9 @@ class MainActivity : ComponentActivity() {
                 onBack = { showResults = false; jumpReport = -1; jumpTab = -1 },
                 // 下拉刷新：天气秒级直抓；ETF/机票只重拉云端已生成报告（不发信、不重抓）。
                 onReportRefresh = { key ->
-                    if (!reportRefreshGuard.compareAndSet(false, true)) return@ResultsScreen
-                    reportRefreshing = true
+                    val guard = refreshGuards.computeIfAbsent(key) { java.util.concurrent.atomic.AtomicBoolean(false) }
+                    if (!guard.compareAndSet(false, true)) return@ResultsScreen
+                    refreshingKeys = refreshingKeys + key
                     lifecycleScope.launch {
                         try {
                             if (key == "weather") {
@@ -479,13 +481,14 @@ class MainActivity : ComponentActivity() {
                             }
                         } catch (e: Exception) {
                             android.util.Log.w("ButlerRefresh", "refresh failed: ${e.message}")
-                        } finally { reportRefreshGuard.set(false); reportRefreshing = false }
+                        } finally { guard.set(false); refreshingKeys = refreshingKeys - key }
                     }
                 },
                 // A271/A272：机票降级强制重抓——避让在 ReportRefresh；一次重抓两程都拉回上屏。
                 onForceRefresh = { key ->
-                    if (!reportRefreshGuard.compareAndSet(false, true)) return@ResultsScreen
-                    reportRefreshing = true
+                    val guard = refreshGuards.computeIfAbsent(key) { java.util.concurrent.atomic.AtomicBoolean(false) }
+                    if (!guard.compareAndSet(false, true)) return@ResultsScreen
+                    refreshingKeys = refreshingKeys + key
                     lifecycleScope.launch {
                         try {
                             val r = withContext(Dispatchers.IO) { com.example.butler.data.ReportRefresh.forceRefreshFlight(this@MainActivity, key) }
@@ -493,7 +496,7 @@ class MainActivity : ComponentActivity() {
                             if (r.ok) { val f = withContext(Dispatchers.IO) { com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, "flight") }; val b = withContext(Dispatchers.IO) { com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, "flight_return") }; if (f.isNotBlank()) reports = reports + ("flight" to f); if (b.isNotBlank()) reports = reports + ("flight_return" to b) }
                         } catch (e: Exception) {
                             android.util.Log.w("ButlerForceRefresh", "force failed: ${e.message}")
-                        } finally { reportRefreshGuard.set(false); reportRefreshing = false }
+                        } finally { guard.set(false); refreshingKeys = refreshingKeys - key }
                     }
                 },
                 onDismissNotice = { row ->

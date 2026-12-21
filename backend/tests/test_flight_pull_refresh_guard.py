@@ -110,10 +110,12 @@ def test_top_progress_bar_wired():
     """A300：顶部进度条只接机票页（curPage==3），天气/ETF 不得显示。"""
     sr_path = ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensResults.kt"
     SR = sr_path.read_text(encoding="utf-8")
-    assert "if (reportRefreshing && curPage == 3)" in SR, \
-        "顶部进度条未限定机票页（A300 天气/ETF 不得出现进度条）"
-    assert "if (reportRefreshing && curPage in 1..3)" not in SR, \
+    assert "if (curPage == 3 && flightActiveKey in refreshingKeys)" in SR, \
+        "顶部进度条未限定机票页+per-key 刷新态（A300/A301）"
+    assert "curPage in 1..3 &&" not in SR, \
         "A296 旧范围（1..3）复活，天气/ETF 又被波及"
+    assert "refreshing = (if (page == 3) flightActiveKey else REPORT_KEYS[page - 1]) in refreshingKeys" in SR, \
+        "A301 ReportPage 的 refreshing 未按 key 隔离——机票重抓会阻塞天气/ETF 下拉"
     assert "LinearProgressIndicator" in SR, "缺进度条组件"
     # A298：单程 dispatch 后文案改为中性"本程"（去程/返程页各抓各的），不再写"去程+返程"。
     assert "正在重抓本程报价…约 1 分钟" in SR, "机票文案未更新为 A298 单程表述"
@@ -122,15 +124,22 @@ def test_top_progress_bar_wired():
     assert "正在重抓去程+返程报价" not in SR, "A298 禁止再显示两程同抓文案"
 
 
-def test_a299_only_one_refresh_animation():
-    """用户实机截图两个多余转圈（卡片内 + 悬浮）必须移除，只留顶部进度条。"""
+def test_a301_indicator_scoped_to_weather_etf():
+    """A299 只去掉机票多余转圈；A301 天气/ETF 恢复下拉圆圈，机票仍只有顶部进度条。"""
     sr_path = ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensResults.kt"
     SR = sr_path.read_text(encoding="utf-8")
-    assert "CircularProgressIndicator" not in SR, \
-        "报告页仍有转圈组件（ForceRefreshCard 内或下拉 indicator）"
-    assert "showIndicator" not in SR, "下拉转圈 indicator 分支复活"
-    assert "graphicsLayer" not in SR, "下拉 indicator 的绘制层残留"
+    # 机票页：强制重抓卡内不得有转圈（A299 用户实机截图红框之一）
+    card = SR[SR.index("internal fun ForceRefreshCard("):SR.index("internal fun ReportHost(")]
+    assert "CircularProgressIndicator" not in card, "机票强制重抓卡内转圈复活（A299）"
+    # 天气/ETF：下拉圆圈 indicator 必须恢复，且白名单限定（不能波及机票）
+    assert "val showIndicator = (isPulling || refreshing) &&" in SR, \
+        "A301 天气/ETF 下拉转圈 indicator 缺失"
+    assert '(activeKey == "weather" || activeKey == "etf")' in SR, \
+        "A301 indicator 未按页白名单——机票页会重复出现转圈"
+    assert "graphicsLayer" in SR and "translationY = if (refreshing) 0f else pullOffset" in SR, \
+        "A87 indicator 必须走绘制层惰性读，禁止每帧 layout 重排"
     assert "LinearProgressIndicator" in SR, "顶部进度条被误删"
-    broken = SR.replace("LinearProgressIndicator", "CircularProgressIndicator")
-    assert "CircularProgressIndicator" in broken and "LinearProgressIndicator" not in broken, \
+    # 故障注入：去掉白名单必须报红
+    broken = SR.replace('(activeKey == "weather" || activeKey == "etf")', 'true')
+    assert '(activeKey == "weather" || activeKey == "etf")' not in broken, \
         "故障注入应让本守卫报红"

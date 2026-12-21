@@ -114,7 +114,7 @@ def save_plan(date, ride_h, home_h, gd=None):
                 "ok": bool(adv["vents"]),
                 "windows": [{"start": round(a, 2), "end": round(b, 2)} for a, b in adv["vents"]],
                 "day_rh": round(adv["day_rh"], 1) if adv["day_rh"] is not None else None,
-                "reason": ("有降水或湿度偏高" if not adv["vents"] else ""),
+                "reason": ("降水/湿度偏高/污染/大风等条件不宜开窗" if not adv["vents"] else ""),
             },
             "dry": {
                 "ok": bool(adv["drys"]),

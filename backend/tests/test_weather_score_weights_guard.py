@@ -1,10 +1,11 @@
-"""A304 三建议时段评分权重守卫（2026-12-21）。
+"""A304/A305 三建议时段评分权重守卫（2026-12-21）。
 
 按 对象×层级×链路×边界 矩阵锁定，含故障注入：
-- 骑行：AQI 入分 / AQI>150 high 风险 / 温感去重 / 舒适档校准 / 缺失中性 / UV 权重不变
-- 开窗：A10 最低湿度 1h 不变 / AQI>150 否决 / 大风否决 / 同湿度 10–15 点破平 / 10 列兼容
+- 骑行：AQI 入分 / AQI>150 high 风险 / 温感去重 / 舒适档校准 / 缺失中性 / UV 权重不变 / 风速越低越好
+- 开窗（A305 用户拍板 A）：五因子加权（空气30/湿度25/温度25/时段12/风8）/ 风力加分非否决 /
+  三条硬门槛（AQI>150、湿度>75、风>39）/ 1h 时长不变 / 10 列兼容
 - 晾晒：湿度门槛 75% / AQI>150 否决 / 3h 时长 / UV 主导 / 10 列兼容
-- 渲染：AQI 100–150 晾晒降"谨慎"
+- 渲染：AQI 100–150 晾晒降"谨慎" / 开窗文案不再写"最低湿度"
 """
 import sys
 from pathlib import Path
@@ -114,35 +115,68 @@ def _vent_pts(hour, rh=50.0, wind=5.0, aqi=50.0, code=1, pop=0.0):
     return (hour, 20.0, rh, 3.0, pop, code, wind, 10.0, 0, 0.0, aqi)
 
 
-def test_vent_humidity_absolute_priority_kept():
-    """A10 铁律：湿度差 1% 时，低湿度小时胜出，时段/AQI 不得推翻。"""
-    pts = [_vent_pts(8, rh=50.0, aqi=50.0), _vent_pts(12, rh=51.0, aqi=50.0)]
-    assert w.vent_runs(pts) == [(8, 9)], "时段加权推翻了 A10 最低湿度原则"
+def test_vent_five_factor_weights():
+    """A305：五因子权重=AQI30/湿度25/温度25/时段12/风8，和为 1。"""
+    assert w.VENT_WEIGHTS == {"aqi": .30, "rh": .25, "temp": .25, "hour": .12, "wind": .08}
+    assert abs(sum(w.VENT_WEIGHTS.values()) - 1.0) < 1e-9
 
 
-def test_vent_aqi_over150_veto():
-    """AQI>150 该小时否决（污染天不开窗）。"""
+def test_vent_wind_is_bonus_not_veto():
+    """A305 核心纠正：大风（5–20km/h）是通风黄金条件，必须满分而非否决。"""
+    assert w.vent_wind_score(13) == 100.0, "黄金通风风速未满分"
+    assert w.vent_wind_score(5) == 100.0 and w.vent_wind_score(20) == 100.0
+    assert w.vent_wind_score(0) < 100.0, "静风不应满分（换气慢）"
+    assert w.vent_wind_score(45) == 0.0, ">39km/h 必须否决"
+    assert w._vent_hour_ok(_vent_pts(12, wind=13.0)), "黄金风速被门槛误否决"
+    assert w._vent_hour_ok(_vent_pts(12, wind=25.0)), "3–5 级风不应被否决"
+
+
+def test_vent_strong_wind_over39_veto():
+    """仅 >39km/h（6 级安全）否决；推翻旧 <=8.0 双重错。"""
+    assert not w._vent_hour_ok(_vent_pts(12, wind=45.0))
+    assert w._vent_hour_ok(_vent_pts(12, wind=39.0))
+    assert "wind <= 8.0" not in SRC, "旧 8.0 单位错配回归"
+
+
+def test_vent_low_temp_penalized():
+    """温度独立入分：低温傍晚（12℃）得分须低于暖和午后（20℃）。"""
+    cold = _vent_pts(18, rh=50.0)
+    warm = _vent_pts(15, rh=50.0)
+    assert w.vent_temp_score(12.3) < w.vent_temp_score(20.0)
+    assert w.vent_hour_bonus(18) < w.vent_hour_bonus(15)
+    assert w._vent_hour_score(warm) > w._vent_hour_score(cold), "低温傍晚未被压低"
+
+
+def test_vent_aqi_weighted_and_veto():
+    """AQI>150 否决；其余按梯度入分（优高于轻度污染）。"""
     assert not w._vent_hour_ok(_vent_pts(12, aqi=180))
     assert w._vent_hour_ok(_vent_pts(12, aqi=100))
+    assert w.vent_aqi_score(30) > w.vent_aqi_score(120) > w.vent_aqi_score(160)
 
 
-def test_vent_strong_wind_veto():
-    """≥5 级风（>8m/s）扬尘否决。"""
-    assert not w._vent_hour_ok(_vent_pts(12, wind=9.0))
-    assert w._vent_hour_ok(_vent_pts(12, wind=8.0))
+def test_vent_rh_over75_veto():
+    """湿度>75% 湿气倒灌否决；40–60% 满分。"""
+    assert not w._vent_hour_ok(_vent_pts(12, rh=80.0))
+    assert w._vent_hour_ok(_vent_pts(12, rh=74.0))
+    assert w.vent_rh_score(50) == 100.0 and w.vent_rh_score(80) == 0.0
 
 
-def test_vent_tiebreak_prefers_golden_hours():
-    """同为最低湿度时，10–15 点黄金段 + 优 AQI 胜出。"""
-    pts = [_vent_pts(8, aqi=50), _vent_pts(12, aqi=50), _vent_pts(18, aqi=50)]
-    s, _ = w.vent_runs(pts)[0]
-    assert 10 <= s <= 15, f"同湿度下未选黄金时段: {s}"
+def test_vent_picks_highest_weighted_score_not_lowest_rh():
+    """A305：选五因子最高分，非最低湿度；1h 时长不变。"""
+    # 8 点湿度更低但清晨时段差；15 点湿度略高但黄金时段+温度优 → 15 胜出
+    pts = [_vent_pts(8, rh=48.0), _vent_pts(15, rh=50.0)]
+    assert w.vent_runs(pts) == [(15, 16)], "仍按最低湿度选窗（A305 未生效）"
+    pts2 = [_vent_pts(10), _vent_pts(14), _vent_pts(20)]
+    runs = w.vent_runs(pts2)
+    assert len(runs) == 1 and runs[0][1] - runs[0][0] == 1, "A10 1 小时时长被破坏"
 
 
-def test_vent_aqi_tiebreak_gradient():
-    """同湿度同时段，AQI 优者破平胜出。"""
-    assert w._vent_tiebreak(_vent_pts(12, aqi=30)) > \
-           w._vent_tiebreak(_vent_pts(12, aqi=120))
+def test_vent_missing_fields_neutral():
+    """AQI/风缺失按中性放行（A63），不臆造也不崩。"""
+    assert w.vent_aqi_score(None) == 70.0
+    assert w.vent_wind_score(None) == 70.0
+    assert w.vent_temp_score(None) == 60.0
+    assert w.vent_rh_score(None) == 60.0
 
 
 def test_vent_10col_tuple_compatible():
@@ -150,6 +184,7 @@ def test_vent_10col_tuple_compatible():
     old = (12, 20.0, 50.0, 3.0, 0.0, 1, 5.0, 10.0, 0, 0.0)
     assert w._col_aqi(old) is None
     assert w._vent_hour_ok(old)
+    assert isinstance(w._vent_hour_score(old), float)
 
 
 # ---------- 晾晒 ----------
@@ -211,3 +246,17 @@ def test_guard_fault_injection():
     # 旧 AQI 一刀切回归 → 判红
     assert "aqi_mean is not None and aqi_mean >= 150" in HTML or \
            "aqi is None or aqi <= 150" in SRC
+    # A305 五因子权重回归 → 判红
+    assert '"aqi": .30, "rh": .25, "temp": .25, "hour": .12, "wind": .08' in SRC
+    assert '"aqi": .30, "rh": .25, "temp": .25, "hour": .12, "wind": .08' not in SRC.replace(
+        '"aqi": .30, "rh": .25, "temp": .25, "hour": .12, "wind": .08',
+        '"aqi": 0, "rh": 1.0, "temp": 0, "hour": 0, "wind": 0')
+    # A305 风力加分回归（旧 8.0 否决）→ 判红
+    assert "wind <= 39.0" in SRC
+    assert "wind <= 39.0" not in SRC.replace("wind <= 39.0", "wind <= 8.0")
+    # A305 最低湿度选窗回归 → 判红
+    assert "best = max(ok, key=lambda p: (_vent_hour_score(p), -p[0]))" in SRC
+    assert "min_rh = min(p[2] for p in ok)" not in SRC
+    # A305 渲染文案回归 → 判红
+    assert "全天湿度最低" not in HTML
+    assert "空气/湿度/温度综合最优 1 小时" in HTML

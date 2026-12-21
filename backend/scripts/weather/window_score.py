@@ -363,56 +363,118 @@ def _col_aqi(p):
     return p[10] if len(p) > 10 else None
 
 
-def _vent_hour_ok(p):
-    """开窗门槛（A304）：湿度/AQI/大风三重过滤。
+# ---- A305 开窗五因子权重（用户 2026-12-21 拍板 A：空气/湿度/温度都要考虑）----
+# 权威 9 条校验：空气/湿度/温度为主决策（25–30%），时段/风力为加分项（12/8%）。
+# 关键纠正：风力从"否决项"改"加分项"——3–5 级风（12–29km/h）正是通风黄金条件
+# （铜梁疾控：利扩散、雨雪后大风清洁空气；气象局：>6–7m/s 1 小时全换气）；
+# 仅 >39km/h（6 级安全）才否决。A304 的 wind<=8.0 双重错（单位错+方向错）已废。
+VENT_WEIGHTS = {"aqi": .30, "rh": .25, "temp": .25, "hour": .12, "wind": .08}
 
-    A10 硬约束：最低湿度 1 小时不变；AQI>150 与 ≥5 级风（>8m/s）扬尘
-    按权威直接否决该小时，在剩余候选里仍取最低湿度。
+
+def vent_aqi_score(aqi):
+    """空气质量为首要门槛：优满分、轻度降、>150 由门槛否决。缺失中性 70（A63）。"""
+    if aqi is None:
+        return 70.0
+    if aqi <= 50:
+        return 100.0
+    if aqi <= 100:
+        return 100.0 - (aqi - 50) * 0.6
+    if aqi <= 150:
+        return 70.0 - (aqi - 100) * 1.0
+    return max(0.0, 20.0 - (aqi - 150) * 0.5)
+
+
+def vent_rh_score(rh):
+    """湿度钟形：40–60% 最优，>75% 湿气倒灌否决。缺失中性 60（A63）。"""
+    if rh is None:
+        return 60.0
+    if 40 <= rh <= 60:
+        return 100.0
+    if 60 < rh <= 70:
+        return 100.0 - (rh - 60) * 3
+    if 70 < rh <= 75:
+        return 70.0 - (rh - 70) * 6
+    if rh > 75:
+        return 0.0
+    if 30 <= rh < 40:
+        return 70.0 + (rh - 30) * 3
+    return max(0.0, 40.0 - (30 - rh) * 3)
+
+
+def vent_temp_score(t):
+    """温度：18–26℃ 舒适，<5℃ 极低（避低温傍晚/夜间）。缺失中性 60（A63）。"""
+    if t is None:
+        return 60.0
+    if 18 <= t <= 26:
+        return 100.0
+    if 15 <= t < 18:
+        return 85.0 + (t - 15) * 5
+    if 10 <= t < 15:
+        return 60.0 + (t - 10) * 5
+    if 5 <= t < 10:
+        return 30.0 + (t - 5) * 6
+    if 0 <= t < 5:
+        return max(0.0, t * 6)
+    if 26 < t <= 32:
+        return 100.0 - (t - 26) * 5
+    return max(0.0, 70.0 - (t - 32) * 5)
+
+
+def vent_hour_bonus(h):
+    """时段加分：10/15 点黄金(100)、8–11/13–16 优(90)、18 后骤降(20)、清晨逆温(30)。"""
+    if h in (10, 15):
+        return 100.0
+    if 8 <= h <= 11 or 13 <= h <= 16:
+        return 90.0
+    if 11 < h < 13:
+        return 70.0
+    if 6 <= h < 8:
+        return 30.0
+    if 16 < h <= 18:
+        return 50.0
+    if 18 < h <= 23:
+        return 20.0
+    return 0.0
+
+
+def vent_wind_score(w):
+    """风力加分：5–20km/h 黄金通风(100)、静风换气慢、29–39 低分。缺失中性 70（A63）。"""
+    if w is None:
+        return 70.0
+    if 5 <= w <= 20:
+        return 100.0
+    if 20 < w <= 29:
+        return 100.0 - (w - 20) * 2.2
+    if 0 <= w < 5:
+        return 60.0 + w * 8
+    if 29 < w <= 39:
+        return max(0.0, 30.0 - (w - 29) * 2)
+    return 0.0
+
+
+def _vent_hour_ok(p):
+    """A305 硬门槛：湿度>75（湿气倒灌）/AQI>150（污染）/风>39（6级安全）/有雨/概率≥40。
+
+    A10 的 1 小时时长不变；但"只按最低湿度"的排序口径被用户拍板 A 的五因子取代。
     """
     aqi = _col_aqi(p)
     wind = p[6] if len(p) > 6 else None
-    return (p[2] is not None and p[2] < 85
+    return (p[2] is not None and p[2] <= 75
             and (p[5] is None or p[5] < RAIN_CODE)
             and (p[4] or 0) < 40 and 7 <= p[0] <= 23
             and (aqi is None or aqi <= 150)
-            and (wind is None or wind <= 8.0))
-
-
-def _vent_tiebreak(p):
-    """时段+AQI 次序修正（A304）：仅在湿度同为最低时破平，绝不推翻 A10。
-
-    权威共识：10–15 点逆温消散、污染扩散最好；清晨 6–8 点逆温污染重。
-    AQI 四级梯度：≤50 +6 / 50–100 0 / 100–150 −10 / >150 已在门槛否决。
-    """
-    hh = p[0]
-    if 10 <= hh <= 15:
-        t = 8.0
-    elif 8 <= hh < 10 or 15 < hh <= 17:
-        t = 3.0
-    elif 6 <= hh < 8:
-        t = -15.0
-    else:
-        t = -8.0
-    aqi = _col_aqi(p)
-    if aqi is None:
-        a = 0.0
-    elif aqi <= 50:
-        a = 6.0
-    elif aqi <= 100:
-        a = 0.0
-    else:
-        a = -10.0
-    return t + a
+            and (wind is None or wind <= 39.0))
 
 
 def _vent_hour_score(p):
-    """只按湿度排序：面积小、只需短时换气，取当日湿度最低的那一刻。
-
-    风/UV/时段奖励全部移除——用户明确不需要长时间通风，只要最低湿度 1 小时。
-    A304 时段/AQI 梯度仅作 `_vent_tiebreak` 在同湿度小时内破平，不参与主排序。
-    """
-    rh = p[2] if p[2] is not None else 100
-    return 100.0 - rh
+    """A305 五因子加权：空气30% + 湿度25% + 温度25% + 时段12% + 风力8%。"""
+    aqi = _col_aqi(p)
+    wind = p[6] if len(p) > 6 else None
+    return (VENT_WEIGHTS["aqi"] * vent_aqi_score(aqi)
+            + VENT_WEIGHTS["rh"] * vent_rh_score(p[2] if len(p) > 2 else None)
+            + VENT_WEIGHTS["temp"] * vent_temp_score(p[1] if len(p) > 1 else None)
+            + VENT_WEIGHTS["hour"] * vent_hour_bonus(p[0])
+            + VENT_WEIGHTS["wind"] * vent_wind_score(wind))
 
 
 def _dry_hour_ok(p):
@@ -432,17 +494,15 @@ def _dry_hour_score(p):
 
 
 def vent_runs(pts):
-    """开窗通风：只取当日湿度最低的 1 小时（A10 硬约束）。
+    """开窗通风：A305 五因子加权取最高分的 1 小时（A10 时长 1h 不变）。
 
-    A304：AQI>150、≥5 级风先否决；同为最低湿度的小时按
-    `_vent_tiebreak`（10–15 点黄金段 + AQI 梯度）破平。返回最多 1 段、每段 1 小时。
+    空气30/湿度25/温度25/时段12/风力8；风力是加分项不是否决项。
+    同分取较早小时（确定性，便于复现）。返回恰好 1 段、每段 1 小时。
     """
     ok = [p for p in pts if _vent_hour_ok(p)]
     if not ok:
         return []
-    min_rh = min(p[2] for p in ok)
-    pool = [p for p in ok if p[2] == min_rh]
-    best = max(pool, key=lambda p: (_vent_tiebreak(p), -p[0]))
+    best = max(ok, key=lambda p: (_vent_hour_score(p), -p[0]))
     return [(best[0], best[0] + 1)]
 
 

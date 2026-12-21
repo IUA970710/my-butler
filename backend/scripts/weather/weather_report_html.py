@@ -465,7 +465,7 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         vw = avg_range(hpts, v[0][0], v[0][1], 6) or 0
         vpop = avg_range(hpts, v[0][0], v[0][1], 4) or 0
         open_main = " · ".join(run_label(r) for r in v)
-        open_sub = f"全天湿度最低的 1 小时 · 湿度 {vr:.0f}%、降水概率 {vpop:.0f}%，短时换气即可"
+        open_sub = f"空气/湿度/温度综合最优 1 小时 · 湿度 {vr:.0f}%、降水概率 {vpop:.0f}%，短时换气即可"
         open_ok = True
     else:
         open_ok = False

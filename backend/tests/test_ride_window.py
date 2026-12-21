@@ -131,17 +131,17 @@ def _pts(vent=True):
     return pts
 
 
-def test_vent_is_single_lowest_humidity_hour():
-    """开窗：只给 1 段、恰好 1 小时，且是湿度最低的整点。"""
+def test_vent_is_single_hour_highest_weighted_score():
+    """开窗（A305）：只给 1 段、恰好 1 小时，且是五因子加权最高分的整点。"""
     pts = _pts()
     vents = b.vent_runs(pts)
     assert len(vents) == 1, f"expect 1 segment, got {vents}"
     s, e = vents[0]
     assert e - s == 1, f"expect 1 hour, got {e-s}"
-    # 该小时湿度必须是所有合规小时里最低的
-    ok_rh = [(p[0], p[2]) for p in pts if b._vent_hour_ok(p) and p[2] is not None]
-    min_h = min(ok_rh, key=lambda x: x[1])[0]
-    assert s == min_h, f"picked {s}:00 but lowest humidity at {min_h}:00"
+    # A305：选最高加权分，不再是湿度最低（A10 只锁 1h 时长）
+    ok = [p for p in pts if b._vent_hour_ok(p)]
+    best_h = max(ok, key=lambda p: (b._vent_hour_score(p), -p[0]))[0]
+    assert s == best_h, f"picked {s}:00 but highest weighted score at {best_h}:00"
 
 
 def test_dry_window_within_authoritative_hours():

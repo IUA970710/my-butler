@@ -1,8 +1,8 @@
 {
-  "versionCode": 147,
-  "versionName": "0.4.26",
+  "versionCode": 148,
+  "versionName": "0.4.27",
   "asset": "haodong.apk",
-  "sha256": "b96d1444809eafa511439e81d84f7dd613c911ec41bae34c7cca88fe821e8e45",
+  "sha256": "32fc36cd614a6c86520208fb70d1d7c1f68a1247386e636d24a96bc6f30f7403",
   "size": 13015125,
-  "notes": "跳转/点击/重组不弹，仅下拉显示；无操作3s淡出；再次下拉可重现"
+  "notes": "新安装财务页为空账本；已保存的本机财务数据不受影响"
 }

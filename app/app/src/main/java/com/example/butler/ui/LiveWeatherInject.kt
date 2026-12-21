@@ -14,8 +14,8 @@ import com.example.butler.data.LiveWeather
  * 与更新时间戳的关系：秒更条自带"实况 HH:MM"，原报告顶部 stamp 不动
  * （原 stamp 代表云端整页重算时刻，两者语义不同，不冲突）。
  *
- * A311（2026-12-21 用户拍板）：秒更条是临时状态反馈，注入 6s 后淡出收起，点击立即收起。
- * 依据 Material Design Snackbar 4–10s（长文案 ~7s），本条 3 行数据取 6s。
+ * A311/A312（2026-12-21 用户拍板）：秒更条是临时状态反馈，无操作 3s 后淡出收起，点击立即收起。
+ * Material Design Snackbar 常规 4–10s；用户明确要求 3s（与撤销条 3.5s 同档），以用户拍板为准。
  */
 object LiveWeatherInject {
 
@@ -69,7 +69,7 @@ object LiveWeatherInject {
   }
   el.onclick = dismiss;                       // 点击立即收起
   el.style.opacity = '1'; el.style.transform = 'translateY(0)';  // 重复注入重置淡入态
-  window.hdLiveStripTimer = setTimeout(dismiss, 6000);
+  window.hdLiveStripTimer = setTimeout(dismiss, 3000);   // 无操作 3s 淡出（用户拍板）
 })()
 """.trimIndent()
         webView.evaluateJavascript(script, null)

@@ -63,6 +63,9 @@ fun ResultsScreen(
     loading: Boolean,
     refreshingKeys: Set<String> = emptySet(),   // A301：按报告 key 隔离刷新态，机票重抓不阻塞天气/ETF
     liveWeather: com.example.butler.data.LiveWeather.Now? = null,
+    liveWeatherTick: Int = 0,   // A312：每次下拉成功抓取递增，内容未变也要重新注入秒更条
+    liveWeatherConsumedTick: Int = 0,   // A312b：已展示过的 tick，防重挂载/跳转重复弹
+    onLiveWeatherConsumed: (Int) -> Unit = {},
     onBack: () -> Unit,
     onReportRefresh: (String) -> Unit = {},
     onForceRefresh: (String) -> Unit = {},   // A271/A272：机票渠道降级「↻ 重抓报价（强制）」，参数是当前报告 key
@@ -99,13 +102,19 @@ fun ResultsScreen(
     // AppRoot 池的首帧态透传到本页局部变量，A179 首帧后预热逻辑照旧生效。
     LaunchedEffect(hoistedFirstFrame) { if (hoistedFirstFrame) firstFrame = true }
     LaunchedEffect(dark) { activePool.configureDark(dark) }
-    // 天气实况秒更：下拉抓到新实况后注入到 weather WebView（顶部实况条）。
-    // LaunchedEffect 按 liveWeather 实例触发；配置变更/重组不会重复注入。
-    LaunchedEffect(liveWeather) {
-        liveWeather?.let { now ->
-            if (activePool.hasLoaded("weather")) {
-                LiveWeatherInject.inject(activePool.get("weather", ""), now, dark)
+    // 天气实况秒更：只在下拉成功抓取时注入到 weather WebView（顶部实况条）。
+    // A312：用递增 tick 而非 liveWeather 内容做 key——Now 是 data class，
+    // 内容未变时 equals 相同，单用它会漏触发（第二次拉不出秒更条）。
+    // A312b：只有 tick > 已消费 tick 才注入；跳转/点击/重组 tick 未前进，一律不弹。
+    // 注入后立即回写消费位，避免重挂载重放同一 tick。
+    LaunchedEffect(liveWeatherTick) {
+        if (liveWeatherTick > liveWeatherConsumedTick) {
+            liveWeather?.let { now ->
+                if (activePool.hasLoaded("weather")) {
+                    LiveWeatherInject.inject(activePool.get("weather", ""), now, dark)
+                }
             }
+            onLiveWeatherConsumed(liveWeatherTick)
         }
     }
     // A79（2026-12-01 用户拍板）：返程机票不再独立详情页，合并进「机票监控」同一页，

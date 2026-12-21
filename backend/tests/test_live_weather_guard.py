@@ -106,16 +106,16 @@ def test_live_weather_injection_is_idempotent_and_themed():
     assert "实况秒更" in s, "必须标明这是秒更实况，与整页更新时间区分"
 
 
-def test_live_strip_auto_dismiss_after_6s():
-    """A311（2026-12-21 用户拍板）：秒更条临时反馈，6s 后自动淡出移除。
-    依据 Material Design Snackbar 4–10s、长文案 ~7s；本条 3 行数据取 6s。"""
+def test_live_strip_auto_dismiss_after_3s():
+    """A311/A312（2026-12-21 用户拍板）：秒更条无操作 3s 后自动淡出移除。
+    Material Design Snackbar 常规 4–10s；用户明确要求 3s（与撤销条 3.5s 同档），以用户拍板为准。"""
     import re
     s = INJ.read_text(encoding="utf-8")
     m = re.search(r"setTimeout\(dismiss,\s*(\d+)\)", s)
     assert m, "秒更条缺自动收起 setTimeout(dismiss, N)"
     ms = int(m.group(1))
-    assert 4000 <= ms <= 10000, f"停留 {ms}ms 超出 Material Design Snackbar 4–10s 区间"
-    assert ms == 6000, f"本条 3 行数据应取 6s，实际 {ms}ms（改动需用户拍板）"
+    assert 2000 <= ms <= 10000, f"停留 {ms}ms 超出合理区间 2–10s"
+    assert ms == 3000, f"用户拍板 3s 淡出，实际 {ms}ms"
     assert "el.style.opacity = '0'" in s and "translateY(-6px)" in s, "移除前必须淡出+上移，禁止硬切"
     assert "removeChild(el)" in s, "淡出后必须从 DOM 移除，不能只隐藏"
     assert "transition:opacity 220ms ease" in s, "须有淡出过渡"
@@ -148,11 +148,28 @@ def test_etf_flight_pull_refresh_enabled():
 def test_results_screen_receives_live_weather():
     s = SCREENS
     assert "liveWeather:" in s, "ResultsScreen 缺 liveWeather 参数"
-    assert "LaunchedEffect(liveWeather)" in s, "实况变化必须触发注入"
+    assert "LaunchedEffect(liveWeatherTick)" in s, "实况注入必须由递增 tick 触发（非 data class 内容）"
     assert "LiveWeatherInject.inject" in s, "必须把实况注入到 weather WebView"
     m = MAIN.read_text(encoding="utf-8")
     assert "liveWeather = liveWeather" in m, "MainActivity 必须把实况状态传给 ResultsScreen"
     assert "LiveWeather.fetch(this@MainActivity)" in m, "MainActivity 天气下拉必须传 Context 直抓"
+
+
+def test_live_strip_only_on_pull_not_navigation():
+    """A312b（2026-12-21 用户拍板）：秒更条只在下拉成功抓取时弹，
+    任何跳转/点击/重组都不得凭残留 liveWeather 再弹。用提升态消费位锁死。"""
+    s = SCREENS
+    assert "liveWeatherTick > liveWeatherConsumedTick" in s, \
+        "只有 tick 前进（下拉）才注入，跳转/点击 tick 未变不得弹"
+    assert "onLiveWeatherConsumed(liveWeatherTick)" in s, \
+        "注入后必须回写消费位，防重挂载重放同一 tick"
+    assert "liveWeatherConsumedTick: Int = 0" in s, "ResultsScreen 缺消费位参数"
+    m = MAIN.read_text(encoding="utf-8")
+    assert "liveWeatherTick++" in m, "每次下拉成功抓取必须递增 tick（第二次拉也要弹）"
+    assert "liveWeatherConsumedTick = liveWeatherConsumedTick" in m, \
+        "MainActivity 必须传消费位给 ResultsScreen（提升态跨重组保留）"
+    assert "onLiveWeatherConsumed = { liveWeatherConsumedTick = it }" in m, \
+        "消费位回写必须提升回 MainActivity，不能被 ResultsScreen 局部 remember 吞掉"
 
 
 def test_stamp_guard_keeps_time_when_data_unchanged():

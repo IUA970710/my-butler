@@ -224,6 +224,12 @@ class MainActivity : ComponentActivity() {
         var refreshingKeys by remember { mutableStateOf(setOf<String>()) }
         // 天气实况秒更：下拉抓到的实况快照，传给 ResultsScreen 注入到报告页。
         var liveWeather by remember { mutableStateOf<com.example.butler.data.LiveWeather.Now?>(null) }
+        // A312：每次成功抓取都递增，作为注入触发器。Now 是 data class，内容未变时
+        // equals 相同 → 单用 liveWeather 做 LaunchedEffect key 会漏触发（第二次拉不出秒更条）。
+        var liveWeatherTick by remember { mutableIntStateOf(0) }
+        // A312b：已消费的 tick。ResultsScreen 重挂载/跳转/点击时 LaunchedEffect 会重放，
+        // 用提升态记住"这次下拉已展示过"，杜绝非下拉路径凭残留 liveWeather 再弹秒更条。
+        var liveWeatherConsumedTick by remember { mutableIntStateOf(0) }
         // 原子去重按 key 独立：同页连续下拉仍去重，不同页互不阻塞。
         val refreshGuards = remember { java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean>() }
         var loaded by remember { mutableStateOf(false) }
@@ -435,6 +441,9 @@ class MainActivity : ComponentActivity() {
                 loading = loading,
                 refreshingKeys = refreshingKeys,
                 liveWeather = liveWeather,
+                liveWeatherTick = liveWeatherTick,
+                liveWeatherConsumedTick = liveWeatherConsumedTick,
+                onLiveWeatherConsumed = { liveWeatherConsumedTick = it },
                 initialReportTab = jumpReport,
                 initialTab = jumpTab,
                 jumpToken = jumpToken,
@@ -453,7 +462,7 @@ class MainActivity : ComponentActivity() {
                             if (key == "weather") {
                                 val now = com.example.butler.data.LiveWeather.fetch(this@MainActivity)
                                 if (now == null) Toast.makeText(this@MainActivity, "实况获取失败，数据源暂时不可用", Toast.LENGTH_SHORT).show()
-                                else { val same = liveWeather?.signature() == now.signature(); liveWeather = now; Toast.makeText(this@MainActivity, if (same) "实况无变化（${now.stamp} 已核对）" else "实况已更新 ${now.stamp}", Toast.LENGTH_SHORT).show() }
+                                else { val same = liveWeather?.signature() == now.signature(); liveWeather = now; liveWeatherTick++ ; Toast.makeText(this@MainActivity, if (same) "实况无变化（${now.stamp} 已核对）" else "实况已更新 ${now.stamp}", Toast.LENGTH_SHORT).show() }
                             } else {
                                 // A296：机票下拉无论 ok 与否都显示真实 reason，绝不再 fall-through 误报"已是最新"。
                                 if (key.startsWith("flight")) {

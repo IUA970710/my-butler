@@ -1,23 +1,23 @@
 {
-  "generated_at": "2026-12-21T14:20:55+08:00",
+  "generated_at": "2026-12-21T15:22:57+08:00",
   "files": {
     "weather.html": {
-      "sha256": "57e2b5c6a6567f8cb2ad0648353ad8b1d648143b74469d5c22280bd33e187c7b",
-      "bytes": 54259,
+      "sha256": "255827c6cf11cc26360cabeeb6ae11b2e2c83b552c5a6a767ad783d1d973e19e",
+      "bytes": 54236,
       "data_date": "2026-12-09",
       "generators": {
         "backend/scripts/weather/build_report.py": "396f51239f5d8570b53fb33ba26a41e3be479284ec23e1b263e140bbc825f584",
         "backend/scripts/weather/weather_gd.py": "08b72edfa6304bebf59b2117262836c2bd22420e0e3fd897791271a22824c09b",
         "backend/scripts/weather/weather_data.py": "67cc5119a7f27905f9f9fba3bb4036ad258baecf137e85cb3337ccb24f2d8b97",
         "backend/scripts/weather/window_score.py": "9e92494b8790edf9ca5b4da8afebd80a319f00b526221b87124fef6fcee02eed",
-        "backend/scripts/weather/weather_report_html.py": "9f200181f0567bd3b23628a45f317d09f02ecb7657051208fdd4e4ca7adb4bf8",
+        "backend/scripts/weather/weather_report_html.py": "0f0a64af2bc7fd55a0db2fdf59008c84c13607db313f748269244d04a8ed1437",
         "backend/scripts/shared/report_theme.py": "6086577f5ce4be9627da61684c7706bb5e70ff52ae5f24970e1890f221d5f828"
       },
       "theme_css": "c6879ec8984bd5b2d23c266d5065cb5797ac37dcbcdd13f2b358d60ace35d8db",
       "theme_tracked": true
     },
     "weather_plan.json": {
-      "sha256": "bf4493d642f8de24c4dfd3ec852c20525e662c67af4d21133cf7a8dff27ba610",
+      "sha256": "1d15850245f8eba87d65f111d6ded5ee92f33e07157c5fdc87e87e7d61dec339",
       "bytes": 638,
       "data_date": "2026-12-21",
       "generators": {
@@ -25,7 +25,7 @@
         "backend/scripts/weather/weather_gd.py": "08b72edfa6304bebf59b2117262836c2bd22420e0e3fd897791271a22824c09b",
         "backend/scripts/weather/weather_data.py": "67cc5119a7f27905f9f9fba3bb4036ad258baecf137e85cb3337ccb24f2d8b97",
         "backend/scripts/weather/window_score.py": "9e92494b8790edf9ca5b4da8afebd80a319f00b526221b87124fef6fcee02eed",
-        "backend/scripts/weather/weather_report_html.py": "9f200181f0567bd3b23628a45f317d09f02ecb7657051208fdd4e4ca7adb4bf8"
+        "backend/scripts/weather/weather_report_html.py": "0f0a64af2bc7fd55a0db2fdf59008c84c13607db313f748269244d04a8ed1437"
       },
       "theme_css": null,
       "theme_tracked": false

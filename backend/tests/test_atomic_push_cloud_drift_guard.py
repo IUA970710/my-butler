@@ -138,5 +138,11 @@ def test_push_allows_drift_with_flag(tmp_path, monkeypatch):
     monkeypatch.setattr(gap, 'api', fake_api)
     # allow_cloud_drift 分支在 check 之后直接记录 WARN，不阻断
     src = _src()
-    assert 'if drifted and not allow_cloud_drift:' in src
     assert 'allow_cloud_drift=a.allow_cloud_drift' in src
+    # A305 修复：detail 必须在 if drifted 外层定义，放行分支也要能引用；
+    # 旧结构 `if drifted and not allow_cloud_drift: detail=...` 导致放行时
+    # UnboundLocalError（cannot access local variable 'detail'），出包被阻断。
+    seg = src[src.index('drifted = check_cloud_drift'):src.index('1.5) A263') if '1.5) A263' in src else len(src)]
+    assert 'if drifted:' in seg, '漂移判定必须是独立 if drifted 外层'
+    assert seg.index('detail =') < seg.index('if not allow_cloud_drift:') < seg.index("log('WARN: 显式放行云端漂移"), \
+        'detail 必须在放行 WARN 之前定义，否则放行分支引用未定义变量'

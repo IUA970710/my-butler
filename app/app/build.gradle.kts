@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.butler"
         minSdk = 24
         targetSdk = 35
-        versionCode = 144
-        versionName = "0.4.23"
+        versionCode = 145
+        versionName = "0.4.24"
         // GitHub 只读 token 与仓库，构建时由 CI 从 Secret 注入；默认空，APP 内可手动配置
         buildConfigField("String", "GITHUB_TOKEN", "\"${project.findProperty("githubToken") ?: ""}\"")
         buildConfigField("String", "GITHUB_REPO", "\"${project.findProperty("githubRepo") ?: "IUA970710/my-butler"}\"")

@@ -93,7 +93,8 @@ def test_inject_is_idempotent():
 
 
 def test_checkbox_in_card_right_side():
-    assert "right:12px;bottom:12px" in I, "勾选圈必须嵌在建议卡右侧空白（用户 12-21 指定位置）"
+    assert "right:12px;top:36px" in I, "勾选圈钉在主文案行右侧（top:36px），避开副文案末行"
+    assert "bottom:12px" not in I, "禁止回到 bottom 定位——真机实测会压住副文案末尾（用户 12-21 二次反馈）"
     assert "col.style.paddingRight" in I, "须给勾选圈留位，避免压住副文案"
 
 
@@ -173,10 +174,11 @@ def test_summary_typography_matches_preview():
 
 # ---------- 防误触：撤销条（业内成熟案例：NN/g + Material + Apple HIG） ----------
 def test_checkbox_uses_undo_bar_not_confirm_dialog():
-    """可逆操作立即执行 + 10s 撤销条；打钩/取消均可撤销，不做事前确认弹窗。"""
+    """可逆操作立即执行 + 3.5s 撤销条；打钩/取消均可撤销，不做事前确认弹窗。"""
     assert "showUndo(k, nd ? '已记录' : '已取消')" in I, "打钩与取消都要可撤销"
     assert "btn.textContent = '撤销'" in I, "撤销条须带撤销按钮"
-    assert "window.hdHabitUndoTimer" in I and "}, 10000);" in I, "撤销窗口 10s"
+    assert "window.hdHabitUndoTimer" in I and "}, 3500);" in I, "撤销窗口 3.5s（用户 12-21 反馈 10s 太久）"
+    assert "}, 10000);" not in I, "禁止 10s 长撤销窗口"
     assert "confirm(" not in I.lower(), "禁止事前确认弹窗（可逆操作反模式）"
 
 

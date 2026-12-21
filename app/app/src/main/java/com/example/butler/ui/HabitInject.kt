@@ -192,7 +192,9 @@ object HabitInject {
       col.appendChild(box);
     }
     box.className = 'hd-habit-box';
-    box.setAttribute('style','position:absolute;right:12px;bottom:12px;width:28px;height:28px;'+
+    // 真机 12-21 二次反馈：圈钉在卡片底部会压住副文案末行，padding 挤不开。
+    // 改钉在主文案行右侧（top:36px）——那里只有短时段文本，右侧大片空白，绝不压副文案。
+    box.setAttribute('style','position:absolute;right:12px;top:36px;width:28px;height:28px;'+
       'border-radius:8px;border:2px solid '+(done?STYLE[key].on:STYLE[key].off)+';'+
       'background:'+(done?STYLE[key].on:STYLE[key].bg)+';color:#ffffff;font-size:18px;'+
       'line-height:24px;text-align:center;cursor:pointer;z-index:6;');
@@ -255,7 +257,7 @@ object HabitInject {
     if(window.hdHabitUndoTimer) clearTimeout(window.hdHabitUndoTimer);
     window.hdHabitUndoTimer = setTimeout(function(){
       if(bar.parentNode) bar.parentNode.removeChild(bar);
-    }, 10000);
+    }, 3500);
   }
   function refreshSummary(){
     var old = document.getElementById('hd-habit-summary');

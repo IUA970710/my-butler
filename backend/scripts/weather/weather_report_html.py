@@ -508,8 +508,7 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         else:
             dry_sub = "湿度偏高，不易晾干"
 
-    # 置顶结论与现场要点
-    head_line = headline(wdesc, ride_ok, best, adv["drys"], adv["vents"], conflict)
+    # 现场要点（用户 12-21 反馈：置顶一句话结论与下方三张建议卡完全重复，已删）
     ride_rain = rain_text(pts)        # 骑行点
     home_rain = rain_text(hpts)       # 居家点
     # 两点天气码可能不同（best_match 分属不同格点），必须标明各自归属，否则
@@ -532,6 +531,10 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         axis = f"全程{o}" if o == b else f"去程{o}、返程{b}"
         wind_line = f"{dir_name(wdir)}风 {wspd:.0f} km/h · {axis}"
         wind_sub = adv_txt
+        # 用户 12-21：现场要点卡整块删除，风向/顺逆风信息并入骑行卡副文案（小字）。
+        ride_sub += f" · {wind_line}"
+        if wind_sub:
+            ride_sub += f" {wind_sub}"
     else:
         wind_line, wind_sub = "风向数据缺失", ""
 
@@ -611,14 +614,9 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
             + f'<div style="font-size:10px;color:#9aa7b8;margin-top:4px;">最近站 {station} · 该源无紫外线，紫外线仍取 Open-Meteo</div>'
             '</div></td></tr>')
 
-    points_html = (
-        '<tr><td style="padding:14px 30px 0;">'
-        '<div style="border:1px solid #edf1f6;border-radius:12px;padding:10px 14px;background:#fbfdff;">'
-        + bullet("降水", rain_line, "（模式天气码）")
-        + bullet("台站", cma_line, cma_sub, cma_color)
-        + bullet("风向", wind_line, wind_sub)
-        + bullet("空气质量", aqi_line, aqi_sub, aqi_color)
-        + '</div></td></tr>')
+    # 用户 12-21：现场要点卡（降水/台站/风向/空气质量）整块删除——
+    # 降水已在全天趋势图、空气质量已在顶部指标条、台站已在实况基准块，风向已并入骑行卡。
+    points_html = ""
 
     # 源分歧：必须写明"为什么模式说没雨、台站说有雨"
     conflict_html = ""
@@ -710,9 +708,6 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
     <div style="font-size:23px;font-weight:800;margin-top:8px;">骑行 · 居家天气日报</div>
     <div style="font-size:13px;opacity:.95;margin-top:10px;">{title_date} &nbsp;·&nbsp; 骑行点 / 居家点 &nbsp;·&nbsp; {wdesc_show}</div>
   </td></tr>
-  <tr><td style="padding:12px 30px 0;">
-    <div style="background:#eff6ff;border-left:4px solid #0ea5e9;border-radius:0 10px 10px 0;padding:11px 14px;font-size:13px;font-weight:700;color:#0f172a;line-height:1.55;">{head_line}</div>
-  </td></tr>
   {conflict_html}
   <tr><td style="padding:14px 30px 0;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f9fc;border-radius:12px;">
@@ -762,21 +757,7 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
     {rain_note}
   </td></tr>
   {out_html}
-  <tr><td style="padding:18px 30px 26px;">
-    <div style="border-top:1px solid #eef2f7;padding-top:13px;font-size:11px;color:#9aa7b8;line-height:1.7;">
-      基准数据：广东应急气象（gd121.cn，缤纷微天气同款）——实况、空气质量与分钟降水以其为准；
-      该源无紫外线，紫外线取 Open-Meteo。数据归广东应急气象所有，详情见 gd121.cn<br>
-      交叉验证：Open-Meteo 集合预报，6 个全球模式（ECMWF / GFS / ICON / JMA / UKMO / Météo-France）取中位数；
-      骑行点与居家点分别按 best_match 取天气码、降水概率、紫外线与风向<br>
-      台站校验：中央气象台惠阳站（VixPE）日预报与逐时实况；其报雨而模式全干时标为"源分歧"，推荐降级为谨慎<br>
-      空气质量：{aqi_basis}；若为广东气象则为自动站实况（与小程序一致），若为 CAMS 则为模式值（网格约 40 km）<br>
-      校正：{bias_txt}；居家气温按直减率订正——高处 A（开窗点）下调 {-VENT_DZ_TEMP:.2f}℃（{VENT_DZ} m）、高处 B（晾晒点）下调 {-DZ_TEMP:.2f}℃（{HOME_DZ} m）；日照判断依据天气码<br>
-      去程/返程按路线西行/东行近似判定，夹角不足 60° 归为侧风，实际走向偏差可能影响该判定<br>
-      精度：气温 ±{ERR_TEMP}℃、湿度 ±{ERR_RH}%、风速 ±25%、紫外线 ±{ERR_UV:.0f}；
-      全球模式网格约 {26} km，对零星小雨易漏报，降水以台站预报为准<br>
-      每日 08:30 自动推送 · WorkBuddy
-    </div>
-  </td></tr>
+  <tr><td style="height:26px;"></td></tr>
 </table>
 </td></tr></table>
 </body></html>'''

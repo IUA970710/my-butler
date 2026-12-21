@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-21T12:31:51+08:00",
+  "generated_at": "2026-12-21T12:49:57+08:00",
   "files": {
     "weather.html": {
-      "sha256": "a07a42c58c3f3b64fda2b7c8fd8520cc0cbb90e8d966f48872209e0d71b813b7",
-      "bytes": 54184,
+      "sha256": "2dc628b2b74ec1ee471cb0255dc38c5cb0bd9d8d12381ea3f9c618f40c5ec37f",
+      "bytes": 54183,
       "data_date": "2026-12-09",
       "generators": {
         "backend/scripts/weather/build_report.py": "ea06ecfdb81abfd2b704c50873b9a18655661cb87fc7c0084897e674241e0463",
@@ -17,8 +17,8 @@
       "theme_tracked": true
     },
     "weather_plan.json": {
-      "sha256": "a0a14440faa7bfc2c17d3d20f2e6187240da7adea2b468b24badf836e726a40b",
-      "bytes": 636,
+      "sha256": "4224a0789faeea126c1e67f580dd7fad50ffd962a6be3fc67141ef10667f222e",
+      "bytes": 638,
       "data_date": "2026-12-21",
       "generators": {
         "backend/scripts/weather/build_report.py": "ea06ecfdb81abfd2b704c50873b9a18655661cb87fc7c0084897e674241e0463",
@@ -43,9 +43,9 @@
       "theme_tracked": true
     },
     "flight.html": {
-      "sha256": "c08141f69e40a95802fc723aadba6a4047ab0b321541ad4116e6781b8f4bdfce",
-      "bytes": 126912,
-      "data_date": "2027-01-10",
+      "sha256": "459da3c6f276e6315b6212a29870818656c313407e91b3f8d138d5f3fddd4604",
+      "bytes": 126899,
+      "data_date": "2027-01-09",
       "generators": {
         "backend/scripts/rebuild/flight/check.py": "dc9c0e2378932144fb8ddb5da44f03aaf25b639fe42f00a48527e6e45faf8999",
         "backend/scripts/rebuild/flight/report_html.py": "ce6359b7fd265207ade25886b5a4a1573fef6273b3cc4d432e0d25cf325d454d",

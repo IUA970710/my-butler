@@ -169,3 +169,19 @@ def test_summary_typography_matches_preview():
     assert "font-size:10px;color:$sub;line-height:1.3;margin-top:2px" in I, "统计标签须放大"
     assert "padding:9px 10px;font-size:12px;line-height:1.6" in I, "提醒条字号/行高须放大"
     assert "border-left:4px solid" in I and "margin-top:8px;'>" in I, "提醒条间距须放大"
+
+
+# ---------- 防误触：撤销条（业内成熟案例：NN/g + Material + Apple HIG） ----------
+def test_checkbox_uses_undo_bar_not_confirm_dialog():
+    """可逆操作立即执行 + 10s 撤销条；打钩/取消均可撤销，不做事前确认弹窗。"""
+    assert "showUndo(k, nd ? '已记录' : '已取消')" in I, "打钩与取消都要可撤销"
+    assert "btn.textContent = '撤销'" in I, "撤销条须带撤销按钮"
+    assert "window.hdHabitUndoTimer" in I and "}, 10000);" in I, "撤销窗口 10s"
+    assert "confirm(" not in I.lower(), "禁止事前确认弹窗（可逆操作反模式）"
+
+
+def test_tap_highlight_stays_inside_rounded_box():
+    """Android WebView 默认点击高亮溢出圆角，须透明化并改用内缩动效。"""
+    assert "-webkit-tap-highlight-color:transparent" in I, "须关掉系统高亮"
+    assert ".hd-habit-box:active{transform:scale(.92)" in I, "须用内缩动效替代"
+    assert "outline:none" in I, "须去掉焦点外框"

@@ -141,7 +141,16 @@ object HabitInject {
         val script = """
 (function(){
   var DARK = $dark;
+  // 消除 Android WebView 默认点击高亮溢出圆角：透明化系统高亮，改用内缩动效。
+  if(!document.getElementById('hd-habit-style')){
+    var st = document.createElement('style');
+    st.id = 'hd-habit-style';
+    st.textContent = '.hd-habit-box{-webkit-tap-highlight-color:transparent;outline:none;}'+
+      '.hd-habit-box:active{transform:scale(.92);opacity:.85;}';
+    (document.head||document.body).appendChild(st);
+  }
   var KEYS = {'骑行':'ride','开窗通风':'vent','晾晒被子':'dry'};
+  var LABEL = {ride:'骑行',vent:'开窗通风',dry:'晾晒被子'};
   var STYLE = {
     ride:{on:DARK?'#2fb89a':'#0b9d6d',off:DARK?'#5a6b7d':'#c3ceda',bg:DARK?'#1b2128':'#ffffff'},
     vent:{on:DARK?'#2fb89a':'#0b9d6d',off:DARK?'#5a6b7d':'#c3ceda',bg:DARK?'#1b2128':'#ffffff'},
@@ -195,6 +204,7 @@ object HabitInject {
         el.style.background = nd ? STYLE[k].on : STYLE[k].bg;
         el.style.borderColor = nd ? STYLE[k].on : STYLE[k].off;
         refreshSummary();
+        showUndo(k, nd ? '已记录' : '已取消');
       };
     })(key, box);
   }
@@ -210,6 +220,42 @@ object HabitInject {
       p = p.parentElement;
     }
     return null;
+  }
+  // 防误触（NN/g + Material Design + Apple HIG 一致）：可逆操作立即执行 + 撤销条，
+  // 不做事前确认弹窗（对可逆操作是反模式，会训练用户盲点确认）。打钩/取消均可撤销。
+  function showUndo(k, verb){
+    var oldBar = document.getElementById('hd-habit-undo');
+    if(oldBar && oldBar.parentNode) oldBar.parentNode.removeChild(oldBar);
+    var bar = document.createElement('div');
+    bar.id = 'hd-habit-undo';
+    bar.setAttribute('style','display:flex;align-items:center;justify-content:space-between;'+
+      'background:#323232;color:#fff;border-radius:8px;padding:9px 12px;'+
+      'font-size:12px;line-height:1.4;margin-top:8px;');
+    var msg = document.createElement('span');
+    msg.textContent = verb + LABEL[k];
+    var btn = document.createElement('span');
+    btn.textContent = '撤销';
+    btn.setAttribute('style','color:#4fd1b0;font-weight:800;padding:4px 9px;cursor:pointer;');
+    btn.onclick = function(){
+      var nd = window.butlerHabit.toggle(k);
+      var el2 = document.getElementById('hd-habit-'+k);
+      if(el2){
+        el2.textContent = nd ? '✓' : '';
+        el2.style.background = nd ? STYLE[k].on : STYLE[k].bg;
+        el2.style.borderColor = nd ? STYLE[k].on : STYLE[k].off;
+      }
+      if(bar.parentNode) bar.parentNode.removeChild(bar);
+      refreshSummary();
+    };
+    bar.appendChild(msg);
+    bar.appendChild(btn);
+    var wrap = document.getElementById('hd-habit-summary-wrap');
+    if(wrap && wrap.parentNode) wrap.parentNode.insertBefore(bar, wrap);
+    else if(document.body) document.body.appendChild(bar);
+    if(window.hdHabitUndoTimer) clearTimeout(window.hdHabitUndoTimer);
+    window.hdHabitUndoTimer = setTimeout(function(){
+      if(bar.parentNode) bar.parentNode.removeChild(bar);
+    }, 10000);
   }
   function refreshSummary(){
     var old = document.getElementById('hd-habit-summary');

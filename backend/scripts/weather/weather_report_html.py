@@ -286,8 +286,7 @@ def outlook_rows(ride_h, date):
         near = min(pts, key=lambda p: abs(p[0] - 13))
         ok = adv["ride_ok"] and best is not None
         win = f"{fmt(best[1])}–{fmt(best[2])}" if ok else "不宜"
-        if ok and best[5]["level"] != "low":
-            win += f"·{best[5]['pop']:.0f}%"
+        # 用户 12-21 反馈：窗口后附裸百分比（如 08:30–10:00·2%）无法理解，去掉。
         temps = [p[1] for p in pts]
         winds = [p[6] for p in pts]
         out.append({

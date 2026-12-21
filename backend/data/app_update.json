@@ -1,8 +1,8 @@
 {
-  "versionCode": 143,
-  "versionName": "0.4.22",
+  "versionCode": 144,
+  "versionName": "0.4.23",
   "asset": "haodong.apk",
-  "sha256": "b46356f87bf11cf3137f0036911a29aacd1cba1e3153f4321fe275d7353c0789",
-  "size": 13016461,
-  "notes": "三项建议卡右侧打钩、周月统计、W/E 动态智能提醒；深浅主题配色统一"
+  "sha256": "4d37849faa3cd22ca4616fc160a4f1f4456e67dd308f8c173ef31b995829be69",
+  "size": 13016337,
+  "notes": "文案避让勾选圈/概览字号放大、点击撤销条防误触、高亮内缩、未来窗口去掉看不懂的裸百分比"
 }

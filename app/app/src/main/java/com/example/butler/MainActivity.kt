@@ -60,8 +60,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
-    // 首启引导链是否走完（系统权限 + 精确闹钟）。Compose 层弹窗必须等它为 true，
-    // 否则权限弹窗/设置页会和 Compose Dialog 叠加，用户一次看到好几个框。
+    // 首启引导链（权限+精确闹钟）走完标记；Compose 弹窗等它，避免多框叠加。
     private val startupFlowDone = mutableStateOf(false)
     // A34：回到前台递增，驱动执行动态页重算本地记录（前台到点时通知弹了但列表不刷新的割裂）。
     private val resumeSignal = mutableStateOf(0)
@@ -222,13 +221,10 @@ class MainActivity : ComponentActivity() {
         // A301：刷新态与去重按 key 隔离——旧单 Boolean/单 CAS 被机票 60s 重抓独占，
         // 期间切天气/ETF 下拉 CAS 直接 return + !currentRefreshing 恒 false → 无反应。
         var refreshingKeys by remember { mutableStateOf(setOf<String>()) }
-        // 天气实况秒更：下拉抓到的实况快照，传给 ResultsScreen 注入到报告页。
+        // 天气实况秒更：下拉抓到的快照 + A312 tick（每次抓取++）/消费位（防跳转重放）。
+        // Now 是 data class，内容未变 equals 相同，故必须用递增 tick 而非内容做注入 key。
         var liveWeather by remember { mutableStateOf<com.example.butler.data.LiveWeather.Now?>(null) }
-        // A312：每次成功抓取都递增，作为注入触发器。Now 是 data class，内容未变时
-        // equals 相同 → 单用 liveWeather 做 LaunchedEffect key 会漏触发（第二次拉不出秒更条）。
         var liveWeatherTick by remember { mutableIntStateOf(0) }
-        // A312b：已消费的 tick。ResultsScreen 重挂载/跳转/点击时 LaunchedEffect 会重放，
-        // 用提升态记住"这次下拉已展示过"，杜绝非下拉路径凭残留 liveWeather 再弹秒更条。
         var liveWeatherConsumedTick by remember { mutableIntStateOf(0) }
         // 原子去重按 key 独立：同页连续下拉仍去重，不同页互不阻塞。
         val refreshGuards = remember { java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean>() }
@@ -272,12 +268,9 @@ class MainActivity : ComponentActivity() {
                     showResults = true
                     jumpToken++                   // 结果页已打开时仍需令牌强制切页
                     incomingNotice.value = null   // 直接跳转，不再显示中间 AlertDialog
-                    // A66（2026-11-30 旧戳根治）：通知直达报告页时强制重拉该报告。
-                    // 事故：APP 一直开着（未冷启动）时 reports 仍是启动那一刻的缓存，
-                    // 14:00 云端已更新到 ¥790/机会分43，点通知进去却显示 02:08 的旧戳，
-                    // 用户误判"没更新"。loadCloudData 只在冷启动跑，不会因新通知重跑。
-                    // 用 lifecycleScope 独立协程：本 effect 的 key 是 incomingNotice 对象，
-                    // 上面已把它置 null，若在此协程内重拉会被 effect 重启取消，故另起协程。
+                    // A66 旧戳根治：通知直达时强制重拉该报告（APP 长开 reports 是启动缓存）。
+                    // 用 lifecycleScope 独立协程：effect key 是 incomingNotice，已被置 null，
+                    // 在 effect 内重拉会被重启取消，故另起协程。
                     lifecycleScope.launch {
                         val fresh = withContext(Dispatchers.IO) {
                             CloudData.loadReportHtml(this@MainActivity, reportKey)
@@ -440,10 +433,8 @@ class MainActivity : ComponentActivity() {
                 reports = reports,
                 loading = loading,
                 refreshingKeys = refreshingKeys,
-                liveWeather = liveWeather,
-                liveWeatherTick = liveWeatherTick,
-                liveWeatherConsumedTick = liveWeatherConsumedTick,
-                onLiveWeatherConsumed = { liveWeatherConsumedTick = it },
+                liveWeather = liveWeather, liveWeatherTick = liveWeatherTick,
+                liveWeatherConsumedTick = liveWeatherConsumedTick, onLiveWeatherConsumed = { liveWeatherConsumedTick = it },
                 initialReportTab = jumpReport,
                 initialTab = jumpTab,
                 jumpToken = jumpToken,

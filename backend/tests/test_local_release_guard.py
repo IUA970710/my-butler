@@ -75,6 +75,58 @@ def test_async_audit_does_not_poll():
     assert "return 0" in seg, "审计 dispatch 失败不能阻塞已过全门禁的交付"
 
 
+# ============ 收工提速：本地出包 daemon 复用守卫（2026-12-21，含故障注入）============
+
+def _gradlew_cmd_segment(src: str) -> str:
+    """抽出 gradlew() 命令行构造段（纯函数，供守卫与故障注入共用）。"""
+    start = src.index("def gradlew(")
+    end = src.index("\ndef ", start + 1)
+    return src[start:end]
+
+
+def _daemon_reuse_ok(src: str) -> bool:
+    """本地出包 gradlew 必须开 daemon 且不得关 daemon——纯判定，可喂任意源码。"""
+    seg = _gradlew_cmd_segment(src)
+    return '"--daemon"' in seg and '"--no-daemon"' not in seg
+
+
+def test_local_release_reuses_gradle_daemon():
+    """出包连续三次 gradlew（编译/快照/assemble）必须复用 daemon，不得每次冷启 JVM。
+
+    依据：Gradle 官方性能文档 + 项目 quick_preview.py 守卫（关 daemon 每次冷启慢 10s+）。
+    实测 v140 三次调用合计 86s（编译 26.7 + 快照 26.4 + assemble 33.2），冷启是大头。
+    只约束本地这条链；CI 短生命周期 agent 仍保留 --no-daemon，不在本守卫范围。
+    """
+    assert _daemon_reuse_ok(RELEASE), \
+        "本地出包 gradlew 未开 daemon 或仍带 --no-daemon（冷启回归）"
+    assert "连续跑编译/快照/assemble" in RELEASE, "daemon 复用缺设计说明，易被误改回"
+
+
+def test_daemon_reuse_guard_fault_injection():
+    """故障注入：把源码改回 --no-daemon，守卫必须判红；恢复后必须判绿。"""
+    # 负例：旧写法（--no-daemon）必须被判失败
+    old = RELEASE.replace('"--daemon"', '"--no-daemon"', 1)
+    assert not _daemon_reuse_ok(old), "故障注入失效：--no-daemon 回归未被守卫拦截"
+    # 正例：当前源码必须判通过（证明守卫不是恒假）
+    assert _daemon_reuse_ok(RELEASE), "故障注入正例未通过：守卫疑似恒假"
+
+
+def test_daemon_reuse_is_local_only_ci_keeps_no_daemon():
+    """边界：daemon 复用只属本地长驻链路；CI 短生命周期 agent 必须保留 --no-daemon。
+
+    A247 同类穷举：本地 release / quick_preview 开 daemon；CI build-apk 与
+    preflight 单次门禁 local_compile_gate 保留 --no-daemon。误把 CI 也改成 daemon
+    违反 Gradle 官方建议（短生命周期 agent 无 JVM 复用收益），此守卫锁死边界。
+    """
+    ci = (ROOT / ".github/workflows/build-apk.yml").read_text(encoding="utf-8")
+    assert ci.count("--no-daemon") >= 3, "CI build-apk 的 --no-daemon 被误删（短生命周期 agent 不该开 daemon）"
+    lcg = (ROOT / "tools/local_compile_gate.py").read_text(encoding="utf-8")
+    assert '"--no-daemon"' in lcg, "preflight 单次编译门禁的 --no-daemon 被误删"
+    qp = (ROOT / "tools/quick_preview.py").read_text(encoding="utf-8")
+    assert "--no-daemon" not in qp[qp.index("cmd = ["):qp.index("cmd = [") + 200], \
+        "quick_preview 不该关 daemon"
+
+
 # ============ F15 / A197 Gitee token 假 token 注入根治守卫（2026-12-11 第三次复发）============
 
 def test_f15_token_extraction_must_probe_not_take_first_hex():

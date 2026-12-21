@@ -26,7 +26,12 @@ def interp(h, date, tstr, key, scale=None):
     hh, mm = map(int, tstr.split(":"))
     t = hh + mm / 60.0
     ts = scale if scale is not None else _timescale(h, date)
-    pts = [(a, h[key][i]) for a, i in ts if h[key][i] is not None]
+    # A304/A63：us_aqi 等新增字段在旧缓存/测试 fake hourly 中可能缺失，
+    # 按 None 中性处理，不抛 KeyError（有值时行为完全不变）。
+    series = h.get(key)
+    if series is None:
+        return None
+    pts = [(a, series[i]) for a, i in ts if series[i] is not None]
     pts.sort()
     if not pts:
         return None
@@ -68,9 +73,27 @@ def band_soft(v, ranges, ideal, span=6.0):
     return 20
 
 
+def aqi_score(v):
+    """空气质量分档（A304 新增）：骑行通气量大，污染天呼吸暴露显著更高。
+
+    权威口径：AQI≤50 优 / 50–100 良 / 100–150 轻度污染 / >150 不宜户外运动。
+    AQI 缺失（A63）按中性 70 处理，不臆造也不惩罚。
+    """
+    if v is None:
+        return 70.0
+    if v <= 50:
+        return 100.0
+    if v <= 100:
+        return 100.0 - (v - 50) * 0.6          # 50→100, 100→70
+    if v <= 150:
+        return 70.0 - (v - 100) * 0.8          # 100→70, 150→30
+    return 20.0                                 # >150 重度污染，窗口另行按 high 风险扣 40
+
+
 def score_window(h, date, start_float, scale=None):
     keys = ["temperature_2m", "apparent_temperature", "relative_humidity_2m", "uv_index",
-            "wind_speed_10m", "wind_gusts_10m", "precipitation_probability", "surface_pressure"]
+            "wind_speed_10m", "wind_gusts_10m", "precipitation_probability", "surface_pressure",
+            "us_aqi"]
     samples = []
     for k in range(4):
         tt = start_float + k * 0.5
@@ -84,29 +107,47 @@ def score_window(h, date, start_float, scale=None):
         avg[key] = sum(vals) / len(vals) if vals else None
 
     # 档内连续微调：舒适区内也区分"更优"与"够好"，避免整段同分把最优窗口埋没。
-    # ideal 取各档内对骑行最舒适的目标值（气温偏暖、湿度偏低、风偏小）。
-    s_temp = band_soft(avg["temperature_2m"], [(18, 26, 100), (15, 18, 65), (26, 30, 65)], 22.0)
-    s_feel = band_soft(avg["apparent_temperature"], [(15, 28, 100), (12, 15, 55), (28, 32, 55)], 21.0)
-    s_rh = band_soft(avg["relative_humidity_2m"], [(0, 70, 100), (70, 85, 60), (85, 101, 20)], 45.0)
+    # A304 舒适档校准：权威骑行舒适 10–22℃，旧档 18–26℃ 偏暖、把 15–18℃ 黄金段打成 65 分。
+    s_temp = band_soft(avg["temperature_2m"], [(15, 25, 100), (10, 15, 75), (25, 30, 55)], 20.0)
+    # 体感已含气温+风+湿度，与气温高度相关；旧版二者合计 0.42 重复计分，A304 降为辅助。
+    s_feel = band_soft(avg["apparent_temperature"], [(12, 26, 100), (8, 12, 60), (26, 30, 60)], 18.0)
+    # 湿度：权威（中国气象局/百度健康）40–60% 最佳，<30% 黏膜干燥呼吸不适、
+    # >70% 汗蒸发受阻——是钟形（中间最优），不是越低越好。
+    # A304c：旧档 35–70 满分区 + 35 以下直接 20 分，造成 30%(20分)→35%(95分)断崖。
+    # 补 25–35 渐变档 70 分（偏干但仍可接受），消除断崖；理想 50 不变。
+    s_rh = band_soft(avg["relative_humidity_2m"],
+                     [(40, 60, 100), (25, 40, 70), (60, 70, 85), (70, 85, 55), (85, 101, 20)], 50.0)
     # UV 只作防晒提醒、不主导窗口：舒适时段（气温/湿度/风）当天不可复得，
     # 而紫外线可用防晒霜/帽子/防晒服对冲。故 2026-11-26 取消"正午额外打折"
     # 与"缺失保守折算"，仅保留极小权重做兜底（强 UV 略有偏好，绝不搬走窗口）。
-    s_uv = band_soft(avg["uv_index"], [(0, 3, 100), (3, 5, 70), (5, 8, 40)], 1.0)
-    # 骑行风阻随风速上升，微风最佳：舒适档(5-20)内理想值取偏低端 6.0
-    s_wind = band_soft(avg["wind_speed_10m"], [(5, 20, 100), (0, 5, 50), (20, 25, 70), (25, 200, 20)], 6.0)
+    # A304c：理想值 1.0→0.0（UV 越低越无需防晒，0 应满分；旧值让 1 比 0 高 4 分，
+    # 方向反了）。权重仍 0.03，分差 ≤0.12 不搬窗口。
+    s_uv = band_soft(avg["uv_index"], [(0, 3, 100), (3, 5, 70), (5, 8, 40)], 0.0)
+    # 骑行风阻 ∝ 相对风速²，逆风伤害远大于顺风收益（A304b 用户纠正）：
+    # 风速越低越好——Beaufort 0 级无风最优，1 级微风(1–5km/h)逆风损失仅 ≤3km/h，
+    # 5 级(29–38km/h)已是 hard work。旧代码理想值 6.0 违背此物理事实。
+    # 用连续单调递减（不用 band_soft 分档，避免档间基准分倒挂）：
+    # 每 1km/h 扣 3 分，0→100 / 5→85 / 10→70 / 20→40 / 30→10 / ≥34→0。
+    _wind = avg["wind_speed_10m"]
+    s_wind = 100.0 if _wind is None else max(0.0, 100.0 - 3.0 * _wind)
     if avg["wind_gusts_10m"] is not None and avg["wind_gusts_10m"] > 40:
         s_wind = min(s_wind, 35)
     # 概率用连续扣分，避免"19% 和 39% 同分"这种台阶式失真
     pop = avg["precipitation_probability"]
     s_pop = 100.0 if pop is None else max(0.0, 100.0 - 1.6 * pop)
-    p0, p1 = samples[0]["surface_pressure"], samples[-1]["surface_pressure"]
-    dp = abs(p1 - p0) if (p0 is not None and p1 is not None) else 0
-    s_press = 100 if dp <= 1 else (70 if dp <= 3 else 30)
+    # AQI（A304 新增）：逐小时预报 AQI 入分；>150 另在 window_risk 判 high 扣 40。
+    s_aqi = aqi_score(avg.get("us_aqi"))
 
-    # 舒适度四项（temp/feel/rh/wind）合计 0.81 主导；UV 降至 0.03 仅兜底。
-    weights = {"temp": .24, "feel": .18, "rh": .18, "uv": .03, "wind": .21, "pop": .13, "press": .03}
+    # A304 权重：温感去重（temp .24→.19 / feel .18→.08，合计 .42→.27），
+    # 气压 .03 移除（1.5h 压差对骑行体感影响微弱），释放额度给 AQI .10。
+    # 归一化到 1.00：UV 固定 .03（守卫锁 ≤2.5 分差，绝不放大），
+    # 其余六项 .19+.08+.16+.21+.13+.10=.87 按比例缩放至 .97。
+    _raw = {"temp": .19, "feel": .08, "rh": .16, "uv": .03,
+            "wind": .21, "pop": .13, "aqi": .10}
+    _scale = 0.97 / sum(v for k, v in _raw.items() if k != "uv")
+    weights = {k: (v if k == "uv" else round(v * _scale, 4)) for k, v in _raw.items()}
     comps = {"temp": s_temp, "feel": s_feel, "rh": s_rh, "uv": s_uv,
-             "wind": s_wind, "pop": s_pop, "press": s_press}
+             "wind": s_wind, "pop": s_pop, "aqi": s_aqi}
     return sum(weights[k] * comps[k] for k in weights), avg
 
 
@@ -174,7 +215,8 @@ def window_risk(h, date, start_float):
     mods = h.get("rain_models") or [0] * n
     mm = h.get("precipitation") or [None] * n
     codes = h.get("weather_code") or [None] * n
-    wet, pop_max, nmod, mm_max = False, 0.0, 0, 0.0
+    aqi = h.get("us_aqi") or [None] * n
+    wet, pop_max, nmod, mm_max, aqi_max = False, 0.0, 0, 0.0, None
     for k in range(4):
         hh = int(start_float + k * 0.5)
         i = idx.get(f"{date}T{hh:02d}:00")
@@ -188,13 +230,18 @@ def window_risk(h, date, start_float):
         nmod = max(nmod, mods[i] or 0)
         if mm[i] is not None:
             mm_max = max(mm_max, float(mm[i]))
-    if wet or pop_max >= POP_HIGH or nmod >= 2 or mm_max >= 0.5:
+        if aqi[i] is not None:
+            aqi_max = max(aqi_max or 0, float(aqi[i]))
+    # A304：AQI>150 重度污染直接判 high（与权威"雾霾天不宜户外运动"一致）。
+    if wet or (aqi_max is not None and aqi_max > 150) \
+            or pop_max >= POP_HIGH or nmod >= 2 or mm_max >= 0.5:
         level = "high"
     elif pop_max >= POP_MID or nmod == 1 or mm_max >= MODELS_WET:
         level = "mid"
     else:
         level = "low"
-    return {"wet": wet, "pop": pop_max, "nmod": nmod, "mm": mm_max, "level": level}
+    return {"wet": wet, "pop": pop_max, "nmod": nmod, "mm": mm_max,
+            "aqi": aqi_max, "level": level}
 
 
 RISK_PENALTY = {"high": 40.0, "mid": 12.0, "low": 0.0}
@@ -236,9 +283,10 @@ def pick_windows(h, date):
 
 
 def day_stats(h, date):
-    """[(hour, temp, rh, uv, pop, code, wind, gust, nmod, mm)]，空值已滤除。
+    """[(hour, temp, rh, uv, pop, code, wind, gust, nmod, mm, aqi)]，空值已滤除。
 
     nmod = 该小时有几个全球模式报雨；mm = 六模式降水量中位数。
+    aqi = 逐小时 US AQI（A304 新增，col10）；缺失为 None，评分层中性处理。
     """
     idx = {t: i for i, t in enumerate(h["time"])}
     pts = []
@@ -251,7 +299,8 @@ def day_stats(h, date):
                        "precipitation_probability", "weather_code",
                        "wind_speed_10m", "wind_gusts_10m")]
         row += [h.get("rain_models", [0] * len(h["time"]))[i],
-                h.get("precipitation", [None] * len(h["time"]))[i]]
+                h.get("precipitation", [None] * len(h["time"]))[i],
+                h.get("us_aqi", [None] * len(h["time"]))[i]]
         if row[1] is None:
             continue
         pts.append(tuple(row))
@@ -309,25 +358,70 @@ def _pick_segments(pts, ok, score, length, want=2):
     return [(s, e) for _, s, e in out[:want]]
 
 
+def _col_aqi(p):
+    """AQI 列（col10）安全读取；旧 10 列元组视为无数据（A63 中性不臆造）。"""
+    return p[10] if len(p) > 10 else None
+
+
 def _vent_hour_ok(p):
+    """开窗门槛（A304）：湿度/AQI/大风三重过滤。
+
+    A10 硬约束：最低湿度 1 小时不变；AQI>150 与 ≥5 级风（>8m/s）扬尘
+    按权威直接否决该小时，在剩余候选里仍取最低湿度。
+    """
+    aqi = _col_aqi(p)
+    wind = p[6] if len(p) > 6 else None
     return (p[2] is not None and p[2] < 85
             and (p[5] is None or p[5] < RAIN_CODE)
-            and (p[4] or 0) < 40 and 7 <= p[0] <= 23)
+            and (p[4] or 0) < 40 and 7 <= p[0] <= 23
+            and (aqi is None or aqi <= 150)
+            and (wind is None or wind <= 8.0))
+
+
+def _vent_tiebreak(p):
+    """时段+AQI 次序修正（A304）：仅在湿度同为最低时破平，绝不推翻 A10。
+
+    权威共识：10–15 点逆温消散、污染扩散最好；清晨 6–8 点逆温污染重。
+    AQI 四级梯度：≤50 +6 / 50–100 0 / 100–150 −10 / >150 已在门槛否决。
+    """
+    hh = p[0]
+    if 10 <= hh <= 15:
+        t = 8.0
+    elif 8 <= hh < 10 or 15 < hh <= 17:
+        t = 3.0
+    elif 6 <= hh < 8:
+        t = -15.0
+    else:
+        t = -8.0
+    aqi = _col_aqi(p)
+    if aqi is None:
+        a = 0.0
+    elif aqi <= 50:
+        a = 6.0
+    elif aqi <= 100:
+        a = 0.0
+    else:
+        a = -10.0
+    return t + a
 
 
 def _vent_hour_score(p):
     """只按湿度排序：面积小、只需短时换气，取当日湿度最低的那一刻。
 
     风/UV/时段奖励全部移除——用户明确不需要长时间通风，只要最低湿度 1 小时。
+    A304 时段/AQI 梯度仅作 `_vent_tiebreak` 在同湿度小时内破平，不参与主排序。
     """
     rh = p[2] if p[2] is not None else 100
     return 100.0 - rh
 
 
 def _dry_hour_ok(p):
-    # 权威：清晨/黄昏湿气大，越晒越潮；只在 10–15 点有日照时晾晒
-    return (p[5] in SUNNY_CODES and p[2] is not None and p[2] < 78
-            and (p[4] or 0) < 30 and 10 <= p[0] <= 15)
+    # 权威：螨虫适宜湿度 70–75%，>75% 越晒越潮；雾霾天污染物附着被褥不宜晾晒。
+    # 只在 10–15 点有日照时晾晒；AQI>150 否决（缺失中性放行）。
+    aqi = _col_aqi(p)
+    return (p[5] in SUNNY_CODES and p[2] is not None and p[2] < 75
+            and (p[4] or 0) < 30 and 10 <= p[0] <= 15
+            and (aqi is None or aqi <= 150))
 
 
 def _dry_hour_score(p):
@@ -338,12 +432,18 @@ def _dry_hour_score(p):
 
 
 def vent_runs(pts):
-    """开窗通风：只取当日湿度最低的 1 小时（面积小，无需长时间换气）。
+    """开窗通风：只取当日湿度最低的 1 小时（A10 硬约束）。
 
-    权威共识：通风换气不必长时间，低湿度时段短时开窗即可完成空气交换。
-    返回最多 1 段、每段恰好 1 小时。
+    A304：AQI>150、≥5 级风先否决；同为最低湿度的小时按
+    `_vent_tiebreak`（10–15 点黄金段 + AQI 梯度）破平。返回最多 1 段、每段 1 小时。
     """
-    return _pick_segments(pts, _vent_hour_ok, _vent_hour_score, 1, want=1)
+    ok = [p for p in pts if _vent_hour_ok(p)]
+    if not ok:
+        return []
+    min_rh = min(p[2] for p in ok)
+    pool = [p for p in ok if p[2] == min_rh]
+    best = max(pool, key=lambda p: (_vent_tiebreak(p), -p[0]))
+    return [(best[0], best[0] + 1)]
 
 
 def dry_runs(pts):

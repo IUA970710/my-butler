@@ -491,6 +491,10 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         if conflict:      # 台站报雨时晾在外面的风险是实打实的，不能给"适宜"
             dry_ok = "warn"
             dry_sub += "，台站报雨，留意突然转雨"
+        elif aqi_mean is not None and 100 < aqi_mean <= 150:
+            # A304：轻度污染时污染物易附着被褥，降"谨慎"（>150 已在窗口门槛否决）
+            dry_ok = "warn"
+            dry_sub += "，空气轻度污染，留意浮尘附着"
         else:
             dry_ok = True
     else:

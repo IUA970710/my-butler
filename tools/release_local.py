@@ -111,8 +111,13 @@ def gradle_env(extra_token: dict | None = None) -> dict:
 
 
 def gradlew(*targets: str, props: dict | None = None) -> list[str]:
+    # 收工提速（2026-12-21）：本地出包连续跑编译/快照/assemble 三次 gradlew。
+    # 用常驻 daemon（Gradle 8.7 默认即开）复用 JVM + 已 JIT 的 Kotlin 编译器，
+    # 后两次免冷启（官方性能文档 + 项目 quick_preview.py 已验证；quick_preview
+    # 守卫明确"关 daemon 每次冷启慢 10s+"）。只影响本地这条链：CI 短生命周期
+    # agent 仍按官方建议在 build-apk.yml 保留 --no-daemon，不动。
     base = [str(APP / ("gradlew.bat" if os.name == "nt" else "gradlew")),
-            *targets, "--no-daemon", "--build-cache"]
+            *targets, "--daemon", "--build-cache"]
     p = props or {}
     github_tok = p.get("githubToken", "")
     gitee_tok = p.get("giteeToken", "")

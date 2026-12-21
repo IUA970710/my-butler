@@ -1,8 +1,8 @@
 {
-  "versionCode": 142,
-  "versionName": "0.4.21",
+  "versionCode": 143,
+  "versionName": "0.4.22",
   "asset": "haodong.apk",
-  "sha256": "03b6b5824feb4b810e42ee0a712c6f1a324e6c41469dc5b74241f8239f441099",
-  "size": 13000073,
-  "notes": "风力改通风加分项(纠正单位+方向双错)；空气/湿度/温度/时段/风五因子加权；三硬门槛 ventilation；开窗15-16点；A10时长不变"
+  "sha256": "b46356f87bf11cf3137f0036911a29aacd1cba1e3153f4321fe275d7353c0789",
+  "size": 13016461,
+  "notes": "三项建议卡右侧打钩、周月统计、W/E 动态智能提醒；深浅主题配色统一"
 }

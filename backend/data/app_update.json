@@ -1,8 +1,8 @@
 {
-  "versionCode": 141,
-  "versionName": "0.4.20",
+  "versionCode": 142,
+  "versionName": "0.4.21",
   "asset": "haodong.apk",
-  "sha256": "1695c38d659e9da930ff134e1121866d85f84ad0e317a1c3f1374f265c60e150",
-  "size": 13000089,
-  "notes": "骑行AQI入分+风速越低越好+湿度断崖修复；开窗AQI/大风否决；晾晒湿度门槛75%+雾霾降级。A303 出包daemon复用提速"
+  "sha256": "03b6b5824feb4b810e42ee0a712c6f1a324e6c41469dc5b74241f8239f441099",
+  "size": 13000073,
+  "notes": "风力改通风加分项(纠正单位+方向双错)；空气/湿度/温度/时段/风五因子加权；三硬门槛 ventilation；开窗15-16点；A10时长不变"
 }

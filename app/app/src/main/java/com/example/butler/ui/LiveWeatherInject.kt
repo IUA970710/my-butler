@@ -10,9 +10,12 @@ import com.example.butler.data.LiveWeather
  * 区间不是实况。秒级刷新不改原报告、不重绘整页，而是在 body 顶部叠加一条带 id 的
  * "实况秒更条"，显示刚从 gd121 抓到的实况数字 + 刷新时间戳。
  *
- * 幂等：固定 id="hd-live-strip"，重复注入只更新内容与时间戳，不叠加多行。
+ * 幂等：固定 id="hd-live-strip"，重复注入先清旧节点与旧计时器，不叠加、不提前收起。
  * 与更新时间戳的关系：秒更条自带"实况 HH:MM"，原报告顶部 stamp 不动
  * （原 stamp 代表云端整页重算时刻，两者语义不同，不冲突）。
+ *
+ * A311（2026-12-21 用户拍板）：秒更条是临时状态反馈，注入 6s 后淡出收起，点击立即收起。
+ * 依据 Material Design Snackbar 4–10s（长文案 ~7s），本条 3 行数据取 6s。
  */
 object LiveWeatherInject {
 
@@ -37,24 +40,36 @@ object LiveWeatherInject {
 
         val script = """
 (function(){
-  var old = document.getElementById('hd-live-strip');
-  if(!old){
-    old = document.createElement('div');
-    old.id = 'hd-live-strip';
+  var el = document.getElementById('hd-live-strip');
+  if(!el){
+    el = document.createElement('div');
+    el.id = 'hd-live-strip';
     var body = document.body;
-    if(body && body.firstChild){ body.insertBefore(old, body.firstChild); }
-    else if(body){ body.appendChild(old); }
+    if(body && body.firstChild){ body.insertBefore(el, body.firstChild); }
+    else if(body){ body.appendChild(el); }
   }
-  old.setAttribute('style',
+  // 重复注入：清旧计时器，保证每次下拉都重新计时 6s，不被上一次的 timer 提前收起。
+  if(window.hdLiveStripTimer){ clearTimeout(window.hdLiveStripTimer); window.hdLiveStripTimer = null; }
+  el.setAttribute('style',
     'max-width:640px;margin:0 auto;padding:9px 12px;'+
     'background:$card;color:$text;border-radius:8px;'+
-    'border:1px solid $accent;font-size:12px;line-height:1.7;');
-  old.innerHTML =
+    'border:1px solid $accent;font-size:12px;line-height:1.7;'+
+    'cursor:pointer;transition:opacity 220ms ease,transform 220ms ease;');
+  el.innerHTML =
     '<div style="font-weight:700;color:$accent;margin-bottom:3px;">'+
       '实况秒更 · '+ $stamp +'</div>'+
     '<div>居家点 气温 '+$homeTemp+'℃（体感 '+$homeFeel+'℃）· 湿度 '+$homeRh+'%</div>'+
     '<div>骑行点 十分钟平均风 '+$wind+'</div>'+
     '<div style="color:$sub;">AQI '+$aqi+' · 观测 '+$obs+' · 广东气象 gd121</div>';
+  function dismiss(){
+    if(!el.parentNode){ return; }
+    el.style.opacity = '0';
+    el.style.transform = 'translateY(-6px)';
+    setTimeout(function(){ if(el.parentNode){ el.parentNode.removeChild(el); } }, 240);
+  }
+  el.onclick = dismiss;                       // 点击立即收起
+  el.style.opacity = '1'; el.style.transform = 'translateY(0)';  // 重复注入重置淡入态
+  window.hdLiveStripTimer = setTimeout(dismiss, 6000);
 })()
 """.trimIndent()
         webView.evaluateJavascript(script, null)

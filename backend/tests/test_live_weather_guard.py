@@ -106,6 +106,32 @@ def test_live_weather_injection_is_idempotent_and_themed():
     assert "实况秒更" in s, "必须标明这是秒更实况，与整页更新时间区分"
 
 
+def test_live_strip_auto_dismiss_after_6s():
+    """A311（2026-12-21 用户拍板）：秒更条临时反馈，6s 后自动淡出移除。
+    依据 Material Design Snackbar 4–10s、长文案 ~7s；本条 3 行数据取 6s。"""
+    import re
+    s = INJ.read_text(encoding="utf-8")
+    m = re.search(r"setTimeout\(dismiss,\s*(\d+)\)", s)
+    assert m, "秒更条缺自动收起 setTimeout(dismiss, N)"
+    ms = int(m.group(1))
+    assert 4000 <= ms <= 10000, f"停留 {ms}ms 超出 Material Design Snackbar 4–10s 区间"
+    assert ms == 6000, f"本条 3 行数据应取 6s，实际 {ms}ms（改动需用户拍板）"
+    assert "el.style.opacity = '0'" in s and "translateY(-6px)" in s, "移除前必须淡出+上移，禁止硬切"
+    assert "removeChild(el)" in s, "淡出后必须从 DOM 移除，不能只隐藏"
+    assert "transition:opacity 220ms ease" in s, "须有淡出过渡"
+
+
+def test_live_strip_click_dismiss_and_timer_reset():
+    """点击立即收起；重复下拉必须清旧计时器，避免上一次 timer 提前收起新内容。"""
+    s = INJ.read_text(encoding="utf-8")
+    assert "el.onclick = dismiss" in s, "点击秒更条须立即收起"
+    assert "window.hdLiveStripTimer" in s, "计时器必须挂在 window 上跨注入可见"
+    assert "if(window.hdLiveStripTimer){ clearTimeout(window.hdLiveStripTimer)" in s, \
+        "重复注入须清旧计时器，否则上一次 timer 会提前收起新内容"
+    assert "el.style.opacity = '1'" in s and "translateY(0)" in s, \
+        "重复注入须重置淡入态（上次点击/淡出后 opacity 仍是 0）"
+
+
 def test_etf_flight_pull_refresh_enabled():
     s = SCREENS
     assert "refreshEnabled:" in s, "ReportPage 缺 refreshEnabled 参数"

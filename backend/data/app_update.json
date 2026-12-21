@@ -1,8 +1,8 @@
 {
-  "versionCode": 144,
-  "versionName": "0.4.23",
+  "versionCode": 145,
+  "versionName": "0.4.24",
   "asset": "haodong.apk",
-  "sha256": "4d37849faa3cd22ca4616fc160a4f1f4456e67dd308f8c173ef31b995829be69",
-  "size": 13016337,
-  "notes": "文案避让勾选圈/概览字号放大、点击撤销条防误触、高亮内缩、未来窗口去掉看不懂的裸百分比"
+  "sha256": "dcf6138ef90ec479b87ba27a25a0bd1f6ba8c35fcb9bfe384d53a8d474c5813c",
+  "size": 13015125,
+  "notes": "删置顶结论/现场要点卡/底部说明；风向并入骑行卡；勾圈top36不压字；撤销3.5s"
 }

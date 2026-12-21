@@ -1,8 +1,8 @@
 {
-  "versionCode": 145,
-  "versionName": "0.4.24",
+  "versionCode": 146,
+  "versionName": "0.4.25",
   "asset": "haodong.apk",
-  "sha256": "dcf6138ef90ec479b87ba27a25a0bd1f6ba8c35fcb9bfe384d53a8d474c5813c",
-  "size": 13015125,
-  "notes": "删置顶结论/现场要点卡/底部说明；风向并入骑行卡；勾圈top36不压字；撤销3.5s"
+  "sha256": "f3d7f1ae5b7057fe3a5526e8cb928f296c760e11d2c9fc872bb4ec270d263134",
+  "size": 13015121,
+  "notes": "秒更条注入6s后淡出移除、点击立即收起、重复下拉重计时，防常驻占屏"
 }

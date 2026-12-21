@@ -1,8 +1,8 @@
 {
-  "versionCode": 140,
-  "versionName": "0.4.19",
+  "versionCode": 141,
+  "versionName": "0.4.20",
   "asset": "haodong.apk",
-  "sha256": "82bfa3e2ee571548e00d615d2c109dccf087a9b2870ade41eef732046f1edfb3",
-  "size": 13000073,
-  "notes": "恢复天气/ETF下拉圆圈动效；机票重抓期间天气ETF下拉不再失效；进度条仍仅机票页"
+  "sha256": "1695c38d659e9da930ff134e1121866d85f84ad0e317a1c3f1374f265c60e150",
+  "size": 13000089,
+  "notes": "骑行AQI入分+风速越低越好+湿度断崖修复；开窗AQI/大风否决；晾晒湿度门槛75%+雾霾降级。A303 出包daemon复用提速"
 }

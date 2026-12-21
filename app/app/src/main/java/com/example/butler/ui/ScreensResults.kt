@@ -152,15 +152,16 @@ fun ResultsScreen(
         if (checkingUpdate) {
             LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
         }
-        // A296（2026-12-20 用户实机：下拉后状态不明显、无法确认是否真在重抓）：
-        // 报告页刷新期间，TabRow 上方横贯一条不确定进度条 + 状态文案，让"正在重抓/正在拉取"
-        // 显式可见。文案随报告类型区分；进度条由 reportRefreshing 单一状态驱动，失败/避让同样
-        // 立即消失（不晾用户），真实原因由 Toast 透传。
-        if (reportRefreshing && curPage in 1..3) {
+        // A300（2026-12-21 用户实机：天气页顶部出现 A296 的"拉取报告"进度条——
+        // A296 把范围写成 curPage in 1..3 波及天气/ETF，用户没要求改这两页）：
+        // 进度条只在机票页显示（机票下拉=云端重抓约 1 分钟，需要可见等待态）。
+        // 天气/ETF 下拉只重拉云端已有报告（秒级），恢复原状、不显示任何进度条/转圈。
+        // 进度条由 reportRefreshing 单一状态驱动，失败/避让 likewise 立即消失。
+        if (reportRefreshing && curPage == 3) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp)) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
                 Text(
-                    text = if (curPage == 3) "正在重抓本程报价…约 1 分钟" else "正在拉取最新报告…",
+                    text = "正在重抓本程报价…约 1 分钟",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

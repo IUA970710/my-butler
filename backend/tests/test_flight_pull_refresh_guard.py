@@ -107,13 +107,18 @@ def test_retry_after_text_fault_injection():
 
 
 def test_top_progress_bar_wired():
-    """顶部进度条必须接 reportRefreshing 状态，且机票文案为推荐 A。"""
+    """A300：顶部进度条只接机票页（curPage==3），天气/ETF 不得显示。"""
     sr_path = ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensResults.kt"
     SR = sr_path.read_text(encoding="utf-8")
-    assert "if (reportRefreshing && curPage in 1..3)" in SR, "顶部进度条未接刷新状态"
+    assert "if (reportRefreshing && curPage == 3)" in SR, \
+        "顶部进度条未限定机票页（A300 天气/ETF 不得出现进度条）"
+    assert "if (reportRefreshing && curPage in 1..3)" not in SR, \
+        "A296 旧范围（1..3）复活，天气/ETF 又被波及"
     assert "LinearProgressIndicator" in SR, "缺进度条组件"
     # A298：单程 dispatch 后文案改为中性"本程"（去程/返程页各抓各的），不再写"去程+返程"。
     assert "正在重抓本程报价…约 1 分钟" in SR, "机票文案未更新为 A298 单程表述"
+    assert "正在拉取最新报告…" not in SR, \
+        "A296 天气/ETF 文案必须随范围一起移除（A300）"
     assert "正在重抓去程+返程报价" not in SR, "A298 禁止再显示两程同抓文案"
 
 

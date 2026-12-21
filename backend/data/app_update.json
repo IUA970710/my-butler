@@ -1,8 +1,8 @@
 {
-  "versionCode": 138,
-  "versionName": "0.4.17",
+  "versionCode": 139,
+  "versionName": "0.4.18",
   "asset": "haodong.apk",
-  "sha256": "a148eb584eb1acf33150f65d9b715859c5934c24082af1a4b46b084aff1ef157",
-  "size": 13000037,
-  "notes": "只保留顶部进度条；CI依赖快路径+抓数事件驱动+单程拉取，端到端目标约50秒"
+  "sha256": "5412aeb25c65fd321cb80002f38b4d7b85198db692e6ff2ade84beaeb3fe584a",
+  "size": 13000041,
+  "notes": "修复天气页误显示进度条；进度条仅机票页显示；天气/ETF下拉恢复秒级重拉"
 }

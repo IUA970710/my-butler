@@ -208,7 +208,14 @@ def _median_series(cols, n):
 
 
 def _align_series(doc, times, key):
-    """把 doc['hourly'][key] 按时间字符串对齐到 times，缺失填 None。"""
+    """把 doc['hourly'][key] 按时间字符串对齐到 times，缺失填 None。
+
+    A302（2026-12-21 UV 全天 0）：入库基线 wx_cache.baseline.json 是固定旧日期
+    （11-28~12-02），运行日全新 checkout 后精确时间字符串永远对不上 → 补洞全 None
+    → UV 柱状图全天 0。精确对齐仍优先；仅当整列精确命中 0 条时，按「小时-of-day」
+    兜底取缓存里同小时的最近一个非空值（紫外线/天气码/降水概率/风向都随小时周期变化，
+    跨日同时刻可沿用）。本次已抓到的列绝不进入兜底路径（上面 any() 提前返回）。
+    """
     if not doc:
         return [None] * len(times)
     h = doc.get("hourly", {}) or {}
@@ -216,7 +223,18 @@ def _align_series(doc, times, key):
     if not src_t or not src_v:
         return [None] * len(times)
     m = {t: v for t, v in zip(src_t, src_v)}
-    return [m.get(t) for t in times]
+    aligned = [m.get(t) for t in times]
+    if any(x is not None for x in aligned):
+        return aligned
+    # A302 兜底：后写覆盖先写 → 取缓存里最近日期的同小时值
+    by_hour = {}
+    for t, v in zip(src_t, src_v):
+        if v is None or len(t) < 13:
+            continue
+        by_hour[t[11:13]] = v
+    if not by_hour:
+        return aligned
+    return [by_hour.get(t[11:13]) if len(t) >= 13 else None for t in times]
 
 
 def fill_bm_gaps_from_cache(raw, cache_path):

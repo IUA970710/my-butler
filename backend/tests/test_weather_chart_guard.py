@@ -228,3 +228,109 @@ def test_a169_etf_stamp_gap_c_aligned():
         "全局戳规则被删，天气页会回退"
     assert 'body>table[data-hd-report="weather"]{padding-top:2px!important;}' in theme, \
         "天气专属 table 间隙被删"
+
+
+# ---- A302（2026-12-21）UV 全天 0 根治 + 天气端到端提速 ----
+# 对象×层级×链路×边界：
+#   对象：BM_VARS 4 个 best_match 单源字段（weather_code/pop/uv_index/wind_dir）
+#   层级：workflow baseline 恢复 → 补洞函数 → 对齐函数 → 渲染
+#   链路：scheduled 08:35 + refresh-report 20:00/dispatch 两条天气生成链路
+#   边界：旧日期基线、同小时兜底、精确命中优先、有值列不覆盖、依赖快路径单一源
+SCHED = (ROOT / ".github/workflows/scheduled.yml").read_text(encoding="utf-8")
+
+
+def test_a302_both_weather_workflows_restore_baseline():
+    """两条天气生成链路都必须恢复 wx_cache.baseline，行为一致，禁止只修一条。"""
+    for name, wf in (("scheduled.yml", SCHED), ("refresh-report.yml", WF)):
+        assert "wx_cache.baseline.json" in wf, \
+            f"{name} 缺 wx_cache baseline 恢复——best_match 失败时补洞读不到（UV 全 0）"
+        assert "wx_cache.json" in wf, \
+            f"{name} 未把 baseline 恢复到运行期 CACHE 路径"
+
+
+def test_a302_no_duplicate_apt_install_in_any_workflow():
+    """A299 快路径单一源：任何 workflow 不得再无条件 apt-get update + pip install。"""
+    for name in ("scheduled.yml", "refresh-report.yml", "build-apk.yml", "regression.yml"):
+        wf = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+        assert "bash tools/ci_ensure_deps.sh" in wf, f"{name} 未走共用依赖快路径"
+        assert "apt-get update -qq && sudo apt-get install" not in wf, \
+            f"{name} 仍有独立 apt 安装（A302 实测 14.7s 浪费）"
+    assert "pip install -q requests aiohttp akshare" not in SCHED, \
+        "scheduled 重复 pip 安装复活"
+
+
+def test_a302_align_series_hour_fallback_behavior():
+    """行为断言：旧日期基线 + 今日 times，精确对齐 0 命中时按小时兜底填值。"""
+    import sys
+    sys.path.insert(0, str(ROOT / "backend/scripts/weather"))
+    import weather_data as wd
+    today = [f"2026-12-21T{h:02d}:00" for h in range(24)]
+    stale = {"hourly": {
+        "time": [f"2026-11-28T{h:02d}:00" for h in range(24)],
+        "uv_index": [float(h % 8) for h in range(24)],
+    }}
+    out = wd._align_series(stale, today, "uv_index")
+    assert all(v is not None for v in out), \
+        "旧日期基线按小时兜底失败——UV 会全天 0（A302 事故）"
+    assert out[3] == 3.0 and out[12] == 4.0, f"同小时取值错误：{out[3]}/{out[12]}"
+
+
+def test_a302_exact_match_wins_over_hour_fallback():
+    """精确时间命中优先，不许被同小时的旧值覆盖。"""
+    import sys
+    sys.path.insert(0, str(ROOT / "backend/scripts/weather"))
+    import weather_data as wd
+    times = ["2026-12-21T03:00"]
+    doc = {"hourly": {
+        "time": ["2026-11-28T03:00", "2026-12-21T03:00"],
+        "uv_index": [3.0, 7.0],
+    }}
+    assert wd._align_series(doc, times, "uv_index") == [7.0], \
+        "精确命中必须优先于按小时兜底"
+
+
+def test_a302_fault_injection_old_align_would_fail():
+    """故障注入证据：旧版 align（只有精确匹配）+ 旧日期缓存 → 全 None（证明兜底有实际价值）。"""
+    import sys
+    sys.path.insert(0, str(ROOT / "backend/scripts/weather"))
+    import weather_data as wd
+    today = [f"2026-12-21T{h:02d}:00" for h in range(24)]
+    stale = {"hourly": {
+        "time": [f"2026-11-28T{h:02d}:00" for h in range(24)],
+        "uv_index": [float(h % 8) for h in range(24)],
+    }}
+    m = {t: v for t, v in zip(stale["hourly"]["time"], stale["hourly"]["uv_index"])}
+    naive = [m.get(t) for t in today]
+    assert all(v is None for v in naive), "旧逻辑应全 None（证明兜底必要性）"
+    assert not all(v is None for v in wd._align_series(stale, today, "uv_index")), \
+        "真实实现必须补上"
+
+
+def test_a302_fill_gaps_all_bm_vars_and_no_overwrite():
+    """补洞覆盖 4 个 best_match 单源字段，行为断言只补缺失列、绝不覆盖有值列。"""
+    import sys, tempfile, json, os
+    sys.path.insert(0, str(ROOT / "backend/scripts/weather"))
+    import weather_data as wd
+    src = (ROOT / "backend/scripts/weather/weather_data.py").read_text(encoding="utf-8")
+    bm = src.split("BM_VARS = [", 1)[1].split("]", 1)[0]
+    for v in ("weather_code", "precipitation_probability", "uv_index", "wind_direction_10m"):
+        assert v in bm, f"{v} 不在补洞范围"
+    assert "if col and any(x is not None for x in col):" in src, "有值列必须跳过"
+    today = [f"2026-12-21T{h:02d}:00" for h in range(24)]
+    good = [1.0] * 24
+    raw = {"bm:ride": {"hourly": {"time": today, "uv_index": good}}}
+    cache = {"bm:ride": {"hourly": {
+        "time": [f"2026-11-28T{h:02d}:00" for h in range(24)],
+        "uv_index": [5.0] * 24,
+        "precipitation_probability": [60.0] * 24,
+    }}}
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+        json.dump(cache, f)
+        p = f.name
+    try:
+        wd.fill_bm_gaps_from_cache(raw, p)
+        assert raw["bm:ride"]["hourly"]["uv_index"] == good, "有值列被覆盖"
+        assert raw["bm:ride"]["hourly"]["precipitation_probability"][0] == 60.0, \
+            "旧日期缺失列未按小时兜底补上"
+    finally:
+        os.unlink(p)

@@ -97,6 +97,12 @@ jobs:
           echo "GITHUB_BRANCH=${{ github.ref_name }}" >> $GITHUB_ENV
           echo "GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}" >> $GITHUB_ENV
           mkdir -p "$BASE/data" "$BASE/data/tmp" "$BASE/data/reports" "$BASE/scripts/rebuild/guard/logs" "$BASE/scripts/rebuild/flight" "$BASE/scripts/weather"
+          # A302（2026-12-21 UV 全天 0 根因）：本 workflow 此前缺 wx_cache.baseline 恢复，
+          # 08:35 天气 run 全新 checkout 无缓存 → best_match 单源失败时补洞读不到 → UV 全 0。
+          # 与 refresh-report.yml 同口径恢复，保证两条天气生成链路缓存行为一致。
+          if [ -f "$BASE/scripts/weather/wx_cache.baseline.json" ]; then
+            cp "$BASE/scripts/weather/wx_cache.baseline.json" "$BASE/data/tmp/wx_cache.json"
+          fi
 
       # A71 全停邮件：原邮件配置生成步骤已删除——它把 sender/to 明文邮箱写进
       # 公开 workflow，且云端已无发信链路。本机 mail_config.json 独立存在
@@ -151,9 +157,10 @@ jobs:
           print("flight config generated:", "OK" if token else "NO TOKEN (flight will skip)")
           PY
 
-      - name: Install script dependencies
-        # A52（2026-11-30）：akshare→lxml 在 Python 3.13 可能源码构建，先补系统头文件
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxml2-dev libxslt1-dev zlib1g-dev && pip install -q requests aiohttp akshare
+      # A302：原「Install script dependencies」每跑一次无条件 apt-get update + pip install
+      # requests/aiohttp/akshare（云端实测 14.7s），与上方 A299 快路径 ci_ensure_deps.sh
+      # 完全重复——akshare/lxml/头文件都在 requirements.txt + 快路径里已覆盖。删除后
+      # scheduled 天气 run 68s → 约 53s。依赖快路径单一源，禁止在 workflow 里另起 apt/pip。
 
       - name: Run due tasks
         env:

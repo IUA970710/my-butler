@@ -37,11 +37,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
-TOOLCHAIN = Path("C:/Users/MyUser/.workbuddy/toolchain")
+TOOLCHAIN = Path.home() / ".workbuddy" / "toolchain"
 JDK = TOOLCHAIN / "jdk-17.0.21.1+2"
 SDK = TOOLCHAIN / "android" / "sdk"
 SHOTS = ROOT / "docs" / "design" / "screenshots"
-DELIVER = Path("C:/Users/MyUser/WorkBuddy/2026-12-01-23-31-34/真预览_代码渲染")
+DELIVER = Path.home() / "WorkBuddy" / "2026-12-01-23-31-34" / "真预览_代码渲染"
 
 TESTS = {
     "actions": "com.example.butler.ui.HomeCardSnapshotTest.cardEditDeleteActions_renderedFromRealCode",

@@ -28,7 +28,7 @@ import report_theme  # noqa: E402
 # 云端 etf.html 已 finalize（含完整 CSS，含 #hd-stamp 6.5px 规则）但无戳 div；
 # 戳由 stamp_update_time 在发布时注入。用它 + 注入戳 div = 实机真实结构。
 REPORT = ROOT / "backend/data/reports/etf.html"
-OUTDIR = Path("C:/Users/MyUser/WorkBuddy/2026-12-01-23-31-34/真预览_代码渲染/审稿_ETF更新时间间隙_20261210")
+OUTDIR = Path.home() / "WorkBuddy" / "2026-12-01-23-31-34" / "真预览_代码渲染" / "审稿_ETF更新时间间隙_20261210"
 EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
 STAMP = "2026-12-09 09:46"
 

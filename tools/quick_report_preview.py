@@ -26,7 +26,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = ROOT / "backend/data/reports/weather.html"
-OUT = Path("C:/Users/MyUser/WorkBuddy/2026-12-01-23-31-34/真预览_代码渲染/Report_weather_full_injected.png")
+OUT = Path.home() / "WorkBuddy" / "2026-12-01-23-31-34" / "真预览_代码渲染" / "Report_weather_full_injected.png"
 EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
 
 # 与 LiveWeatherInject.inject 同源（样式串 + 四行文案）。仅示例数值，排版为准。

@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
-TOOLCHAIN = Path("C:/Users/MyUser/.workbuddy/toolchain")
+TOOLCHAIN = Path.home() / ".workbuddy" / "toolchain"
 JDK = TOOLCHAIN / "jdk-17.0.21.1+2"
 SDK = TOOLCHAIN / "android" / "sdk"
 

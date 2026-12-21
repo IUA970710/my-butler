@@ -41,10 +41,10 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 APP = ROOT / "app"
 PY = sys.executable
-DELIVER_DIR = Path("C:/Users/MyUser/WorkBuddy/2026-12-01-23-31-34")
+DELIVER_DIR = Path.home() / "WorkBuddy" / "2026-12-01-23-31-34"
 APK_REL = "apk/haodong/昊动.apk"
 ASSEMBLED = APP / "app/build/outputs/apk/debug/app-debug.apk"
-TOOLCHAIN = Path("C:/Users/MyUser/.workbuddy/toolchain")
+TOOLCHAIN = Path.home() / ".workbuddy" / "toolchain"
 JDK = TOOLCHAIN / "jdk-17.0.21.1+2"
 SDK = TOOLCHAIN / "android" / "sdk"
 

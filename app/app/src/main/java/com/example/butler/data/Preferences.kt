@@ -30,6 +30,8 @@ object Preferences {
     private const val KEY_GOLD_BARS_PREFIX = "gold_bars_"
     // A226：云端任务的自定义时间槽（HH:mm，逗号分隔）。任意时间任务的 APP 端精确闹钟兜底。
     private const val KEY_CLOUD_CUSTOM_SLOTS = "cloud_custom_slots"
+    // 2026-12-21 执行记录：按日期存 6 位快照（3 适宜+3 打钩），本地单机、90 天滚动。
+    private const val KEY_HABIT_LOG = "habit_log"
     private const val DEFAULT_REPO = "IUA970710/my-butler"
     private const val MAX_HIDDEN = 200
 
@@ -120,6 +122,14 @@ object Preferences {
         prefs(ctx).getString(KEY_CLOUD_CUSTOM_SLOTS, "").orEmpty()
     fun setCloudCustomSlots(ctx: Context, spec: String) =
         prefs(ctx).edit().putString(KEY_CLOUD_CUSTOM_SLOTS, spec).apply()
+
+    /** A(2026-12-21) 执行记录原始行（date|ok3|done3），每行一天。 */
+    fun getHabitLog(ctx: Context): List<String> =
+        prefs(ctx).getString(KEY_HABIT_LOG, "")!!.lines().filter { it.isNotBlank() }
+
+    /** 原子替换整个执行记录（调用方负责 prune 到 90 天）。 */
+    fun setHabitLog(ctx: Context, lines: List<String>) =
+        prefs(ctx).edit().putString(KEY_HABIT_LOG, lines.joinToString("\n")).apply()
 
     fun isConfigured(ctx: Context): Boolean = getToken(ctx).isNotBlank()
 

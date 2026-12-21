@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.example.butler.ui.HabitBridge
+import com.example.butler.ui.HabitInject
 
 /**
  * 报告 WebView 池：三个标签各持有一个 WebView，避免切标签重复 loadUrl 大 HTML
@@ -37,6 +39,8 @@ class WebViewPool(
         views.forEach { (_, web) ->
             if (loadedUri.containsKey(web.tag as? String)) {
                 ReportTheme.inject(web, dark)
+                // 执行记录概览跟随深浅色重注入（幂等，只更新内容与配色）。
+                if (web.tag == "weather") HabitInject.inject(web, dark)
             }
         }
     }
@@ -64,11 +68,16 @@ class WebViewPool(
         settings.setSupportZoom(false)
         settings.builtInZoomControls = false
         setBackgroundColor(Color.TRANSPARENT)
+        // A(2026-12-21) 执行记录：仅天气 WebView 注册 JS 桥，其他页零影响。
+        if (key == "weather") addJavascriptInterface(HabitBridge(context), "butlerHabit")
         webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 // 用 tag 记录 key；主题取池当前 dark，保证与系统设置一致。
-                view?.let { ReportTheme.inject(it, dark) }
+                view?.let {
+                    ReportTheme.inject(it, dark)
+                    if (key == "weather") HabitInject.inject(it, dark)
+                }
                 // 首帧就绪：财务页据此收起骨架（默认 null，结果页不受影响）。
                 onFirstFrame?.invoke(key)
             }

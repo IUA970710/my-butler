@@ -173,12 +173,12 @@ def push(repo, branch, message, files, tok, skip_ci=False, dry_run=False, delete
     # A259：APP 可写文件（tasks.json）若已被 APP 改过，本地陈旧副本会静默覆盖
     # APP 的删除/新增。推送前核对台账基线 ↔ 云端现值，漂移则拒绝（可显式放行）。
     drifted = check_cloud_drift(rel_names, base, repo, tok, base_tree_sha)
-    if drifted and not allow_cloud_drift:
-        detail = '; '.join('%s 基线=%s 云端=%s' % d for d in drifted)
-        raise RuntimeError(
-            '云端任务文件已被 APP 改写，本地副本陈旧，拒绝覆盖：%s。'
-            '请先把云端最新版 tasks.json 同步到本地再改；确需覆盖加 --allow-cloud-drift。' % detail)
     if drifted:
+        detail = '; '.join('%s 基线=%s 云端=%s' % d for d in drifted)
+        if not allow_cloud_drift:
+            raise RuntimeError(
+                '云端任务文件已被 APP 改写，本地副本陈旧，拒绝覆盖：%s。'
+                '请先把云端最新版 tasks.json 同步到本地再改；确需覆盖加 --allow-cloud-drift。' % detail)
         log('WARN: 显式放行云端漂移：%s' % detail)
 
     # 1.5) A263 PII 门禁：blob 上传前逐文件扫描，命中即拒绝（非 warn）。

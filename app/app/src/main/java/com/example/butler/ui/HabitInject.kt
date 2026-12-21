@@ -82,9 +82,9 @@ class HabitBridge(private val ctx: Context) {
         val numBg = if (dark) "#202830" else "#ffffff"
 
         fun statCell(e: Int, label: String): String =
-            "<td style='padding:5px 3px;background:$numBg;border:1px solid $border;border-radius:8px;text-align:center;'>" +
-                "<div style='font-size:14px;font-weight:800;color:$green;'>$e</div>" +
-                "<div style='font-size:8px;color:$sub;line-height:1.3;'>$label</div></td>"
+            "<td style='padding:8px 6px;background:$numBg;border:1px solid $border;border-radius:8px;text-align:center;'>" +
+                "<div style='font-size:16px;font-weight:800;color:$green;'>$e</div>" +
+                "<div style='font-size:10px;color:$sub;line-height:1.3;margin-top:2px;'>$label</div></td>"
 
         val cells1 = buildString {
             for (k in HabitTracker.ACTIVITIES) {
@@ -119,16 +119,16 @@ class HabitBridge(private val ctx: Context) {
                         if (dark) Triple("#1e2c38", "#3ba7e0", "#a9d6f5")
                         else Triple("#eef7ff", "#3ba7e0", "#2b5d80")
                 }
-                append("<div style='background:$bg;border-left:3px solid $bar;border-radius:0 8px 8px 0;" +
-                    "padding:7px 9px;font-size:10px;line-height:1.5;color:$fg;margin-top:5px;'>" +
+                append("<div style='background:$bg;border-left:4px solid $bar;border-radius:0 8px 8px 0;" +
+                    "padding:9px 10px;font-size:12px;line-height:1.6;color:$fg;margin-top:8px;'>" +
                     esc(r.text) + "</div>")
             }
         }
 
-        return "<div id='hd-habit-summary' style='border:1px solid $accent;border-radius:12px;padding:10px 11px;margin-top:12px;background:$cardBg;'>" +
-            "<div style='font-size:10px;font-weight:800;color:$accent;margin-bottom:7px;'>执行概览 · 本周 / 本月</div>" +
+        return "<div id='hd-habit-summary' style='border:1px solid $accent;border-radius:12px;padding:12px;margin-top:14px;background:$cardBg;'>" +
+            "<div style='font-size:12px;font-weight:800;color:$accent;margin-bottom:9px;'>执行概览 · 本周 / 本月</div>" +
             "<table role='presentation' width='100%' cellpadding='0' cellspacing='0'><tr>$cells1</tr></table>" +
-            "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='margin-top:4px;'><tr>$cells2</tr></table>" +
+            "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='margin-top:6px;'><tr>$cells2</tr></table>" +
             remHtml +
             "</div>"
     }
@@ -158,6 +158,18 @@ object HabitInject {
     if(!col) continue;
     // 明细右移，给勾选圈留位，避免压住副文案。
     col.style.paddingRight = '48px';
+    // 真机 12-21 反馈：仅靠 td padding 仍会被勾选圈压住末尾文字。
+    // 直接给主/副文案块留右侧空间并显式允许换行。
+    var textDivs = col.querySelectorAll('div');
+    for (var ti=0; ti<textDivs.length; ti++){
+      var td2 = textDivs[ti];
+      if (td2.className === 'hd-habit-box') continue;
+      if (td2.style.fontSize === '14px' || td2.style.fontSize === '11px'){
+        td2.style.paddingRight = '46px';
+        td2.style.whiteSpace = 'normal';
+        td2.style.wordBreak = 'break-word';
+      }
+    }
     var spans = col.querySelectorAll('span');
     for (var s=0;s<spans.length;s++){
       var st = (spans[s].textContent||'').trim();

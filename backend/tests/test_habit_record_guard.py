@@ -152,3 +152,20 @@ def test_dark_theme_reminder_colors_are_dark():
         assert light in I and dark in I, f"提醒条缺深浅配对 {light}/{dark}"
     for fg in ["#ffb9bd", "#ffd893", "#a9d6f5"]:
         assert fg in I, f"深色提醒条缺亮字色 {fg}"
+
+
+# ---------- 真机排版：文案避让 + 概览字号（2026-12-21 用户截图反馈） ----------
+def test_advice_text_wraps_around_checkbox():
+    """副文案末尾不得被勾选圈压住：文案块自身要留位并允许换行。"""
+    assert "col.style.paddingRight = '48px'" in I, "td 级留位保留"
+    assert "td2.style.paddingRight = '46px'" in I, "文案块须单独留右侧空间"
+    assert "td2.style.whiteSpace = 'normal'" in I, "须显式允许换行"
+    assert "td2.style.wordBreak = 'break-word'" in I, "长串须可断行"
+
+
+def test_summary_typography_matches_preview():
+    """概览字号/间距向审稿预览靠拢，避免真机过小过紧。"""
+    assert "padding:8px 6px" in I and "font-size:16px;font-weight:800" in I, "统计格数字须放大"
+    assert "font-size:10px;color:$sub;line-height:1.3;margin-top:2px" in I, "统计标签须放大"
+    assert "padding:9px 10px;font-size:12px;line-height:1.6" in I, "提醒条字号/行高须放大"
+    assert "border-left:4px solid" in I and "margin-top:8px;'>" in I, "提醒条间距须放大"

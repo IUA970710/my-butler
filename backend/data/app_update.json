@@ -1,8 +1,8 @@
 {
-  "versionCode": 172,
-  "versionName": "0.4.51",
+  "versionCode": 173,
+  "versionName": "0.4.52",
   "asset": "haodong.apk",
-  "sha256": "77839b66eda625d8d08c7ce413949f806e8ba80639f2e999d0df50b6f8ddf14f",
+  "sha256": "388ab22ad84144883be317a179cd5c10a88ccd117ed1861b8a7994dbf48c7704",
   "size": 13164206,
-  "notes": "进入目标 App 立即提示正在抓取；落账或余额一致后提示抓取完成可关闭页面；节流与轮询间隔压缩至 150ms/800ms"
+  "notes": "完成提示同 App 20 秒只弹一次，开始/完成提示延长至 2.0/2.4 秒"
 }

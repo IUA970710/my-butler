@@ -148,7 +148,9 @@ object AutoBookSnapshot {
         // 同行剥离锚点后直接是金额（如「全部账单 134.61」）
         val stripped = anchors.sortedByDescending { it.length }
             .fold(anchor.text) { acc, a -> acc.replace(a, "", true) }
-            .replace("(元)", "").replace("（元）", "").replace("元", "").trim()
+            .replace("(元)", "").replace("（元）", "")
+            .replace(Regex("""您的|折算人民币|人民币|折算|点击隐藏|点击显示|已显示"""), "")
+            .replace("元", "").trim()
         parseAmount(stripped, allowSigned)?.let { return it }
 
         // 只检查锚点附近区域：银行卡号 6217 ****** 4780 在页面下方，不应否决上方清晰的总资产。
@@ -179,16 +181,7 @@ object AutoBookSnapshot {
     /** 纯金额（允许 ¥ / 千分位 / 小数 / 正负号 / 尾缀元；拒绝百分比、标签与遮蔽）。 */
     private fun parseAmount(line: String, allowSigned: Boolean): Double? {
         if (line.contains("%") || line.contains("％") || line.contains("*") || line.contains("＊")) return null
-        val normalized = line.map { ch ->
-            when (ch) {
-                in '\uFF10'..'\uFF19' -> ('0'.code + (ch - '\uFF10')).toChar()
-                '，' -> ','
-                '．' -> '.'
-                '＋' -> '+'
-                '－' -> '-'
-                else -> ch
-            }
-        }.joinToString("")
+        val normalized = normalizeSpokenAmount(line)
         val sign = if (allowSigned) """[+-]?""" else ""
         val rx = Regex("""^$sign[¥￥]?\s*(\d{1,3}(?:,\d{3})*|\d+)(?:\.\d{1,2})?\s*元?$""")
         val m = rx.find(normalized) ?: return null

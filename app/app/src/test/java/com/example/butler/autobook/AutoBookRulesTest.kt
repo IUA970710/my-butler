@@ -374,4 +374,35 @@ class AutoBookRulesTest {
         val snaps = AutoBookSnapshot.analyzeCapture(lines, "com.chinamworld.bocmbci", accounts)
         assertTrue(snaps.mapNotNull { it.txn }.isEmpty())
     }
+
+    @Test
+    fun spokenChineseDotAmountIsParsedFromRealBocScreen() {
+        // 真机 HyperOS 账户总览：H5 无障碍把小数点读成「点」并逐位拆开，金额就在锚点行内。
+        val lines = listOf(
+            Triple("您的总资产折算人民币 1431点 6 9元", 110, 314),
+            Triple("点击隐藏总资产", 495, 309),
+            Triple("总资产已显示", 110, 309),
+            Triple("资产说明", 918, 309),
+            Triple("您的总资产折算人民币 1431点 6 9元", 110, 394),
+            Triple("查看更多总资产", 412, 430),
+            Triple("昨日收益 暂未更新", 110, 529),
+            Triple("查看更多收益", 528, 529),
+            Triple("尾号为4 7 8 0的长城电子借记卡 (1类账户)", 275, 828),
+            Triple("人民币元、 520点 3 0", 665, 1040)
+        ).map { CaptureLine(it.first, it.second, it.third) }
+        val snaps = AutoBookSnapshot.analyzeCapture(lines, "com.chinamworld.bocmbci", accounts)
+        val sync = snaps.mapNotNull { it.txn }.firstOrNull { it.kind == TxKind.BALANCE_SYNC }
+        assertNotNull(sync)
+        assertEquals(1431.69, sync!!.amount, 0.001)
+        assertEquals(listOf(BalanceDelta("中国银行储蓄卡", -3568.31)), sync.deltas)
+        assertTrue(snaps.mapNotNull { it.txn }.none { it.kind == TxKind.PROFIT_SNAPSHOT })
+    }
+
+    @Test
+    fun normalizeSpokenAmountHandlesFullWidthAndSpacedDigits() {
+        assertEquals("1431.69元", normalizeSpokenAmount("1431点 6 9元"))
+        assertEquals("人民币元、 520.30", normalizeSpokenAmount("人民币元、 520点 3 0"))
+        assertEquals("1234.56", normalizeSpokenAmount("１２３４点 ５ ６"))
+        assertEquals("点击查看", normalizeSpokenAmount("点击查看"))
+    }
 }

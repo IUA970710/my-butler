@@ -8,6 +8,26 @@ enum class TxKind { EXPENSE, INCOME, REFUND, TRANSFER, BALANCE_SYNC, PROFIT_SNAP
 /** 带屏幕坐标的只读文本行，用于锚点与金额的同行/同列精确配对。 */
 data class CaptureLine(val text: String, val x: Int, val y: Int)
 
+/**
+ * 归一化 H5/无障碍把小数点读成「点」并逐位拆开的金额文本。
+ * 例：「您的总资产折算人民币 1431点 6 9元」→「... 1431.69元」；「520点 3 0」→「520.30」。
+ */
+fun normalizeSpokenAmount(input: String): String {
+    var s = input.map { ch ->
+        when (ch) {
+            in '\uFF10'..'\uFF19' -> ('0'.code + (ch - '\uFF10')).toChar()
+            '，' -> ','
+            '．' -> '.'
+            '＋' -> '+'
+            '－' -> '-'
+            else -> ch
+        }
+    }.joinToString("")
+    s = Regex("""\s*点\s*(\d)\s*(\d)""").replace(s, ".$1$2")
+    s = Regex("""\s*点\s*(\d)""").replace(s, ".$1")
+    return s
+}
+
 /** 通用手动账户名：自动记账双重过滤，绝不产生 delta。 */
 val DEFAULT_MANUAL_ACCOUNTS: Set<String> = setOf("出租屋押金", "现金")
 

@@ -120,6 +120,12 @@ def test_snapshot_capture_and_manual_account_scope():
     assert 'PROFIT_SNAPSHOT' in snap
     assert 'fun findAnchor(' in snap, '锚点必须长匹配优先并排除按钮噪声'
     assert 'abs(c.y - anchor.y) <= 220' in snap, '遮蔽检测必须限定锚点附近，禁止全页一票否决'
+    assert 'normalizeSpokenAmount(' in snap, 'H5 语音化「点」金额必须归一化'
+    assert '折算人民币' in snap, '锚点行中文描述前缀必须剥离'
+    models = _s(AB / "AutoBookModels.kt")
+    assert 'fun normalizeSpokenAmount(' in models
+    rules = _s(AB / "AutoBookRules.kt")
+    assert 'normalizeSpokenAmount(line)' in rules, '支付页同类语音化金额必须同步兼容'
     svc = _s(AB / "AutoBookService.kt")
     assert 'AutoBookSnapshot.analyzeCapture(' in svc
     assert 'sortedWith(compareBy<CaptureLine>' in svc, '节点采集必须归一化为屏幕阅读顺序'

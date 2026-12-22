@@ -255,14 +255,7 @@ object AutoBookRules {
 
     /** 从单行抽取首个合理金额：支持 ¥ / 逗号千分位 / 全角数字 / 小数。 */
     private fun firstAmount(line: String): Double? {
-        val normalized = line.map { ch ->
-            when (ch) {
-                in '\uFF10'..'\uFF19' -> ('0'.code + (ch - '\uFF10')).toChar()
-                '，' -> ','
-                '．' -> '.'
-                else -> ch
-            }
-        }.joinToString("")
+        val normalized = normalizeSpokenAmount(line)
         val rx = Regex("""(?:[¥￥$]\s*)?(\d{1,7}(?:,\d{3})*(?:\.\d{1,2})?)""")
         for (m in rx.findAll(normalized)) {
             val before = normalized.substring(0, m.range.first).takeLast(14)

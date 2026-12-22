@@ -1,8 +1,8 @@
 {
-  "versionCode": 166,
-  "versionName": "0.4.45",
+  "versionCode": 167,
+  "versionName": "0.4.46",
   "asset": "haodong.apk",
-  "sha256": "4e19023ccb0f97ceac14d996de84adadaab0f868d353b8790f36dd314ffa6a6b",
+  "sha256": "f5ca53fc8192cda2b7537223cbfc20e293a21f4175c2f96288fddc577b283e0d",
   "size": 13164198,
-  "notes": "自动记账：修复无障碍事件source为局部控件时只读到8个tab节点，沿parent上溯到同App窗口根，六类页面与支付页同步受益"
+  "notes": "自动记账：HyperOS 下 rootInActiveWindow 指向桌面、event.source 仅底部 tab，改为从 windows 列表按包名选文本最全窗口根，六类页面与支付页同步受益"
 }

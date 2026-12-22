@@ -95,8 +95,8 @@ class AutoBookService : AccessibilityService() {
         private const val ACCEPT_GAP_MS = 150L
         private const val MAX_PER_MINUTE = 12
         private const val SKIP_GAP_MS = 45_000L
-        private const val WINDOW_RETRY_MS = 100L
-        private const val WINDOW_MAX_ATTEMPTS = 3
+        private const val WINDOW_RETRY_MS = 250L
+        private const val WINDOW_MAX_ATTEMPTS = 16
         private const val POLL_INTERVAL_MS = 800L
         private const val POLL_RECHECK_MS = 4_000L
         const val COMPONENT = "com.example.butler/.autobook.AutoBookService"
@@ -233,6 +233,14 @@ class AutoBookService : AccessibilityService() {
                 handleCapture(pickRicherRoot(probe.pkg, src), probe, srcPkg)
                 return
             }
+            // HyperOS 窗口切换瞬间 rootInActiveWindow 会短暂停在衡序自身，目标窗口要数百毫秒
+            // 才进入系统 windows 列表。每次重试都按严格包名主动找目标窗口，命中即采集。
+            val richer = pickRicherRoot(probe.pkg, null)
+            if (richer != null && collectLines(richer).isNotEmpty()) {
+                trace("窗口列表兜底", "${probe.pkg} ev=${probe.windowId} root=$rootPkg attempt=${probe.attempt}")
+                handleCapture(richer, probe, probe.pkg)
+                return
+            }
             if (probe.attempt + 1 < WINDOW_MAX_ATTEMPTS) {
                 captureHandler.postDelayed({
                     verifyAndCapture(probe.copy(attempt = probe.attempt + 1))
@@ -242,14 +250,6 @@ class AutoBookService : AccessibilityService() {
             if (AutoBookWindowGate.sameApp(probe.pkg, rootPkg)) {
                 trace("窗口ID差异已放行", "${probe.pkg} ev=${probe.windowId} root=$rootWindowId")
             } else {
-                // HyperOS 重绑/窗口切换瞬间 rootInActiveWindow 可能指向衡序自身，event.source 也非目标包；
-                // 此时按严格包名从系统 windows 列表找目标 App 自己的根，绝不误读衡序或桌面。
-                val richer = pickRicherRoot(probe.pkg, null)
-                if (richer != null && collectLines(richer).isNotEmpty()) {
-                    trace("窗口列表兜底", "${probe.pkg} ev=${probe.windowId} root=$rootPkg")
-                    handleCapture(richer, probe, probe.pkg)
-                    return
-                }
                 trace("拒读非目标窗口", "ev=${probe.pkg}:${probe.windowId} root=$rootPkg:$rootWindowId")
                 return
             }

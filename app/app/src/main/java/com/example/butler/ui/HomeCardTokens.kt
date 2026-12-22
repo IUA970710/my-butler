@@ -44,13 +44,13 @@ object HomeCardTokens {
     val DelBg = Color(0xFF2F1B21)
     val DelFg = Color(0xFFCE6B79)
 
-    // 版本一预览锁定：13sp / 最小宽 76dp / 可见高 36dp / 间距 12dp。
-    const val ActionTextSp = 13
+    // A317b/DS 统一（2026-12-22 用户拍板）：14sp（Caption 档）/ SemiBold 拉开层级 / 8dp 按钮圆角档。
+    const val ActionTextSp = 14
     val ActionMinW = 76.dp
-    val ActionWeight = FontWeight.Medium
+    val ActionWeight = FontWeight.SemiBold
     val ActionVisibleH = 36.dp
     val ActionGap = 12.dp
-    val ActionRadius = 10.dp
+    val ActionRadius = 8.dp
     val ActionPadH = 10.dp
 
     // 假预览对齐：✎/✕ 图标 + 描边 + 图标与文字间距。
@@ -66,8 +66,8 @@ object HomeCardTokens {
     val StatCardPadV = 9.dp
     val StatCardPadBottom = 7.dp
     const val StatNumSp = 24
-    const val StatLabelSp = 11
-    val StatCardRadius = 16.dp
+    const val StatLabelSp = 12
+    val StatCardRadius = 12.dp
     val PrimaryBtnH = 64.dp
     val PrimaryBtnRadius = 12.dp
     val PrimaryBtnGap = 12.dp
@@ -90,7 +90,7 @@ object HomeCardTokens {
     // 用户口径：字号/按钮尺寸/配色一律不动，仅 ①四周内边距统一 ②三行文字等距
     // ③删掉按钮独占底行、并入文字右侧——消除真机图3 两处红框空白、卡片降高。
     // 像素级复刻审核预览 RealStyleCompactCard，真机==预览（v2 图用户已确认）。
-    val CompactCardPad = 12.dp          // 卡片四周统一内边距
+    val CompactCardPad = 16.dp          // DS 统一：12→16dp，4dp 基线留白更舒展
     val CompactTextGap = 8.dp           // 标题→时间→倒计时 三行统一行距
     val CompactLeftToButton = 12.dp     // 文字列与右侧按钮列间距
     val CompactButtonBottomOffset = 10.dp // 按钮下移，使下缘离卡片底约 8px（与改前一致）
@@ -100,13 +100,13 @@ object HomeCardTokens {
     val EntryRowH = 64.dp
     val EntryRowPadH = 14.dp
     val EntryRowPadV = 10.dp
-    val EntryIconBox = 38.dp
-    val EntryIconBoxRadius = 10.dp
+    val EntryIconBox = 40.dp
+    val EntryIconBoxRadius = 8.dp
     val EntryIconSize = 22.dp
     val EntryIconStroke = 1.6.dp
     val EntryTitleSp = 16
-    val EntrySubSp = 12
+    val EntrySubSp = 14
     val EntryArrowSp = 22
-    val EntryTextGap = 14.dp
-    val EntryTitleSubGap = 3.dp
+    val EntryTextGap = 16.dp
+    val EntryTitleSubGap = 4.dp
 }

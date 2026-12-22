@@ -38,8 +38,8 @@ def test_unified_card_actions_component_exists():
     assert "0xFFCE6B79" in tok, "删除按钮 error 红令牌丢失（危险操作警示）"
     assert "ActionGap = 12.dp" in tok, "间距令牌未锁 12dp（防热区重叠）"
     assert "ActionVisibleH = 36.dp" in tok, "可见高度令牌未锁 36dp"
-    assert "ActionWeight = FontWeight.Medium" in tok, "字重令牌未锁 Medium（版本一）"
-    assert "const val ActionTextSp = 13" in tok, "字号令牌未锁 13sp（版本一预览）"
+    assert "ActionWeight = FontWeight.SemiBold" in tok, "字重令牌未锁 SemiBold（DS 统一，2026-12-22 用户拍板）"
+    assert "const val ActionTextSp = 14" in tok, "字号令牌未锁 14sp（DS Caption 档，2026-12-22 用户拍板）"
     assert "ActionMinW = 76.dp" in tok, "按钮最小宽令牌未锁 76dp（版本一预览）"
     # 假预览对齐：✎/✕ 图标 + 细描边 + 文字居中，令牌与组件双锁。
     assert 'const val EditIcon = "✎"' in tok and 'const val DelIcon = "✕"' in tok, \
@@ -50,7 +50,7 @@ def test_unified_card_actions_component_exists():
     # A166（2026-12-10 用户拍板整页审稿「统计卡 A」）：数字放大 24sp、竖向紧凑居中。
     assert "StatCardPadV = 9.dp" in tok and "StatCardPadBottom = 7.dp" in tok, \
         "统计卡上下间距令牌未锁（上9/下7，A166 统计卡 A）"
-    assert "StatNumSp = 24" in tok and "StatLabelSp = 11" in tok, "统计卡字号未锁（A166 放大到24/11）"
+    assert "StatNumSp = 24" in tok and "StatLabelSp = 12" in tok, "统计卡字号未锁（DS 统一：数字24/标签12）"
     assert "PrimaryBtnH = 64.dp" in tok, "下方按钮高度未锁 64dp（A166 统计卡 A）"
     assert "ActionBorderW = 1.dp" in tok and "EditBorder" in tok and "DelBorder" in tok, \
         "细描边令牌丢失（假预览对齐）"
@@ -78,9 +78,9 @@ def test_home_card_uses_unified_actions_and_font_weight():
     assert "CardEditDeleteActions(onEdit = { onEdit(task) }, onDelete = { onDelete(task) })" in s, \
         "本机卡片编辑/删除未换统一组件"
     assert "Text(\"编辑\"" not in s and "Text(\"删除\"" not in s, "本机卡片仍有旧的裸编辑/删除文字"
-    assert "Text(task.name, fontSize = 21.sp," in s, "卡片标题未锁 21sp（A178 用户选 B 版）"
-    assert "fontWeight = FontWeight.Black" in s, "卡片标题未用 Black（A166 假预览对齐，曾为 Semibold）"
-    assert "Text(task.time, fontSize = 28.sp" in s, "时间未锁 28sp（A178 用户选 B 版不变）"
+    assert "Text(task.name, fontSize = 20.sp," in s, "卡片标题未锁 20sp（DS 统一，2026-12-22 用户拍板）"
+    assert "fontWeight = FontWeight.Bold" in s, "卡片标题未用 Bold（DS 统一，替掉过重的 Black）"
+    assert "Text(task.time, fontSize = 24.sp" in s, "时间未锁 24sp（DS 统一，2026-12-22 用户拍板）"
     # A170（2026-12-10 用户要求恢复）：距下次触发倒计时必须真实渲染，但不得带时钟符号。
     assert "daysUntilText(task, now)" in s, "距下次触发行未恢复（A170 用户要求重新加上）"
     assert '距下次触发 · $dueText' in s, "倒计时文案未恢复"
@@ -104,7 +104,7 @@ def test_home_card_compact_layout_a238():
     for name in ("CompactCardPad", "CompactTextGap", "CompactLeftToButton", "CompactButtonBottomOffset"):
         assert name in tok, "HomeCardTokens 缺 A238 令牌：%s" % name
         assert "t." + name in card, "LocalTaskCard 未消费 A238 令牌：%s" % name
-    assert re.search(r"CompactCardPad\s*=\s*12\.dp", tok), "卡片四周内边距未锁 12dp"
+    assert re.search(r"CompactCardPad\s*=\s*16\.dp", tok), "卡片四周内边距未锁 16dp（DS 统一）"
     assert re.search(r"CompactTextGap\s*=\s*8\.dp", tok), "三行文字行距未锁 8dp"
     assert re.search(r"CompactButtonBottomOffset\s*=\s*10\.dp", tok), "按钮下缘间隙未锁 10dp"
     # ② 四周统一 padding（删掉旧的 10dp,10dp 硬编码）
@@ -120,10 +120,10 @@ def test_home_card_compact_layout_a238():
     assert "Modifier.offset(y = t.CompactButtonBottomOffset)" in card, "按钮未下移还原下缘间隙"
     assert "Modifier.layout { measurable, constraints ->" not in card, "仍残留旧按钮独占行 layout 折高"
     # ⑤ 硬约束不破坏（字号/按钮尺寸/配色一律不动）
-    assert "Text(task.name, fontSize = 21.sp," in card, "标题 21sp 被改动"
-    assert "fontWeight = FontWeight.Black" in card, "标题 Black 被改动"
-    assert "Text(task.time, fontSize = 28.sp" in card, "时间 28sp 被改动"
-    assert "fontWeight = FontWeight(500)" in card, "时间 500 字重被改动"
+    assert "Text(task.name, fontSize = 20.sp," in card, "标题 20sp 被改动"
+    assert "fontWeight = FontWeight.Bold" in card, "标题 Bold 被改动"
+    assert "Text(task.time, fontSize = 24.sp" in card, "时间 24sp 被改动"
+    assert "fontWeight = FontWeight.SemiBold" in card, "时间 SemiBold 字重被改动"
     assert "0xFFC05664 else 0xFFD27B87" in card, "红宝石时间配色被改动"
     assert ".width(48.dp).height(26.dp)" in card, "开关 48×26 被改动"
     assert ".size(22.dp).offset" in card, "开关白圆 22dp 被改动"
@@ -217,15 +217,15 @@ def test_fault_injection_unified_actions_reverted_is_caught():
 
 
 def test_fault_injection_font_weight_reverted_is_caught():
-    """故障注入：卡片标题行去掉 Black 字重，test_home_card 的断言必须变红。"""
+    """故障注入：卡片标题行去掉 Bold 字重，test_home_card 的断言必须变红。"""
     s = _src("ScreensHome.kt")
-    begin = s.index("Text(task.name, fontSize = 21.sp,")
+    begin = s.index("Text(task.name, fontSize = 20.sp,")
     end = s.index("modifier = Modifier.weight(1f))", begin)
     block = s[begin:end]
-    assert "fontWeight = FontWeight.Black" in block, "基线：标题块本应有 Black"
-    fake_block = block.replace("fontWeight = FontWeight.Black", "", 1)
+    assert "fontWeight = FontWeight.Bold" in block, "基线：标题块本应有 Bold"
+    fake_block = block.replace("fontWeight = FontWeight.Bold", "", 1)
     try:
-        assert "fontWeight = FontWeight.Black" in fake_block
+        assert "fontWeight = FontWeight.Bold" in fake_block
     except AssertionError:
         return  # 注入生效：标题块去字重会被拦下
     raise AssertionError("故障注入失效：标题字重退回竟未被拦下")

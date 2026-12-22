@@ -338,7 +338,7 @@ private fun HomeEntryRow(
         }
         Spacer(Modifier.width(t.EntryTextGap))
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = t.EntryTitleSp.sp, fontWeight = FontWeight.Medium, color = cs.onSurface)
+            Text(title, fontSize = t.EntryTitleSp.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
             Spacer(Modifier.height(t.EntryTitleSubGap))
             Text(subtitle, fontSize = t.EntrySubSp.sp, color = cs.onSurfaceVariant, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
@@ -416,8 +416,8 @@ internal fun LocalTaskCard(
                     Spacer(Modifier.width(6.dp))
                 }
                 // A178（2026-12-10 用户选 B 版）：标题 21sp、开关 48×26 / 白圆 22。
-                Text(task.name, fontSize = 21.sp,
-                    fontWeight = FontWeight.Black,
+                Text(task.name, fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
                     color = if (task.enabled) cs.onSurface else cs.onSurfaceVariant,
                     modifier = Modifier.weight(1f))
                 Box(
@@ -440,11 +440,11 @@ internal fun LocalTaskCard(
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         // A183：时间红宝石点缀（深底深红 / 浅底浅红）——配色不动。
-                        Text(task.time, fontSize = 28.sp, fontWeight = FontWeight(500),
+                        Text(task.time, fontSize = 24.sp, fontWeight = FontWeight.SemiBold,
                             color = androidx.compose.ui.graphics.Color(
                                 if (appDark) 0xFFC05664 else 0xFFD27B87))
                         Spacer(Modifier.width(10.dp))
-                        Text(ruleLabel(task), fontSize = 13.sp, color = cs.onSurfaceVariant)
+                        Text(ruleLabel(task), fontSize = 14.sp, color = cs.onSurfaceVariant)
                     }
                     val dueText = daysUntilText(task, now)
                     if (dueText.isNotBlank()) {

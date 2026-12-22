@@ -225,7 +225,7 @@ fun GoldScreen(onBack: () -> Unit) {
                     modifier = Modifier.padding(vertical = 12.dp).then(noRipple(onBack))
                 )
                 Spacer(Modifier.weight(1f))
-                Text("现货黄金 XAU/USD", color = ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("现货黄金 XAU/USD", color = ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 Text(" ", fontSize = GoldTokens.ActionSp)
             }
@@ -242,11 +242,11 @@ fun GoldScreen(onBack: () -> Unit) {
                     Column(Modifier.padding(bottom = 6.dp)) {
                         Text(
                             (if (change >= 0) "+" else "") + String.format(Locale.US, "%.2f", change),
-                            color = tone, fontSize = 15.sp, fontWeight = FontWeight.SemiBold
+                            color = tone, fontSize = 16.sp, fontWeight = FontWeight.SemiBold
                         )
                         Text(
                             (if (pct >= 0) "+" else "") + String.format(Locale.US, "%.2f", pct) + "%",
-                            color = tone, fontSize = 15.sp, fontWeight = FontWeight.SemiBold
+                            color = tone, fontSize = 16.sp, fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -255,17 +255,17 @@ fun GoldScreen(onBack: () -> Unit) {
                     listOf("今开" to q?.open, "最高" to q?.high, "最低" to q?.low, "昨收" to q?.prevClose)
                         .forEach { (k, v) ->
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(k, color = sub, fontSize = 11.sp)
+                                Text(k, color = sub, fontSize = 12.sp)
                                 Text(
                                     v?.let { String.format(Locale.US, "%.2f", it) } ?: "--",
-                                    color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium
+                                    color = ink, fontSize = 14.sp, fontWeight = FontWeight.Medium
                                 )
                             }
                         }
                 }
                 Text(
                     "数据时刻 ${quote?.timeText ?: "--:--:--"} · ${quote?.source ?: "连接中"} · 本机刷新 $lastSync",
-                    color = sub, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp)
+                    color = sub, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)
                 )
             }
 
@@ -299,21 +299,21 @@ fun GoldScreen(onBack: () -> Unit) {
                 GoldIndicator.entries.forEach { ind ->
                     val sel = ind == indicator
                     Text(
-                        ind.label, fontSize = 13.sp,
+                        ind.label, fontSize = 14.sp,
                         color = if (sel) MaterialTheme.colorScheme.onSurface else sub,
                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
                         modifier = Modifier.padding(end = 12.dp).then(noRipple { indicator = ind })
                     )
                 }
                 Text(
-                    "设置", color = sub, fontSize = 11.sp,
+                    "设置", color = sub, fontSize = 12.sp,
                     modifier = Modifier.padding(start = 4.dp).then(noRipple { showMaSettings = true })
                 )
             }
             val live = liveBars(bars, quote?.price)
             Text(
                 indicatorValues(live, indicator, maLines),
-                fontSize = 11.sp, maxLines = 1,
+                fontSize = 12.sp, maxLines = 1,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
             )
 
@@ -326,7 +326,7 @@ fun GoldScreen(onBack: () -> Unit) {
                             if (!barsAttempted) "行情连接中…"
                             else if (period.need合成) "小时线数据源暂不可用\n请切换日线，或稍后重试（现价仍实时）"
                             else "K 线加载失败，请重试",
-                            color = sub, fontSize = 13.sp, textAlign = TextAlign.Center
+                            color = sub, fontSize = 14.sp, textAlign = TextAlign.Center
                         )
                     }
                 } else {
@@ -414,7 +414,7 @@ private fun MaSettingsPanel(
                 Spacer(Modifier.width(12.dp))
                 Text("关闭", color = sub, fontSize = 12.sp, modifier = Modifier.then(noRipple(onClose)))
             }
-            Text("均线参数设置 · 范围 1–999", color = sub, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+            Text("均线参数设置 · 范围 1–999", color = sub, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).padding(top = 8.dp)) {
                 items(draft.size) { idx ->
                     val line = draft[idx]

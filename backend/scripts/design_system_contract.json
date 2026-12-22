@@ -1,0 +1,39 @@
+{
+  "id": "A317b-design-system-tokens",
+  "date": "2026-12-22",
+  "source": "用户文字拍板「全部拍板，一次性落地 + 出包」；审稿稿 审稿_UI改版统一对比_2026-12-22.html",
+  "scope": "首页三块（任务卡/工作区入口/编辑删除按钮）+ 黄金页字号收敛；不动金额键盘/冷银配色/报告页",
+  "tokens": {
+    "HomeCardTokens.kt": {
+      "ActionTextSp": "14",
+      "ActionWeight": "FontWeight.SemiBold",
+      "ActionRadius": "8.dp",
+      "StatLabelSp": "12",
+      "StatCardRadius": "12.dp",
+      "CompactCardPad": "16.dp",
+      "EntryIconBox": "40.dp",
+      "EntryIconBoxRadius": "8.dp",
+      "EntrySubSp": "14",
+      "EntryTextGap": "16.dp",
+      "EntryTitleSubGap": "4.dp"
+    },
+    "ScreensHome.kt": {
+      "task_title": "fontSize = 20.sp",
+      "task_title_weight": "fontWeight = FontWeight.Bold",
+      "task_time": "fontSize = 24.sp",
+      "task_time_weight": "fontWeight = FontWeight.SemiBold",
+      "rule_label": "fontSize = 14.sp",
+      "entry_title_weight": "fontWeight = FontWeight.SemiBold"
+    },
+    "ScreensGold.kt": {
+      "font_map": {"11": "12", "13": "14", "15": "16", "17": "18"},
+      "price_display": "fontSize = 40.sp"
+    }
+  },
+  "untouched": [
+    "金额键盘 A134–A159 像素",
+    "冷银灰阶 A183 配色",
+    "5 个 WebView 报告页字号（ReportTheme JS 注入）"
+  ],
+  "guards": ["test_design_system_tokens_guard.py", "test_card_actions_unified_guard.py"]
+}

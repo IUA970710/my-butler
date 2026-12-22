@@ -192,8 +192,21 @@ class AutoBookService : AccessibilityService() {
         handleCapture(root, probe, rootPkg)
     }
 
+    /** 事件 source 可能是局部控件（如底部 tab），沿 parent 上溯到同 App 窗口根，避免只读到 8 个噪声节点。 */
+    private fun windowRoot(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        var cur = node
+        val pkg = try { cur?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+        for (i in 0 until 24) {
+            val p = try { cur?.parent } catch (_: Exception) { null } ?: break
+            val pp = try { p.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+            if (pkg.isNotBlank() && pp.isNotBlank() && !AutoBookWindowGate.sameApp(pkg, pp)) break
+            cur = p
+        }
+        return cur
+    }
+
     private fun handleCapture(root: AccessibilityNodeInfo?, probe: WindowProbe, rootPkg: String) {
-        val captureLines = collectLines(root)
+        val captureLines = collectLines(windowRoot(root))
         if (captureLines.isEmpty()) {
             trace("窗口无节点", "${probe.pkg} root=$rootPkg")
             recordSkippedOnce(probe.pkg, "未读到窗口节点（App 可能屏蔽无障碍或页面为空白）", "")

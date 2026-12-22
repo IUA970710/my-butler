@@ -1,8 +1,8 @@
 {
-  "versionCode": 151,
-  "versionName": "0.4.30",
+  "versionCode": 152,
+  "versionName": "0.4.31",
   "asset": "haodong.apk",
-  "sha256": "ede46de770c0877251a7d8751d81e76c3f5cf47fdb4597035eae2c4892394177",
-  "size": 13015225,
-  "notes": "取消执行回执弹窗+通知栏+首页卡+执行动态；新增NoticeFilter单一真源+合同守卫15项；源头保留审计链"
+  "sha256": "ba609b09a0c8d8b337072afce7c18df8626857f651b875c7d4908d64c086c5a8",
+  "size": 13015217,
+  "notes": "5℃不宜/12℃谨慎;气温权重一票否决;权威NWS风寒公式;单一真源+合同守卫17项;云端重算天气报告"
 }

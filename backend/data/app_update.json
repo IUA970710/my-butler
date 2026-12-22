@@ -1,8 +1,8 @@
 {
-  "versionCode": 154,
-  "versionName": "0.4.33",
+  "versionCode": 155,
+  "versionName": "0.4.34",
   "asset": "haodong.apk",
-  "sha256": "ba735638cfc0e91eccfa35e6cb3d35238fbf98a53d2bf0e612870d1f84d332e6",
-  "size": 13014873,
-  "notes": "本地产物路径 apk/hengxu/衡序.apk；真断链键（仓库名/asset名/更新URL）保持，APP 检查更新零影响"
+  "sha256": "9078295ab102c93ca44240cde50d2508f165ea83185aaea3e5d6b5c3ccd41559",
+  "size": 13114674,
+  "notes": "13新文件+2处纯追加；无障碍只读屏、独立存储、去重撤销闭环；守卫7项含2故障注入挂门禁；真机动态验收待用户执行"
 }

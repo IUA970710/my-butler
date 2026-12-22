@@ -1,8 +1,8 @@
 {
-  "versionCode": 148,
-  "versionName": "0.4.27",
+  "versionCode": 149,
+  "versionName": "0.4.28",
   "asset": "haodong.apk",
-  "sha256": "32fc36cd614a6c86520208fb70d1d7c1f68a1247386e636d24a96bc6f30f7403",
-  "size": 13015125,
-  "notes": "新安装财务页为空账本；已保存的本机财务数据不受影响"
+  "sha256": "35dfcc58aaa6d0068ed0963e884a550de84edb90810d6a1bbc81e060c8aef9f1",
+  "size": 13015341,
+  "notes": "修复阴天结论与紫外线柱冲突；建立时间轴契约、同源纠偏与故障注入守卫"
 }

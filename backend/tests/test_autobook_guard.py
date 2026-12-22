@@ -123,7 +123,7 @@ def test_snapshot_capture_and_manual_account_scope():
     assert 'normalizeSpokenAmount(' in snap, 'H5 语音化「点」金额必须归一化'
     assert '折算人民币' in snap, '锚点行中文描述前缀必须剥离'
     assert 'isCountUnit(' in snap, '必须排除「2 份」这类计数数字，禁止当成总资产'
-    assert 'c.x - anchor.x <= 320' in snap, '同行右侧金额必须限定水平距离，禁止误读远端列'
+    assert 'c.x - anchor.x <= rule.rightAlignMaxPx' in snap and 'rightAlignMaxPx: Int = 320' in snap, '同行右侧金额必须限定水平距离，禁止误读远端列'
     assert '(sameRow + below).distinct()' in snap, '同行与下一行同列金额必须合并判歧义'
     models = _s(AB / "AutoBookModels.kt")
     assert 'fun normalizeSpokenAmount(' in models
@@ -234,7 +234,7 @@ def test_target_anchor_bypasses_fine_allow_throttle():
     assert anchor >= 0 and throttle > anchor, "目标锚点判定必须在节流之前且参与放行"
     assert "if (onTargetPage)" in body and "ACCEPT_GAP_MS" in body, "目标页仍需 150ms 硬间隔"
     snap = _s(AB / "AutoBookSnapshot.kt")
-    assert "fun hasBalanceAnchor(" in snap and "findAnchor(clean, rule.balanceAnchors)" in snap
+    assert "fun hasBalanceAnchor(" in snap and "findAnchor(clean, it.balanceAnchors, it.anchorExcludes)" in snap
 
 
 

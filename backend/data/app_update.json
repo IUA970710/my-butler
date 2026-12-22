@@ -1,8 +1,8 @@
 {
-  "versionCode": 171,
-  "versionName": "0.4.50",
+  "versionCode": 172,
+  "versionName": "0.4.51",
   "asset": "haodong.apk",
-  "sha256": "813c98a573c7f2ad285b7f902758ac74aee73ef979900cf42f014be370f006f7",
+  "sha256": "77839b66eda625d8d08c7ce413949f806e8ba80639f2e999d0df50b6f8ddf14f",
   "size": 13164206,
-  "notes": "补订阅 typeWindowsChanged、2s 前台焦点窗口轮询、API33+ clearCache 破 WebView 陈旧缓存、节点遍历移后台线程"
+  "notes": "进入目标 App 立即提示正在抓取；落账或余额一致后提示抓取完成可关闭页面；节流与轮询间隔压缩至 150ms/800ms"
 }

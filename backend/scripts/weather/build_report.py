@@ -48,10 +48,10 @@ from weather_data import (
     _TMP, CACHE, PLAN_PATH, MEALS, BUFFER, CHART_HOURS, WEEK, FORECAST_DAYS,
     ROUTE_OUT, ROUTE_BACK, WIND_AXIS_COS, DIRS, AQ_URL, DEFAULT_BIAS,
     ERR_TEMP, ERR_RH, ERR_UV, WMO, SUNNY_CODES, RAIN_CODE, POP_MID, POP_HIGH,
-    MODELS_WET, CMA_RAIN_WORDS,
+    MODELS_WET, CMA_RAIN_WORDS, HOUR_FALLBACK_VARS, NON_HOUR_FALLBACK_VARS,
     build_url, http_json, fetch_cma, fetch_all, _median_series, _align_series,
-    fill_bm_gaps_from_cache, build_hourly, estimate_bias, apply_bias, nowcast,
-    load_pair,
+    _reference_times, fill_bm_gaps_from_cache, build_hourly, reconcile_bm_sources,
+    estimate_bias, apply_bias, nowcast, load_pair,
 )
 from window_score import (
     _timescale, interp, band, band_soft, score_window, meal_ok, fmt, cma_for,

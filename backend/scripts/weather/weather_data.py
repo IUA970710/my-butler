@@ -40,6 +40,10 @@ GLOBAL_VARS = ["temperature_2m", "relative_humidity_2m", "apparent_temperature",
                "surface_pressure", "wind_speed_10m", "wind_gusts_10m", "precipitation"]
 # 仅 best_match 提供、且需要按站点分别取的量
 BM_VARS = ["weather_code", "precipitation_probability", "uv_index", "wind_direction_10m"]
+# A314 时间轴契约：只有日内周期量允许跨日按「小时-of-day」兜底；
+# 天气码/风向由逐日天气系统决定，跨日套用旧日期会把昨天阴天贴成今天（A314 事故）。
+HOUR_FALLBACK_VARS = frozenset({"uv_index", "precipitation_probability"})
+NON_HOUR_FALLBACK_VARS = tuple(v for v in BM_VARS if v not in HOUR_FALLBACK_VARS)
 # 空气质量（独立接口，两地同格只取一次）
 AQ_VARS = ["us_aqi", "pm2_5", "ozone"]
 
@@ -207,14 +211,15 @@ def _median_series(cols, n):
     return out
 
 
-def _align_series(doc, times, key):
+def _align_series(doc, times, key, hour_fallback=True):
     """把 doc['hourly'][key] 按时间字符串对齐到 times，缺失填 None。
 
     A302（2026-12-21 UV 全天 0）：入库基线 wx_cache.baseline.json 是固定旧日期
     （11-28~12-02），运行日全新 checkout 后精确时间字符串永远对不上 → 补洞全 None
-    → UV 柱状图全天 0。精确对齐仍优先；仅当整列精确命中 0 条时，按「小时-of-day」
-    兜底取缓存里同小时的最近一个非空值（紫外线/天气码/降水概率/风向都随小时周期变化，
-    跨日同时刻可沿用）。本次已抓到的列绝不进入兜底路径（上面 any() 提前返回）。
+    → UV 柱状图全天 0。精确对齐仍优先；仅当整列精确命中 0 条且 hour_fallback=True 时，
+    按「小时-of-day」兜底取缓存里同小时的最近一个非空值。A314：仅日内周期量
+    （HOUR_FALLBACK_VARS）可用该兜底，天气码/风向必须传 hour_fallback=False；
+    本次已抓到的列绝不进入兜底路径（上面 any() 提前返回）。
     """
     if not doc:
         return [None] * len(times)
@@ -224,7 +229,7 @@ def _align_series(doc, times, key):
         return [None] * len(times)
     m = {t: v for t, v in zip(src_t, src_v)}
     aligned = [m.get(t) for t in times]
-    if any(x is not None for x in aligned):
+    if any(x is not None for x in aligned) or not hour_fallback:
         return aligned
     # A302 兜底：后写覆盖先写 → 取缓存里最近日期的同小时值
     by_hour = {}
@@ -237,10 +242,38 @@ def _align_series(doc, times, key):
     return [by_hour.get(t[11:13]) if len(t) >= 13 else None for t in times]
 
 
-def fill_bm_gaps_from_cache(raw, cache_path):
-    """A63：best_match 单源字段（weather_code/pop/uv_index/wind_dir）本次抓取失败会整列 None，
-    导致 UV 柱状图全天 0（2026-11-30 事故）。从缓存（基线/上次成功抓取）按时间字符串对齐
-    补洞：只补缺失或全 None 的列，已有值的列绝不覆盖；离线 raw 本身来自缓存，补洞幂等。
+def _reference_times(raw, cache, times=None):
+    """确定本次运行的唯一时间轴：本次成功抓取优先，绝不采信旧日期基线时间轴。"""
+    if times:
+        return list(times)
+    for k in ("bm:ride", "bm:home"):
+        d = raw.get(k) or {}
+        t = (d.get("hourly") or {}).get("time")
+        if t:
+            return list(t)
+    for k, d in raw.items():
+        if k.startswith("g:") and d:
+            t = (d.get("hourly") or {}).get("time")
+            if t:
+                return list(t)
+    for k in ("bm:ride", "bm:home"):
+        d = cache.get(k) or {}
+        t = (d.get("hourly") or {}).get("time")
+        if t:
+            return list(t)
+    return []
+
+
+def fill_bm_gaps_from_cache(raw, cache_path, times=None):
+    """A63 + A314：best_match 单源字段缺失时按时间字符串对齐补洞。
+
+    A314（2026-12-22「全天阴天」与 UV 柱冲突根因）：旧实现在 bm:home 抓取失败时
+    直接 `raw[slot] = cached`，把 11-28~12-02 旧日期基线整份塞进 bm:home，随后
+    build_hourly 按列拷贝 → 12-22 拿到 11-28 天气码 [3]*6。新实现：
+      1) 唯一时间轴 = 本次成功抓取的 bm:ride / bm:home / g:*；
+      2) 任一 bm 槽缺失或时间轴不符时，优先借用本次同日另一 bm 槽（两点同坐标）；
+      3) 否则以时间轴空壳起步逐列对齐补洞，禁止整份旧日期 doc 顶替；
+      4) 仅 HOUR_FALLBACK_VARS 允许跨日按小时兜底，天气码/风向只认精确时间。
     """
     if not raw:
         return
@@ -248,62 +281,84 @@ def fill_bm_gaps_from_cache(raw, cache_path):
         with open(cache_path, "r", encoding="utf-8") as f:
             cache = json.load(f)
     except Exception:  # noqa
+        cache = {}
+    times = _reference_times(raw, cache, times)
+    if not times:
         return
+
+    # 同日同坐标同源优先：任一 bm 槽成功即可覆盖另一槽，绝不退回旧日期缓存
+    peers = {}
+    for slot in ("bm:ride", "bm:home"):
+        d = raw.get(slot) or {}
+        h = d.get("hourly") or {}
+        if h.get("time") == times:
+            peers[slot] = h
+    peer = peers.get("bm:ride") or peers.get("bm:home")
+
     for slot in ("bm:ride", "bm:home"):
         cached = cache.get(slot) or (cache.get("bm:ride") if slot == "bm:home" else None)
-        if not cached or not cached.get("hourly"):
-            continue
-        ch = cached["hourly"]
         doc = raw.get(slot)
-        if not doc or not doc.get("hourly"):
-            raw[slot] = cached
+        h = doc.get("hourly") if isinstance(doc, dict) else None
+        if peer and (not h or h.get("time") != times):
+            # 本次同日另一 bm 槽（同坐标）优先于任何旧缓存
+            raw[slot] = {"hourly": {"time": list(times),
+                                    **{v: list(peer.get(v) or []) for v in BM_VARS}}}
             continue
-        h = doc["hourly"]
-        times = h.get("time") or ch.get("time") or []
-        if not times:
-            raw[slot] = cached
-            continue
+        if not h or h.get("time") != times:
+            # 时间轴不同（含旧日期基线）：禁止整份顶替，重建同时间轴空壳再逐列对齐
+            h = {"time": list(times)}
+            doc = {"hourly": h}
+            raw[slot] = doc
         changed = False
-        if not h.get("time"):
-            h["time"] = list(times)
-            changed = True
         for v in BM_VARS:
             col = h.get(v)
             if col and any(x is not None for x in col):
                 continue
-            aligned = _align_series(cached, times, v)
+            if v in HOUR_FALLBACK_VARS:
+                aligned = _align_series(cached, times, v)
+            else:
+                aligned = _align_series(cached, times, v, hour_fallback=False)
             if any(x is not None for x in aligned):
                 h[v] = aligned
                 changed = True
         if changed:
             raw[slot] = doc
+    # 对称兜底：仅一侧成功时另一侧已由 peer 构造，无需再读缓存
 
 
 def build_hourly(raw, need_home):
-    """把并发结果折叠成骑行的 hourly 字典，并按高程推导居家点。"""
+    """把并发结果折叠成骑行的 hourly 字典，并按高程推导居家点。
+
+    A314 时间轴契约：所有进入折叠层的列必须按时间字符串精确对齐到唯一 times，
+    禁止按索引裸拷（旧实现把不同日期的 bm:home 列直接贴到今天，造成错日结论）。
+    """
     g = {k[2:]: v for k, v in raw.items() if k.startswith("g:") and v}
     bm_ride = raw.get("bm:ride")
     if not g and not bm_ride:
         raise RuntimeError("all model fetches failed")
 
-    ref = next(iter(g.values()), None) or bm_ride
+    ref = bm_ride if (bm_ride and (bm_ride.get("hourly") or {}).get("time")) \
+        else next(iter(g.values()), None)
     times = list(ref["hourly"]["time"])
     n = len(times)
 
+    # 每个全球模型先对齐到 times，再取中位数 / 统计报雨模式数
+    g_aligned = {name: {v: _align_series(m, times, v, hour_fallback=False)
+                        for v in GLOBAL_VARS}
+                 for name, m in g.items()}
     ride = {"time": times}
     for v in GLOBAL_VARS:
-        cols = [m["hourly"][v] for m in g.values() if v in m["hourly"]]
+        cols = [g_aligned[name][v] for name in g_aligned]
         ride[v] = _median_series(cols, n) if cols else [None] * n
     # 逐时统计"几个全球模式报雨"，作为降水一致度；比 best_match 的单一 pop 字段可靠
-    pcols = [m["hourly"]["precipitation"] for m in g.values() if "precipitation" in m["hourly"]]
+    pcols = [g_aligned[name]["precipitation"] for name in g_aligned]
     ride["rain_models"] = (
         [sum(1 for c in pcols if c[i] is not None and c[i] > MODELS_WET) for i in range(n)]
         if pcols else [0] * n)
     for v in BM_VARS:
-        col = (bm_ride or {}).get("hourly", {}).get(v)
-        ride[v] = list(col) if col else [None] * n
+        ride[v] = _align_series(bm_ride, times, v, hour_fallback=False)
     for v in AQ_VARS:
-        ride[v] = _align_series(raw.get("aq"), times, v)
+        ride[v] = _align_series(raw.get("aq"), times, v, hour_fallback=False)
 
     home = {"time": times}
     for v in GLOBAL_VARS:
@@ -315,13 +370,49 @@ def build_hourly(raw, need_home):
             home[v] = list(ride[v])
     bm_home = raw.get("bm:home") or bm_ride
     for v in BM_VARS:
-        col = (bm_home or {}).get("hourly", {}).get(v)
-        home[v] = list(col) if col else list(ride[v])
+        home[v] = _align_series(bm_home, times, v, hour_fallback=False)
     for v in AQ_VARS:          # 空气质量网格约 40km，两点同格
         home[v] = list(ride[v])
     home["rain_models"] = list(ride["rain_models"])
 
+    # 早失败契约：任何列长度 != 时间轴长度立即报错，禁止静默错位进入评分/渲染
+    for tag, h in (("ride", ride), ("home", home)):
+        for k, col in h.items():
+            if k != "time" and isinstance(col, list) and len(col) != n:
+                raise RuntimeError(f"{tag}.{k} length {len(col)} != time axis {n}")
     return ride, home, len(g)
+
+
+def reconcile_bm_sources(ride_h, home_h):
+    """A314 第二层防线：同坐标 bm:ride / bm:home 语义交叉纠偏。
+
+    两点经纬度相同（同网格），若某日 10–15 点居家全报阴(code=3)而骑行点
+    UV 峰值 >=2 且有晴/多云天气码，说明居家 BM_VARS 来自陈旧或错位源 →
+    以本次同日 bm:ride 覆盖对应日的居家 BM_VARS，保证报告/窗口计划/通知同源一致。
+    """
+    rt, ht = ride_h.get("time") or [], home_h.get("time") or []
+    if rt != ht:
+        return False
+    changed = False
+    for day in sorted({t[:10] for t in rt}):
+        idx = [i for i, t in enumerate(rt)
+               if t.startswith(day) and 10 <= int(t[11:13]) <= 15]
+        rc = [ride_h["weather_code"][i] for i in idx] if idx else []
+        hc = [home_h["weather_code"][i] for i in idx] if idx else []
+        ruv = [ride_h["uv_index"][i] for i in idx] if idx else []
+        if not rc or len(rc) != len(hc):
+            continue
+        if (all(c == 3 for c in hc)
+                and any(c in SUNNY_CODES for c in rc)
+                and any(u is not None and u >= 2.0 for u in ruv)):
+            for v in BM_VARS:
+                col = ride_h.get(v)
+                if col and len(col) == len(rt):
+                    home_h[v] = list(col)
+            print(f"[A314] reconciled bm:home from bm:ride on {day} "
+                  "(overcast vs uv conflict)")
+            changed = True
+    return changed
 
 
 # ---------- 实况偏差校正 ----------
@@ -440,6 +531,9 @@ def load_pair(offline=False, need_home=True):
     # A63：单源字段抓取失败整列 None 时从缓存补洞（UV 全天 0 根因），补洞后再折叠。
     fill_bm_gaps_from_cache(raw, CACHE)
     ride_h, home_h, nmodel = build_hourly(raw, need_home)
+    # A314 第二层防线：同源同坐标交叉纠偏，杜绝「全天阴天」vs UV 柱自相矛盾
+    if need_home:
+        reconcile_bm_sources(ride_h, home_h)
     LAST_OBS = raw.get("obs")
     LAST_CMA = raw.get("cma")
     bias, note = estimate_bias(ride_h, raw.get("obs"))

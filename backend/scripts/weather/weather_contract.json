@@ -1,0 +1,36 @@
+{
+  "id": "A314-weather-timeaxis-contract",
+  "version": 1,
+  "description": "天气数据时间轴与同源一致性合同（对象×层级×链路×边界）；新增字段/链路/消费点必须登记，守卫锁死。",
+  "objects": {
+    "global_vars": ["temperature_2m", "relative_humidity_2m", "apparent_temperature", "surface_pressure", "wind_speed_10m", "wind_gusts_10m", "precipitation"],
+    "bm_vars": ["weather_code", "precipitation_probability", "uv_index", "wind_direction_10m"],
+    "aq_vars": ["us_aqi", "pm2_5", "ozone"],
+    "derived": ["rain_models"]
+  },
+  "layers": [
+    "fetch", "workflow_baseline", "gap_fill", "fold", "reconcile",
+    "score", "render", "consume", "artifact", "guard"
+  ],
+  "pipelines": [".github/workflows/scheduled.yml", ".github/workflows/refresh-report.yml"],
+  "consumers": [
+    "backend/scripts/weather/build_report.py",
+    "backend/scripts/weather/window_recheck.py",
+    "backend/scripts/weather/remind.py"
+  ],
+  "hour_fallback_allowed": ["uv_index", "precipitation_probability"],
+  "hour_fallback_forbidden": ["weather_code", "wind_direction_10m"],
+  "invariants": [
+    "single_time_axis",
+    "column_length_equals_time_axis",
+    "same_day_peer_before_stale_cache",
+    "no_whole_doc_replacement_with_different_time_axis",
+    "overcast_implies_no_uv_sunlight"
+  ],
+  "fault_injections": [
+    "bm_home_failure_with_stale_baseline",
+    "mismatched_g_model_time_axis",
+    "stale_bm_home_doc_with_wrong_time_axis",
+    "overcast_vs_uv_conflict"
+  ]
+}

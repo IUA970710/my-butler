@@ -1,0 +1,241 @@
+# -*- coding: utf-8 -*-
+"""A314 天气时间轴与同源一致性合同守卫（对象×层级×链路×边界 + 故障注入）。
+
+事故（2026-12-22）：bm:home 抓取失败 → fill_bm_gaps_from_cache 整份替换旧日期基线
+→ build_hourly 按索引裸拷列 → 12-22 拿到 11-28 天气码 [3]*6 → 报告判「全天阴天，
+无直射日照」，与当日 bm:ride 的 UV 柱（峰值 5）直接矛盾。
+
+闭环三层：入口时间轴契约 / 同源交叉纠偏 / 本守卫（合同 + 故障注入行为断言）。
+"""
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend/scripts/weather"))
+import weather_data as wd  # noqa: E402
+import window_score as ws  # noqa: E402
+import weather_report_html as rh  # noqa: E402
+
+CONTRACT = json.loads(
+    (ROOT / "backend/scripts/weather/weather_contract.json").read_text(encoding="utf-8"))
+TODAY = "2026-12-22"
+STALE = "2026-11-28"
+DAYS = [(STALE, TODAY)]
+
+
+def _times(day, hours=range(6, 23)):
+    return [f"{day}T{h:02d}:00" for h in hours]
+
+
+def _sample_doc(day, code=1, uv=1.0, pop=0.0, wdir=180.0):
+    t = _times(day)
+    h = {v: [20.0] * len(t) for v in wd.GLOBAL_VARS}
+    h["time"] = t
+    h["weather_code"] = [code] * len(t)
+    h["uv_index"] = [uv] * len(t)
+    h["precipitation_probability"] = [pop] * len(t)
+    h["wind_direction_10m"] = [wdir] * len(t)
+    return {"hourly": h}
+
+
+def _fixture_bm_home_failure():
+    """复现事故输入：bm:home 失败 + 旧日期基线缓存 + 今日 bm:ride 有直射日照。"""
+    today = _sample_doc(TODAY)
+    t = today["hourly"]["time"]
+    for i, hh in enumerate(range(6, 23)):
+        if 10 <= hh <= 15:
+            today["hourly"]["weather_code"][i] = [0, 1, 2, 1, 2, 0][hh - 10]
+            today["hourly"]["uv_index"][i] = [2.0, 4.0, 5.0, 5.0, 5.0, 3.0][hh - 10]
+    stale = _sample_doc(STALE, code=3, uv=0.0, pop=0.0, wdir=90.0)
+    aq = {"hourly": {"time": t, **{v: [80.0] * len(t) for v in wd.AQ_VARS}}}
+    raw = {"bm:ride": today, "g:model_a": _sample_doc(TODAY), "aq": aq}
+    return raw, stale, t
+
+
+def _cache_file(cache):
+    f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
+    json.dump(cache, f)
+    f.close()
+    return f.name
+
+
+def test_contract_registers_full_matrix():
+    """合同登记对象×层级×链路×边界；新增字段/链路/消费点必须同步登记。"""
+    assert CONTRACT["id"] == "A314-weather-timeaxis-contract"
+    assert set(CONTRACT["objects"]["bm_vars"]) == set(wd.BM_VARS)
+    assert set(CONTRACT["objects"]["global_vars"]) == set(wd.GLOBAL_VARS)
+    assert set(CONTRACT["objects"]["aq_vars"]) == set(wd.AQ_VARS)
+    assert set(CONTRACT["hour_fallback_allowed"]) == set(wd.HOUR_FALLBACK_VARS)
+    assert set(CONTRACT["hour_fallback_forbidden"]) == set(wd.NON_HOUR_FALLBACK_VARS)
+    assert not (set(CONTRACT["hour_fallback_allowed"]) & set(CONTRACT["hour_fallback_forbidden"]))
+    for layer in ("fetch", "workflow_baseline", "gap_fill", "fold", "reconcile",
+                  "score", "render", "consume", "artifact", "guard"):
+        assert layer in CONTRACT["layers"], f"合同缺层级 {layer}"
+    for rel in CONTRACT["pipelines"] + CONTRACT["consumers"]:
+        assert (ROOT / rel).exists(), f"合同登记了不存在的链路/消费点 {rel}"
+    expected_fi = {
+        "bm_home_failure_with_stale_baseline": "test_fault_injection_bm_home_failure_with_stale_baseline",
+        "mismatched_g_model_time_axis": "test_fault_injection_mismatched_g_model_time_axis",
+        "stale_bm_home_doc_with_wrong_time_axis": "test_fault_injection_stale_bm_home_doc_with_wrong_time_axis",
+        "overcast_vs_uv_conflict": "test_overcast_vs_uv_conflict_reconcile",
+    }
+    assert set(CONTRACT["fault_injections"]) == set(expected_fi), "合同故障注入登记不全"
+    for name, fn in expected_fi.items():
+        assert fn in globals(), f"合同登记的故障注入未实现：{name}"
+
+
+def test_fault_injection_bm_home_failure_with_stale_baseline():
+    """核心事故注入：bm:home 失败 + 旧日期基线 → 报告不得出现「全天阴天」。"""
+    raw, stale, times = _fixture_bm_home_failure()
+    assert "bm:home" not in raw, "故障注入前置：bm:home 必须缺失"
+    p = _cache_file({"bm:ride": stale, "bm:home": stale})
+    try:
+        wd.fill_bm_gaps_from_cache(raw, p)
+        ride_h, home_h, _ = wd.build_hourly(raw, True)
+        assert wd.reconcile_bm_sources(ride_h, home_h) is False, "同源数据本已一致，不该触发纠偏"
+        assert home_h["time"] == times, "折回时间轴必须等于本次抓取时间轴"
+        idx = [i for i, t in enumerate(times) if t.startswith(TODAY) and 10 <= int(t[11:13]) <= 15]
+        assert [home_h["weather_code"][i] for i in idx] == [0, 1, 2, 1, 2, 0], \
+            "居家天气码被旧日期基线污染（A314 复发）"
+        assert [home_h["uv_index"][i] for i in idx] == [2.0, 4.0, 5.0, 5.0, 5.0, 3.0]
+        adv = ws.build_advice(ws.day_stats(home_h, TODAY))
+        assert adv["overcast"] is False, "不得判全天阴天"
+        html = rh.build_html(TODAY, ride_h, home_h, {"temp": -1.2, "wind": 1.2}, "test")
+        assert "全天阴天，无直射日照" not in html, "报告仍输出与 UV 柱冲突的错误结论"
+    finally:
+        os.unlink(p)
+
+
+def test_fault_injection_mismatched_g_model_time_axis():
+    """注入时间轴偏移 1 小时的全球模型，折叠层必须按时间字符串对齐而非按索引裸拷。"""
+    raw, _, times = _fixture_bm_home_failure()
+    shifted = _sample_doc(TODAY)
+    shifted["hourly"]["time"] = [t[:11] + f"{int(t[11:13]) + 1:02d}:00" for t in times]
+    # 按偏移模型自身时间轴赋值：12:00→12.0、22:00→22.0；6:00 缺失
+    shifted["hourly"]["temperature_2m"] = [float(t[11:13]) for t in shifted["hourly"]["time"]]
+    raw = {"bm:ride": raw["bm:ride"], "g:model_b": shifted, "aq": raw["aq"]}
+    p = _cache_file({})
+    try:
+        wd.fill_bm_gaps_from_cache(raw, p)
+        ride_h, home_h, _ = wd.build_hourly(raw, True)
+        assert ride_h["time"] == times
+        assert ride_h["temperature_2m"][times.index(f"{TODAY}T06:00")] is None, \
+            "偏移模型缺失的 6 点错位填了值（时间轴契约失效）"
+        assert ride_h["temperature_2m"][times.index(f"{TODAY}T12:00")] == 12.0, \
+            "12 点取值未按时间字符串对齐（按索引错位）"
+        assert ride_h["temperature_2m"][times.index(f"{TODAY}T22:00")] == 22.0
+    finally:
+        os.unlink(p)
+
+
+def test_fault_injection_stale_bm_home_doc_with_wrong_time_axis():
+    """注入旧日期完整 bm:home doc（模拟整份顶替），折叠后不得贴到今天。"""
+    raw, stale, times = _fixture_bm_home_failure()
+    raw["bm:home"] = stale
+    p = _cache_file({"bm:ride": stale, "bm:home": stale})
+    try:
+        wd.fill_bm_gaps_from_cache(raw, p)
+        ride_h, home_h, _ = wd.build_hourly(raw, True)
+        assert home_h["time"] == times
+        idx = [i for i, t in enumerate(times) if t.startswith(TODAY) and 10 <= int(t[11:13]) <= 15]
+        assert [home_h["weather_code"][i] for i in idx] == [0, 1, 2, 1, 2, 0], \
+            "旧日期 bm:home doc 仍按列错位进入报告"
+    finally:
+        os.unlink(p)
+
+
+def test_hour_fallback_field_policy():
+    """日内周期量可同小时兜底；天气码/风向禁止跨日套用；精确命中永远优先。"""
+    today = _times(TODAY)
+    stale = {"hourly": {
+        "time": _times(STALE),
+        "uv_index": [7.0] * 17,
+        "precipitation_probability": [60.0] * 17,
+        "weather_code": [3] * 17,
+        "wind_direction_10m": [90.0] * 17,
+    }}
+    for v in CONTRACT["hour_fallback_allowed"]:
+        out = wd._align_series(stale, today, v, hour_fallback=True)
+        assert all(x is not None for x in out), f"{v} 同小时兜底失效（A302 回归）"
+    for v in CONTRACT["hour_fallback_forbidden"]:
+        out = wd._align_series(stale, today, v, hour_fallback=False)
+        assert all(x is None for x in out), f"{v} 跨日天气码/风向套用未禁（A314 复发）"
+    exact = {"hourly": {"time": [f"{STALE}T12:00", f"{TODAY}T12:00"],
+                        "weather_code": [3, 1]}}
+    assert wd._align_series(exact, [f"{TODAY}T12:00"], "weather_code",
+                            hour_fallback=False) == [1], "精确命中必须优先"
+
+
+def test_overcast_vs_uv_conflict_reconcile():
+    """第二层防线：同坐标阴天 vs 直射 UV 冲突时以同日 bm:ride 纠偏，不误伤真阴天。"""
+    raw, _, times = _fixture_bm_home_failure()
+    p = _cache_file({})
+    try:
+        wd.fill_bm_gaps_from_cache(raw, p)
+        ride_h, home_h, _ = wd.build_hourly(raw, True)
+        # 故障注入：把 home 改成旧日期阴天码，保留 UV 非 0 以外的同源量
+        bad = wd._align_series({"hourly": {"time": _times(STALE),
+                                        "weather_code": [3] * 17}},
+                            times, "weather_code", hour_fallback=True)
+        home_h["weather_code"] = bad
+        assert ws.build_advice(ws.day_stats(home_h, TODAY))["overcast"] is True
+        assert wd.reconcile_bm_sources(ride_h, home_h) is True, "未检测到阴天 vs UV 冲突"
+        assert ws.build_advice(ws.day_stats(home_h, TODAY))["overcast"] is False
+        # 真阴天：两边都 code=3、UV=0，不得误纠偏
+        ride_h2, home_h2, _ = wd.build_hourly(_fixture_bm_home_failure()[0], True)
+        for h in (ride_h2, home_h2):
+            idx = [i for i, t in enumerate(times)
+                   if t.startswith(TODAY) and 10 <= int(t[11:13]) <= 15]
+            for i in idx:
+                h["weather_code"][i] = 3
+                h["uv_index"][i] = 0.0
+        assert wd.reconcile_bm_sources(ride_h2, home_h2) is False, "真阴天被误纠偏"
+    finally:
+        os.unlink(p)
+
+
+def test_all_consumers_share_same_reconciled_pipeline():
+    """报告/计划/复核/提醒四个消费点必须共用 load_pair → 纠偏口径单一源。"""
+    src = (ROOT / "backend/scripts/weather/weather_data.py").read_text(encoding="utf-8")
+    assert "fill_bm_gaps_from_cache(raw, CACHE)" in src
+    assert "ride_h, home_h, nmodel = build_hourly(raw, need_home)" in src
+    assert "reconcile_bm_sources(ride_h, home_h)" in src
+    assert "if need_home:" in src
+    for rel in CONTRACT["consumers"]:
+        code = (ROOT / rel).read_text(encoding="utf-8")
+        assert "load_pair(" in code, f"{rel} 绕过 load_pair，会拿到未纠偏数据"
+    br = (ROOT / "backend/scripts/weather/build_report.py").read_text(encoding="utf-8")
+    assert "reconcile_bm_sources" in br, "build_report 未 re-export 同源纠偏函数"
+
+
+def _artifact_conflict(html, plan=None):
+    """纯函数：定稿 HTML 与窗口计划是否出现「全天阴天」+ 直射 UV 并存。"""
+    import re
+    conflict = False
+    if "全天阴天，无直射日照" in html:
+        i = html.find("紫外线指数")
+        seg = html[i:html.find("</table>", i)] if i >= 0 else ""
+        vals = [float(x) for x in re.findall(r'text-align:center;">([0-9.]+)</div>', seg)]
+        conflict = any(v >= 2.0 for v in vals)
+    if plan and "全天阴天" in (plan.get("dry", {}).get("reason") or "") \
+            and plan.get("dry", {}).get("sunny"):
+        conflict = True
+    return conflict
+
+
+def test_artifact_no_overcast_uv_conflict():
+    """产物守卫 + 故障注入：真实产物不得冲突；注入本次事故样本必须能拦住。"""
+    import re
+    html = (ROOT / "backend/data/reports/weather.html").read_text(encoding="utf-8")
+    plan_path = ROOT / "backend/data/reports/weather_plan.json"
+    plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.exists() else None
+    assert not _artifact_conflict(html, plan), \
+        "产物出现「全天阴天」与 UV>=2 冲突——云端未按 A314 重算（A314 复发）"
+    # 故障注入：把真实 HTML 的晾晒副文案改成事故文案，保留 UV 柱，守卫必须红灯
+    broken = re.sub(r'有日照、湿度[^<]*|云量偏多，日照不足|湿度偏高，不易晾干',
+                    '全天阴天，无直射日照', html, count=1)
+    assert "全天阴天，无直射日照" in broken and _artifact_conflict(broken), \
+        "产物守卫无法拦住 A314 事故样本（假绿）"

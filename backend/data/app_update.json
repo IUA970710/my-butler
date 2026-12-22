@@ -1,8 +1,8 @@
 {
-  "versionCode": 153,
-  "versionName": "0.4.32",
+  "versionCode": 154,
+  "versionName": "0.4.33",
   "asset": "haodong.apk",
-  "sha256": "d4fd299dc10e852df5249fbfa1a6028a161ffa0be8535d23d17d3f2ece20a98b",
-  "size": 13014877,
-  "notes": "首页任务卡/入口/按钮+黄金页字号按 Design System 收敛；全量守卫与真预览快照已验证"
+  "sha256": "ba735638cfc0e91eccfa35e6cb3d35238fbf98a53d2bf0e612870d1f84d332e6",
+  "size": 13014873,
+  "notes": "本地产物路径 apk/hengxu/衡序.apk；真断链键（仓库名/asset名/更新URL）保持，APP 检查更新零影响"
 }

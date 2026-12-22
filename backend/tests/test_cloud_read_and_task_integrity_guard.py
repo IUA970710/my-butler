@@ -23,7 +23,7 @@ def test_cloud_read_tool_encapsulates_all_read_paths():
 
 
 def test_integrity_checker_catches_real_a58_damage():
-    """自检必须能抓到：丢任务 / 改 command / 关 notify / 改 defaults。"""
+    """自检必须能抓到：改 command / 关 notify / 改 defaults（A315：丢任务仅警告，不 BLOCK）。"""
     import importlib.util
     spec = importlib.util.spec_from_file_location(
         "check_cloud_tasks", ROOT / "tools" / "check_cloud_tasks.py")
@@ -36,9 +36,12 @@ def test_integrity_checker_catches_real_a58_damage():
     local_cfg = _json.loads((ROOT / "backend" / "config" / "tasks.json").read_text(encoding="utf-8"))
     victim = next(t["id"] for t in local_cfg["tasks"]
                   if t["id"] not in ("weather_daily", "etf_daily"))
-    for frag in ("丢失任务: %s" % victim, "etf_daily.command", "notify=false",
+    for frag in ("etf_daily.command", "notify=false",
                  "defaults.notify", "defaults.grace_min"):
         assert frag in found, "完整性检查器漏检 %s" % frag
+    # A315：用户 APP 有权删任务（A75/A78）——丢失只 WARN，不 BLOCK，不补回
+    assert "WARN 云端已无任务" in found, \
+        "丢任务应仅警告，不得以 BLOCK 逼 AI 补回用户已删任务"
     # 一致时不许误报
     assert mod.check(local, json.loads(json.dumps(local))) == []
 

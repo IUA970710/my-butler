@@ -178,8 +178,10 @@ def push(repo, branch, message, files, tok, skip_ci=False, dry_run=False, delete
         if not allow_cloud_drift:
             raise RuntimeError(
                 '云端任务文件已被 APP 改写，本地副本陈旧，拒绝覆盖：%s。'
-                '请先把云端最新版 tasks.json 同步到本地再改；确需覆盖加 --allow-cloud-drift。' % detail)
-        log('WARN: 显式放行云端漂移：%s' % detail)
+                'A315：正确处置=把云端最新版 tasks.json 同步到本地（以云端为准），'
+                '禁止用本地覆盖删除用户 APP 新增的任务。'
+                '确需覆盖必须人工确认差异内容后再加 --allow-cloud-drift。' % detail)
+        log('WARN: 显式放行云端漂移（A315 高风险，须人工确认差异非用户任务）：%s' % detail)
 
     # 1.5) A263 PII 门禁：blob 上传前逐文件扫描，命中即拒绝（非 warn）。
     #      仅扫本次要推的文件，不去全树，避免历史豁免文件的旧值误伤。

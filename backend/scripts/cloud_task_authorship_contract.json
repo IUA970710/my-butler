@@ -1,0 +1,40 @@
+{
+  "id": "A315-cloud-task-authorship",
+  "date": "2026-12-22",
+  "title": "云端任务唯一写入方=用户APP；集合差异只警告不阻塞，禁止本地覆盖",
+  "incident": {
+    "when": "2026-12-21 12:41Z 用户APP新增 custom-mxwserda(0 12 * * * 天气日报)，13:38Z 我出包误删",
+    "root_cause": "check_cloud_tasks 把云端多出的 custom 任务判为'APP误写'BLOCK → 我加 --allow-cloud-drift 用本地5项覆盖云端6项 → 用户任务被静默删除",
+    "why_wrong": "A78 云端是唯一权威，本地只是副本；集合差异不是异常，反向覆盖才是异常"
+  },
+  "matrix": {
+    "objects": [
+      "custom-* 用户APP新建任务（任意预设/时间）",
+      "base 任务 weather_daily/etf_daily/flight_*",
+      "flight_return 用户可选任务",
+      "defaults 工程字段"
+    ],
+    "operations": ["APP新增", "APP删除", "APP启停", "APP改时间", "本地陈旧副本推送"],
+    "layers": ["完整性巡检 check_cloud_tasks", "漂移检测 git_atomic_push", "发布门禁 release_gate/release_local", "误删恢复"],
+    "boundaries": ["用户新增不得判BLOCK", "用户删除不得补回", "集合差异只警告", "工程字段被改必须BLOCK", "notify=false必须BLOCK", "漂移拒绝覆盖+提示以云端为准"]
+  },
+  "invariants": [
+    "云端多出 custom-* 任务 → WARN 而非 BLOCK，提示同步到本地",
+    "云端缺少 custom-* 任务 → WARN 而非 BLOCK，提示勿补回",
+    "交集任务的 command/cwd/expect/notify/tags 等工程字段被改 → BLOCK",
+    "notify=false → BLOCK",
+    "defaults 被改 → BLOCK",
+    "git_atomic_push 漂移时默认拒绝，提示以云端为准同步本地",
+    "误删恢复必须原样从历史 commit 取回，禁止手工重建任务定义"
+  ],
+  "fault_injections": [
+    "user_added_custom_task_only_in_cloud_must_not_block",
+    "user_deleted_custom_task_only_in_local_must_not_block",
+    "engineering_field_changed_must_block",
+    "notify_false_must_block",
+    "drift_message_must_say_sync_from_cloud"
+  ],
+  "guards": [
+    "backend/tests/test_cloud_task_authorship_guard.py"
+  ]
+}

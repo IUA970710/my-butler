@@ -41,21 +41,49 @@ DEFAULT_FIELDS = ("timezone", "timeout_sec", "retry", "retry_delay_sec",
 # 与 A75 watchdog 同一铁律——守卫把用户删掉的任务写死成必备 = 复活 BUG。
 USER_MANAGED_OPTIONAL_TASKS = ("flight_return",)
 
+# A315（2026-12-22）：云端任务集合的差异，一律是"用户 APP 的合法写入"，不是异常。
+# 事故：12-21 用户 APP 新增 12:00 天气任务 custom-mxwserda，本工具报"云端多出任务"
+# → 我误判为 APP 误写 → 用 --allow-cloud-drift 推本地 5 项覆盖云端 → 用户任务被删。
+# 根因：本地副本不是权威（A78 云端才权威），集合差异不该 BLOCK，更不该逼人覆盖。
+# 铁律：任务 id 以 "custom-" 开头 = APP 新建；base 任务（weather_daily/etf_daily/
+# flight_*）的增删同样属用户 APP 权限——全部只警告、不 BLOCK，且必须提示"以云端为准
+# 同步到本地"，禁止反向覆盖。真正的异常只有：工程字段被改 / notify 被关 / defaults 被改。
+USER_CREATED_ID_PREFIX = "custom-"
+BASE_TASK_IDS = ("weather_daily", "etf_daily", "flight_2330")
+
+
+def _is_user_managed(tid: str) -> bool:
+    """任务集合差异是否属用户 APP 合法写入（不可判为异常）。"""
+    return (tid.startswith(USER_CREATED_ID_PREFIX)
+            or tid in USER_MANAGED_OPTIONAL_TASKS
+            or tid in BASE_TASK_IDS or tid.startswith("flight_"))
+
 
 def check(local: dict, cloud: dict) -> list[str]:
-    """按语义比对两份 tasks.json，返回问题列表（空=一致）。纯函数，可单测。"""
+    """按语义比对两份 tasks.json，返回问题列表（空=一致）。纯函数，可单测。
+
+    A315：集合差异只警告、不 BLOCK（用户 APP 是唯一写入方 A78）；
+    仅"工程字段被改 / notify 关闭 / defaults 被改"才是真异常，必须 BLOCK。
+    警告用 WARN 前缀，main() 区分区分对待：BLOCK 阻塞发布，WARN 提示同步。
+    """
     problems: list[str] = []
     lt = {t.get("id"): t for t in local.get("tasks", [])}
     ct = {t.get("id"): t for t in cloud.get("tasks", [])}
 
-    # A78：用户 APP 有权增删任务。被用户删除的可选任务不算"丢失"；
-    # 被用户新增的任务也不算"多出"，但工程字段仍要校验（见下方交集检查）。
-    optional = set(USER_MANAGED_OPTIONAL_TASKS)
-    for tid in sorted((set(lt) - set(ct)) - optional):
-        problems.append("云端丢失任务: %s" % tid)
-    for tid in sorted((set(ct) - set(lt)) - optional):
-        problems.append("云端多出任务: %s（可能是 APP 误写）" % tid)
+    # A78/A315：用户 APP 有权增删任务，云端是权威。集合差异一律不阻塞发布。
+    for tid in sorted(set(lt) - set(ct)):
+        if _is_user_managed(tid):
+            problems.append("WARN 云端已无任务 %s（用户 APP 删除，以云端为准，勿补回）" % tid)
+        else:
+            problems.append("云端丢失任务: %s" % tid)
+    for tid in sorted(set(ct) - set(lt)):
+        if _is_user_managed(tid):
+            problems.append("WARN 云端多出任务 %s（用户 APP 新增，以云端为准，同步到本地）" % tid)
+        else:
+            problems.append("云端多出任务: %s（来源不明，需人工确认）" % tid)
 
+    # 工程字段校验：仅对"两边都有"的任务做。云端独有任务（用户新建）的工程字段
+    # 由 APP 的预设模板生成（A58/A115），本地没有基线可比，跳过。
     for tid in sorted(set(lt) & set(ct)):
         l, c = lt[tid], ct[tid]
         for field in ENGINEERING_FIELDS:
@@ -107,10 +135,14 @@ def main(argv=None) -> int:
     if a.offline_selftest:
         bad = _bad_sample(local)
         found = check(local, bad)
-        needed = ("云端丢失任务: flight_0100", "etf_daily.command 被改",
-                  "weather_daily.notify=false", "defaults.notify 被改",
-                  "defaults.grace_min 被改")
+        needed = ("etf_daily.command 被改", "weather_daily.notify=false",
+                  "defaults.notify 被改", "defaults.grace_min 被改")
         missing = [n for n in needed if not any(n in p for p in found)]
+        # A315：丢任务只 WARN 不 BLOCK，自检必须同时验证"警告存在且非 BLOCK"
+        victim = next(t["id"] for t in local["tasks"]
+                      if t["id"] not in ("weather_daily", "etf_daily"))
+        if not any(p.startswith("WARN ") and victim in p for p in found):
+            missing.append("WARN 丢失任务: %s" % victim)
         ok = not missing
         print("[offline-selftest] 检出 %d 项差异，必备项缺失: %s" % (len(found), missing or "无"))
         for p in found:
@@ -127,14 +159,18 @@ def main(argv=None) -> int:
         return 2
 
     problems = check(local, cloud)
-    if problems:
-        print("CHECK_FAIL: 云端 tasks.json 与本地权威版存在 %d 处实质差异：" % len(problems))
-        for p in problems:
+    blocks = [p for p in problems if not p.startswith("WARN ")]
+    warns = [p for p in problems if p.startswith("WARN ")]
+    for p in warns:
+        print("  WARN", p)
+    if blocks:
+        print("CHECK_FAIL: 云端 tasks.json 工程字段被破坏（%d 处）：" % len(blocks))
+        for p in blocks:
             print("  BLOCK", p)
-        print("→ APP 同步或他人写入破坏了工程字段；推回本地权威版后再发布。")
+        print("→ 工程字段（command/notify/defaults）被改属真异常；修好后发布。")
         return 2
-    print("CHECK_OK: 云端 tasks.json 与本地权威版语义一致（%d 个任务，工程字段完整）"
-          % len(local.get("tasks", [])))
+    print("CHECK_OK: 云端 tasks.json 工程字段完整（本地 %d 项 / 云端 %d 项，集合差异 %d 条仅警告）"
+          % (len(local.get("tasks", [])), len(cloud.get("tasks", [])), len(warns)))
     return 0
 
 

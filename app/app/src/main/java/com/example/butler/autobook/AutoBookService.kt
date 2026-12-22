@@ -34,11 +34,13 @@ class AutoBookService : AccessibilityService() {
         val pkg: String,
         val windowId: Int,
         val attempt: Int,
-        val minConfidence: Int
+        val minConfidence: Int,
+        val source: AccessibilityNodeInfo? = null
     )
 
     private val rates = ConcurrentHashMap<String, RateState>()
     private val skippedLimiter = ConcurrentHashMap<String, Long>()
+    private val traceLimiter = ConcurrentHashMap<String, Long>()
     private val toastHandler = Handler(Looper.getMainLooper())
     private val captureHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r ->
@@ -52,6 +54,19 @@ class AutoBookService : AccessibilityService() {
     private fun hint(msg: String) {
         if (!AutoBookStore.toastEnabled(this)) return
         toastHandler.post { Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show() }
+    }
+
+    /** 服务运行轨迹（同阶段 20 秒内只写一次，避免高频事件刷屏；不含金额与账户文本）。 */
+    private fun trace(stage: String, detail: String = "") {
+        val key = "$stage|$detail"
+        val now = System.currentTimeMillis()
+        synchronized(traceLimiter) {
+            val last = traceLimiter[key] ?: 0L
+            if (now - last < 20_000L) return
+            traceLimiter[key] = now
+            if (traceLimiter.size > 100) traceLimiter.clear()
+        }
+        AutoBookStore.recordTrace(this, stage, detail)
     }
 
     private fun money(v: Double): String =
@@ -87,6 +102,7 @@ class AutoBookService : AccessibilityService() {
         super.onServiceConnected()
         AutoBookStore.setServiceConnected(this, true)
         overlay = AutoBookOverlay(this)
+        trace("服务已连接", "overlay=${AutoBookStore.overlayEnabled(this)}")
     }
 
     override fun onDestroy() {
@@ -114,17 +130,25 @@ class AutoBookService : AccessibilityService() {
         if (pkg.isBlank() || pkg == packageName || AutoBookWindowGate.isNoisePackage(pkg)) return
         val cfg = AutoBookStore.config(this)
         if (pkg !in cfg.packages) return
+        trace("收到白名单事件", "$pkg w=${event.windowId}")
         if (!coarseAllow(pkg)) return
 
-        val probe = WindowProbe(pkg, event.windowId, 0, cfg.minConfidence)
+        val probe = WindowProbe(pkg, event.windowId, 0, cfg.minConfidence, event.source)
         val token = ++probeToken
         captureHandler.postDelayed({ verifyAndCapture(probe, token) }, WINDOW_RETRY_MS)
     }
 
-    /** 延迟重读 + 包名/windowId 双校验；不匹配则重试，仍不匹配静默丢弃（绝不写假诊断）。 */
+    /**
+     * 延迟重读 + 包名/windowId 双校验。
+     * 窗口 ID 不一致时先重试；重试耗尽后只要根节点包名仍等于事件包名，说明读到的就是目标 App
+     * （HyperOS/MIUI 上 windowId 映射常不同），放行并留轨迹；包名不同才拒读，绝不误读别的应用。
+     */
     private fun verifyAndCapture(probe: WindowProbe, token: Long) {
         if (token != probeToken) return
-        val root = try { rootInActiveWindow } catch (_: Exception) { null }
+        var root = try { rootInActiveWindow } catch (_: Exception) { null }
+        if (root == null && probe.attempt > 0) {
+            root = try { probe.source } catch (_: Exception) { null }
+        }
         val rootPkg = try { root?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
         val rootWindowId = try { root?.windowId ?: -1 } catch (_: Exception) { -1 }
         if (!AutoBookWindowGate.matches(probe.pkg, probe.windowId, rootPkg, rootWindowId)) {
@@ -132,17 +156,30 @@ class AutoBookService : AccessibilityService() {
                 captureHandler.postDelayed({
                     verifyAndCapture(probe.copy(attempt = probe.attempt + 1), token)
                 }, WINDOW_RETRY_MS)
+                return
             }
-            return
+            if (AutoBookWindowGate.sameApp(probe.pkg, rootPkg)) {
+                trace("窗口ID差异已放行", "${probe.pkg} ev=${probe.windowId} root=$rootWindowId")
+            } else {
+                trace("拒读非目标窗口", "ev=${probe.pkg}:${probe.windowId} root=$rootPkg:$rootWindowId")
+                return
+            }
+        } else {
+            trace("窗口校验通过", "${probe.pkg} w=$rootWindowId")
         }
         val captureLines = collectLines(root)
         if (captureLines.isEmpty()) {
+            trace("窗口无节点", "${probe.pkg} root=$rootPkg")
             recordSkippedOnce(probe.pkg, "未读到窗口节点（App 可能屏蔽无障碍或页面为空白）", "")
             return
         }
         val lines = captureLines.map { it.text }
         val signature = lines.joinToString("|").hashCode().toString()
-        if (!fineAllow(probe.pkg, signature)) return
+        if (!fineAllow(probe.pkg, signature)) {
+            trace("节流跳过", "${probe.pkg} 节点=${captureLines.size}")
+            return
+        }
+        trace("开始解析", "${probe.pkg} 节点=${captureLines.size}")
 
         val items = AssetStore.load(this)
         // 第一重过滤：手动账户不进入规则候选，绝不产生 delta。

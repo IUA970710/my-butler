@@ -29,13 +29,16 @@ object AutoBookStore {
     private const val KEY_OVERLAY = "overlay_enabled"
     private const val KEY_CONFIRM = "confirm_before_commit"
     private const val KEY_SNAPSHOT_MIGRATED = "snapshot_migrated_v2"
+    private const val KEY_SNAPSHOT_MIGRATED_V3 = "snapshot_migrated_v3"
     private const val KEY_REVISION = "revision"
     private const val KEY_SERVICE_UP = "service_up"
+    private const val KEY_TRACE = "trace"
     private const val RS = "\u0001"
     private const val FS = "\u0002"
     private const val DS = "\u0003"
     private const val MAX_TXNS = 500
     private const val MAX_SKIPPED = 60
+    private const val MAX_TRACE = 40
     private val LOCK = Any()
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -49,12 +52,15 @@ object AutoBookStore {
         var pkgs = p.getString(KEY_PACKAGES, null).orEmpty()
             .split(RS).filter { it.isNotBlank() }.map { dec(it) }.toSet()
             .ifEmpty { AutoBookRules.DEFAULT_PROFILES.map { it.packageName }.toSet() }
-        // 升级迁移：老白名单补入资产快照 App（东方财富 / 支付宝基金），只做一次，用户仍可自行移除。
-        if (!p.getBoolean(KEY_SNAPSHOT_MIGRATED, false)) {
+        // 升级迁移：老白名单补入六类资产快照 App（东方财富 / 支付宝基金 / 中行 / 美团 / 京东 / 抖音），
+        // 只做一次，用户仍可自行移除；v2 迁移标志已存在的用户也补一次，避免白名单被清窄后静默。
+        val needV3 = !p.getBoolean(KEY_SNAPSHOT_MIGRATED_V3, false)
+        if (!p.getBoolean(KEY_SNAPSHOT_MIGRATED, false) || needV3) {
             pkgs = pkgs + AutoBookSnapshot.RULES.map { it.packageName } + "com.boc"
             prefs(ctx).edit()
                 .putString(KEY_PACKAGES, pkgs.joinToString(RS) { enc(it) })
-                .putBoolean(KEY_SNAPSHOT_MIGRATED, true).apply()
+                .putBoolean(KEY_SNAPSHOT_MIGRATED, true)
+                .putBoolean(KEY_SNAPSHOT_MIGRATED_V3, true).apply()
         }
         return AutoBookConfig(
             enabled = p.getBoolean(KEY_ENABLED, false),
@@ -176,6 +182,26 @@ object AutoBookStore {
 
     fun clearSkipped(ctx: Context) {
         prefs(ctx).edit().remove(KEY_SKIPPED).apply(); bumpRevision(ctx)
+    }
+
+    /** 服务运行轨迹：只记事件包名/窗口 ID/阶段，不含金额或账户文本，便于静默时定位链路断点。 */
+    fun recordTrace(ctx: Context, stage: String, detail: String = "") {
+        synchronized(LOCK) {
+            val cur = parseSkipped(prefs(ctx).getString(KEY_TRACE, null).orEmpty())
+            val next = (listOf(SkippedEvent(System.currentTimeMillis(), stage, detail.take(120), "")) + cur)
+                .take(MAX_TRACE)
+            prefs(ctx).edit().putString(KEY_TRACE, next.joinToString(RS) {
+                listOf(it.ts.toString(), enc(it.packageName), enc(it.reason), enc(it.evidence)).joinToString(FS)
+            }).apply()
+        }
+    }
+
+    fun loadTrace(ctx: Context): List<SkippedEvent> = synchronized(LOCK) {
+        parseSkipped(prefs(ctx).getString(KEY_TRACE, null).orEmpty())
+    }
+
+    fun clearTrace(ctx: Context) {
+        prefs(ctx).edit().remove(KEY_TRACE).apply(); bumpRevision(ctx)
     }
 
     /** 仅清自动流水记录，不动 AssetStore 余额（调试用）。 */

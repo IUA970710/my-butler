@@ -74,11 +74,13 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
     val accounts = AssetStore.load(ctx)
     val txns = AutoBookStore.loadTxns(ctx)
     val skipped = AutoBookStore.loadSkipped(ctx)
+    val trace = AutoBookStore.loadTrace(ctx)
     val serviceOn = AutoBookService.isEnabled(ctx)
     val connected = AutoBookStore.isServiceConnected(ctx)
     var newPkg by remember { mutableStateOf("") }
     var showEvidence by remember { mutableStateOf<String?>(null) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    var showTrace by remember { mutableStateOf(true) }
     var statMonth by remember { mutableStateOf(true) }
 
     fun toggleService() {
@@ -371,6 +373,27 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                                 Text("去重键：${tx.dedupKey.take(20)}", color = t.Sub, fontSize = 11.sp, fontFamily = t.Font)
                             }
                         }
+                    }
+                }
+            }
+
+            Section(t, "服务运行诊断（${trace.size}）") {
+                StatusRow(t, "无障碍服务进程", if (connected) "已连接" else "未连接（覆盖安装后需开关一次无障碍）", connected)
+                Text("仅记录最近收到的白名单事件与链路阶段，不含金额与账户名；完全静默时看这里定位断点。",
+                    color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(if (showTrace) "收起" else "展开最近 ${trace.size} 条", color = t.Acc, fontSize = 12.sp,
+                    fontFamily = t.Font, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { showTrace = !showTrace })
+                if (showTrace) {
+                    trace.take(20).forEach { s ->
+                        val fmt = SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date(s.ts))
+                        Text("$fmt ${s.packageName}${if (s.reason.isNotBlank()) " · ${s.reason}" else ""}",
+                            color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
+                    }
+                    if (trace.isNotEmpty()) {
+                        Text("清空运行轨迹", color = t.EditorDeleteFg, fontSize = 11.sp, fontFamily = t.Font,
+                            modifier = Modifier.clickable { AutoBookStore.clearTrace(ctx); refresh() })
                     }
                 }
             }

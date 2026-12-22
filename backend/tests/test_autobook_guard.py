@@ -151,10 +151,13 @@ def test_window_gate_prevents_cross_window_misread():
     assert (AB / "AutoBookWindowGate.kt").exists()
     gate = _s(AB / "AutoBookWindowGate.kt")
     assert 'fun matches(' in gate and 'fun isNoisePackage(' in gate
+    assert 'fun sameApp(' in gate
     svc = _s(AB / "AutoBookService.kt")
     assert 'AutoBookWindowGate.matches(' in svc
+    assert 'AutoBookWindowGate.sameApp(' in svc
     assert 'AutoBookWindowGate.isNoisePackage(' in svc
     assert 'rootInActiveWindow' in svc and 'WINDOW_RETRY_MS' in svc
+    assert 'event.source' in svc
 
 
 def test_settings_switches_refresh_immediately():
@@ -182,4 +185,10 @@ def test_diagnostics_never_silent_on_capture_failure():
     assert '未读到窗口节点' in svc
     assert 'COLLECT_GAP_MS' in svc and 'fineAllow(' in svc
     assert 'showReceipt(' in svc and 'showConfirm(' in svc
+    assert 'AutoBookStore.recordTrace(' in svc
+    store = _s(AB / "AutoBookStore.kt")
+    assert 'fun recordTrace(' in store and 'fun loadTrace(' in store
+    assert 'KEY_SNAPSHOT_MIGRATED_V3' in store
+    screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    assert '服务运行诊断' in screen and 'AutoBookStore.loadTrace(' in screen
 

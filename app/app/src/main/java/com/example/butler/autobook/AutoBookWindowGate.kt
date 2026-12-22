@@ -26,6 +26,16 @@ object AutoBookWindowGate {
         return true
     }
 
+    /**
+     * 严格同窗判断之后的兜底放行条件：读到的根节点包名就是事件目标 App。
+     *
+     * MIUI/HyperOS 上 AccessibilityEvent.windowId 与 rootInActiveWindow.windowId
+     * 常因窗口令牌映射不同而天然不等；只要包名一致，读到的文本就属于目标 App，
+     * 不会误读衡序自身或桌面弹窗，应当放行并记录一次窗口 ID 差异轨迹。
+     */
+    fun sameApp(eventPkg: String, rootPkg: String?): Boolean =
+        eventPkg.isNotBlank() && !rootPkg.isNullOrBlank() && rootPkg == eventPkg
+
     /** 噪声窗口包名（非目标内容）：系统 UI、输入法、权限控制器、桌面/启动器。 */
     fun isNoisePackage(pkg: String): Boolean {
         val p = pkg.lowercase()

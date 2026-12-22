@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-LEDGER = ROOT / 'docs' / '昊动APP路线图与进度台账.md'
+LEDGER = ROOT / 'docs' / '衡序APP路线图与进度台账.md'
 HIST = ROOT / 'docs' / '台账历史' / '2026-11-28-第0节归档.md'
 HANDOFF = ROOT / 'tools' / 'handoff.py'
 PUSH = ROOT / 'tools' / 'git_atomic_push.py'

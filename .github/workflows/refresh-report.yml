@@ -1,6 +1,6 @@
 name: Refresh Report (APP pull-to-refresh)
 
-# 昊动 APP 天气/ETF/机票三页报告：用最新数据源重新采集并重建报告，
+# 衡序 APP 天气/ETF/机票三页报告：用最新数据源重新采集并重建报告，
 # 结果写回 backend/data/reports/*.html 并 commit；APP 拉到新 HTML 即显示新更新时间。
 #
 # 【2026-11-28 用户拍板的刷新分工】

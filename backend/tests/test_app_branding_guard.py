@@ -8,7 +8,7 @@
 图标质量事故：源图主体仅占画布 67%，直接缩放会让 xxxhdpi 192 的灰色方形只剩
 126px → 桌面发虚。修法：先裁紧主体填满画布（占比 90%+）再一次性 LANCZOS 缩放，
 并轻度锐化。本守卫锁定：
-  1. Manifest application + activity 两处 label 都是「衡序」，无残留「昊动」
+  1. Manifest application + activity 两处 label 都是「衡序」，无残留旧名
   2. 无 android:roundIcon（否则厂商桌面套圆形遮罩切掉灰色方形）
   3. 5 档 mipmap/ic_launcher.png 齐全，尺寸精确（48/72/96/144/192）
   4. xxxhdpi 文件 ≥ 45KB（主体裁紧+细节保留的代理指标，防发虚回退）
@@ -85,7 +85,7 @@ def test_no_old_brand_in_user_visible_source():
     for p in list((app / "java").rglob("*.kt")) + list((app / "res").rglob("*.xml")):
         if "昊动" in p.read_text(encoding="utf-8", errors="replace"):
             hits.append(str(p.relative_to(ROOT)))
-    assert not hits, "用户可见源码仍有旧名昊动：%s" % hits
+    assert not hits, "用户可见源码仍有旧品牌名：%s" % hits
     # 关键文案点必须在位
     home = (app / "java" / "com" / "example" / "butler" / "ui" / "ScreensHome.kt").read_text(encoding="utf-8")
     assert 'R.drawable.hengxu_logo' in home and 'contentDescription = "衡序' in home, "首页顶部品牌标题不是衡序艺术字（A183 点击切换日夜）"
@@ -122,7 +122,7 @@ def test_notification_icons_are_hengxu_not_old_haodong():
     assert not old.exists(), "遗留旧版黄色笑脸 ic_launcher_foreground.png 未删除"
     # 4. 通知渠道描述必须刷新（原逻辑只在渠道不存在时创建，旧描述"昊动"永久残留）
     assert "manager.createNotificationChannel(keep)" in notifier, \
-        "前台渠道未强制重建，旧版『昊动』描述会残留"
+        "前台渠道未强制重建，旧版品牌描述会残留"
     # 5. 通知图标生成工具固化
     tool = ROOT / "tools" / "make_notification_icons.py"
     assert tool.exists(), "通知图标生成工具缺失"

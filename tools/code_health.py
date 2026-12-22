@@ -237,7 +237,7 @@ def scan_ci_cloud():
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="昊动代码健康哨兵")
+    ap = argparse.ArgumentParser(description="衡序代码健康哨兵")
     ap.add_argument("--cloud", action="store_true", help="追加当日 CI 构建有效率（联网只读）")
     ap.add_argument("--json", action="store_true", help="仅输出 JSON")
     ap.add_argument("--update-baseline", action="store_true", help="把当前指标写为新基线")

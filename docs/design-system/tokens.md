@@ -1,4 +1,4 @@
-# 昊动 · 设计令牌（Design Tokens）
+# 衡序 · 设计令牌（Design Tokens）
 
 > 单一真源。所有 UI（APP WebView 报告、邮件、Compose 原生）的颜色 / 字号 / 间距 / 圆角
 > 都必须从这里取值，禁止在业务代码里硬编码新色值。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把本地 WorkBuddy 定时任务的结果推送到「昊动」APP 的通知通道。
+"""把本地 WorkBuddy 定时任务的结果推送到「衡序」APP 的通知通道。
 
 用法示例：
     python "C:/Users/MyUser/WorkBuddy/_shared/push_phone_notice.py" \

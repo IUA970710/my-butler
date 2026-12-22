@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""昊动 APP L1 真机冒烟巡检（零期望巡检）。
+"""衡序 APP L1 真机冒烟巡检（零期望巡检）。
 
 设计原则：
 - 只依赖 adb（platform-tools），不装 Java / Android SDK / uiautomator2。
@@ -117,7 +117,7 @@ def build_report(results: list[dict[str, str]], out_dir: Path, meta: dict[str, s
     meta_rows = "".join(f"<li>{html.escape(k)}：{html.escape(v)}</li>" for k, v in meta.items())
     doc = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>昊动 APP L1 冒烟报告</title><style>
+<title>衡序 APP L1 冒烟报告</title><style>
 body{{background:#14191D;color:#E6EBE9;font-family:system-ui,-apple-system,sans-serif;margin:0;padding:20px;line-height:1.6}}
 h1{{font-size:20px;color:#2FB89A}} h2{{font-size:16px;color:#A8B5B4}}
 table{{width:100%;border-collapse:collapse;font-size:14px;margin-top:12px}}
@@ -125,7 +125,7 @@ th,td{{border:1px solid #2B363C;padding:8px;text-align:left;vertical-align:top}}
 th{{background:#1D2429}} .sum{{color:#A8B5B4;font-size:14px}}
 ul{{color:#A8B5B4;font-size:13px}} a{{color:#2FB89A}}
 </style></head><body>
-<h1>昊动 APP · L1 真机冒烟巡检</h1>
+<h1>衡序 APP · L1 真机冒烟巡检</h1>
 <p class="sum">生成时间：{stamp}　|　通过 <b style="color:#3ED1A8">{counts[STATUS_PASS]}</b>　失败 <b style="color:#FF6B6B">{counts[STATUS_FAIL]}</b>　未跑 <b style="color:#98A5A6">{counts[STATUS_SKIP]}</b></p>
 <ul>{meta_rows}</ul>
 <h2>检查项</h2>
@@ -299,7 +299,7 @@ def self_test(out_dir: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="昊动 APP L1 真机冒烟巡检（零依赖，仅 adb）")
+    p = argparse.ArgumentParser(description="衡序 APP L1 真机冒烟巡检（零依赖，仅 adb）")
     p.add_argument("--adb", help="adb 路径（默认自动查找 PATH / ANDROID_HOME）")
     p.add_argument("--serial", help="设备序列号（多设备时指定）")
     p.add_argument("--apk", default=str(APK_DEFAULT), help="APK 路径")

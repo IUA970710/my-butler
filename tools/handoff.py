@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""昊动 APP · 跨对话无缝对齐工具。
+"""衡序 APP · 跨对话无缝对齐工具。
 
 write: 采集本地 git / 工作区真实状态，覆盖写入台账第 0 节的「云端同步状态」权威行。
 read : 读取权威行，输出精简对齐报告，并校验当前实际状态是否与记录一致。
@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LEDGER = ROOT / "docs" / "昊动APP路线图与进度台账.md"
+LEDGER = ROOT / "docs" / "衡序APP路线图与进度台账.md"
 CONSTRAINTS = ROOT / "docs" / "需求硬约束清单.md"
 SYNC_LEDGER = ROOT / ".workbuddy" / "sync_ledger.json"
 PREFIX = "| **云端同步状态（唯一权威·新对话勿自行 git 推断）** |"
@@ -452,7 +452,7 @@ def cmd_cloud(as_json=False):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="昊动跨对话无缝对齐工具")
+    ap = argparse.ArgumentParser(description="衡序跨对话无缝对齐工具")
     ap.add_argument("mode", choices=["write", "read", "verify", "cloud"])
     ap.add_argument("--json", action="store_true", help="cloud 模式输出机读 JSON（供发布门禁消费）")
     args = ap.parse_args(argv)

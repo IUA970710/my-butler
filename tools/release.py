@@ -154,7 +154,7 @@ def publish_and_deliver(timer: Timer, notes: str, dry: bool) -> int:
     manifest = read_manifest()
     verify_apk(apk, manifest)
     DELIVER_DIR.mkdir(parents=True, exist_ok=True)
-    out = DELIVER_DIR / ("昊动_v%d_%s.apk" % (vc, vn))
+    out = DELIVER_DIR / ("衡序_v%d_%s.apk" % (vc, vn))
     shutil.copy2(apk, out)
     print("[release] 已交付：%s" % out)
     return 0

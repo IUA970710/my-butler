@@ -387,7 +387,7 @@ def publish_and_deliver(timer: Timer, apk: Path, notes: str, dry: bool, files: l
     # 6) APK 校验 + 交付
     verify_apk(apk, read_manifest())
     DELIVER_DIR.mkdir(parents=True, exist_ok=True)
-    out = DELIVER_DIR / ("昊动_v%d_%s.apk" % (vc, vn))
+    out = DELIVER_DIR / ("衡序_v%d_%s.apk" % (vc, vn))
     shutil.copy2(apk, out)
     print("[local-release] 已交付：%s" % out, flush=True)
 

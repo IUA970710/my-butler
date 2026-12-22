@@ -106,7 +106,7 @@ def main():
     # 2. 建新 release
     code, rel = api("POST", "/releases", token, {
         "tag_name": tag,
-        "name": f"昊动 APK {args.version_name}",
+        "name": f"衡序 APK {args.version_name}",
         "body": f"国内加速源，sha256={actual_sha}",
         "target_commitish": "master",
     })

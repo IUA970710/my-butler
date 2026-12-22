@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""昊动项目工具脚本公共层：token / 日志 / HTTP 样板 / 常量。
+"""衡序项目工具脚本公共层：token / 日志 / HTTP 样板 / 常量。
 
 复用背景（2026-11-28）：
   git_atomic_push / fetch_apk / verify_gitee / push_gitee 四个脚本重复实现

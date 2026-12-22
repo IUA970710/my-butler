@@ -1,0 +1,203 @@
+package com.example.butler.autobook
+
+import android.content.Context
+import com.example.butler.data.AssetStore
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.util.Locale
+import kotlin.math.round
+
+/**
+ * 自动记账本机存储（A6：明细只留本机，不上云）。
+ *
+ * 与 AssetStore 严格分层：
+ * - AssetStore 仍是唯一余额真值，任何既有页面/报告无需改动；
+ * - 本模块 (`butler_autobook_v1`) 只存流水、证据、配置与去重索引；
+ * - 落账 = 校验后把 delta 直接写进 AssetStore，撤销 = 写回反向 delta。
+ */
+object AutoBookStore {
+    private const val PREF = "butler_autobook_v1"
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_TXNS = "txns"
+    private const val KEY_SKIPPED = "skipped"
+    private const val KEY_PACKAGES = "packages"
+    private const val KEY_MIN_CONF = "min_conf"
+    private const val KEY_DEDUP_MS = "dedup_ms"
+    private const val KEY_SMS = "sms_enabled"
+    private const val KEY_REVISION = "revision"
+    private const val KEY_SERVICE_UP = "service_up"
+    private const val RS = "\u0001"
+    private const val FS = "\u0002"
+    private const val DS = "\u0003"
+    private const val MAX_TXNS = 500
+    private const val MAX_SKIPPED = 60
+    private val LOCK = Any()
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+
+    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+    private fun dec(s: String): String = try { URLDecoder.decode(s, "UTF-8") } catch (_: Exception) { s }
+    private fun round2(v: Double): Double = round(v * 100.0) / 100.0
+
+    fun config(ctx: Context): AutoBookConfig {
+        val p = prefs(ctx)
+        return AutoBookConfig(
+            enabled = p.getBoolean(KEY_ENABLED, false),
+            packages = p.getString(KEY_PACKAGES, null).orEmpty()
+                .split(RS).filter { it.isNotBlank() }.map { dec(it) }.toSet()
+                .ifEmpty { AutoBookRules.DEFAULT_PROFILES.map { it.packageName }.toSet() },
+            minConfidence = p.getInt(KEY_MIN_CONF, 75),
+            dedupWindowMs = p.getLong(KEY_DEDUP_MS, 60_000L),
+            smsEnabled = p.getBoolean(KEY_SMS, false)
+        )
+    }
+
+    fun isEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ENABLED, false)
+    fun setEnabled(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean(KEY_ENABLED, v).apply(); bumpRevision(ctx) }
+
+    fun setPackages(ctx: Context, pkgs: Set<String>) {
+        prefs(ctx).edit().putString(KEY_PACKAGES, pkgs.filter { it.isNotBlank() }.joinToString(RS) { enc(it) }).apply()
+        bumpRevision(ctx)
+    }
+
+    fun setMinConfidence(ctx: Context, v: Int) {
+        prefs(ctx).edit().putInt(KEY_MIN_CONF, v.coerceIn(50, 100)).apply()
+    }
+
+    fun setDedupWindowMs(ctx: Context, v: Long) {
+        prefs(ctx).edit().putLong(KEY_DEDUP_MS, v.coerceIn(10_000L, 600_000L)).apply()
+    }
+
+    fun setSmsEnabled(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean(KEY_SMS, v).apply() }
+
+    fun isServiceConnected(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SERVICE_UP, false)
+    fun setServiceConnected(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean(KEY_SERVICE_UP, v).apply(); bumpRevision(ctx) }
+
+    /** 每次落账/撤销/配置变更递增，供 UI 感知刷新。 */
+    fun revision(ctx: Context): Int = prefs(ctx).getInt(KEY_REVISION, 0)
+    private fun bumpRevision(ctx: Context) {
+        prefs(ctx).edit().putInt(KEY_REVISION, revision(ctx) + 1).apply()
+    }
+
+    fun loadTxns(ctx: Context): List<AutoTxn> = synchronized(LOCK) {
+        parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
+    }
+
+    fun loadSkipped(ctx: Context): List<SkippedEvent> = synchronized(LOCK) {
+        parseSkipped(prefs(ctx).getString(KEY_SKIPPED, null).orEmpty())
+    }
+
+    fun clearSkipped(ctx: Context) {
+        prefs(ctx).edit().remove(KEY_SKIPPED).apply(); bumpRevision(ctx)
+    }
+
+    /** 仅清自动流水记录，不动 AssetStore 余额（调试用）。 */
+    fun clearLedger(ctx: Context) {
+        synchronized(LOCK) { prefs(ctx).edit().remove(KEY_TXNS).apply(); bumpRevision(ctx) }
+    }
+
+    fun recordSkipped(ctx: Context, packageName: String, reason: String, evidence: String) {
+        synchronized(LOCK) {
+            val cur = parseSkipped(prefs(ctx).getString(KEY_SKIPPED, null).orEmpty())
+            val next = (listOf(SkippedEvent(System.currentTimeMillis(), packageName, reason.take(120), evidence.take(240))) + cur)
+                .take(MAX_SKIPPED)
+            prefs(ctx).edit().putString(KEY_SKIPPED, next.joinToString(RS) {
+                listOf(it.ts.toString(), enc(it.packageName), enc(it.reason), enc(it.evidence)).joinToString(FS)
+            }).apply()
+        }
+    }
+
+    /**
+     * 落账：去重 + 账户存在性校验 + 直接修正 AssetStore + 存证。
+     */
+    fun commit(ctx: Context, txn: AutoTxn): CommitResult = synchronized(LOCK) {
+        if (!isEnabled(ctx)) return CommitResult(false, "自动记账未启用")
+        val cfg = config(ctx)
+        if (txn.packageName != AutoBookRules.SMS_PACKAGE && txn.packageName !in cfg.packages) {
+            return CommitResult(false, "来源不在白名单")
+        }
+        val now = System.currentTimeMillis()
+        val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
+        val window = cfg.dedupWindowMs
+        if (txns.any { !it.revoked && it.dedupKey == txn.dedupKey && now - it.ts <= window }) {
+            return CommitResult(false, "证据去重命中")
+        }
+        if (txns.any { !it.revoked && it.packageName == txn.packageName &&
+                kotlin.math.abs(it.amount - txn.amount) < 0.005 && now - it.ts <= window }) {
+            return CommitResult(false, "同来源同金额时间窗去重")
+        }
+        val items = AssetStore.load(ctx)
+        val refs = items.map { AccountRef(it.name, it.amount, it.group) }
+        if (!AutoBookRules.deltasApplyCleanly(txn.deltas, refs)) {
+            return CommitResult(false, "目标账户已不存在，拒绝落账")
+        }
+        val updated = items.map { item ->
+            val d = txn.deltas.firstOrNull { it.account == item.name }?.delta ?: 0.0
+            item.copy(amount = round2(item.amount + d))
+        }
+        // 只写余额与截止日，绝不触碰 AssetStore 的存储键与 totals() 口径。
+        AssetStore.save(ctx, updated)
+        AssetStore.saveAsOf(ctx, AssetStore.today())
+        val next = (listOf(txn) + txns).take(MAX_TXNS)
+        prefs(ctx).edit().putString(KEY_TXNS, serializeTxns(next)).apply()
+        bumpRevision(ctx)
+        CommitResult(true, "ok", txn)
+    }
+
+    /** 撤销一条自动流水并回滚余额增量；已撤销的不会重复回滚。 */
+    fun revoke(ctx: Context, txnId: String): Boolean = synchronized(LOCK) {
+        val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
+        val target = txns.firstOrNull { it.id == txnId && !it.revoked } ?: return false
+        val items = AssetStore.load(ctx)
+        val updated = items.map { item ->
+            val d = target.deltas.firstOrNull { it.account == item.name }?.delta ?: 0.0
+            item.copy(amount = round2(item.amount - d))
+        }
+        AssetStore.save(ctx, updated)
+        AssetStore.saveAsOf(ctx, AssetStore.today())
+        val next = txns.map { if (it.id == txnId) it.copy(revoked = true) else it }
+        prefs(ctx).edit().putString(KEY_TXNS, serializeTxns(next)).apply()
+        bumpRevision(ctx)
+        true
+    }
+
+    private fun serializeTxns(list: List<AutoTxn>): String = list.joinToString(RS) { t ->
+        val d = t.deltas.joinToString(DS) { "${enc(it.account)}:${String.format(Locale.US, "%.2f", it.delta)}" }
+        listOf(
+            enc(t.id), t.ts.toString(), enc(t.packageName), enc(t.appName), enc(t.screen),
+            t.kind.name, String.format(Locale.US, "%.2f", t.amount), enc(t.merchant), enc(t.category),
+            enc(t.fromAccount), enc(t.toAccount), enc(d), t.confidence.toString(),
+            enc(t.dedupKey), enc(t.evidence), if (t.revoked) "1" else "0"
+        ).joinToString(FS)
+    }
+
+    private fun parseTxns(raw: String): List<AutoTxn> = try {
+        if (raw.isBlank()) emptyList()
+        else raw.split(RS).mapNotNull { rec ->
+            val f = rec.split(FS)
+            if (f.size < 16) return@mapNotNull null
+            val deltas = f[11].let { dec(it) }.split(DS).filter { it.isNotBlank() }.mapNotNull { pair ->
+                val p = pair.split(":")
+                if (p.size == 2) BalanceDelta(dec(p[0]), p[1].toDoubleOrNull() ?: 0.0) else null
+            }
+            AutoTxn(
+                id = dec(f[0]), ts = f[1].toLongOrNull() ?: 0L, packageName = dec(f[2]),
+                appName = dec(f[3]), screen = dec(f[4]),
+                kind = runCatching { TxKind.valueOf(f[5]) }.getOrDefault(TxKind.EXPENSE),
+                amount = f[6].toDoubleOrNull() ?: 0.0, merchant = dec(f[7]), category = dec(f[8]),
+                fromAccount = dec(f[9]), toAccount = dec(f[10]), deltas = deltas,
+                confidence = f[12].toIntOrNull() ?: 0, dedupKey = dec(f[13]),
+                evidence = dec(f[14]), revoked = f[15] == "1"
+            )
+        }
+    } catch (_: Exception) { emptyList() }
+
+    private fun parseSkipped(raw: String): List<SkippedEvent> = try {
+        if (raw.isBlank()) emptyList()
+        else raw.split(RS).mapNotNull { rec ->
+            val f = rec.split(FS)
+            if (f.size < 4) return@mapNotNull null
+            SkippedEvent(f[0].toLongOrNull() ?: 0L, dec(f[1]), dec(f[2]), dec(f[3]))
+        }
+    } catch (_: Exception) { emptyList() }
+}

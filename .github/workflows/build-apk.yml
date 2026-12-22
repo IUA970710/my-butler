@@ -161,7 +161,7 @@ jobs:
             gh release upload latest haodong.apk --clobber
           else
             gh release create latest haodong.apk \
-              --title "昊动 APK 最新版" \
+              --title "衡序 APK 最新版" \
               --notes "自动构建 $(date -u +%Y-%m-%dT%H:%M:%SZ) sha256=$SHA" \
               --target "$GITHUB_SHA"
           fi

@@ -84,7 +84,7 @@ def main(argv=None):
     payload = {
         "tag_name": tag,
         "name": "v%d / %s" % (a.version_code, a.version_name),
-        "body": a.notes or ("昊动 APK %s" % a.version_name),
+        "body": a.notes or ("衡序 APK %s" % a.version_name),
         "prerelease": False,
         "target_commitish": "master",
     }

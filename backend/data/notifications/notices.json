@@ -73,7 +73,7 @@
     "id": "local-20261125210433-4dba88",
     "decision_id": "LOCAL-20261125210433-4dba88",
     "task_id": "weather_daily",
-    "title": "【点击测试】昊动通知详情验收",
+    "title": "【点击测试】衡序通知详情验收",
     "body": "这是一条专门用来验收的推送。看到通知栏弹窗后，直接点这条通知，APP 会打开并弹出这个详情框：标题、正文、时间都会完整显示。如果点开只进首页没弹详情，说明装的还是旧版 APK。",
     "level": "info",
     "created_at": "2026-11-25T21:04:33+08:00",
@@ -84,7 +84,7 @@
     "decision_id": "LOCAL-20261125211256-e22047",
     "task_id": "weather_daily",
     "title": "【点我测试】通知详情验收",
-    "body": "装好新版昊动后，等这条通知弹到通知栏，直接点它 → APP 会打开并弹出这个详情框（标题/正文/时间）。这就是最终验收效果。",
+    "body": "装好新版衡序后，等这条通知弹到通知栏，直接点它 → APP 会打开并弹出这个详情框（标题/正文/时间）。这就是最终验收效果。",
     "level": "info",
     "created_at": "2026-11-25T21:12:56+08:00",
     "consumed": false
@@ -174,7 +174,7 @@
     "decision_id": "LOCAL-20261125212725-f3674f",
     "task_id": "weather_daily",
     "title": "【杀进程重开测试】请点我",
-    "body": "把昊动从最近任务里彻底上滑清除（或设置里强制停止），再重新打开，就会立即拉到这条并弹窗。直接点通知可看详情。",
+    "body": "把衡序从最近任务里彻底上滑清除（或设置里强制停止），再重新打开，就会立即拉到这条并弹窗。直接点通知可看详情。",
     "level": "info",
     "created_at": "2026-11-25T21:27:25+08:00",
     "consumed": false
@@ -184,7 +184,7 @@
     "decision_id": "20261125221738-recheckri",
     "task_id": "weather_recheck",
     "title": "【窗口复核·骑行】2026-11-25 计划有变",
-    "body": "【窗口复核 · 骑行】2026-11-25  结论：计划有变 与早晨计划相比有变化，详见差异  早晨计划：13:00–14:30（体感 15.4℃、风 14 km/h、降水概率 2%） 最新复核：13:00–14:30（体感 16.0℃、风 12 km/h、降水概率 29%）  变化明细：   · 降水概率：2% → 29%  空气质量：AQI 97（广东气象基准）  数据来源：广东应急气象（gd121.cn）为基准，Open-Meteo 六模式交叉验证。 复核时刻：2026-11-25 22:17 （窗口到点自动复核，结果同步到昊动 APP）",
+    "body": "【窗口复核 · 骑行】2026-11-25  结论：计划有变 与早晨计划相比有变化，详见差异  早晨计划：13:00–14:30（体感 15.4℃、风 14 km/h、降水概率 2%） 最新复核：13:00–14:30（体感 16.0℃、风 12 km/h、降水概率 29%）  变化明细：   · 降水概率：2% → 29%  空气质量：AQI 97（广东气象基准）  数据来源：广东应急气象（gd121.cn）为基准，Open-Meteo 六模式交叉验证。 复核时刻：2026-11-25 22:17 （窗口到点自动复核，结果同步到衡序 APP）",
     "level": "warn",
     "created_at": "2026-11-25T22:17:38+08:00",
     "consumed": false
@@ -1820,337 +1820,5 @@
     "level": "info",
     "created_at": "2026-12-18T16:02:58+08:00",
     "consumed": false
-  },
-  {
-    "id": "flight-review-20261218233242",
-    "decision_id": "20261218233242-flightreview",
-    "task_id": "flight_hit",
-    "title": "【23:30档·复核】机票比价 无新低 最低 ¥1140",
-    "body": "23:30档比价完成：本档无新增达标票；当前最低含税 ¥1140（春秋航空 12-20 · 直飞/经停）。详情见机票报告。",
-    "level": "info",
-    "created_at": "2026-12-18T23:32:42+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261219063134-dc59ca9c-custom-mxo2qkmo",
-    "decision_id": "20261219063134-dc59ca9c",
-    "task_id": "custom-mxo2qkmo",
-    "title": "机票监控",
-    "body": "机票监控2 执行成功（耗时 147.8s）",
-    "level": "info",
-    "created_at": "2026-12-19T06:34:02+08:00",
-    "consumed": false
-  },
-  {
-    "id": "flight-review-20261219063402",
-    "decision_id": "20261219063402-flightreview",
-    "task_id": "flight_hit",
-    "title": "【06:30档·复核】机票比价 无新低 最低 ¥1070",
-    "body": "06:30档比价完成：本档无新增达标票；当前最低含税 ¥1070（龙江航空 12-27 · 直飞/经停）。详情见机票报告。",
-    "level": "info",
-    "created_at": "2026-12-19T06:34:02+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261219083104-7ef5df95-etf_daily",
-    "decision_id": "20261219083104-7ef5df95",
-    "task_id": "etf_daily",
-    "title": "ETF看板核验·数据截至 2026-12-18",
-    "body": "云端状态核验完成（非数据重算），数据截至 2026-12-18；新行情由当日 08:25 重建槽抓取，完整数据请到 ETF 报告页查看。",
-    "level": "info",
-    "created_at": "2026-12-19T08:31:04+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261219083210-77eb137a-weather_daily",
-    "decision_id": "20261219083210-77eb137a",
-    "task_id": "weather_daily",
-    "title": "天气日报已生成",
-    "body": "骑行+居家天气日报 执行成功（耗时 5.4s）",
-    "level": "info",
-    "created_at": "2026-12-19T08:32:15+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261219160125-99332a6c-custom-mxo2n7d8",
-    "decision_id": "20261219160125-99332a6c",
-    "task_id": "custom-mxo2n7d8",
-    "title": "机票监控",
-    "body": "机票监控 执行成功（耗时 117.5s）",
-    "level": "info",
-    "created_at": "2026-12-19T16:03:23+08:00",
-    "consumed": false
-  },
-  {
-    "id": "flight-review-20261219160323",
-    "decision_id": "20261219160323-flightreview",
-    "task_id": "flight_hit",
-    "title": "【16:00档·复核】比价无新低 最低 ¥1090",
-    "body": "16:00档比价完成：本档无新增达标票；\n当前最低含税 ¥1090（海南航空 01-02 · 直飞/经停）。\n详情见机票报告。",
-    "level": "info",
-    "created_at": "2026-12-19T16:03:23+08:00",
-    "consumed": false
-  },
-  {
-    "id": "flight-review-20261219233149",
-    "decision_id": "20261219233149-flightreview",
-    "task_id": "flight_hit",
-    "title": "【23:30档·复核】比价无新低 最低 ¥1070",
-    "body": "23:30档比价完成：本档无新增达标票；\n当前最低含税 ¥1070（龙江航空 12-28 · 直飞/经停）。\n详情见机票报告。",
-    "level": "info",
-    "created_at": "2026-12-19T23:31:49+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261220063134-4855a7ae-custom-mxo2qkmo",
-    "decision_id": "20261220063134-4855a7ae",
-    "task_id": "custom-mxo2qkmo",
-    "title": "机票监控",
-    "body": "机票监控2 执行成功（耗时 40.4s）",
-    "level": "info",
-    "created_at": "2026-12-20T06:32:15+08:00",
-    "consumed": false
-  },
-  {
-    "id": "flight-review-20261220063215",
-    "decision_id": "20261220063215-flightreview",
-    "task_id": "flight_hit",
-    "title": "【06:30档·复核】机票比价 无新低 ¥1070",
-    "body": "06:30档比价完成：本档无新增达标票；\n当前最低含税 ¥1070（龙江航空 12-28 · 直飞/经停）。\n详情见机票报告。",
-    "level": "info",
-    "created_at": "2026-12-20T06:32:15+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261220083117-b0ed3c7c-etf_daily",
-    "decision_id": "20261220083117-b0ed3c7c",
-    "task_id": "etf_daily",
-    "title": "ETF看板核验·数据截至 2026-12-18",
-    "body": "云端状态核验完成（非数据重算），数据截至 2026-12-18；新行情由当日 08:25 重建槽抓取，完整数据请到 ETF 报告页查看。",
-    "level": "info",
-    "created_at": "2026-12-20T08:31:17+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261220083609-78bc5ce0-weather_daily",
-    "decision_id": "20261220083609-78bc5ce0",
-    "task_id": "weather_daily",
-    "title": "天气日报已生成",
-    "body": "骑行+居家天气日报 执行成功（耗时 6.9s）",
-    "level": "info",
-    "created_at": "2026-12-20T08:36:16+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261220160120-5172a457-custom-mxo2n7d8",
-    "decision_id": "20261220160120-5172a457",
-    "task_id": "custom-mxo2n7d8",
-    "title": "机票监控",
-    "body": "机票监控 执行成功（耗时 35.9s）",
-    "level": "info",
-    "created_at": "2026-12-20T16:01:56+08:00",
-    "consumed": false
-  },
-  {
-    "id": "flight-review-20261220160156",
-    "decision_id": "20261220160156-flightreview",
-    "task_id": "flight_hit",
-    "title": "【16:00档·复核】机票比价 无新低 ¥1050",
-    "body": "16:00档比价完成：本档无新增达标票；\n当前最低含税 ¥1050（春秋航空 01-05 · 直飞/经停）。\n详情见机票报告。",
-    "level": "info",
-    "created_at": "2026-12-20T16:01:56+08:00",
-    "consumed": false
-  },
-  {
-    "id": "flight-hit-20261220233133",
-    "decision_id": "20261220233133-flighthit",
-    "task_id": "flight_hit",
-    "title": "含税 ¥900（龙江航空）",
-    "body": "23:30档比价：【机会分 26 · 常规】机会分 26 · 距除夕 39 天；\n首选 12-28 含税 ¥900（龙江航空），\n距除夕 39 天；\n最低含税 ¥900（龙江航空 12-28）。\n已达出手基准，建议查看。",
-    "level": "info",
-    "created_at": "2026-12-20T23:31:33+08:00",
-    "consumed": false,
-    "opportunity_score": 26.1,
-    "opportunity_level": "info"
-  },
-  {
-    "id": "20261221063114-7f2da829-custom-mxo2qkmo",
-    "decision_id": "20261221063114-7f2da829",
-    "task_id": "custom-mxo2qkmo",
-    "title": "机票监控",
-    "body": "机票监控2 执行成功（耗时 35.4s）",
-    "level": "info",
-    "created_at": "2026-12-21T06:31:49+08:00",
-    "consumed": false
-  },
-  {
-    "id": "flight-hit-20261221063149",
-    "decision_id": "20261221063149-flighthit",
-    "task_id": "flight_hit",
-    "title": "含税 ¥900（龙江航空）",
-    "body": "06:30档比价：【机会分 26 · 常规】机会分 26 · 距除夕 39 天；\n首选 12-28 含税 ¥900（龙江航空），\n距除夕 39 天；\n最低含税 ¥900（龙江航空 12-28）。\n已达出手基准，建议查看。",
-    "level": "info",
-    "created_at": "2026-12-21T06:31:49+08:00",
-    "consumed": false,
-    "opportunity_score": 26.1,
-    "opportunity_level": "info"
-  },
-  {
-    "id": "20261221063306-2a5ba82b-custom-mxo2qkmo",
-    "decision_id": "20261221063306-2a5ba82b",
-    "task_id": "custom-mxo2qkmo",
-    "title": "机票监控",
-    "body": "机票监控2 执行成功（耗时 33.5s）",
-    "level": "info",
-    "created_at": "2026-12-21T06:33:40+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261221083559-b13a29db-weather_daily",
-    "decision_id": "20261221083559-b13a29db",
-    "task_id": "weather_daily",
-    "title": "天气日报已生成",
-    "body": "骑行+居家天气日报 执行成功（耗时 5.7s）",
-    "level": "info",
-    "created_at": "2026-12-21T08:36:05+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261221083605-5e9dfe47-etf_daily",
-    "decision_id": "20261221083605-5e9dfe47",
-    "task_id": "etf_daily",
-    "title": "ETF看板核验·数据截至 2026-12-18",
-    "body": "云端状态核验完成（非数据重算），数据截至 2026-12-18；新行情由当日 08:25 重建槽抓取，完整数据请到 ETF 报告页查看。",
-    "level": "info",
-    "created_at": "2026-12-21T08:36:05+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261221122818-1bc3bb6c-weather_daily",
-    "decision_id": "20261221122818-1bc3bb6c",
-    "task_id": "weather_daily",
-    "title": "天气日报已生成",
-    "body": "骑行+居家天气日报 执行成功（耗时 7.9s）",
-    "level": "info",
-    "created_at": "2026-12-21T12:28:26+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261221124947-9c94f456-custom-mxwserda",
-    "decision_id": "20261221124947-9c94f456",
-    "task_id": "custom-mxwserda",
-    "title": "天气日报已生成",
-    "body": "天气预报 执行成功（耗时 9.5s）",
-    "level": "info",
-    "created_at": "2026-12-21T12:49:56+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261221160107-4a8180bd-custom-mxo2n7d8",
-    "decision_id": "20261221160107-4a8180bd",
-    "task_id": "custom-mxo2n7d8",
-    "title": "机票监控",
-    "body": "机票监控 执行成功（耗时 21.4s）",
-    "level": "info",
-    "created_at": "2026-12-21T16:01:28+08:00",
-    "consumed": false
-  },
-  {
-    "id": "flight-hit-20261221160128",
-    "decision_id": "20261221160128-flighthit",
-    "task_id": "flight_hit",
-    "title": "含税 ¥900（龙江航空）",
-    "body": "16:00档比价：【机会分 26 · 常规】机会分 26 · 距除夕 39 天；\n首选 12-28 含税 ¥900（龙江航空），\n距除夕 39 天；\n最低含税 ¥900（龙江航空 12-28）。\n已达出手基准，建议查看。",
-    "level": "info",
-    "created_at": "2026-12-21T16:01:28+08:00",
-    "consumed": false,
-    "opportunity_score": 26.1,
-    "opportunity_level": "info"
-  },
-  {
-    "id": "flight-hit-20261221233150",
-    "decision_id": "20261221233150-flighthit",
-    "task_id": "flight_hit",
-    "title": "含税 ¥900（龙江航空） 共 3 天达标",
-    "body": "23:30档比价：【机会分 26 · 常规】机会分 26 · 距除夕 39 天；\n首选 12-28 含税 ¥900（龙江航空），\n距除夕 39 天；\n最低含税 ¥900（龙江航空 12-28）。\n已达出手基准，建议查看。",
-    "level": "info",
-    "created_at": "2026-12-21T23:31:50+08:00",
-    "consumed": false,
-    "opportunity_score": 26.1,
-    "opportunity_level": "info"
-  },
-  {
-    "id": "20261222063134-e78fd240-custom-mxo2qkmo",
-    "decision_id": "20261222063134-e78fd240",
-    "task_id": "custom-mxo2qkmo",
-    "title": "机票监控",
-    "body": "机票监控2 执行成功（耗时 37.3s）",
-    "level": "info",
-    "created_at": "2026-12-22T06:32:11+08:00",
-    "consumed": false
-  },
-  {
-    "id": "flight-hit-20261222063211",
-    "decision_id": "20261222063211-flighthit",
-    "task_id": "flight_hit",
-    "title": "含税 ¥900（龙江航空） 共 3 天达标",
-    "body": "06:30档比价：【机会分 26 · 常规】机会分 26 · 距除夕 39 天；\n首选 12-28 含税 ¥900（龙江航空），\n距除夕 39 天；\n最低含税 ¥900（龙江航空 12-28）。\n已达出手基准，建议查看。",
-    "level": "info",
-    "created_at": "2026-12-22T06:32:11+08:00",
-    "consumed": false,
-    "opportunity_score": 26.1,
-    "opportunity_level": "info"
-  },
-  {
-    "id": "20261222083057-fb2ccdaf-etf_daily",
-    "decision_id": "20261222083057-fb2ccdaf",
-    "task_id": "etf_daily",
-    "title": "ETF看板核验·数据截至 2026-12-21",
-    "body": "云端状态核验完成（非数据重算），数据截至 2026-12-21；新行情由当日 08:25 重建槽抓取，完整数据请到 ETF 报告页查看。",
-    "level": "info",
-    "created_at": "2026-12-22T08:30:57+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261222083213-3a9f3b2a-weather_daily",
-    "decision_id": "20261222083213-3a9f3b2a",
-    "task_id": "weather_daily",
-    "title": "天气日报已生成",
-    "body": "骑行+居家天气日报 执行成功（耗时 5.7s）",
-    "level": "info",
-    "created_at": "2026-12-22T08:32:18+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261222123104-fcab23b7-custom-mxy6j68l",
-    "decision_id": "20261222123104-fcab23b7",
-    "task_id": "custom-mxy6j68l",
-    "title": "天气日报已生成",
-    "body": "天气日报 执行成功（耗时 6.4s）",
-    "level": "info",
-    "created_at": "2026-12-22T12:31:10+08:00",
-    "consumed": false
-  },
-  {
-    "id": "20261222160118-c4dc6ea0-custom-mxo2n7d8",
-    "decision_id": "20261222160118-c4dc6ea0",
-    "task_id": "custom-mxo2n7d8",
-    "title": "机票监控",
-    "body": "机票监控 执行成功（耗时 24.5s）",
-    "level": "info",
-    "created_at": "2026-12-22T16:01:43+08:00",
-    "consumed": false
-  },
-  {
-    "id": "flight-hit-20261222160143",
-    "decision_id": "20261222160143-flighthit",
-    "task_id": "flight_hit",
-    "title": "含税 ¥860（春秋航空） 共 4 天达标",
-    "body": "16:00档比价：【机会分 30 · 常规】机会分 30 · 距除夕 30 天；\n首选 01-06 含税 ¥860（春秋航空），\n距除夕 30 天；\n最低含税 ¥860（春秋航空 01-06）。\n已达出手基准，建议查看。",
-    "level": "warn",
-    "created_at": "2026-12-22T16:01:43+08:00",
-    "consumed": false,
-    "opportunity_score": 29.5,
-    "opportunity_level": "warn"
   }
 ]

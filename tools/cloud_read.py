@@ -89,7 +89,7 @@ def runs(workflow: str = "scheduled.yml", per_page: int = 20) -> list:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="昊动云端只读工具")
+    ap = argparse.ArgumentParser(description="衡序云端只读工具")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("file"); p.add_argument("path")
     p = sub.add_parser("notices"); p.add_argument("n", type=int, nargs="?", default=8)

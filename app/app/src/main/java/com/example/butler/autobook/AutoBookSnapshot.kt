@@ -81,6 +81,14 @@ object AutoBookSnapshot {
 
     fun ruleFor(packageName: String): SnapshotRule? = RULES.firstOrNull { it.packageName == packageName }
 
+    /** 供服务判断「已到目标金额页但余额无变化」：命中锚点即算抓取完成，非目标页静默。 */
+    fun hasBalanceAnchor(lines: List<CaptureLine>, packageName: String): Boolean {
+        val rule = ruleFor(packageName) ?: return false
+        val clean = lines.map { it.copy(text = it.text.trim().replace('\u00A0', ' ').replace(Regex("""\s+"""), " ")) }
+            .filter { it.text.isNotEmpty() }
+        return findAnchor(clean, rule.balanceAnchors) != null
+    }
+
     /** 兼容纯文本行（坐标未知），供单测与简化调用。 */
     fun analyze(
         lines: List<String>,

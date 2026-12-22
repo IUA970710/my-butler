@@ -55,6 +55,8 @@ class AutoBookService : AccessibilityService() {
     private var lastPollPkg = ""
     private var lastPollWindowId = -1
     private var lastPollAt = 0L
+    @Volatile private var lastCaptureStartPkg = ""
+    @Volatile private var lastCaptureStartTs = 0L
 
     private fun hint(msg: String) {
         if (!AutoBookStore.toastEnabled(this)) return
@@ -80,6 +82,23 @@ class AutoBookService : AccessibilityService() {
         AutoBookStore.recordTrace(this, stage, detail)
     }
 
+    /** 进入目标 App 即提示「正在抓取」，同一 App 6 秒内只提示一次，非白名单/非金融页不打扰。 */
+    private fun showCaptureStart(pkg: String) {
+        val rule = AutoBookSnapshot.ruleFor(pkg) ?: return
+        val now = System.currentTimeMillis()
+        if (pkg == lastCaptureStartPkg && now - lastCaptureStartTs < 6_000L) return
+        lastCaptureStartPkg = pkg
+        lastCaptureStartTs = now
+        if (AutoBookStore.overlayEnabled(this)) overlay?.showStatus("正在抓取 ${rule.label}…", 1_200L)
+        else hint("衡序正在抓取 ${rule.label}…")
+    }
+
+    /** 目标金额页解析结束（已更新或余额本就一致）提示可关闭页面。 */
+    private fun showCaptureDone(label: String) {
+        if (AutoBookStore.overlayEnabled(this)) overlay?.showStatus("抓取完成 · 可关闭页面", 1_600L)
+        else hint("衡序抓取完成，可关闭页面")
+    }
+
     private fun money(v: Double): String =
         String.format(Locale.CHINA, "%.2f", abs(v))
 
@@ -91,14 +110,14 @@ class AutoBookService : AccessibilityService() {
     companion object {
         private const val MAX_NODES = 1200
         private const val MAX_DEPTH = 64
-        private const val COLLECT_GAP_MS = 220L
-        private const val ACCEPT_GAP_MS = 700L
+        private const val COLLECT_GAP_MS = 80L
+        private const val ACCEPT_GAP_MS = 150L
         private const val MAX_PER_MINUTE = 12
         private const val SKIP_GAP_MS = 45_000L
-        private const val WINDOW_RETRY_MS = 160L
+        private const val WINDOW_RETRY_MS = 100L
         private const val WINDOW_MAX_ATTEMPTS = 3
-        private const val POLL_INTERVAL_MS = 2_000L
-        private const val POLL_RECHECK_MS = 8_000L
+        private const val POLL_INTERVAL_MS = 800L
+        private const val POLL_RECHECK_MS = 4_000L
         const val COMPONENT = "com.example.butler/.autobook.AutoBookService"
 
         fun isEnabled(ctx: android.content.Context): Boolean {
@@ -179,6 +198,7 @@ class AutoBookService : AccessibilityService() {
         lastPollWindowId = wid
         lastPollAt = now
         trace("前台轮询", "$pkg w=$wid changed=$changed")
+        if (changed) showCaptureStart(pkg)
         val probe = WindowProbe(pkg, wid, 0, cfg.minConfidence, root)
         handleCapture(pickRicherRoot(pkg, root), probe, pkg)
     }
@@ -198,6 +218,7 @@ class AutoBookService : AccessibilityService() {
         if (pkg.isBlank() || pkg == packageName || AutoBookWindowGate.isNoisePackage(pkg)) return
         if (pkg !in cfg.packages) return
         trace("白名单命中", "$pkg w=${event.windowId}")
+        showCaptureStart(pkg)
         if (!coarseAllow(pkg)) return
 
         val source = try { event.source } catch (_: Exception) { null }
@@ -338,10 +359,10 @@ class AutoBookService : AccessibilityService() {
                     val reason = snaps.firstOrNull()?.reason ?: "未命中资产/收益锚点"
                     val evidence = captureLines.joinToString(" | ") { it.text }.take(240)
                     recordSkippedOnce(probe.pkg, reason, evidence)
+                    // 已到目标金额页但余额本就一致：也给「抓取完成」回执，用户可安心关闭页面。
+                    if (AutoBookSnapshot.hasBalanceAnchor(captureLines, probe.pkg)) showCaptureDone(snapRule.label)
                     return@execute
                 }
-                // 仅真正抓到金额/收益（对应金额页）才显示一次轻量提示，开屏/登录页不弹。
-                if (AutoBookStore.overlayEnabled(this)) overlay?.showHint(snapRule.label)
                 for (txn in valid) handleResolved(txn)
             } catch (e: Exception) {
                 recordSkippedOnce(probe.pkg, "解析异常: ${e.message}", "")
@@ -369,7 +390,9 @@ class AutoBookService : AccessibilityService() {
         val res = AutoBookStore.commit(this, txn)
         if (res.committed) {
             if (useOverlay) {
-                overlay?.showReceipt("✓ 衡序已记账 ¥${money(txn.amount)}", "$dText · ${txn.category}", txn.id)
+                val snapshot = txn.kind == TxKind.BALANCE_SYNC || txn.kind == TxKind.PROFIT_SNAPSHOT
+                val title = if (snapshot) "✓ 抓取完成 · 可关闭页面" else "✓ 衡序已记账 ¥${money(txn.amount)}"
+                overlay?.showReceipt(title, "$dText · ${txn.category}", txn.id)
             } else if (txn.kind == TxKind.PROFIT_SNAPSHOT) {
                 hint("已记录 ${txn.appName} 收益：${if (txn.amount >= 0) "+" else "-"}${money(txn.amount)}")
             } else {

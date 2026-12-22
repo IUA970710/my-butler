@@ -1,8 +1,8 @@
 {
-  "versionCode": 170,
-  "versionName": "0.4.49",
+  "versionCode": 171,
+  "versionName": "0.4.50",
   "asset": "haodong.apk",
-  "sha256": "200e4b52d2c72fee9dc4a996910f9d11653fb377659fbe3f7fd77d64527f368f",
-  "size": 13164202,
-  "notes": "修复重绑后 rootInActiveWindow 指衡序自身导致目标页被直接拒读；先从 windows 列表按严格包名取目标 App 根"
+  "sha256": "813c98a573c7f2ad285b7f902758ac74aee73ef979900cf42f014be370f006f7",
+  "size": 13164206,
+  "notes": "补订阅 typeWindowsChanged、2s 前台焦点窗口轮询、API33+ clearCache 破 WebView 陈旧缓存、节点遍历移后台线程"
 }

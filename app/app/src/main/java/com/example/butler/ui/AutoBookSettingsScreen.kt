@@ -37,7 +37,7 @@ import java.util.Locale
 
 /**
  * 自动记账独立设置/流水页。
- * 全部数据只留本机（A6）；不模拟点击、不代操作支付，悬浮回执走无障碍专属窗口。
+ * 全部数据只留本机（A6）；不模拟点击、不代操作支付，悬浮回执双通道 + Toast 兜底。
  */
 @Composable
 fun AutoBookSettingsScreen(onBack: () -> Unit) {
@@ -86,6 +86,16 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
             ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) { }
     }
+
+    fun toggleOverlayPermission() {
+        try {
+            ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) { }
+    }
+
+    val overlayGranted = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+        Settings.canDrawOverlays(ctx)
+    } else true
 
     Column(Modifier.fillMaxSize().background(t.Card)) {
         Row(
@@ -142,8 +152,19 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
             }
 
             Section(t, "悬浮回执与确认记账") {
-                Text("走无障碍专属悬浮窗通道，无需额外授予「显示在其他应用上层」权限。生效才弹，不弹即未覆盖。",
+                Text("优先走无障碍专属悬浮窗；若目标 App 或系统支付保护拦截，会自动降级 Toast 提示。自动落账不依赖悬浮窗。",
                     color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
+                Spacer(Modifier.height(6.dp))
+                StatusRow(t, "显示在其他应用上层", if (overlayGranted) "已授权（回退通道可用）" else "未授权（仅无障碍通道）", overlayGranted)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                        .background(t.ActionBg, RoundedCornerShape(t.BtnRadius))
+                        .clickable { toggleOverlayPermission() }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("前往悬浮窗权限设置 ›", color = t.Acc, fontSize = 14.sp, fontFamily = t.Font, fontWeight = FontWeight.Medium)
+                }
                 Spacer(Modifier.height(6.dp))
                 ToggleRow(t, "显示记账回执 / 确认弹窗", overlayOn) {
                     overlayOn = it; AutoBookStore.setOverlayEnabled(ctx, it); refresh()
@@ -152,7 +173,9 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 ToggleRow(t, "先确认再落账（测试用，默认关）", confirmOn) {
                     confirmOn = it; AutoBookStore.setConfirmBeforeCommit(ctx, it); refresh()
                 }
-                Text("默认自动落账 + 4.5 秒回执（可当场撤销）；打开「先确认再落账」后需点「记一笔」才改余额。若小米支付保护拦截，请在系统设置关闭对应 App 的支付保护。",
+                Text("默认自动落账 + 4.5 秒回执（可当场撤销）；打开「先确认再落账」后需点「记一笔」才改余额。" +
+                        "若目标页仍只弹 Toast 不弹卡片：系统设置搜「支付保护 / 支付保险箱 / 支付安全检测」关闭对应 App 开关；" +
+                        "小米另需开启「后台弹出界面」、省电策略设为「无限制」、允许自启动（主流自动记账 App 官方同口径）。",
                     color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
             }
 

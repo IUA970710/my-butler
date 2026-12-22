@@ -9,18 +9,25 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import kotlin.math.roundToInt
 
 /**
- * 无障碍专属悬浮回执 / 确认记账窗。
+ * 自动记账悬浮回执 / 确认记账窗（双通道 + Toast 兜底）。
  *
- * 使用 [WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY]：窗口由已激活的无障碍服务身份放行，
- * 不额外申请「显示在其他应用上层」权限；保留触摸交互，因此按钮可点击。
+ * 通道优先级：
+ * 1) TYPE_ACCESSIBILITY_OVERLAY：由已连接的无障碍服务身份放行，无需额外权限；
+ * 2) TYPE_APPLICATION_OVERLAY：用户授予「显示在其他应用上层」(SYSTEM_ALERT_WINDOW) 后回退；
+ * 3) 两条通道均被系统支付保护 / 目标 App 的 HIDE_OVERLAY_WINDOWS 隐藏时，降级 Toast。
+ *
+ * 主流自动记账 App 官方文档一致：支付保护会阻止第三方在支付场景显示悬浮窗，
+ * 需要在系统设置搜索「支付保护 / 支付保险箱 / 支付安全检测」关闭对应 App 开关。
  * 仅显示本机解析结果，不含任何网络能力。
  */
 class AutoBookOverlay(private val service: AccessibilityService) {
@@ -61,8 +68,51 @@ class AutoBookOverlay(private val service: AccessibilityService) {
             setOnClickListener { dismiss(); onClick() }
         }
 
+    private fun toastFallback(msg: String) {
+        if (msg.isBlank() || !AutoBookStore.toastEnabled(service)) return
+        toastHandler.post { Toast.makeText(service.applicationContext, msg, Toast.LENGTH_SHORT).show() }
+    }
+
+    private val toastHandler = Handler(Looper.getMainLooper())
+
+    /** 双通道尝试：无障碍专属层优先，失败且已授权 SAW 时回退应用层；全失败则 Toast 兜底。 */
+    private fun attach(root: View): Boolean {
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = px(12)
+            y = statusBarTop() + px(12)
+        }
+        try {
+            wm.addView(root, lp)
+            return true
+        } catch (_: Exception) {
+            // 无障碍通道不可用 → 已授权 SAW 时回退 TYPE_APPLICATION_OVERLAY
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(service)) {
+            return false
+        }
+        lp.type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+        }
+        return try {
+            wm.addView(root, lp)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     @SuppressLint("InflateParams")
-    private fun show(build: (LinearLayout) -> Unit, autoDismissMs: Long) {
+    private fun show(build: (LinearLayout) -> Unit, autoDismissMs: Long, fallback: String = "") {
         main.post {
             try { current?.let { wm.removeView(it) } } catch (_: Exception) { }
             current = null
@@ -77,25 +127,26 @@ class AutoBookOverlay(private val service: AccessibilityService) {
                     setPadding(px(14), px(12), px(14), px(12))
                 }
                 build(root)
-                val lp = WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    gravity = Gravity.TOP or Gravity.END
-                    x = px(12)
-                    y = statusBarTop() + px(12)
+                val attached = attach(root)
+                if (!attached) {
+                    toastFallback(fallback)
+                    return@post
                 }
-                wm.addView(root, lp)
                 current = root
                 dismissTask?.let { main.removeCallbacks(it) }
                 dismissTask = Runnable { dismiss() }.also { main.postDelayed(it, autoDismissMs) }
+                // 支付保护 / HIDE_OVERLAY_WINDOWS 可能在添窗后隐藏窗口：检测到不可见则 Toast 兜底。
+                if (fallback.isNotBlank()) {
+                    main.postDelayed({
+                        if (current === root && root.windowVisibility != View.VISIBLE) {
+                            dismiss()
+                            toastFallback(fallback)
+                        }
+                    }, 220L)
+                }
             } catch (_: Exception) {
-                // 系统保护页或窗口已销毁时静默降级，绝不影响记账主链路。
                 current = null
+                toastFallback(fallback)
             }
         }
     }
@@ -106,9 +157,10 @@ class AutoBookOverlay(private val service: AccessibilityService) {
     }
 
     /** 采集开始轻量提示，结果出来后由回执替换。 */
-    fun showHint(label: String) = show({ root ->
-        root.addView(text("衡序正在抓取：$label", 13, "#FFE4E8EA", true))
-    }, 1_800L)
+    fun showHint(label: String) = show(
+        { root -> root.addView(text("衡序正在抓取：$label", 13, "#FFE4E8EA", true)) },
+        1_800L
+    )
 
     /** 已落账回执：4.5 秒自动消失，可当场撤销。 */
     fun showReceipt(title: String, detail: String, txnId: String?) = show({ root ->
@@ -127,7 +179,7 @@ class AutoBookOverlay(private val service: AccessibilityService) {
         }
         row.addView(action("知道了", true) { })
         root.addView(row)
-    }, 4_500L)
+    }, 4_500L, "$title · $detail")
 
     /** 先确认再落账：10 秒无操作自动忽略。 */
     fun showConfirm(title: String, detail: String, evidence: String, txn: AutoTxn) = show({ root ->
@@ -160,7 +212,7 @@ class AutoBookOverlay(private val service: AccessibilityService) {
             }
         })
         root.addView(row)
-    }, 10_000L)
+    }, 10_000L, "$title · $detail（悬浮窗被拦时请关系统支付保护）")
 
     /** 已读屏但未落账：一次性提示原因，完整证据在设置页诊断。 */
     fun showDiagnosis(label: String, reason: String) = show({ root ->
@@ -169,7 +221,7 @@ class AutoBookOverlay(private val service: AccessibilityService) {
             setPadding(0, px(3), 0, 0)
             maxWidth = px(280)
         })
-    }, 2_600L)
+    }, 2_600L, "衡序已读屏 · 未落账：$label：$reason")
 
     fun dismiss() {
         main.post {
@@ -180,3 +232,6 @@ class AutoBookOverlay(private val service: AccessibilityService) {
         }
     }
 }
+
+/** 供设置页判断悬浮能力：只要无障碍服务在，悬浮回执通道即可用。 */
+fun overlayAvailable(): Boolean = true

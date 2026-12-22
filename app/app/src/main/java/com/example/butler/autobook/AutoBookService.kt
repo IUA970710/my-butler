@@ -16,8 +16,9 @@ import java.util.concurrent.Executors
 /**
  * 只读屏无障碍服务：不调用 performAction / performGlobalAction，不模拟点击、不代用户操作支付。
  *
- * 事件仅在白名单 App 触发；采集文本后交 [AutoBookRules] / [AutoBookSnapshot] 本地解析，
- * 通过安全门槛后由 [AutoBookStore] 修正余额并留存证据，同时在支付页弹悬浮回执或确认卡片。
+ * 关键防误读：AccessibilityEvent 是异步队列，rootInActiveWindow 是「此刻」的活跃窗口，
+ * 二者可能不同。必须先做 [AutoBookWindowGate] 包名 + windowId 双校验，确认读到的就是
+ * 事件所属目标窗口，才允许解析与写诊断，避免把衡序自身页面 / 桌面弹窗当作目标 App。
  */
 class AutoBookService : AccessibilityService() {
 
@@ -29,15 +30,24 @@ class AutoBookService : AccessibilityService() {
         var count: Int = 0
     )
 
+    private data class WindowProbe(
+        val pkg: String,
+        val windowId: Int,
+        val attempt: Int,
+        val minConfidence: Int
+    )
+
     private val rates = ConcurrentHashMap<String, RateState>()
     private val skippedLimiter = ConcurrentHashMap<String, Long>()
     private val toastHandler = Handler(Looper.getMainLooper())
+    private val captureHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r ->
         Thread(r, "butler-autobook").apply { priority = Thread.MIN_PRIORITY }
     }
     private var overlay: AutoBookOverlay? = null
     @Volatile private var pendingKey: String = ""
     @Volatile private var pendingTs: Long = 0L
+    @Volatile private var probeToken: Long = 0L
 
     private fun hint(msg: String) {
         if (!AutoBookStore.toastEnabled(this)) return
@@ -59,6 +69,8 @@ class AutoBookService : AccessibilityService() {
         private const val ACCEPT_GAP_MS = 700L
         private const val MAX_PER_MINUTE = 12
         private const val SKIP_GAP_MS = 45_000L
+        private const val WINDOW_RETRY_MS = 160L
+        private const val WINDOW_MAX_ATTEMPTS = 3
         const val COMPONENT = "com.example.butler/.autobook.AutoBookService"
 
         fun isEnabled(ctx: android.content.Context): Boolean {
@@ -78,6 +90,8 @@ class AutoBookService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        probeToken += 1
+        captureHandler.removeCallbacksAndMessages(null)
         overlay?.dismiss()
         overlay = null
         AutoBookStore.setServiceConnected(this, false)
@@ -97,22 +111,38 @@ class AutoBookService : AccessibilityService() {
             type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
         if (!AutoBookStore.isEnabled(this)) return
         val pkg = event.packageName?.toString().orEmpty()
-        if (pkg.isBlank() || pkg == packageName) return
+        if (pkg.isBlank() || pkg == packageName || AutoBookWindowGate.isNoisePackage(pkg)) return
         val cfg = AutoBookStore.config(this)
         if (pkg !in cfg.packages) return
         if (!coarseAllow(pkg)) return
 
-        val root = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) rootInActiveWindow else event.source
-        } catch (_: Exception) { null }
+        val probe = WindowProbe(pkg, event.windowId, 0, cfg.minConfidence)
+        val token = ++probeToken
+        captureHandler.postDelayed({ verifyAndCapture(probe, token) }, WINDOW_RETRY_MS)
+    }
+
+    /** 延迟重读 + 包名/windowId 双校验；不匹配则重试，仍不匹配静默丢弃（绝不写假诊断）。 */
+    private fun verifyAndCapture(probe: WindowProbe, token: Long) {
+        if (token != probeToken) return
+        val root = try { rootInActiveWindow } catch (_: Exception) { null }
+        val rootPkg = try { root?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+        val rootWindowId = try { root?.windowId ?: -1 } catch (_: Exception) { -1 }
+        if (!AutoBookWindowGate.matches(probe.pkg, probe.windowId, rootPkg, rootWindowId)) {
+            if (probe.attempt + 1 < WINDOW_MAX_ATTEMPTS) {
+                captureHandler.postDelayed({
+                    verifyAndCapture(probe.copy(attempt = probe.attempt + 1), token)
+                }, WINDOW_RETRY_MS)
+            }
+            return
+        }
         val captureLines = collectLines(root)
         if (captureLines.isEmpty()) {
-            recordSkippedOnce(pkg, "未读到窗口节点（App 可能屏蔽无障碍或页面为空白）", "")
+            recordSkippedOnce(probe.pkg, "未读到窗口节点（App 可能屏蔽无障碍或页面为空白）", "")
             return
         }
         val lines = captureLines.map { it.text }
         val signature = lines.joinToString("|").hashCode().toString()
-        if (!fineAllow(pkg, signature)) return
+        if (!fineAllow(probe.pkg, signature)) return
 
         val items = AssetStore.load(this)
         // 第一重过滤：手动账户不进入规则候选，绝不产生 delta。
@@ -120,35 +150,37 @@ class AutoBookService : AccessibilityService() {
             items.map { AccountRef(it.name, it.amount, it.group) }, AutoBookStore.manualAccounts(this)
         )
         val refs = items.filter { it.name in autoNames }.map { AccountRef(it.name, it.amount, it.group) }
-        val label = AutoBookRules.profileFor(pkg)?.label ?: AutoBookSnapshot.ruleFor(pkg)?.label ?: pkg
+        val cfg = AutoBookStore.config(this)
+        val label = AutoBookRules.profileFor(probe.pkg)?.label ?: AutoBookSnapshot.ruleFor(probe.pkg)?.label ?: probe.pkg
         hint("衡序正在抓取：$label")
+        if (AutoBookStore.overlayEnabled(this)) overlay?.showHint(label)
         worker.execute {
             try {
-                val result = AutoBookRules.analyze(lines, pkg, refs, cfg.minConfidence)
+                val result = AutoBookRules.analyze(lines, probe.pkg, refs, cfg.minConfidence)
                 if (result.ok && result.txn != null) {
                     handleResolved(result.txn)
                     return@execute
                 }
                 // 六类高频金融页快照（资产 / 收益 / 全部待还），仅锚点命中且金额唯一，遮蔽/歧义一律拒绝。
-                val snapRule = AutoBookSnapshot.ruleFor(pkg)
+                val snapRule = AutoBookSnapshot.ruleFor(probe.pkg)
                 if (snapRule == null) {
                     val evidence = lines.joinToString(" | ").take(240)
-                    recordSkippedOnce(pkg, result.reason, evidence)
+                    recordSkippedOnce(probe.pkg, result.reason, evidence)
                     showDiagnosis(label, result.reason)
                     return@execute
                 }
-                val snaps = AutoBookSnapshot.analyzeCapture(captureLines, pkg, refs)
+                val snaps = AutoBookSnapshot.analyzeCapture(captureLines, probe.pkg, refs)
                 val valid = snaps.mapNotNull { it.txn }
                 if (valid.isEmpty()) {
                     val reason = snaps.firstOrNull()?.reason ?: "未命中资产/收益锚点"
                     val evidence = captureLines.joinToString(" | ") { it.text }.take(240)
-                    recordSkippedOnce(pkg, reason, evidence)
+                    recordSkippedOnce(probe.pkg, reason, evidence)
                     showDiagnosis(snapRule.label, reason)
                     return@execute
                 }
                 for (txn in valid) handleResolved(txn)
             } catch (e: Exception) {
-                recordSkippedOnce(pkg, "解析异常: ${e.message}", "")
+                recordSkippedOnce(probe.pkg, "解析异常: ${e.message}", "")
             }
         }
     }

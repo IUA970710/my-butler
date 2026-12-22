@@ -331,4 +331,16 @@ class AutoBookRulesTest {
         val manual = defaultManualAccounts(listOf("出租屋押金", "现金", "微信零钱"))
         assertEquals(setOf("出租屋押金", "现金"), manual)
     }
+
+    @Test
+    fun windowGateRejectsMismatchedPackageOrWindowId() {
+        assertTrue(AutoBookWindowGate.matches("com.eastmoney.android.berlin", 101, "com.eastmoney.android.berlin", 101))
+        assertTrue(AutoBookWindowGate.matches("com.eastmoney.android.berlin", 0, "com.eastmoney.android.berlin", null))
+        assertFalse(AutoBookWindowGate.matches("com.eastmoney.android.berlin", 101, "com.example.butler", 101))
+        assertFalse(AutoBookWindowGate.matches("com.eastmoney.android.berlin", 101, "com.eastmoney.android.berlin", 102))
+        assertFalse(AutoBookWindowGate.matches("com.eastmoney.android.berlin", 101, null, 101))
+        assertTrue(AutoBookWindowGate.isNoisePackage("com.android.systemui"))
+        assertTrue(AutoBookWindowGate.isNoisePackage("com.miui.home"))
+        assertFalse(AutoBookWindowGate.isNoisePackage("com.eastmoney.android.berlin"))
+    }
 }

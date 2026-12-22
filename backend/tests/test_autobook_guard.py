@@ -131,15 +131,30 @@ def test_snapshot_capture_and_manual_account_scope():
     assert '抓取时弹出小提示' in screen
 
 
-def test_overlay_uses_accessibility_channel_only():
-    """悬浮回执走无障碍专属通道，不申请 SYSTEM_ALERT_WINDOW，不额外要权限。"""
+def test_overlay_uses_dual_channel_with_toast_fallback():
+    """悬浮回执：无障碍专属层优先，SAW 回退，支付保护拦截时 Toast 兜底；只读不变。"""
     overlay = _s(AB / "AutoBookOverlay.kt")
     assert 'TYPE_ACCESSIBILITY_OVERLAY' in overlay
+    assert 'TYPE_APPLICATION_OVERLAY' in overlay
+    assert 'Settings.canDrawOverlays(' in overlay
+    assert 'toastFallback(' in overlay
     assert 'FLAG_NOT_TOUCHABLE' not in overlay
-    assert 'SYSTEM_ALERT_WINDOW' not in overlay
-    assert 'TYPE_APPLICATION_OVERLAY' not in overlay
     assert 'IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS' in overlay
-    assert 'SYSTEM_ALERT_WINDOW' not in _s(MANIFEST)
+    assert 'android.permission.SYSTEM_ALERT_WINDOW' in _s(MANIFEST)
+    screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    assert 'ACTION_MANAGE_OVERLAY_PERMISSION' in screen
+    assert '支付保护' in screen
+
+
+def test_window_gate_prevents_cross_window_misread():
+    """事件窗口与目标窗口双校验：不把衡序自身页面/桌面弹窗当目标 App 证据。"""
+    assert (AB / "AutoBookWindowGate.kt").exists()
+    gate = _s(AB / "AutoBookWindowGate.kt")
+    assert 'fun matches(' in gate and 'fun isNoisePackage(' in gate
+    svc = _s(AB / "AutoBookService.kt")
+    assert 'AutoBookWindowGate.matches(' in svc
+    assert 'AutoBookWindowGate.isNoisePackage(' in svc
+    assert 'rootInActiveWindow' in svc and 'WINDOW_RETRY_MS' in svc
 
 
 def test_settings_switches_refresh_immediately():

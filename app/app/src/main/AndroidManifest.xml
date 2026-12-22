@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 自动记账可选银行短信解析：默认关闭，仅本机规则匹配，不上传云端 -->
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <!-- 自动记账悬浮回执回退通道：无障碍专属层不可用时由用户授权后启用 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:allowBackup="true"

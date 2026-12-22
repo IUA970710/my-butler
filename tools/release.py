@@ -46,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 PY = sys.executable
 DELIVER_DIR = Path.home() / "WorkBuddy" / "2026-12-01-23-31-34"
-APK_REL = "apk/haodong/昊动.apk"
+APK_REL = "apk/hengxu/衡序.apk"
 
 
 def py(name: str) -> list[str]:

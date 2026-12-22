@@ -27,7 +27,7 @@ from typing import Any
 
 PKG_DEFAULT = "com.example.butler"
 ROOT = Path(__file__).resolve().parents[2]
-APK_DEFAULT = ROOT / "apk" / "haodong" / "昊动.apk"
+APK_DEFAULT = ROOT / "apk" / "hengxu" / "衡序.apk"
 OUT_DEFAULT = Path(__file__).resolve().parent / "out"
 DUMP_REMOTE = "/sdcard/window.xml"
 

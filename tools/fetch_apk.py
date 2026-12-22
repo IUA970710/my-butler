@@ -38,7 +38,7 @@ from _common import GITHUB_API as API, github_token, gh_headers, make_logger
 
 PROJECT = Path(__file__).resolve().parent.parent
 DEFAULT_REPO = "IUA970710/my-butler"  # 守卫锁定字面量，保留在此
-OUTPUT = PROJECT / "apk" / "haodong" / "昊动.apk"
+OUTPUT = PROJECT / "apk" / "hengxu" / "衡序.apk"
 WORKERS = 8
 CONNECT_TIMEOUT = 30
 READ_TIMEOUT = 120

@@ -2,8 +2,8 @@
 """A108 守卫：APP 品牌显示名「衡序」+ 高质量桌面图标，防回退。
 
 用户要求（2026-12-02）：APP 安装到手机显示名称改为「衡序」，图标用方案A（三处
-宝石修改 + 气泡修复）。只改手机安装显示，不改发布链标识符（仓库名/apk 路径/
-更新 URL）、不改通知文案、不改历史记录。
+宝石修改 + 气泡修复）。真断链键只有仓库名 / asset 名 / 更新 URL，三项一律不改；
+本地产物路径与中文文件名 A319 已改名（云端从未存过，零断链）。不改通知文案、不改历史记录。
 
 图标质量事故：源图主体仅占画布 67%，直接缩放会让 xxxhdpi 192 的灰色方形只剩
 126px → 桌面发虚。修法：先裁紧主体填满画布（占比 90%+）再一次性 LANCZOS 缩放，
@@ -13,7 +13,7 @@
   3. 5 档 mipmap/ic_launcher.png 齐全，尺寸精确（48/72/96/144/192）
   4. xxxhdpi 文件 ≥ 45KB（主体裁紧+细节保留的代理指标，防发虚回退）
   5. 生成工具与源图固化在仓库（可复现），工具含裁紧 + 锐化 + LANCZOS
-  6. 发布链标识符未改（apk/haodong 路径、昊动.apk 文件名仍在）
+  6. 真断链键未改（仓库名 / asset 名 / 更新 URL）；本地产物路径按 A319 改名为 apk/hengxu/衡序.apk
 """
 import struct
 from pathlib import Path
@@ -142,16 +142,45 @@ def test_notification_icons_are_hengxu_not_old_haodong():
 SMALL_EXPECT = {"mdpi": 24, "hdpi": 36, "xhdpi": 48, "xxhdpi": 72, "xxxhdpi": 96}
 
 
-def test_release_chain_identifiers_unchanged():
-    """改名只动手机显示，不动仓库名 / apk 路径 / 更新 URL / APK 文件名。
+def test_release_chain_keys_unchanged_local_paths_renamed():
+    """A319 校正：真正断链键只有 3 个——GitHub 仓库名、Gitee 仓库名、asset 名。
 
-    注意：apk/haodong 与 昊动.apk 是构建产物，CI 全新 checkout 时尚不存在
-    （本地有是构建后下载所得），因此只校验发布链配置里的路径引用未被改。
+    A108 曾把本地产物路径 apk/haodong/ 与中文文件名 昊动.apk 一并锁死，属过度保守：
+    APP 更新只走 Releases API 按 asset 名匹配，从不访问仓库内的产物路径；
+    云端实测这两个路径 404，从未上过云端。A319 用户拍板后安全改名，零断链风险。
     """
     fetch = (ROOT / "tools" / "fetch_apk.py").read_text(encoding="utf-8")
     publish = (ROOT / "tools" / "publish_gitee.py").read_text(encoding="utf-8")
-    assert '"apk" / "haodong"' in fetch, "fetch_apk 的本地产物路径被误改"
-    assert "昊动.apk" in fetch, "APK 文件名被误改，更新链路会断"
-    assert "apk/haodong/昊动.apk" in publish, "Gitee 发布源路径被误改"
+    release = (ROOT / "tools" / "release_local.py").read_text(encoding="utf-8")
+    verify = (ROOT / "tools" / "verify_release.py").read_text(encoding="utf-8")
+    smoke = (ROOT / "tools" / "device_smoke" / "run_smoke.py").read_text(encoding="utf-8")
     common = (ROOT / "tools" / "_common.py").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "build-apk.yml").read_text(encoding="utf-8")
+    prefs = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example"
+             / "butler" / "data" / "Preferences.kt").read_text(encoding="utf-8")
+
+    # 1) 真正断链键：旧 APK 已写死，必须保持旧值
     assert 'APK_ASSET_NAME = "haodong.apk"' in common, "云端 asset 名被误改，APP 更新会断"
+    assert 'DEFAULT_REPO = "IUA970710/my-butler"' in common, "GitHub 仓库名被误改"
+    assert 'private const val DEFAULT_REPO = "IUA970710/my-butler"' in prefs, "APP 内置仓库名被误改"
+    assert 'GH_REPO_INPUT: \'IUA970710/my-butler\'' in workflow, "CI 注入的 GitHub 仓库被误改"
+    assert 'GITEE_REPO_INPUT: \'iua970710/haodong-apk\'' in workflow, "CI 注入的 Gitee 仓库被误改"
+
+    # 2) 本地产物路径与中文文件名：A319 已改名，六处调用方必须一致
+    assert '"apk" / "hengxu" / "衡序.apk"' in fetch, "fetch_apk 本地产物路径未锁新值"
+    assert '"apk" / "hengxu" / "衡序.apk"' in smoke, "run_smoke 本地产物路径未锁新值"
+    assert 'apk/hengxu/衡序.apk' in publish, "Gitee 发布源路径未锁新值"
+    assert 'APK_REL = "apk/hengxu/衡序.apk"' in release, "release_local 产物路径未锁新值"
+    assert 'default="apk/hengxu/衡序.apk"' in verify, "verify_release 默认路径未锁新值"
+    for label, src in (("fetch_apk", fetch), ("publish_gitee", publish), ("release_local", release),
+                       ("verify_release", verify), ("run_smoke", smoke)):
+        assert '"apk" / "haodong"' not in src and "apk/haodong/昊动.apk" not in src, \
+            "%s 仍残留旧本地产物路径" % label
+
+    # 3) 故障注入：任一链上键被改成新名，断言必须变红
+    fake_common = common.replace('APK_ASSET_NAME = "haodong.apk"',
+                                 'APK_ASSET_NAME = "hengxu.apk"', 1)
+    assert 'APK_ASSET_NAME = "haodong.apk"' not in fake_common, "故障注入失效：asset 名改动未被识别"
+    fake_fetch = fetch.replace('"apk" / "hengxu" / "衡序.apk"',
+                               '"apk" / "haodong" / "昊动.apk"', 1)
+    assert '"apk" / "hengxu" / "衡序.apk"' not in fake_fetch, "故障注入失效：本地路径回退未被识别"

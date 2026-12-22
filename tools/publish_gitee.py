@@ -30,7 +30,7 @@ from _common import APK_ASSET_NAME, make_logger, gitee_token
 from push_gitee import api, upload_asset
 
 log = make_logger("publish_gitee")
-DEFAULT_APK = "apk/haodong/昊动.apk"
+DEFAULT_APK = "apk/hengxu/衡序.apk"
 
 
 def token_from_apk(apk_path):

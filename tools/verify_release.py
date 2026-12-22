@@ -42,7 +42,7 @@ def main(argv=None):
     ap.add_argument("--version-code", type=int, default=0)
     ap.add_argument("--sha256", default="")
     ap.add_argument("--size", type=int, default=0)
-    ap.add_argument("--apk", default="apk/haodong/昊动.apk")
+    ap.add_argument("--apk", default="apk/hengxu/衡序.apk")
     ap.add_argument("--skip-cloud-gate", action="store_true",
                     help="A51：默认强制云端实读门禁；仅诊断时可跳过")
     a = ap.parse_args(argv)

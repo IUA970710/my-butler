@@ -1,8 +1,8 @@
 {
-  "versionCode": 174,
-  "versionName": "0.4.53",
+  "versionCode": 175,
+  "versionName": "0.4.54",
   "asset": "haodong.apk",
-  "sha256": "f2be37a572282bfd2393c6c450d84135a6533923bb10b0467b52fb44d88990eb",
+  "sha256": "4cf3cac952e63c1ab3aca7d401c06fed9a861eb66660a5121029b6df28210cd7",
   "size": 13164206,
-  "notes": "移除正在抓取/抓取完成两段无金额提示，恢复原带金额回执；保留抓取链路提速与 HyperOS 兜底"
+  "notes": "修复手动进中国银行目标页偶发漏抓：窗口切换等待延长至4秒，每次重试主动按严格包名从窗口列表寻找目标页；不误读衡序/桌面，余额已对齐时静默不改"
 }

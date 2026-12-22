@@ -93,3 +93,40 @@ def test_guard_fails_when_asset_store_key_touched():
         return
     raise AssertionError("故障注入未被识别：守卫是假绿")
 
+
+def test_financial_data_stays_local_only():
+    """安全红线：所有财务数据仅存本机，不监听通知栏、不自动拉取、不上传。"""
+    all_autobook = "\n".join(_s(p) for p in AB.glob("*.kt"))
+    for banned in ("NotificationListenerService", "BIND_NOTIFICATION_LISTENER_SERVICE",
+                   "HttpURLConnection", "OkHttpClient", "URL(", "HttpClient",
+                   "Retrofit", "Firebase", "upload", "Socket("):
+        assert banned not in all_autobook, f"自动记账不应包含 {banned}"
+    store = _s(AB / "AutoBookStore.kt")
+    assert 'PREF = "butler_autobook_v1"' in store
+    assert 'Context.MODE_PRIVATE' in store
+    assert 'SQLite' not in store
+    manifest = _s(MANIFEST)
+    assert 'BIND_NOTIFICATION_LISTENER_SERVICE' not in manifest
+
+
+def test_snapshot_capture_and_manual_account_scope():
+    """六类金融页资产/收益/待还抓屏 + 抓取提示 + 9/5 双重过滤 + 消费统计。"""
+    snap = _s(AB / "AutoBookSnapshot.kt")
+    for pkg in ("com.eg.android.AlipayGphone", "com.eastmoney.android.berlin",
+                "com.chinamworld.bocmbci", "com.sankuai.meituan",
+                "com.jingdong.app.mall", "com.ss.android.ugc.aweme"):
+        assert f'"{pkg}"' in snap, f"缺少快照规则 {pkg}"
+    assert '总资产(元)' in snap and '全部待还' in snap and '全部账单' in snap
+    assert 'PROFIT_SNAPSHOT' in snap
+    svc = _s(AB / "AutoBookService.kt")
+    assert 'AutoBookSnapshot.analyzeCapture(' in svc
+    assert '衡序正在抓取' in svc
+    assert 'AutoBookStore.autoAccountNames(' in svc
+    store = _s(AB / "AutoBookStore.kt")
+    assert '目标账户不在自动记账范围' in store
+    assert 'fun expenseStats(' in store
+    assert 'DEFAULT_MANUAL_ACCOUNTS' in store
+    screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    assert '自动账户范围' in screen and '消费支出统计' in screen
+    assert '抓取时弹出小提示' in screen
+

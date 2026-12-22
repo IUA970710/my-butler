@@ -66,6 +66,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
     var newPkg by remember { mutableStateOf("") }
     var showEvidence by remember { mutableStateOf<String?>(null) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    var statMonth by remember { mutableStateOf(true) }
 
     fun toggleService() {
         try {
@@ -88,8 +89,8 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
             // 醒目合规披露
             Section(t, "工作原理与隐私") {
                 Text(
-                    "仅读取已授权支付 App 的结果页文字，在本机按确定性规则解析金额与付款方式，并直接修正财务统计里的对应账户余额与净资产。" +
-                        "不上传云端（A6）、不模拟点击、不代你操作支付、不自动新建账户。",
+                    "仅在你主动打开白名单 App 时被动读屏：支付/账单结果页按实付金额与付款方式落账；六类金融页（支付宝基金、东方财富、中国银行、美团月付、京东白条、抖音月付）按资产/收益/全部待还锚点校准余额与记录收益，抓取时弹出小提示。" +
+                        "安全红线：所有财务数据仅存本机（butler_autobook_v1 / butler_assets_v1），不监听通知栏、不拉行情/接口、不上传云端、不模拟点击、不代你操作支付、不自动新建账户。",
                     color = t.Sub, fontSize = 12.sp, fontFamily = t.Font, lineHeight = 20.sp
                 )
                 Spacer(Modifier.height(6.dp))
@@ -111,6 +112,10 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("前往系统无障碍设置 ›", color = t.Acc, fontSize = 14.sp, fontFamily = t.Font, fontWeight = FontWeight.Medium)
+                }
+                Spacer(Modifier.height(6.dp))
+                ToggleRow(t, "抓取时弹出小提示", AutoBookStore.toastEnabled(ctx)) {
+                    AutoBookStore.setToastEnabled(ctx, it); refresh()
                 }
                 Spacer(Modifier.height(6.dp))
                 ToggleRow(t, "银行短信解析（可选，默认关）", cfg.smsEnabled) { AutoBookStore.setSmsEnabled(ctx, it); refresh() }
@@ -136,8 +141,83 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 }
             }
 
+            val manualNames = AutoBookStore.manualAccounts(ctx)
+            val autoCount = accounts.count { it.name !in manualNames }
+            Section(t, "自动账户范围（$autoCount / ${accounts.size}）") {
+                Text("仅「自动」账户参与自动记账与余额修正；「手动」账户保持原样，由你手动编辑。",
+                    color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
+                Spacer(Modifier.height(6.dp))
+                accounts.forEach { a ->
+                    val auto = a.name !in manualNames
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                            .background(t.Item, RoundedCornerShape(t.InputRadius))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(a.name, color = t.Txt, fontSize = 12.sp, fontFamily = t.Font, modifier = Modifier.weight(1f))
+                        Text(if (auto) "自动" else "手动",
+                            color = if (auto) t.Down else t.Warn,
+                            fontSize = 11.sp, fontFamily = t.Font, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable {
+                                val next = if (auto) manualNames + a.name else manualNames - a.name
+                                AutoBookStore.setManualAccounts(ctx, next); refresh()
+                            })
+                    }
+                }
+            }
+
+            val stats = AutoBookStore.expenseStats(txns, System.currentTimeMillis(), statMonth)
+            Section(t, "消费支出统计") {
+                Text("仅统计自动识别且未撤销的消费支出，不含转账、资产校准与手动账。",
+                    color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(true to "本月", false to "累计").forEach { (m, label) ->
+                        Text(label, color = if (statMonth == m) t.Acc else t.Sub,
+                            fontSize = 12.sp, fontFamily = t.Font, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.background(if (statMonth == m) t.ActionBg else t.Item, RoundedCornerShape(t.InputRadius))
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .clickable { statMonth = m; refresh() })
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (statMonth) "本月消费支出" else "累计消费支出", color = t.Sub, fontSize = 11.sp, fontFamily = t.Font)
+                        Text(t.money(stats.total), color = t.Txt, fontSize = 20.sp, fontFamily = t.Font, fontWeight = FontWeight.Bold)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("笔数", color = t.Sub, fontSize = 11.sp, fontFamily = t.Font)
+                        Text("${stats.count}", color = t.Txt, fontSize = 20.sp, fontFamily = t.Font, fontWeight = FontWeight.Bold)
+                    }
+                }
+                val maxCat = stats.byCategory.values.maxOrNull() ?: 1.0
+                stats.byCategory.forEach { (cat, v) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(cat, color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, modifier = Modifier.weight(1f))
+                        Box(Modifier.weight(1.4f).height(8.dp).background(t.Card, RoundedCornerShape(t.BtnRadius))) {
+                            Box(Modifier.fillMaxWidth(fraction = (v / maxCat).toFloat().coerceIn(0.02f, 1f))
+                                .height(8.dp).background(t.Acc, RoundedCornerShape(t.BtnRadius)))
+                        }
+                        Text(t.money(v), color = t.Txt, fontSize = 11.sp, fontFamily = t.Font,
+                            modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+                if (stats.byAccount.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("按账户", color = t.Sub, fontSize = 11.sp, fontFamily = t.Font)
+                    stats.byAccount.forEach { (acc, v) ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(acc, color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, modifier = Modifier.weight(1f))
+                            Text(t.money(v), color = t.Txt, fontSize = 11.sp, fontFamily = t.Font)
+                        }
+                    }
+                }
+            }
+
             Section(t, "覆盖的支付 App（${cfg.packages.size}）") {
-                Text("默认覆盖微信 / 支付宝 / 云闪付 / 京东 / 美团 / 拼多多 / 抖音 / 淘宝 / 主流银行 App 与短信。",
+                Text("默认覆盖微信 / 支付宝 / 云闪付 / 京东 / 美团 / 拼多多 / 抖音 / 淘宝 / 东方财富 / 主流银行 App 与短信。",
                     color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
                 Spacer(Modifier.height(6.dp))
                 cfg.packages.sorted().forEach { pkg ->
@@ -195,7 +275,11 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 } else {
                     txns.take(100).forEach { tx ->
                         val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(tx.ts))
-                        val sign = if (tx.kind == TxKind.EXPENSE || tx.kind == TxKind.TRANSFER) "-" else "+"
+                        val sign = when (tx.kind) {
+                            TxKind.EXPENSE, TxKind.TRANSFER -> "-"
+                            TxKind.BALANCE_SYNC -> "="
+                            else -> "+"
+                        }
                         Column(
                             Modifier.fillMaxWidth().padding(vertical = 3.dp)
                                 .background(t.Item, RoundedCornerShape(t.InputRadius))
@@ -243,6 +327,9 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                     skipped.take(30).forEach { s ->
                         val fmt = SimpleDateFormat("MM-dd HH:mm:ss", Locale.CHINA).format(Date(s.ts))
                         Text("$fmt ${s.packageName}：${s.reason}", color = t.Sub, fontSize = 11.sp, fontFamily = t.Font)
+                        if (s.evidence.isNotBlank()) {
+                            Text("证据：${s.evidence}", color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
+                        }
                     }
                     if (skipped.isNotEmpty()) {
                         Text("清空诊断", color = t.EditorDeleteFg, fontSize = 11.sp, fontFamily = t.Font,

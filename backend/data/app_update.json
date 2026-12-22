@@ -1,8 +1,8 @@
 {
-  "versionCode": 165,
-  "versionName": "0.4.44",
+  "versionCode": 166,
+  "versionName": "0.4.45",
   "asset": "haodong.apk",
-  "sha256": "d6b3486eaf40753490e1436e0a7406b0794b1655d556cd2a68dd94ae93ee14b6",
+  "sha256": "4e19023ccb0f97ceac14d996de84adadaab0f868d353b8790f36dd314ffa6a6b",
   "size": 13164198,
-  "notes": "自动记账：真机坐标取证修复同行右侧范围过宽把「2份」当总资产，改为同行近距+下方同列合并判歧义并排除计数单位"
+  "notes": "自动记账：修复无障碍事件source为局部控件时只读到8个tab节点，沿parent上溯到同App窗口根，六类页面与支付页同步受益"
 }

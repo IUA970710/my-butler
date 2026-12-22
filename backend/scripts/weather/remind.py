@@ -60,7 +60,14 @@ def body_for_window(pick, now_f, date, resid=0.0, obs_txt=None, wind_txt=None,
         f"体感 {br.rng(feel, br.ERR_TEMP, '℃')} · 气温 {br.rng(temp, br.ERR_TEMP, '℃')} · 风 {wind:.0f} km/h"
         + rain_txt,
     ]
-    if chill > 0:
+    # A317：NWS 风寒公式量化骑行相对风（比旧粗分档更准），权威口径见 window_score.ride_thermal
+    thermal = br.ride_thermal(temp, feel, wind)
+    if thermal and thermal.get("wind_chill") is not None:
+        nws_drop = feel - thermal["wind_chill"]
+        if nws_drop > 0:
+            lines.append(f"骑起来风更大（NWS 风寒体感约 {thermal['wind_chill']:.0f}℃，"
+                         f"再低约 {nws_drop:.0f}℃），起步会偏凉，外套先穿着。")
+    elif chill > 0:
         lines.append(f"骑起来风更大（等效体感再低约 {chill:.0f}℃），起步会偏凉，外套先穿着。")
     if obs_txt:
         lines.append(f"现况：{obs_txt}（同城站点，仅作锚定参考）")
@@ -98,6 +105,9 @@ def body_for_no_ride(adv, date):
         why.append("半数以上模式报雨")
     if not why:
         why.append("风况或体感条件不佳")
+    # A317：低温一票否决的理由要与报告同口径，避免"今日不宜"却不说冷
+    if adv.get("thermal_bad_reason"):
+        why.insert(0, adv["thermal_bad_reason"])
     return "\n".join([
         f"【骑行提醒】{d.month}月{d.day}日",
         "",
@@ -134,6 +144,13 @@ def main():
     hpts = br.day_stats(ride_h, date)
     adv = br.build_advice(hpts)
     best, _, cands = br.pick_windows(ride_h, date)
+    # A317：低温与报告同口径一票否决（气温+体感+NWS风寒三取最小）
+    if best:
+        ba = best[3]
+        th = br.ride_thermal(ba["temperature_2m"], ba["apparent_temperature"],
+                             ba["wind_speed_10m"])
+        if th and th["level"] == 0:
+            adv["thermal_bad_reason"] = f"低温（骑行体感 {th['effective']:.0f}℃）"
     # 与日报同一套台站校验：模式报干但台站报雨时，提醒也要把雨具讲清楚
     cma = br.cma_for(date)
     conflict = br.is_source_conflict(cma, hpts, adv.get("nmod_max"))
@@ -145,7 +162,7 @@ def main():
                 pick = c
                 break
 
-    if pick:
+    if pick and not adv.get("thermal_bad_reason"):
         sc, s, e = pick[0], pick[1], pick[2]
         subject = f"出发提醒 {date} {br.fmt(s)}"
         resid, obs_txt = br.nowcast(ride_h, br.LAST_OBS, date, now_f)
@@ -172,7 +189,7 @@ def main():
         print(body)
         return
 
-    if not adv["ride_ok"]:
+    if not adv["ride_ok"] or adv.get("thermal_bad_reason"):
         subject = f"骑行提醒 {date} 今日不宜"
         body = body_for_no_ride(adv, date)
         if args.dry:

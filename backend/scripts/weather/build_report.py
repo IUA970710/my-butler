@@ -58,7 +58,7 @@ from window_score import (
     model_precip_mm, is_source_conflict, window_risk, RISK_PENALTY, pick_windows,
     day_stats, avg_range, hour_runs, _trim_run, _pick_segments,
     _vent_hour_ok, _vent_hour_score, _dry_hour_ok, _dry_hour_score,
-    vent_runs, dry_runs, rain_runs, build_advice,
+    vent_runs, dry_runs, rain_runs, build_advice, ride_thermal,
 )
 from weather_report_html import (
     _lerp, _hex, temp_color, rh_color, uv_color, wind_color, pop_color,
@@ -99,16 +99,22 @@ def save_plan(date, ride_h, home_h, gd=None):
                     "temp": round(w[3].get("temperature_2m") or 0, 1),
                     "wind": round(w[3].get("wind_speed_10m") or 0, 1)}
 
+        # A317：冷热分级与报告同口径（气温+体感+NWS风寒三取最小），低温一票否决。
+        bw = ride_win(best)
+        thermal = ride_thermal(bw["temp"], bw["feel"], bw["wind"]) if bw else None
+        cold_bad = bool(thermal and thermal["level"] == 0)
+        ride_ok_final = bool(radv["ride_ok"] and best) and not cold_bad
         plan = {
             "date": date,
             "created_at": datetime.datetime.now(
                 datetime.timezone(datetime.timedelta(hours=8))).isoformat(timespec="seconds"),
             "aqi": aqi,
             "ride": {
-                "ok": bool(radv["ride_ok"] and best),
-                "best": ride_win(best),
+                "ok": ride_ok_final,
+                "best": bw,
                 "second": ride_win(second),
-                "reason": "多雨或风况差" if not (radv["ride_ok"] and best) else "",
+                "thermal": thermal,
+                "reason": ("低温，骑行体感差" if cold_bad else "多雨或风况差") if not ride_ok_final else "",
             },
             "vent": {
                 "ok": bool(adv["vents"]),

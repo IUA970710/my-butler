@@ -13,7 +13,7 @@ from weather_data import (WMO, DIRS, ROUTE_OUT, ROUTE_BACK, WIND_AXIS_COS,
                           VENT_DZ_TEMP, VENT_DZ, DZ_TEMP, HOME_DZ)
 from window_score import (day_stats, build_advice, pick_windows, cma_for,
                           is_source_conflict, model_precip_mm, avg_range, fmt,
-                          rain_runs)
+                          rain_runs, ride_thermal)
 from chart_parts import bar_chart, _contrast_text  # noqa: F401
 
 # ---------- 图表 ----------
@@ -434,25 +434,38 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
     # 骑行窗口
     if radv["ride_ok"] and best:
         bs, be, bavg, risk = best[1], best[2], best[3], best[5]
-        ride_main = f"{fmt(bs)}–{fmt(be)}"
-        ride_ok = "warn" if (risk["level"] != "low" or conflict) else True
-        parts = [pop_text(risk)]
-        if conflict:
-            parts.append(f"台站报{cma['day']}，模式偏干")
-        if second:
-            sec_txt = f"次选 {fmt(second[1])}–{fmt(second[2])}"
-            if second[5].get("pop") is not None:
-                sec_txt += f"（{second[5]['pop']:.0f}%）"
-            parts.append(sec_txt)
-        # UV 只作提醒：取最佳窗口内的紫外线均值，按强度给防晒建议，不参与选窗口
-        sun_tip = sun_protection_tip(bavg.get("uv_index"))
-        if sun_tip:
-            parts.append(sun_tip)
-        ride_sub = " · ".join(parts)
-        night = be >= 17.7
         b_feel = bavg["apparent_temperature"]
         b_temp = bavg["temperature_2m"]
         b_wind = bavg["wind_speed_10m"]
+        thermal = ride_thermal(b_temp, b_feel, b_wind)
+        if thermal and thermal["level"] == 0:
+            # A317：低温一票否决——不下雨也不给绿章（中国气象局权威）
+            ride_main = "不建议骑行"
+            ride_sub = f"低温，骑行体感差（有效 {thermal['effective']:.0f}℃）"
+            ride_ok, night = False, False
+        else:
+            ride_main = f"{fmt(bs)}–{fmt(be)}"
+            ride_ok = "warn" if (risk["level"] != "low" or conflict
+                                 or (thermal and thermal["level"] == 1)) else True
+            parts = [pop_text(risk)]
+            if conflict:
+                parts.append(f"台站报{cma['day']}，模式偏干")
+            if second:
+                sec_txt = f"次选 {fmt(second[1])}–{fmt(second[2])}"
+                if second[5].get("pop") is not None:
+                    sec_txt += f"（{second[5]['pop']:.0f}%）"
+                parts.append(sec_txt)
+            # UV 只作提醒：不参与选窗口
+            sun_tip = sun_protection_tip(bavg.get("uv_index"))
+            if sun_tip:
+                parts.append(sun_tip)
+            # A317：风向/顺逆风说明并入骑行卡副文案（原现场要点卡已删）
+            if thermal and thermal["level"] == 1:
+                parts.append("偏冷，注意保暖")
+            elif thermal and thermal["cool_tip"]:
+                parts.append("偏凉，建议长袖防风")
+            ride_sub = " · ".join(parts)
+            night = be >= 17.7
     else:
         ride_main, ride_sub, ride_ok, night = "不建议骑行", "多雨或风况差", False, False
         b_feel = b_temp = b_wind = None

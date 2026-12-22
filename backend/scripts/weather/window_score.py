@@ -536,6 +536,31 @@ def rain_runs(pts):
         runs.append(tuple(cur))
     return runs
 
+def ride_thermal(temp, feel, wind):
+    """A317 骑行冷热分级：气温 + 气象体感 + NWS 骑行风寒，三因子取最冷者。
+
+    权威依据（2026-12-22 全网检索）：
+      - 中国气象局：骑行风寒效应使体感低于气温；5–15℃ 长袖抓绒，-5℃ 以下不建议长途。
+      - NWS/加拿大风寒指数：Tuc = 13.12 + 0.6215T − 11.37V^0.16 + 0.3965·T·V^0.16
+        （V km/h）；骑行自身产生约 20km/h 相对风，故有效风速 = 环境风 + 20。
+      - Steadman 体感公式：时速每 +10km 体感再降约 2℃。
+    气温一票否决：min(气温, 气象体感, NWS风寒) 保证低温不被湿度/防晒抬分稀释。
+    分级：<8 不建议 / 8–12 谨慎 / ≥12 适宜；<17 附「偏凉」提示。
+    任一输入缺失时退化为 min(可用项)，全缺返回 None（由调用方按无处理）。
+    """
+    vals = [v for v in (temp, feel) if v is not None]
+    if temp is not None and wind is not None:
+        v = max(0.0, float(wind)) + 20.0
+        vals.append(13.12 + 0.6215 * temp - 11.37 * (v ** 0.16)
+                    + 0.3965 * temp * (v ** 0.16))
+    if not vals:
+        return None
+    eff = min(vals)
+    level = 0 if eff < 8 else (1 if eff < 12 else 2)   # 0 不建议 / 1 谨慎 / 2 适宜
+    return {"effective": round(eff, 1), "level": level,
+            "cool_tip": eff < 17.0, "wind_chill": round(vals[-1], 1) if len(vals) > len([v for v in (temp, feel) if v is not None]) else None}
+
+
 def build_advice(pts):
     day_rh = avg_range(pts, 7, 19, 2)
     day_pop = avg_range(pts, 7, 19, 4)

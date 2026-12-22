@@ -1,0 +1,48 @@
+{
+  "id": "A317-ride-thermal-contract",
+  "version": 1,
+  "description": "骑行冷热分级合同（对象×层级×链路×边界）；A317 气温+体感+NWS风寒三取最小，气温一票否决。新增消费点/改阈值必须登记，守卫锁死。",
+  "authority_sources": [
+    "中国气象局：骑行风寒效应使体感低于气温；5-15℃长袖抓绒，-5℃以下不建议长途",
+    "NWS/加拿大风寒指数 Tuc=13.12+0.6215T-11.37V^0.16+0.3965*T*V^0.16，V=环境风+20km/h骑行相对风",
+    "Steadman 体感公式：时速每+10km体感再降约2℃"
+  ],
+  "factors": ["temperature_2m", "apparent_temperature", "nws_wind_chill"],
+  "rule": "effective = min(temperature, apparent, nws_wind_chill)",
+  "levels": {
+    "bad": "effective < 8 -> 不建议骑行（一票否决，即使不下雨）",
+    "warn": "8 <= effective < 12 -> 谨慎（偏冷，注意保暖）",
+    "ok": "effective >= 12 -> 适宜；effective < 17 附偏凉提示"
+  },
+  "layers": ["judge", "render", "snapshot", "remind", "guard"],
+  "consumers": [
+    "backend/scripts/weather/window_score.py",
+    "backend/scripts/weather/weather_report_html.py",
+    "backend/scripts/weather/build_report.py",
+    "backend/scripts/weather/remind.py"
+  ],
+  "consumer_notes": {
+    "window_score.py": "ride_thermal 单一真源",
+    "weather_report_html.py": "骑行卡徽章+副文案",
+    "build_report.py": "快照 ride.ok/reason/thermal",
+    "remind.py": "出发提醒今日不宜+风寒量化"
+  },
+  "invariants": [
+    "temperature_one_veto_min",
+    "wind_chill_nws_formula_with_20kmh_relative_wind",
+    "rain_and_pollution_original_logic_unchanged",
+    "window_selection_weights_unchanged",
+    "single_source_no_duplicate_rule"
+  ],
+  "fault_injections": [
+    "5c_calm_must_be_bad",
+    "10c_calm_must_be_bad",
+    "12c_calm_must_be_warn",
+    "15c_calm_must_be_ok",
+    "0c_gale_must_be_bad",
+    "25c_hot_must_not_false_bad",
+    "today_real_data_no_regression",
+    "temp5_feel10_must_stay_bad_one_veto",
+    "missing_inputs_degrade_safely"
+  ]
+}

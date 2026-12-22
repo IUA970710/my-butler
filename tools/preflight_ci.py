@@ -109,6 +109,7 @@ def check_guards() -> bool:
         "tests/test_asset_edit_interaction_guard.py",
         "tests/test_asset_defaults_privacy_guard.py",
         "tests/test_weather_timeaxis_contract_guard.py",
+        "tests/test_ride_thermal_guard.py",
         "tests/test_cloud_task_authorship_guard.py",
         "tests/test_atomic_push_cloud_drift_guard.py",
         "tests/test_card_actions_unified_guard.py",

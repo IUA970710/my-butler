@@ -140,13 +140,8 @@ def test_snapshot_capture_and_manual_account_scope():
     assert '衡序正在抓取' in overlay
     assert 'lastHintMs' in overlay, '抓取提示必须按 App 节流去重，禁止重复弹出'
     assert 'hintLimiter' in svc, 'Toast 提示必须节流去重'
-    assert 'fun showCaptureStart(' in svc and 'fun showCaptureDone(' in svc, '必须有开始/完成两段抓取提示'
-    assert svc.index('showCaptureStart(pkg)') < svc.index('val valid ='), '进入目标 App 必须立即提示正在抓取'
-    assert svc.index('showCaptureDone(probe.pkg, snapRule.label)') > svc.index('val valid ='), '完成提示只能在命中锚点解析后出现，禁止开屏/登录页误弹'
-    assert 'lastCaptureDoneTs < 20_000L' in svc, '完成提示必须按 App 去重，禁止静止页面反复弹'
-    assert '抓取完成 · 可关闭页面' in svc, '落账回执必须明确提示可关闭页面'
+    assert 'showReceipt("✓ 衡序已记账 ¥${money(txn.amount)}"' in svc, '回执必须显示金额，禁止改成无金额的状态提示'
     assert 'ACCEPT_GAP_MS = 150L' in svc and 'POLL_INTERVAL_MS = 800L' in svc, '抓取节流与轮询间隔必须压到最短'
-    assert 'fun showStatus(' in overlay, '悬浮层必须支持状态提示并自动替换'
     assert 'AutoBookStore.autoAccountNames(' in svc
     store = _s(AB / "AutoBookStore.kt")
     assert '目标账户不在自动记账范围' in store

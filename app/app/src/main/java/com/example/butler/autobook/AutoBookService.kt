@@ -55,10 +55,6 @@ class AutoBookService : AccessibilityService() {
     private var lastPollPkg = ""
     private var lastPollWindowId = -1
     private var lastPollAt = 0L
-    @Volatile private var lastCaptureStartPkg = ""
-    @Volatile private var lastCaptureStartTs = 0L
-    @Volatile private var lastCaptureDonePkg = ""
-    @Volatile private var lastCaptureDoneTs = 0L
 
     private fun hint(msg: String) {
         if (!AutoBookStore.toastEnabled(this)) return
@@ -82,27 +78,6 @@ class AutoBookService : AccessibilityService() {
             if (traceLimiter.size > 100) traceLimiter.clear()
         }
         AutoBookStore.recordTrace(this, stage, detail)
-    }
-
-    /** 进入目标 App 即提示「正在抓取」，同一 App 6 秒内只提示一次，非白名单/非金融页不打扰。 */
-    private fun showCaptureStart(pkg: String) {
-        val rule = AutoBookSnapshot.ruleFor(pkg) ?: return
-        val now = System.currentTimeMillis()
-        if (pkg == lastCaptureStartPkg && now - lastCaptureStartTs < 6_000L) return
-        lastCaptureStartPkg = pkg
-        lastCaptureStartTs = now
-        if (AutoBookStore.overlayEnabled(this)) overlay?.showStatus("正在抓取 ${rule.label}…", 2_000L)
-        else hint("衡序正在抓取 ${rule.label}…")
-    }
-
-    /** 目标金额页解析结束（已更新或余额本就一致）提示可关闭页面；同一 App 20 秒内只提示一次。 */
-    private fun showCaptureDone(pkg: String, label: String) {
-        val now = System.currentTimeMillis()
-        if (pkg == lastCaptureDonePkg && now - lastCaptureDoneTs < 20_000L) return
-        lastCaptureDonePkg = pkg
-        lastCaptureDoneTs = now
-        if (AutoBookStore.overlayEnabled(this)) overlay?.showStatus("抓取完成 · 可关闭页面", 2_400L)
-        else hint("衡序抓取完成，可关闭页面")
     }
 
     private fun money(v: Double): String =
@@ -204,7 +179,6 @@ class AutoBookService : AccessibilityService() {
         lastPollWindowId = wid
         lastPollAt = now
         trace("前台轮询", "$pkg w=$wid changed=$changed")
-        if (changed) showCaptureStart(pkg)
         val probe = WindowProbe(pkg, wid, 0, cfg.minConfidence, root)
         handleCapture(pickRicherRoot(pkg, root), probe, pkg)
     }
@@ -224,7 +198,6 @@ class AutoBookService : AccessibilityService() {
         if (pkg.isBlank() || pkg == packageName || AutoBookWindowGate.isNoisePackage(pkg)) return
         if (pkg !in cfg.packages) return
         trace("白名单命中", "$pkg w=${event.windowId}")
-        showCaptureStart(pkg)
         if (!coarseAllow(pkg)) return
 
         val source = try { event.source } catch (_: Exception) { null }
@@ -365,8 +338,6 @@ class AutoBookService : AccessibilityService() {
                     val reason = snaps.firstOrNull()?.reason ?: "未命中资产/收益锚点"
                     val evidence = captureLines.joinToString(" | ") { it.text }.take(240)
                     recordSkippedOnce(probe.pkg, reason, evidence)
-                    // 已到目标金额页但余额本就一致：也给「抓取完成」回执，用户可安心关闭页面。
-                    if (AutoBookSnapshot.hasBalanceAnchor(captureLines, probe.pkg)) showCaptureDone(probe.pkg, snapRule.label)
                     return@execute
                 }
                 for (txn in valid) handleResolved(txn)
@@ -396,13 +367,7 @@ class AutoBookService : AccessibilityService() {
         val res = AutoBookStore.commit(this, txn)
         if (res.committed) {
             if (useOverlay) {
-                val snapshot = txn.kind == TxKind.BALANCE_SYNC || txn.kind == TxKind.PROFIT_SNAPSHOT
-                if (snapshot) {
-                    lastCaptureDonePkg = txn.packageName
-                    lastCaptureDoneTs = System.currentTimeMillis()
-                }
-                val title = if (snapshot) "✓ 抓取完成 · 可关闭页面" else "✓ 衡序已记账 ¥${money(txn.amount)}"
-                overlay?.showReceipt(title, "$dText · ${txn.category}", txn.id)
+                overlay?.showReceipt("✓ 衡序已记账 ¥${money(txn.amount)}", "$dText · ${txn.category}", txn.id)
             } else if (txn.kind == TxKind.PROFIT_SNAPSHOT) {
                 hint("已记录 ${txn.appName} 收益：${if (txn.amount >= 0) "+" else "-"}${money(txn.amount)}")
             } else {

@@ -38,8 +38,6 @@ class AutoBookOverlay(private val service: AccessibilityService) {
     private var dismissTask: Runnable? = null
     @Volatile private var lastHintLabel: String = ""
     @Volatile private var lastHintMs: Long = 0L
-    @Volatile private var lastStatusLabel: String = ""
-    @Volatile private var lastStatusMs: Long = 0L
 
     private val dp: Float = service.resources.displayMetrics.density
     private fun px(v: Int) = (v * dp).roundToInt()
@@ -158,19 +156,6 @@ class AutoBookOverlay(private val service: AccessibilityService) {
     private fun statusBarTop(): Int {
         val id = service.resources.getIdentifier("status_bar_height", "dimen", "android")
         return if (id > 0) service.resources.getDimensionPixelSize(id) else px(24)
-    }
-
-    /** 轻量状态提示（正在抓取 / 抓取完成），同文案 8 秒内不重复；新状态会替换旧浮层。 */
-    fun showStatus(message: String, durationMs: Long = 1_500L, fallback: String = "") {
-        val now = System.currentTimeMillis()
-        if (message == lastStatusLabel && now - lastStatusMs < 8_000L) return
-        lastStatusLabel = message
-        lastStatusMs = now
-        show(
-            { root -> root.addView(text("衡序：$message", 13, "#FFE4E8EA", true)) },
-            durationMs,
-            fallback
-        )
     }
 
     /** 仅有效抓屏时显示一次轻量提示，同一 App 8 秒内不重复；结果出来后由回执替换。 */

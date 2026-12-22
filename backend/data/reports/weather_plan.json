@@ -1,32 +1,32 @@
 {
  "date": "2026-12-22",
- "created_at": "2026-12-22T14:16:15+08:00",
- "aqi": 82,
+ "created_at": "2026-12-22T20:39:16+08:00",
+ "aqi": 78,
  "ride": {
   "ok": true,
   "best": {
-   "start": 14.0,
-   "end": 15.5,
+   "start": 13.5,
+   "end": 15.0,
    "risk": "low",
    "pop": 0.0,
-   "feel": 16.5,
-   "temp": 16.9,
-   "wind": 9.2
+   "feel": 15.4,
+   "temp": 16.4,
+   "wind": 10.2
   },
   "second": {
-   "start": 20.0,
-   "end": 21.5,
+   "start": 16.5,
+   "end": 18.0,
    "risk": "low",
    "pop": 0.0,
-   "feel": 15.1,
-   "temp": 15.2,
-   "wind": 9.0
+   "feel": 15.4,
+   "temp": 15.9,
+   "wind": 9.2
   },
   "thermal": {
-   "effective": 15.6,
+   "effective": 14.9,
    "level": 2,
    "cool_tip": true,
-   "wind_chill": 15.6
+   "wind_chill": 14.9
   },
   "reason": ""
  },
@@ -38,13 +38,13 @@
     "end": 16
    }
   ],
-  "day_rh": 62.7,
+  "day_rh": 64.0,
   "reason": ""
  },
  "dry": {
   "ok": false,
   "windows": [],
-  "sunny": false,
+  "sunny": true,
   "overcast": false,
   "uv_max": 4.7,
   "reason": "全天阴天或湿度高"

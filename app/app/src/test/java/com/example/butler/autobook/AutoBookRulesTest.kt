@@ -431,4 +431,81 @@ class AutoBookRulesTest {
         assertEquals("1234.56", normalizeSpokenAmount("１２３４点 ５ ６"))
         assertEquals("点击查看", normalizeSpokenAmount("点击查看"))
     }
+
+    @Test
+    fun meituanTakeoutAllDueIsCalibratedDespiteWideHorizontalGap() {
+        // 真机美团外卖「我的 → 美团月付 → 全部账单」：锚点左端、金额右端，水平距 691px。
+        val mtAccounts = accounts + AccountRef("美团月付", -150.47, "信用账户（负债）")
+        val lines = listOf(
+            Triple("全部账单", 440, 185),
+            Triple("12月15日应还 (元)", 112, 479),
+            Triple("已还清", 830, 485),
+            Triple("1月15日待还 (元)", 112, 663),
+            Triple("226.45", 112, 768),
+            Triple("全部待还 (元)", 112, 1926),
+            Triple("226.45", 803, 1931)
+        ).map { CaptureLine(it.first, it.second, it.third) }
+        val snaps = AutoBookSnapshot.analyzeCapture(lines, "com.sankuai.meituan.takeoutnew", mtAccounts)
+        val sync = snaps.mapNotNull { it.txn }.singleOrNull { it.kind == TxKind.BALANCE_SYNC }
+        assertNotNull("美团月付全部待还应被校准", sync)
+        assertEquals(-226.45, sync!!.amount, 0.001)
+        assertEquals(listOf(BalanceDelta("美团月付", -75.98)), sync.deltas)
+    }
+
+    @Test
+    fun douyinBillPageNeverTreatsPageTitleAsAmountAnchor() {
+        val dyAccounts = accounts + AccountRef("抖音月付", -134.61, "信用账户（负债）")
+        // 详情页：顶部标题「全部账单」不应被误读，下方累计金额含中文前缀也不应误判。
+        val detail = listOf(
+            Triple("全部账单", 434, 115),
+            Triple("累计金额134.61元", 404, 187),
+            Triple("未计入账单", 85, 363),
+            Triple("累计44.40元，收货/券使用后计入账单，暂无需还款", 85, 431),
+            Triple("12月应还", 85, 577),
+            Triple("1月待还", 85, 792),
+            Triple("28.83", 85, 869)
+        ).map { CaptureLine(it.first, it.second, it.third) }
+        assertTrue(AutoBookSnapshot.analyzeCapture(detail, "com.ss.android.ugc.aweme", dyAccounts)
+            .mapNotNull { it.txn }.isEmpty())
+        // 月付主页：「全部账单 134.61」同行剥离锚点后正是目标金额。
+        val home = listOf(
+            Triple("抖音月付", 434, 129),
+            Triple("1月15日", 390, 1223),
+            Triple("待还 (元)", 528, 1223),
+            Triple("28.83", 404, 1298),
+            Triple("全部账单", 132, 2010),
+            Triple("134.61", 302, 2015)
+        ).map { CaptureLine(it.first, it.second, it.third) }
+        // 余额已一致时不应产生冗余校准；故意给一个不同余额验证锚点确实命中 134.61。
+        val dyPending = accounts + AccountRef("抖音月付", -50.0, "信用账户（负债）")
+        val sync = AutoBookSnapshot.analyzeCapture(home, "com.ss.android.ugc.aweme", dyPending)
+            .mapNotNull { it.txn }.singleOrNull { it.kind == TxKind.BALANCE_SYNC }
+        assertNotNull("抖音月付全部账单应命中 134.61", sync)
+        assertEquals(-134.61, sync!!.amount, 0.001)
+        assertTrue(AutoBookSnapshot.analyzeCapture(home, "com.ss.android.ugc.aweme", dyAccounts)
+            .mapNotNull { it.txn }.isEmpty())
+    }
+
+    @Test
+    fun eastmoneyTotalAssetAndDailyProfitAreParsed() {
+        val emAccounts = accounts + AccountRef("东方财富", 200000.0, "投资账户")
+        val lines = listOf(
+            Triple("总资产", 28, 1241),
+            Triple("233,070.87", 28, 1313),
+            Triple("当日盈亏", 702, 1241),
+            Triple("-1,125.85", 702, 1313),
+            Triple("证券市值", 28, 1442),
+            Triple("207,891.00", 28, 1511),
+            Triple("持仓盈亏", 388, 1442),
+            Triple("-9,734.87", 388, 1511)
+        ).map { CaptureLine(it.first, it.second, it.third) }
+        val snaps = AutoBookSnapshot.analyzeCapture(lines, "com.eastmoney.android.berlin", emAccounts)
+        val sync = snaps.mapNotNull { it.txn }.singleOrNull { it.kind == TxKind.BALANCE_SYNC }
+        assertNotNull(sync)
+        assertEquals(233070.87, sync!!.amount, 0.001)
+        val profit = snaps.mapNotNull { it.txn }.singleOrNull { it.kind == TxKind.PROFIT_SNAPSHOT }
+        assertNotNull(profit)
+        assertEquals(-1125.85, profit!!.amount, 0.001)
+        assertTrue(profit.deltas.isEmpty())
+    }
 }

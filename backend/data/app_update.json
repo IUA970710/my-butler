@@ -1,8 +1,8 @@
 {
-  "versionCode": 168,
-  "versionName": "0.4.47",
+  "versionCode": 169,
+  "versionName": "0.4.48",
   "asset": "haodong.apk",
-  "sha256": "55f0ed036da9538938e703231cc0bc543407fca73bcac2caab9928d5d9d140a2",
+  "sha256": "8317523ad3aa3f21ae0a1496489d5d20773ce699c25988a78521bd14cc64bae7",
   "size": 13164198,
-  "notes": "自动记账：真机取证支付宝H5金额节点深度35~45超过原采集上限20，放宽至深度64/1200节点并保留event.source候选，六类页面与支付页同步受益"
+  "notes": "修复非目标页弹未落账；补美团外卖月付包名与右对齐金额；修复收益快照落账；抖音月付详情页去歧义"
 }

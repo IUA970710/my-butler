@@ -53,6 +53,15 @@ object AutoBookSnapshot {
             -1,
             listOf("未计入账单", "可取现金额", "1月15日待还", "12月15日应还", "入账周期", "推荐期数")
         ),
+        // 真机取证：美团外卖 App 内「我的 → 美团月付 → 全部账单」实际包名是 takeoutnew。
+        SnapshotRule(
+            "com.sankuai.meituan.takeoutnew", "美团月付", "美团月付",
+            listOf("全部待还 (元)", "全部待还(元)", "全部待还"),
+            emptyList(),
+            -1,
+            listOf("未计入账单", "可取现金额", "可取现金", "可用额度", "1月15日待还",
+                "12月15日应还", "入账周期", "推荐期数", "有1笔", "借钱", "月付券", "免息")
+        ),
         SnapshotRule(
             "com.jingdong.app.mall", "京东白条", "京东白条",
             listOf("全部待还账单 (元)", "全部待还账单(元)", "全部待还账单"),
@@ -65,7 +74,8 @@ object AutoBookSnapshot {
             listOf("全部账单"),
             emptyList(),
             -1,
-            listOf("1月15日待还", "可用额度", "取现", "优先付款", "免息用")
+            listOf("1月15日待还", "可用额度", "取现", "优先付款", "免息用",
+                "未计入账单", "12月应还", "1月待还", "累计金额")
         )
     )
 
@@ -168,6 +178,12 @@ object AutoBookSnapshot {
         val sameRow = eligible.filter { c ->
             abs(c.y - anchor.y) <= 45 && c.x > anchor.x + 20 && c.x - anchor.x <= 320
         }.mapNotNull { parseAmount(it.text, allowSigned) }.distinct()
+        // 仅「全部待还」类右对齐金额行（美团实测 691px）放宽到 760px，仍要求计数单位排除且候选唯一。
+        val rightAligned = if (rule.balanceAnchors.any { it.contains("全部待还") }) {
+            eligible.filter { c ->
+                abs(c.y - anchor.y) <= 45 && c.x - anchor.x in 321..760
+            }.mapNotNull { parseAmount(it.text, allowSigned) }.distinct()
+        } else emptyList()
 
         // 坐标全为 0 的纯文本调用：退化为锚点之后 1~3 行
         val textOnly = lines.all { it.x == 0 && it.y >= 0 }
@@ -178,8 +194,9 @@ object AutoBookSnapshot {
 
         // 同行与下一行同列合并判歧义：两个方向都出现金额且不同则一律拒绝，绝不猜。
         val candidates = (sameRow + below).distinct()
-        if (hasMask && candidates.isEmpty()) return null
-        return if (candidates.size == 1) candidates.first() else null
+        val resolved = (candidates + rightAligned).distinct()
+        if (hasMask && resolved.isEmpty()) return null
+        return if (resolved.size == 1) resolved.first() else null
     }
 
     /** 排除「2 份」「3 笔」这类计数数字：纯整数且右侧紧邻计数单位，不是资产金额。 */

@@ -247,7 +247,6 @@ class AutoBookService : AccessibilityService() {
         )
         val refs = items.filter { it.name in autoNames }.map { AccountRef(it.name, it.amount, it.group) }
         val cfg = AutoBookStore.config(this)
-        val label = AutoBookRules.profileFor(probe.pkg)?.label ?: AutoBookSnapshot.ruleFor(probe.pkg)?.label ?: probe.pkg
         worker.execute {
             try {
                 val result = AutoBookRules.analyze(lines, probe.pkg, refs, cfg.minConfidence)
@@ -258,18 +257,18 @@ class AutoBookService : AccessibilityService() {
                 // 六类高频金融页快照（资产 / 收益 / 全部待还），仅锚点命中且金额唯一，遮蔽/歧义一律拒绝。
                 val snapRule = AutoBookSnapshot.ruleFor(probe.pkg)
                 if (snapRule == null) {
+                    // 非目标页静默：只留本机诊断，不弹「未落账」提示。
                     val evidence = lines.joinToString(" | ").take(240)
                     recordSkippedOnce(probe.pkg, result.reason, evidence)
-                    showDiagnosis(label, result.reason)
                     return@execute
                 }
                 val snaps = AutoBookSnapshot.analyzeCapture(captureLines, probe.pkg, refs)
                 val valid = snaps.mapNotNull { it.txn }
                 if (valid.isEmpty()) {
+                    // 未命中目标锚点 = 不是目标页，静默记录，不打扰用户。
                     val reason = snaps.firstOrNull()?.reason ?: "未命中资产/收益锚点"
                     val evidence = captureLines.joinToString(" | ") { it.text }.take(240)
                     recordSkippedOnce(probe.pkg, reason, evidence)
-                    showDiagnosis(snapRule.label, reason)
                     return@execute
                 }
                 // 仅真正抓到金额/收益（对应金额页）才显示一次轻量提示，开屏/登录页不弹。
@@ -309,9 +308,12 @@ class AutoBookService : AccessibilityService() {
             }
         } else {
             recordSkippedOnce(txn.packageName, res.reason, txn.evidence)
-            showDiagnosis(txn.appName, res.reason)
+            // 命中目标页但只是重复扫描/收益未变，同样静默；只提示真正的配置异常。
+            if (res.reason !in SILENT_COMMIT_REASONS) showDiagnosis(txn.appName, res.reason)
         }
     }
+
+    private val SILENT_COMMIT_REASONS = setOf("证据去重命中", "同来源同金额时间窗去重", "收益无变化")
 
     private fun showDiagnosis(label: String, reason: String) {
         if (AutoBookStore.overlayEnabled(this)) overlay?.showDiagnosis(label, reason)

@@ -30,6 +30,7 @@ object AutoBookStore {
     private const val KEY_CONFIRM = "confirm_before_commit"
     private const val KEY_SNAPSHOT_MIGRATED = "snapshot_migrated_v2"
     private const val KEY_SNAPSHOT_MIGRATED_V3 = "snapshot_migrated_v3"
+    private const val KEY_SNAPSHOT_MIGRATED_V4 = "snapshot_migrated_v4"
     private const val KEY_REVISION = "revision"
     private const val KEY_SERVICE_UP = "service_up"
     private const val KEY_TRACE = "trace"
@@ -55,12 +56,14 @@ object AutoBookStore {
         // 升级迁移：老白名单补入六类资产快照 App（东方财富 / 支付宝基金 / 中行 / 美团 / 京东 / 抖音），
         // 只做一次，用户仍可自行移除；v2 迁移标志已存在的用户也补一次，避免白名单被清窄后静默。
         val needV3 = !p.getBoolean(KEY_SNAPSHOT_MIGRATED_V3, false)
-        if (!p.getBoolean(KEY_SNAPSHOT_MIGRATED, false) || needV3) {
+        val needV4 = !p.getBoolean(KEY_SNAPSHOT_MIGRATED_V4, false)
+        if (!p.getBoolean(KEY_SNAPSHOT_MIGRATED, false) || needV3 || needV4) {
             pkgs = pkgs + AutoBookSnapshot.RULES.map { it.packageName } + "com.boc"
             prefs(ctx).edit()
                 .putString(KEY_PACKAGES, pkgs.joinToString(RS) { enc(it) })
                 .putBoolean(KEY_SNAPSHOT_MIGRATED, true)
-                .putBoolean(KEY_SNAPSHOT_MIGRATED_V3, true).apply()
+                .putBoolean(KEY_SNAPSHOT_MIGRATED_V3, true)
+                .putBoolean(KEY_SNAPSHOT_MIGRATED_V4, true).apply()
         }
         return AutoBookConfig(
             enabled = p.getBoolean(KEY_ENABLED, false),
@@ -247,20 +250,27 @@ object AutoBookStore {
         }
         val items = AssetStore.load(ctx)
         val refs = items.map { AccountRef(it.name, it.amount, it.group) }
-        if (!AutoBookRules.deltasApplyCleanly(txn.deltas, refs)) {
-            return CommitResult(false, "目标账户已不存在，拒绝落账")
-        }
         val autoNames = autoAccountNames(refs, manualAccounts(ctx))
-        if (txn.deltas.any { it.account !in autoNames }) {
-            return CommitResult(false, "目标账户不在自动记账范围")
+        // 收益快照只存证、不改余额，因此没有 deltas；仅校验来源账户存在且在自动范围。
+        if (txn.kind == TxKind.PROFIT_SNAPSHOT) {
+            if (txn.fromAccount !in autoNames) return CommitResult(false, "目标账户不在自动记账范围")
+        } else {
+            if (!AutoBookRules.deltasApplyCleanly(txn.deltas, refs)) {
+                return CommitResult(false, "目标账户已不存在，拒绝落账")
+            }
+            if (txn.deltas.any { it.account !in autoNames }) {
+                return CommitResult(false, "目标账户不在自动记账范围")
+            }
         }
-        val updated = items.map { item ->
-            val d = txn.deltas.firstOrNull { it.account == item.name }?.delta ?: 0.0
-            item.copy(amount = round2(item.amount + d))
+        if (txn.kind != TxKind.PROFIT_SNAPSHOT) {
+            val updated = items.map { item ->
+                val d = txn.deltas.firstOrNull { it.account == item.name }?.delta ?: 0.0
+                item.copy(amount = round2(item.amount + d))
+            }
+            // 只写余额与截止日，绝不触碰 AssetStore 的存储键与 totals() 口径。
+            AssetStore.save(ctx, updated)
+            AssetStore.saveAsOf(ctx, AssetStore.today())
         }
-        // 只写余额与截止日，绝不触碰 AssetStore 的存储键与 totals() 口径。
-        AssetStore.save(ctx, updated)
-        AssetStore.saveAsOf(ctx, AssetStore.today())
         val next = (listOf(txn) + txns).take(MAX_TXNS)
         prefs(ctx).edit().putString(KEY_TXNS, serializeTxns(next)).apply()
         bumpRevision(ctx)

@@ -158,24 +158,40 @@ object AutoBookSnapshot {
             (c.text.contains("*") || c.text.contains("＊")) &&
                 abs(c.y - anchor.y) <= 220 && abs(c.x - anchor.x) <= 400
         }
-        val sameRow = lines.filter { c ->
-            c !== anchor && abs(c.y - anchor.y) <= 45 && c.x > anchor.x + 20 &&
+        val eligible = lines.filter { c ->
+            c !== anchor &&
                 !rule.excludeLabels.any { c.text.contains(it, true) } &&
-                !anchors.any { c.text.contains(it, true) }
+                !anchors.any { c.text.contains(it, true) } &&
+                !isCountUnit(c, lines)
+        }
+        // 同行右侧：必须靠近锚点，禁止把远端另一列（如「家庭保障 2 份」）当成本项金额。
+        val sameRow = eligible.filter { c ->
+            abs(c.y - anchor.y) <= 45 && c.x > anchor.x + 20 && c.x - anchor.x <= 320
         }.mapNotNull { parseAmount(it.text, allowSigned) }.distinct()
-        if (sameRow.size == 1) return sameRow.first()
-        if (sameRow.size > 1) return null
 
         // 坐标全为 0 的纯文本调用：退化为锚点之后 1~3 行
         val textOnly = lines.all { it.x == 0 && it.y >= 0 }
-        val candidates = lines.filter { c ->
-            c !== anchor && !rule.excludeLabels.any { c.text.contains(it, true) } &&
-                !anchors.any { c.text.contains(it, true) } &&
-                if (textOnly) c.y > anchor.y && c.y - anchor.y <= 300
-                else c.y > anchor.y + 45 && c.y - anchor.y <= 180 && abs(c.x - anchor.x) <= 180
+        val below = eligible.filter { c ->
+            if (textOnly) c.y > anchor.y && c.y - anchor.y <= 300
+            else c.y >= anchor.y + 40 && c.y - anchor.y <= 180 && abs(c.x - anchor.x) <= 180
         }.mapNotNull { parseAmount(it.text, allowSigned) }.distinct()
+
+        // 同行与下一行同列合并判歧义：两个方向都出现金额且不同则一律拒绝，绝不猜。
+        val candidates = (sameRow + below).distinct()
         if (hasMask && candidates.isEmpty()) return null
         return if (candidates.size == 1) candidates.first() else null
+    }
+
+    /** 排除「2 份」「3 笔」这类计数数字：纯整数且右侧紧邻计数单位，不是资产金额。 */
+    private fun isCountUnit(c: CaptureLine, lines: List<CaptureLine>): Boolean {
+        if (Regex("""^\d+$""").matches(c.text.trim())) {
+            val unit = lines.any { u ->
+                u !== c && abs(u.y - c.y) <= 45 && u.x >= c.x && u.x - c.x <= 80 &&
+                    Regex("""^(份|笔|个|张|项|件|条|次|人|天|年|月|期)$""").matches(u.text.trim())
+            }
+            if (unit) return true
+        }
+        return c.text.contains(Regex("""\d+\s*(份|笔|个|张|项|件|条|次)"""))
     }
 
     /** 纯金额（允许 ¥ / 千分位 / 小数 / 正负号 / 尾缀元；拒绝百分比、标签与遮蔽）。 */

@@ -122,6 +122,9 @@ def test_snapshot_capture_and_manual_account_scope():
     assert 'abs(c.y - anchor.y) <= 220' in snap, '遮蔽检测必须限定锚点附近，禁止全页一票否决'
     assert 'normalizeSpokenAmount(' in snap, 'H5 语音化「点」金额必须归一化'
     assert '折算人民币' in snap, '锚点行中文描述前缀必须剥离'
+    assert 'isCountUnit(' in snap, '必须排除「2 份」这类计数数字，禁止当成总资产'
+    assert 'c.x - anchor.x <= 320' in snap, '同行右侧金额必须限定水平距离，禁止误读远端列'
+    assert '(sameRow + below).distinct()' in snap, '同行与下一行同列金额必须合并判歧义'
     models = _s(AB / "AutoBookModels.kt")
     assert 'fun normalizeSpokenAmount(' in models
     rules = _s(AB / "AutoBookRules.kt")

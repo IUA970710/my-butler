@@ -399,6 +399,32 @@ class AutoBookRulesTest {
     }
 
     @Test
+    fun alipayFundNeverConfusesCountUnitWithTotalAsset() {
+        // 真机支付宝基金页坐标：总资产(元) 在左列，9,363.91 在正下方同列；「家庭保障 2 份」在右侧远端。
+        val aliAccounts = accounts + AccountRef("支付宝基金", 2.0, "投资账户")
+        for (amountY in listOf(321, 322)) {
+            val lines = listOf(
+                Triple("总资产(元)", 36, 276),
+                Triple("免费升级保障", 403, 281),
+                Triple("昨日收益", 684, 276),
+                Triple("家庭保障", 900, 276),
+                Triple("9,363.91", 36, amountY),
+                Triple("-55.49", 533, amountY),
+                Triple("2", 931, amountY),
+                Triple("份", 977, 352)
+            ).map { CaptureLine(it.first, it.second, it.third) }
+            val snaps = AutoBookSnapshot.analyzeCapture(lines, "com.eg.android.AlipayGphone", aliAccounts)
+            val sync = snaps.mapNotNull { it.txn }.firstOrNull { it.kind == TxKind.BALANCE_SYNC }
+            assertNotNull("amountY=$amountY 应校准总资产", sync)
+            assertEquals(9363.91, sync!!.amount, 0.001)
+            assertEquals(listOf(BalanceDelta("支付宝基金", 9361.91)), sync.deltas)
+            val profit = snaps.mapNotNull { it.txn }.firstOrNull { it.kind == TxKind.PROFIT_SNAPSHOT }
+            assertNotNull(profit)
+            assertEquals(-55.49, profit!!.amount, 0.001)
+        }
+    }
+
+    @Test
     fun normalizeSpokenAmountHandlesFullWidthAndSpacedDigits() {
         assertEquals("1431.69元", normalizeSpokenAmount("1431点 6 9元"))
         assertEquals("人民币元、 520.30", normalizeSpokenAmount("人民币元、 520点 3 0"))

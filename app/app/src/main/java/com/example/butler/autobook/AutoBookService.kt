@@ -150,7 +150,7 @@ class AutoBookService : AccessibilityService() {
         // 当场切换，避免延迟后跨进程节点失效，也不再误读衡序页面。
         if (!AutoBookWindowGate.sameApp(pkg, immediatePkg) && AutoBookWindowGate.sameApp(pkg, sourcePkg)) {
             trace("改用事件源窗口", "$pkg root=$immediatePkg src=$sourcePkg")
-            handleCapture(source, probe, sourcePkg)
+            handleCapture(pickRicherRoot(pkg, source), probe, sourcePkg)
             return
         }
         // 不再用自增 token 作废旧校验链：窗口内容持续变化时，作废机制会让重试永远走不完。
@@ -171,7 +171,7 @@ class AutoBookService : AccessibilityService() {
             val srcPkg = try { src?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
             if (AutoBookWindowGate.sameApp(probe.pkg, srcPkg)) {
                 trace("改用事件源窗口", "${probe.pkg} root=$rootPkg src=$srcPkg")
-                handleCapture(src, probe, srcPkg)
+                handleCapture(pickRicherRoot(probe.pkg, src), probe, srcPkg)
                 return
             }
             if (probe.attempt + 1 < WINDOW_MAX_ATTEMPTS) {
@@ -189,7 +189,7 @@ class AutoBookService : AccessibilityService() {
         } else {
             trace("窗口校验通过", "${probe.pkg} w=$rootWindowId")
         }
-        handleCapture(root, probe, rootPkg)
+        handleCapture(pickRicherRoot(probe.pkg, root), probe, rootPkg)
     }
 
     /** 事件 source 可能是局部控件（如底部 tab），沿 parent 上溯到同 App 窗口根，避免只读到 8 个噪声节点。 */
@@ -205,8 +205,26 @@ class AutoBookService : AccessibilityService() {
         return cur
     }
 
+    /**
+     * HyperOS 下 rootInActiveWindow 可能指向桌面、event.source 又只是底部 tab（8 节点），
+     * 整页内容在 windows 列表的另一窗口里。按包名筛选全部同 App 窗口，选文本最全的根。
+     */
+    private fun pickRicherRoot(pkg: String, source: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        val candidates = ArrayList<AccessibilityNodeInfo>(4)
+        val ws = try { windows } catch (_: Exception) { null }
+        if (!ws.isNullOrEmpty()) {
+            for (w in ws) {
+                val r = try { w.root } catch (_: Exception) { null } ?: continue
+                val wp = try { r.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+                if (AutoBookWindowGate.sameApp(pkg, wp)) candidates.add(r)
+            }
+        }
+        windowRoot(source)?.let { candidates.add(it) }
+        return candidates.maxByOrNull { collectLines(it).size } ?: windowRoot(source)
+    }
+
     private fun handleCapture(root: AccessibilityNodeInfo?, probe: WindowProbe, rootPkg: String) {
-        val captureLines = collectLines(windowRoot(root))
+        val captureLines = collectLines(root)
         if (captureLines.isEmpty()) {
             trace("窗口无节点", "${probe.pkg} root=$rootPkg")
             recordSkippedOnce(probe.pkg, "未读到窗口节点（App 可能屏蔽无障碍或页面为空白）", "")

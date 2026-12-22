@@ -1,8 +1,8 @@
 {
-  "versionCode": 175,
-  "versionName": "0.4.54",
+  "versionCode": 176,
+  "versionName": "0.4.55",
   "asset": "haodong.apk",
-  "sha256": "4cf3cac952e63c1ab3aca7d401c06fed9a861eb66660a5121029b6df28210cd7",
-  "size": 13164206,
-  "notes": "修复手动进中国银行目标页偶发漏抓：窗口切换等待延长至4秒，每次重试主动按严格包名从窗口列表寻找目标页；不误读衡序/桌面，余额已对齐时静默不改"
+  "sha256": "75811ad71b4dfe86272ae6cc38bcbdac82a27c70f3cf6b0da41c915aac9bd77e",
+  "size": 13164202,
+  "notes": "修财务/黄金/配置/编辑页点通知被消费不跳转；4项守卫含2故障注入挂门禁；全量1326 passed"
 }

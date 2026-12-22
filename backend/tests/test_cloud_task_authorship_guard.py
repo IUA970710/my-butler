@@ -112,12 +112,19 @@ def test_offline_selftest_still_catches_real_damage():
     assert any(not p.startswith("WARN ") for p in found)
 
 
-def test_recovered_task_present_with_original_definition():
-    """恢复的 12:00 天气任务必须原样存在（id/cron/command 不变）。"""
-    local = _local()
-    t = next((x for x in local["tasks"] if x["id"] == "custom-mxwserda"), None)
-    assert t, "用户 12:00 天气任务仍缺失（A315 未恢复）"
-    assert t["cron"] == "0 12 * * *"
-    assert t["enabled"] is True
-    assert "build_report.py" in " ".join(t["command"])
-    assert "weather" in t["tags"]
+def test_user_noon_weather_task_present_in_cloud_authority():
+    """用户 12 点档天气任务必须在云端权威清单中存在（原样恢复或用户 APP 重建皆可）。
+
+    A78/A315：本地清单只是云端副本，不得把某条历史 id 写死成必备（A75 同款事故）。
+    用户 12-22 12:04 在 APP 重建了 12:30 任务 custom-mxy6j68l；云端才是权威。
+    """
+    # 本地清单是云端权威的同步副本（preflight 已校验一致），读本地即可离线断言
+    cloud = _local()
+    noon = [t for t in cloud["tasks"]
+            if "weather" in t.get("tags", [])
+            and t.get("cron", "").startswith(("0 12 ", "30 12 "))
+            and t.get("enabled")]
+    assert noon, "用户中午档天气日报任务缺失（云端权威副本）"
+    t = noon[0]
+    assert "build_report.py" in " ".join(t.get("command", [])), "任务预设非天气日报"
+    assert t["id"].startswith("custom-"), "用户任务 id 必须是 APP 新建格式"

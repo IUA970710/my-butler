@@ -25,7 +25,7 @@
     "notify=false → BLOCK",
     "defaults 被改 → BLOCK",
     "git_atomic_push 漂移时默认拒绝，提示以云端为准同步本地",
-    "误删恢复必须原样从历史 commit 取回，禁止手工重建任务定义"
+    "误删恢复以云端权威为准：优先由用户在 APP 重建；AI 如需还原须原样从历史 commit 取回，禁止手工重建或写死某条 id 为必备"
   ],
   "fault_injections": [
     "user_added_custom_task_only_in_cloud_must_not_block",

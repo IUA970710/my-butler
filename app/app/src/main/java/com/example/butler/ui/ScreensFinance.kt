@@ -97,6 +97,9 @@ fun FinanceScreen(
     var assetAsOf by remember { mutableStateOf(AssetStore.asOf(ctx)) }
     // 自动记账在后台修正余额后，回到财务页即按 revision 变化读回最新快照（不改动既有存储键）。
     var autoBookRevision by remember { mutableIntStateOf(AutoBookStore.revision(ctx)) }
+    // 观察者必须用 rememberUpdatedState 读当前 revision：否则闭包钉死在首次值，
+    // 每次 ON_RESUME 都误判「有新落账」重载 assetItems，换掉对象引用并丢掉正在编辑的金额。
+    val revisionNow = rememberUpdatedState(autoBookRevision)
     // 手动账户名单随 revision 重算：弹窗内切「自动/手动」后立刻重组显示，且设置页改动同步可见。
     val manualNames = remember(autoBookRevision) { AutoBookStore.manualAccounts(ctx) }
     val financeLifecycle = LocalLifecycleOwner.current
@@ -104,7 +107,7 @@ fun FinanceScreen(
         val obs = LifecycleEventObserver { _, e ->
             if (e == Lifecycle.Event.ON_RESUME) {
                 val rev = AutoBookStore.revision(ctx)
-                if (rev != autoBookRevision) {
+                if (rev != revisionNow.value) {
                     autoBookRevision = rev
                     assetItems = AssetStore.load(ctx)
                     assetAsOf = AssetStore.asOf(ctx)
@@ -116,9 +119,11 @@ fun FinanceScreen(
     }
     var editingAmount by remember { mutableStateOf<AssetStore.Item?>(null) }
     var addingAccount by remember { mutableStateOf(false) }
+    // 同步写 SharedPreferences.apply()（几十字节，主线程无感），杜绝异步 IO 期间 ON_RESUME
+    // 读到旧值或用户立刻切走导致手动改值丢失。
     fun persist(next: List<AssetStore.Item>, nextAsOf: String = assetAsOf) {
+        AssetStore.save(ctx, next); AssetStore.saveAsOf(ctx, nextAsOf)
         assetItems = next; assetAsOf = nextAsOf
-        scope.launch { withContext(Dispatchers.IO) { AssetStore.save(ctx, next); AssetStore.saveAsOf(ctx, nextAsOf) } }
     }
     var firstFrameReady by remember { mutableStateOf(false) } // WebView 池页面级；onFirstFrame 收骨架（结果页不传）
     val pool = remember { WebViewPool(ctx, onFirstFrame = { key -> if (key == "finance") firstFrameReady = true }) }
@@ -237,17 +242,18 @@ fun FinanceScreen(
             onDismiss = { editingAmount = null },
             onConfirm = { value ->
                 // A130：数值没变就不写本机、不刷截止日（避免"只点确定"也改数据截至）。
+                // 按账户名匹配而非对象引用：ON_RESUME 重载列表后对象引用会变，=== 会让保存静默失效。
                 if (value != item.amount) {
-                    persist(assetItems.map { if (it === item) it.copy(amount = value) else it }, AssetStore.today())
+                    persist(assetItems.map { if (it.name == item.name) it.copy(amount = value) else it }, AssetStore.today())
                 }
                 editingAmount = null
             },
             onRename = { name ->
-                persist(assetItems.map { if (it === item) it.copy(name = name) else it }, AssetStore.today())
+                persist(assetItems.map { if (it.name == item.name) it.copy(name = name) else it }, AssetStore.today())
                 editingAmount = null
             },
             onDelete = {
-                persist(assetItems - item, AssetStore.today())
+                persist(assetItems.filterNot { it.name == item.name }, AssetStore.today())
                 editingAmount = null
             }
         )

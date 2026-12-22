@@ -267,3 +267,30 @@ def test_finance_amount_editor_can_switch_auto_manual():
     assert "AutoBookStore.manualAccounts(ctx)" in fin and "AutoBookStore.setManualAccounts(ctx, next)" in fin
     assert "改为手动 ›" in body and "改为自动 ›" in body
     assert "手动账户 · 不会被自动校准覆盖" in body and "自动账户 · 目标页会校准余额" in body
+
+
+def test_multi_account_snapshot_rules_and_manual_defaults():
+    """微信钱包（零钱+零钱通）、花呗总计账单、京东账户设置「我的账单」两处，
+    均可自动校准且仍是自动账户（可经财务页弹窗切手动编辑）。"""
+    snap = _s(AB / "AutoBookSnapshot.kt")
+    assert "fun rulesFor(" in snap and "for (rule in rules)" in snap
+    for acc in ('"微信零钱"', '"微信零钱通"', '"花呗"', '"我的账单"', '"全部待还(元)"'):
+        assert acc in snap, f"缺少目标账户/锚点 {acc}"
+    assert "anchorExcludes" in snap and "belowOnlyAnchors" in snap
+    assert "rightAlignMaxPx = 900" in snap
+    models = _s(AB / "AutoBookModels.kt")
+    assert 'DEFAULT_MANUAL_ACCOUNTS: Set<String> = setOf("出租屋押金", "现金")' in models
+    a11y = _s(ROOT / "app/app/src/main/res/xml/auto_book_service.xml")
+    assert "feedbackGeneric|feedbackSpoken" in a11y
+
+
+def test_finance_amount_edit_survives_resume_reload():
+    """财务页金额/改名/删除不能依赖对象引用 ===：ON_RESUME 重载列表后引用会换掉，
+    导致点确定静默失效；revision 观察者必须读最新状态，避免每次 resume 误重载。"""
+    fin = _s(KT / "ui/ScreensFinance.kt")
+    assert "rememberUpdatedState(autoBookRevision)" in fin
+    assert "rev != revisionNow.value" in fin
+    assert "if (it.name == item.name)" in fin
+    assert "it === item" not in fin, "金额/改名保存禁止按对象引用匹配"
+    assert "assetItems.filterNot { it.name == item.name }" in fin
+    assert "AssetStore.save(ctx, next); AssetStore.saveAsOf(ctx, nextAsOf)" in fin

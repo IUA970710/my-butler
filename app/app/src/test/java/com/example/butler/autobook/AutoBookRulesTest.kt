@@ -508,4 +508,60 @@ class AutoBookRulesTest {
         assertEquals(-1125.85, profit!!.amount, 0.001)
         assertTrue(profit.deltas.isEmpty())
     }
+
+    @Test
+    fun wechatWalletParsesLingqianAndLingqiantongOnSamePage() {
+        val accs = snapshotAccounts + AccountRef("微信零钱通", 12.34, "现金 / 储蓄卡")
+        // 真机微信「钱包」：零钱/零钱通两行同列标签 + 右对齐金额（约 780px）
+        val lines = cl(
+            c("钱包", 460, 120), c("零钱", 70, 270), c("¥0.00", 850, 270),
+            c("零钱通 收益率0.86%", 70, 420), c("¥0.00", 850, 420),
+            c("银行卡", 70, 580), c("分付", 70, 730), c("可用¥3300.00", 690, 730)
+        )
+        val rs = AutoBookSnapshot.analyzeCapture(lines, "com.tencent.mm", accs, 1000L)
+            .mapNotNull { it.txn }.filter { it.kind == TxKind.BALANCE_SYNC }
+        assertEquals(2, rs.size)
+        val lq = rs.single { it.fromAccount == "微信零钱" }
+        val lqt = rs.single { it.fromAccount == "微信零钱通" }
+        assertEquals(0.0, lq.amount, 0.001)
+        assertEquals(-800.0, lq.deltas.first().delta, 0.001)
+        assertEquals(0.0, lqt.amount, 0.001)
+        assertEquals(-12.34, lqt.deltas.first().delta, 0.001)
+        assertTrue(AutoBookSnapshot.hasBalanceAnchor(lines, "com.tencent.mm"))
+    }
+
+    @Test
+    fun huabeiTotalBillParsesNegativeDebt() {
+        // 真机花呗「总计账单」dump 坐标：「全部待还(元)」(69,1092) + 「0.60」(69,1154)
+        val lines = cl(
+            c("总计账单", 107, 129), c("1月账单累计中(元)", 69, 475), c("0.60", 69, 549),
+            c("全部待还(元)", 69, 1092), c("0.60", 69, 1154), c("含未入账金额等", 69, 1202)
+        )
+        val rs = AutoBookSnapshot.analyzeCapture(lines, "com.eg.android.AlipayGphone", snapshotAccounts, 1000L)
+            .mapNotNull { it.txn }.filter { it.kind == TxKind.BALANCE_SYNC }
+        assertEquals(1, rs.size)
+        assertEquals("花呗", rs.first().fromAccount)
+        assertEquals(-0.60, rs.first().amount, 0.001)
+        assertEquals(199.40, rs.first().deltas.first().delta, 0.001)
+        assertTrue(AutoBookSnapshot.hasBalanceAnchor(lines, "com.eg.android.AlipayGphone"))
+    }
+
+    @Test
+    fun jdAccountSettingsMyBillIgnoresCreditLimitOnSameRow() {
+        // 真机京东白条「账户设置」：「我的账单 501.99」同排还有「总额度 32,100.00」，只取正下方同列
+        val lines = cl(
+            c("账户设置", 460, 120),
+            c("我的账单", 67, 480), c("501.99", 67, 550),
+            c("总额度", 300, 480), c("32,100.00", 300, 550),
+            c("优惠券", 600, 480), c("0", 600, 550),
+            c("白条红包", 850, 480), c("0.00", 850, 550)
+        )
+        val rs = AutoBookSnapshot.analyzeCapture(lines, "com.jingdong.app.mall", snapshotAccounts, 1000L)
+            .mapNotNull { it.txn }.filter { it.kind == TxKind.BALANCE_SYNC }
+        assertEquals(1, rs.size)
+        assertEquals("京东白条", rs.first().fromAccount)
+        assertEquals(-501.99, rs.first().amount, 0.001)
+        assertEquals(-1.99, rs.first().deltas.first().delta, 0.001)
+        assertTrue(AutoBookSnapshot.hasBalanceAnchor(lines, "com.jingdong.app.mall"))
+    }
 }

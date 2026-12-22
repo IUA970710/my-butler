@@ -237,7 +237,7 @@ class AutoBookService : AccessibilityService() {
         lastPollAt = now
         trace("前台轮询", "$pkg w=$wid changed=$changed")
         val probe = WindowProbe(pkg, wid, 0, cfg.minConfidence, root)
-        handleCapture(pickRicherRoot(pkg, root), probe, pkg)
+        handleCapture(pickRicherRoot(pkg, root, root), probe, pkg)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -304,7 +304,7 @@ class AutoBookService : AccessibilityService() {
         } else {
             trace("窗口校验通过", "${probe.pkg} w=$rootWindowId")
         }
-        handleCapture(pickRicherRoot(probe.pkg, root), probe, rootPkg)
+        handleCapture(pickRicherRoot(probe.pkg, root, root), probe, rootPkg)
     }
 
     /** 事件 source 可能是局部控件（如底部 tab），沿 parent 上溯到同 App 窗口根，避免只读到 8 个噪声节点。 */
@@ -324,9 +324,13 @@ class AutoBookService : AccessibilityService() {
      * HyperOS 下 rootInActiveWindow 可能指向桌面、event.source 又只是底部 tab（8 节点），
      * 整页内容在 windows 列表的另一窗口里。按包名筛选全部同 App 窗口，选文本最全的根。
      */
-    private fun pickRicherRoot(pkg: String, source: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+    private fun pickRicherRoot(
+        pkg: String,
+        source: AccessibilityNodeInfo?,
+        active: AccessibilityNodeInfo? = null
+    ): AccessibilityNodeInfo? {
         if (Build.VERSION.SDK_INT >= 33) clearCache()
-        val candidates = ArrayList<AccessibilityNodeInfo>(4)
+        val candidates = ArrayList<AccessibilityNodeInfo>(5)
         val ws = try { windows } catch (_: Exception) { null }
         if (!ws.isNullOrEmpty()) {
             for (w in ws) {
@@ -337,8 +341,10 @@ class AutoBookService : AccessibilityService() {
         }
         // 原始 event.source 保留为候选：它有时就是 H5 内容子树，比整页根更快命中金额。
         if (source != null) candidates.add(source)
+        // rootInActiveWindow 已通过严格包名校验时也必须入候选：部分 App（如微信）不从 windows 列表暴露根。
+        if (active != null) candidates.add(active)
         windowRoot(source)?.let { candidates.add(it) }
-        return candidates.maxByOrNull { collectLines(it).size } ?: windowRoot(source)
+        return candidates.maxByOrNull { collectLines(it).size } ?: active ?: windowRoot(source)
     }
 
     private fun handleCapture(root: AccessibilityNodeInfo?, probe: WindowProbe, rootPkg: String) {
@@ -357,7 +363,8 @@ class AutoBookService : AccessibilityService() {
                 return@execute
             }
             if (captureLines.isEmpty()) {
-                trace("窗口无节点", "${probe.pkg} root=$rootPkg")
+                val diag = try { " cls=${root?.className} kids=${root?.childCount}" } catch (_: Exception) { "" }
+                trace("窗口无节点", "${probe.pkg} root=$rootPkg$diag")
                 recordSkippedOnce(probe.pkg, "未读到窗口节点（App 可能屏蔽无障碍或页面为空白）", "")
                 return@execute
             }

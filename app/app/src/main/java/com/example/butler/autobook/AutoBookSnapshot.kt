@@ -21,7 +21,13 @@ object AutoBookSnapshot {
         val balanceAnchors: List<String>,
         val profitAnchors: List<String>,
         val balanceSign: Int, // +1 资产余额，-1 待还负债
-        val excludeLabels: List<String>
+        val excludeLabels: List<String>,
+        /** 锚点候选行排除词：如「零钱」规则须排除「零钱通」行，避免两个账户互相抢占。 */
+        val anchorExcludes: List<String> = emptyList(),
+        /** 同行金额最大水平距离（超过则归入右对齐候选）；默认 320px。 */
+        val rightAlignMaxPx: Int = 320,
+        /** 命中这些锚点时只取锚点正下方同列金额，避免同行右侧其他指标（如「我的账单」旁的「总额度」）造成歧义。 */
+        val belowOnlyAnchors: List<String> = emptyList()
     )
 
     val RULES: List<SnapshotRule> = listOf(
@@ -30,7 +36,36 @@ object AutoBookSnapshot {
             listOf("总资产(元)", "总资产（元）", "总资产"),
             listOf("昨日收益"),
             1,
-            listOf("昨日收益", "持有收益", "累计收益", "今日收益", "昨日净值", "收益升级")
+            listOf("昨日收益", "持有收益", "累计收益", "今日收益", "昨日净值", "收益升级"),
+            anchorExcludes = listOf("总资产已显示")
+        ),
+        // 真机花呗「总计账单」：全部待还(元) 下一行同列 0.60（负债账户存负值）。
+        SnapshotRule(
+            "com.eg.android.AlipayGphone", "花呗", "花呗",
+            listOf("全部待还(元)", "全部待还（元）", "全部待还"),
+            emptyList(),
+            -1,
+            listOf("1月账单累计中(元)", "含未入账金额等", "更多记录", "退款记录", "还款记录",
+                "提前还款", "备用金", "花呗周报", "账单助手", "花呗来电"),
+            anchorExcludes = listOf("1月账单累计中")
+        ),
+        // 真机微信「钱包」：零钱 / 零钱通 两行同页、金额右对齐；锚点互斥防「零钱通」抢占「零钱」。
+        SnapshotRule(
+            "com.tencent.mm", "微信零钱", "微信零钱",
+            listOf("零钱"),
+            emptyList(),
+            1,
+            listOf("零钱通", "零钱明细", "分付", "银行卡", "亲属卡", "支付分", "支付设置", "账单", "客服中心"),
+            anchorExcludes = listOf("零钱通", "零钱明细"),
+            rightAlignMaxPx = 900
+        ),
+        SnapshotRule(
+            "com.tencent.mm", "微信零钱通", "微信零钱通",
+            listOf("零钱通"),
+            emptyList(),
+            1,
+            listOf("零钱明细", "分付", "银行卡", "亲属卡", "支付分", "支付设置", "账单", "客服中心", "收益率"),
+            rightAlignMaxPx = 900
         ),
         SnapshotRule(
             "com.eastmoney.android.berlin", "东方财富", "东方财富",
@@ -62,12 +97,15 @@ object AutoBookSnapshot {
             listOf("未计入账单", "可取现金额", "可取现金", "可用额度", "1月15日待还",
                 "12月15日应还", "入账周期", "推荐期数", "有1笔", "借钱", "月付券", "免息")
         ),
+        // 真机京东白条两处目标页：①「全部待还账单 (元)」②「账户设置 → 我的账单 501.99」（只取正下方同列，避开同行「总额度」）。
         SnapshotRule(
             "com.jingdong.app.mall", "京东白条", "京东白条",
-            listOf("全部待还账单 (元)", "全部待还账单(元)", "全部待还账单"),
+            listOf("全部待还账单 (元)", "全部待还账单(元)", "全部待还账单", "我的账单"),
             emptyList(),
             -1,
-            listOf("1月15日待还", "12月14日待还", "未计入账单", "记账周期", "消费记录", "退款记录")
+            listOf("1月15日待还", "12月14日待还", "未计入账单", "记账周期", "消费记录", "退款记录",
+                "总额度", "优惠券", "白条红包", "我的权益", "白条设置", "我的客服"),
+            belowOnlyAnchors = listOf("我的账单")
         ),
         SnapshotRule(
             "com.ss.android.ugc.aweme", "抖音月付", "抖音月付",
@@ -79,14 +117,18 @@ object AutoBookSnapshot {
         )
     )
 
-    fun ruleFor(packageName: String): SnapshotRule? = RULES.firstOrNull { it.packageName == packageName }
+    /** 同一 App 可能有多个目标账户（如微信钱包「零钱 / 零钱通」、支付宝「基金 / 花呗」）。 */
+    fun rulesFor(packageName: String): List<SnapshotRule> = RULES.filter { it.packageName == packageName }
 
-    /** 供服务判断「已到目标金额页但余额无变化」：命中锚点即算抓取完成，非目标页静默。 */
+    fun ruleFor(packageName: String): SnapshotRule? = rulesFor(packageName).firstOrNull()
+
+    /** 供服务判断「已到目标金额页但余额无变化」：命中任一账户锚点即算抓取完成，非目标页静默。 */
     fun hasBalanceAnchor(lines: List<CaptureLine>, packageName: String): Boolean {
-        val rule = ruleFor(packageName) ?: return false
+        val rules = rulesFor(packageName)
+        if (rules.isEmpty()) return false
         val clean = lines.map { it.copy(text = it.text.trim().replace('\u00A0', ' ').replace(Regex("""\s+"""), " ")) }
             .filter { it.text.isNotEmpty() }
-        return findAnchor(clean, rule.balanceAnchors) != null
+        return rules.any { findAnchor(clean, it.balanceAnchors, it.anchorExcludes) != null }
     }
 
     /** 兼容纯文本行（坐标未知），供单测与简化调用。 */
@@ -97,59 +139,74 @@ object AutoBookSnapshot {
         now: Long = System.currentTimeMillis()
     ): List<ParseResult> = analyzeCapture(lines.mapIndexed { i, s -> CaptureLine(s, 0, i * 100) }, packageName, accounts, now)
 
-    /** 带坐标的完整抓屏解析：返回 0~2 条有效结果（资产校准 + 收益记录）。 */
+    /** 带坐标的完整抓屏解析：同 App 多账户规则逐条执行，返回全部有效结果（余额校准 + 收益记录）。 */
     fun analyzeCapture(
         lines: List<CaptureLine>,
         packageName: String,
         accounts: List<AccountRef>,
         now: Long = System.currentTimeMillis()
     ): List<ParseResult> {
-        val rule = ruleFor(packageName) ?: return emptyList()
+        val rules = rulesFor(packageName)
+        if (rules.isEmpty()) return emptyList()
         val clean = lines.map { it.copy(text = it.text.trim().replace('\u00A0', ' ').replace(Regex("""\s+"""), " ")) }
             .filter { it.text.isNotEmpty() }
         if (clean.isEmpty()) return emptyList()
-        val account = accounts.firstOrNull { it.name == rule.accountName }
-            ?: return listOf(ParseResult(false, "自动账户「${rule.accountName}」不存在或未纳入自动范围"))
         val out = mutableListOf<ParseResult>()
+        val seenKeys = HashSet<String>()
+        for (rule in rules) {
+            val account = accounts.firstOrNull { it.name == rule.accountName }
+            if (account == null) {
+                out.add(ParseResult(false, "自动账户「${rule.accountName}」不存在或未纳入自动范围"))
+                continue
+            }
 
-        // 1) 资产 / 待还余额校准
-        val balanceAnchor = findAnchor(clean, rule.balanceAnchors)
-        if (balanceAnchor != null) {
-            val value = extractValue(balanceAnchor, rule.balanceAnchors, clean, rule, allowSigned = false)
-            when {
-                value == null -> out.add(ParseResult(false, "总资产/待还金额被隐藏或存在歧义"))
-                else -> {
-                    val target = round2(abs(value) * rule.balanceSign)
-                    val delta = round2(target - account.amount)
-                    if (abs(delta) >= 0.005) {
-                        out.add(makeTxn(rule, account.name, "总资产抓屏", "资产校准",
-                            target, listOf(BalanceDelta(account.name, delta)), clean, now))
+            // 1) 资产 / 待还余额校准
+            val balanceAnchor = findAnchor(clean, rule.balanceAnchors, rule.anchorExcludes)
+            if (balanceAnchor != null) {
+                val value = extractValue(balanceAnchor, rule.balanceAnchors, clean, rule, allowSigned = false)
+                when {
+                    value == null -> out.add(ParseResult(false, "总资产/待还金额被隐藏或存在歧义"))
+                    else -> {
+                        val target = round2(abs(value) * rule.balanceSign)
+                        val delta = round2(target - account.amount)
+                        if (abs(delta) >= 0.005) {
+                            val txn = makeTxn(rule, account.name, "总资产抓屏", "资产校准",
+                                target, listOf(BalanceDelta(account.name, delta)), clean, now)
+                            if (seenKeys.add(txn.txn!!.dedupKey)) out.add(txn)
+                        }
                     }
                 }
             }
-        }
 
-        // 2) 收益记录（独立存证，不改余额，避免与总资产重复计算）
-        if (rule.profitAnchors.isNotEmpty()) {
-            val profitAnchor = findAnchor(clean, rule.profitAnchors)
-            if (profitAnchor != null) {
-                val profit = extractValue(profitAnchor, rule.profitAnchors, clean, rule, allowSigned = true)
-                if (profit != null && abs(profit) >= 0.005) {
-                    val label = rule.profitAnchors.first { profitAnchor.text.contains(it, true) }
-                    out.add(makeTxn(rule, account.name, "收益抓屏 · $label", "投资收益",
-                        profit, emptyList(), clean, now, merchant = "$label（仅记录，不改余额）"))
+            // 2) 收益记录（独立存证，不改余额，避免与总资产重复计算）
+            if (rule.profitAnchors.isNotEmpty()) {
+                val profitAnchor = findAnchor(clean, rule.profitAnchors, rule.anchorExcludes)
+                if (profitAnchor != null) {
+                    val profit = extractValue(profitAnchor, rule.profitAnchors, clean, rule, allowSigned = true)
+                    if (profit != null && abs(profit) >= 0.005) {
+                        val label = rule.profitAnchors.first { profitAnchor.text.contains(it, true) }
+                        val txn = makeTxn(rule, account.name, "收益抓屏 · $label", "投资收益",
+                            profit, emptyList(), clean, now, merchant = "$label（仅记录，不改余额）")
+                        if (seenKeys.add(txn.txn!!.dedupKey)) out.add(txn)
+                    }
                 }
             }
         }
         return out
     }
 
-    /** 长锚点优先，且排除按钮/提示行，避免「查看更多总资产」抢占「总资产(折算人民币元)」。 */
-    private fun findAnchor(clean: List<CaptureLine>, anchors: List<String>): CaptureLine? {
+    /** 长锚点优先，且排除按钮/提示行与互斥锚点，避免「查看更多总资产」抢占「总资产」「零钱通」抢占「零钱」。 */
+    private fun findAnchor(
+        clean: List<CaptureLine>,
+        anchors: List<String>,
+        anchorExcludes: List<String> = emptyList()
+    ): CaptureLine? {
         val uiNoise = listOf("查看更多", "点击", "已显示", "刷新", "取消关联", "资产说明")
         for (a in anchors.sortedByDescending { it.length }) {
             clean.firstOrNull { line ->
-                line.text.contains(a, true) && !uiNoise.any { n -> line.text.contains(n, true) }
+                line.text.contains(a, true) &&
+                    !uiNoise.any { n -> line.text.contains(n, true) } &&
+                    !anchorExcludes.any { n -> line.text.contains(n, true) }
             }?.let { return it }
         }
         return null
@@ -182,14 +239,19 @@ object AutoBookSnapshot {
                 !anchors.any { c.text.contains(it, true) } &&
                 !isCountUnit(c, lines)
         }
+        // 部分锚点（如京东「我的账单」）同一行右侧是「总额度 32,100.00」等其他指标，只认正下方同列金额。
+        val belowOnly = rule.belowOnlyAnchors.any { anchor.text.contains(it, true) }
         // 同行右侧：必须靠近锚点，禁止把远端另一列（如「家庭保障 2 份」）当成本项金额。
-        val sameRow = eligible.filter { c ->
-            abs(c.y - anchor.y) <= 45 && c.x > anchor.x + 20 && c.x - anchor.x <= 320
+        val sameRow = if (belowOnly) emptyList() else eligible.filter { c ->
+            abs(c.y - anchor.y) <= 45 && c.x > anchor.x + 20 && c.x - anchor.x <= rule.rightAlignMaxPx
         }.mapNotNull { parseAmount(it.text, allowSigned) }.distinct()
-        // 仅「全部待还」类右对齐金额行（美团实测 691px）放宽到 760px，仍要求计数单位排除且候选唯一。
-        val rightAligned = if (rule.balanceAnchors.any { it.contains("全部待还") }) {
+        // 右对齐金额行（美团「全部待还」实测 691px，微信钱包「零钱/零钱通」同页右对齐）：
+        // 仍要求计数单位排除且候选唯一。
+        val rightAligned = if (!belowOnly && rule.balanceAnchors.any {
+                it.contains("全部待还") || it == "零钱" || it == "零钱通"
+            }) {
             eligible.filter { c ->
-                abs(c.y - anchor.y) <= 45 && c.x - anchor.x in 321..760
+                abs(c.y - anchor.y) <= 45 && c.x - anchor.x in (rule.rightAlignMaxPx + 1)..(rule.rightAlignMaxPx + 440)
             }.mapNotNull { parseAmount(it.text, allowSigned) }.distinct()
         } else emptyList()
 

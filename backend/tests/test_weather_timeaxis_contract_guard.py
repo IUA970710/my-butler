@@ -219,9 +219,10 @@ def _artifact_conflict(html, plan=None):
         i = html.find("紫外线指数")
         seg = html[i:html.find("</table>", i)] if i >= 0 else ""
         vals = [float(x) for x in re.findall(r'text-align:center;">([0-9.]+)</div>', seg)]
-        conflict = any(v >= 2.0 for v in vals)
-    if plan and "全天阴天" in (plan.get("dry", {}).get("reason") or "") \
-            and plan.get("dry", {}).get("sunny"):
+        # 柱状图 6..22 时，索引 4..9 = 10..15 点（晾晒阴天判定窗口）
+        conflict = any(v >= 2.0 for v in vals[4:10])
+    dry = (plan or {}).get("dry") or {}
+    if dry.get("overcast") and (dry.get("uv_max") or 0) >= 2.0:
         conflict = True
     return conflict
 
@@ -239,3 +240,10 @@ def test_artifact_no_overcast_uv_conflict():
                     '全天阴天，无直射日照', html, count=1)
     assert "全天阴天，无直射日照" in broken and _artifact_conflict(broken), \
         "产物守卫无法拦住 A314 事故样本（假绿）"
+    assert _artifact_conflict(html, {"dry": {"overcast": True, "uv_max": 5.0}}), \
+        "窗口计划阴天 vs UV 冲突未拦住（假绿）"
+    assert not _artifact_conflict(html, {"dry": {"overcast": False,
+                                                 "uv_max": 5.0,
+                                                 "sunny": True,
+                                                 "reason": "全天阴天或湿度高"}}), \
+        "窗口计划合并文案被误判为冲突"

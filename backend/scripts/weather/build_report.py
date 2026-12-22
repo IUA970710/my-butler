@@ -120,6 +120,10 @@ def save_plan(date, ride_h, home_h, gd=None):
                 "ok": bool(adv["drys"]),
                 "windows": [{"start": round(a, 2), "end": round(b, 2)} for a, b in adv["drys"]],
                 "sunny": adv["sunny"],
+                # A314：计划快照显式登记阴天判定与 UV 峰值，供产物守卫做交叉一致性校验。
+                # reason 是合并文案「全天阴天或湿度高」，不可据此反推 overcast。
+                "overcast": bool(adv["overcast"]),
+                "uv_max": round(adv["uv_max"], 1) if adv["uv_max"] is not None else None,
                 "reason": ("全天阴天或湿度高" if not adv["drys"] else ""),
             },
         }

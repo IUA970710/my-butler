@@ -24,6 +24,9 @@ object AutoBookStore {
     private const val KEY_MIN_CONF = "min_conf"
     private const val KEY_DEDUP_MS = "dedup_ms"
     private const val KEY_SMS = "sms_enabled"
+    private const val KEY_MANUAL_ACCOUNTS = "manual_accounts"
+    private const val KEY_TOAST = "toast_enabled"
+    private const val KEY_SNAPSHOT_MIGRATED = "snapshot_migrated_v2"
     private const val KEY_REVISION = "revision"
     private const val KEY_SERVICE_UP = "service_up"
     private const val RS = "\u0001"
@@ -41,11 +44,19 @@ object AutoBookStore {
 
     fun config(ctx: Context): AutoBookConfig {
         val p = prefs(ctx)
+        var pkgs = p.getString(KEY_PACKAGES, null).orEmpty()
+            .split(RS).filter { it.isNotBlank() }.map { dec(it) }.toSet()
+            .ifEmpty { AutoBookRules.DEFAULT_PROFILES.map { it.packageName }.toSet() }
+        // 升级迁移：老白名单补入资产快照 App（东方财富 / 支付宝基金），只做一次，用户仍可自行移除。
+        if (!p.getBoolean(KEY_SNAPSHOT_MIGRATED, false)) {
+            pkgs = pkgs + AutoBookSnapshot.RULES.map { it.packageName } + "com.boc"
+            prefs(ctx).edit()
+                .putString(KEY_PACKAGES, pkgs.joinToString(RS) { enc(it) })
+                .putBoolean(KEY_SNAPSHOT_MIGRATED, true).apply()
+        }
         return AutoBookConfig(
             enabled = p.getBoolean(KEY_ENABLED, false),
-            packages = p.getString(KEY_PACKAGES, null).orEmpty()
-                .split(RS).filter { it.isNotBlank() }.map { dec(it) }.toSet()
-                .ifEmpty { AutoBookRules.DEFAULT_PROFILES.map { it.packageName }.toSet() },
+            packages = pkgs,
             minConfidence = p.getInt(KEY_MIN_CONF, 75),
             dedupWindowMs = p.getLong(KEY_DEDUP_MS, 60_000L),
             smsEnabled = p.getBoolean(KEY_SMS, false)
@@ -69,6 +80,58 @@ object AutoBookStore {
     }
 
     fun setSmsEnabled(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean(KEY_SMS, v).apply() }
+
+    fun toastEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_TOAST, true)
+    fun setToastEnabled(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean(KEY_TOAST, v).apply() }
+
+    /** 手动账户名单：默认脱敏匹配本机账本，用户可在设置页调整；自动记账绝不产生这些账户的 delta。 */
+    fun manualAccounts(ctx: Context): Set<String> {
+        val raw = prefs(ctx).getString(KEY_MANUAL_ACCOUNTS, null)
+            ?: return defaultManualAccounts(AssetStore.load(ctx).map { it.name })
+        return raw.split(RS).filter { it.isNotBlank() }.map { dec(it) }.toSet()
+    }
+
+    fun setManualAccounts(ctx: Context, names: Set<String>) {
+        prefs(ctx).edit().putString(KEY_MANUAL_ACCOUNTS, names.joinToString(RS) { enc(it) }).apply()
+        bumpRevision(ctx)
+    }
+
+    /** 当前账本中参与自动记账的账户名（双重过滤的权威来源）。 */
+    fun autoAccountNames(ctx: Context): Set<String> =
+        autoAccountNames(AssetStore.load(ctx).map { AccountRef(it.name, it.amount, it.group) }, manualAccounts(ctx))
+
+    /** 纯 JVM 版本，供规则引擎与单测共用。 */
+    fun autoAccountNames(accounts: List<AccountRef>, manual: Set<String> = DEFAULT_MANUAL_ACCOUNTS): Set<String> =
+        accounts.map { it.name }.filter { it !in manual }.toSet()
+
+    /** 纯 JVM：消费支出统计，只含有效 EXPENSE 流水，排除撤销/转账/资产校准。 */
+    fun expenseStats(
+        txns: List<AutoTxn>,
+        now: Long = System.currentTimeMillis(),
+        monthOnly: Boolean = false
+    ): ExpenseStats {
+        val cal = java.util.Calendar.getInstance(java.util.Locale.CHINA).apply { timeInMillis = now }
+        val y = cal.get(java.util.Calendar.YEAR)
+        val m = cal.get(java.util.Calendar.MONTH)
+        val active = txns.filter { t ->
+            if (t.revoked || t.kind != TxKind.EXPENSE) return@filter false
+            if (!monthOnly) return@filter true
+            val c = java.util.Calendar.getInstance(java.util.Locale.CHINA).apply { timeInMillis = t.ts }
+            c.get(java.util.Calendar.YEAR) == y && c.get(java.util.Calendar.MONTH) == m
+        }
+        val cat = mutableMapOf<String, Double>()
+        val acc = mutableMapOf<String, Double>()
+        var total = 0.0
+        for (t in active) {
+            total = round2(total + t.amount)
+            cat[t.category] = round2((cat[t.category] ?: 0.0) + t.amount)
+            val key = t.deltas.firstOrNull()?.account ?: t.fromAccount
+            if (key.isNotBlank()) acc[key] = round2((acc[key] ?: 0.0) + t.amount)
+        }
+        return ExpenseStats(total, active.size,
+            cat.toList().sortedByDescending { it.second }.toMap(),
+            acc.toList().sortedByDescending { it.second }.toMap())
+    }
 
     fun isServiceConnected(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SERVICE_UP, false)
     fun setServiceConnected(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean(KEY_SERVICE_UP, v).apply(); bumpRevision(ctx) }
@@ -126,10 +189,20 @@ object AutoBookStore {
                 kotlin.math.abs(it.amount - txn.amount) < 0.005 && now - it.ts <= window }) {
             return CommitResult(false, "同来源同金额时间窗去重")
         }
+        // 收益值不变时不重复记流水（同一日收益会长时间保持不变）。
+        if (txn.kind == TxKind.PROFIT_SNAPSHOT && txns.any { !it.revoked &&
+                it.packageName == txn.packageName && it.kind == TxKind.PROFIT_SNAPSHOT &&
+                kotlin.math.abs(it.amount - txn.amount) < 0.005 }) {
+            return CommitResult(false, "收益无变化")
+        }
         val items = AssetStore.load(ctx)
         val refs = items.map { AccountRef(it.name, it.amount, it.group) }
         if (!AutoBookRules.deltasApplyCleanly(txn.deltas, refs)) {
             return CommitResult(false, "目标账户已不存在，拒绝落账")
+        }
+        val autoNames = autoAccountNames(refs, manualAccounts(ctx))
+        if (txn.deltas.any { it.account !in autoNames }) {
+            return CommitResult(false, "目标账户不在自动记账范围")
         }
         val updated = items.map { item ->
             val d = txn.deltas.firstOrNull { it.account == item.name }?.delta ?: 0.0

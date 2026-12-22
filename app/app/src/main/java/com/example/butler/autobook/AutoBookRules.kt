@@ -24,6 +24,8 @@ object AutoBookRules {
         "支付成功", "交易成功", "付款成功", "支付完成", "已支付", "订单支付成功",
         "还款成功", "转账成功", "收款成功", "退款成功", "已退款", "支付凭证",
         "支付结果", "账单详情", "交易详情", "订单详情", "消费记录", "扣款成功",
+        "提现成功", "已提现", "提现到账", "已支付", "支付完成", "已还款",
+        "交易已完成", "银联交易详情", "当前状态",
         "已到账", "到账成功", "银行扣款", "支付通知", "交易通知"
     )
 
@@ -31,24 +33,32 @@ object AutoBookRules {
     val NEGATIVE_SCREEN = listOf(
         "支付失败", "交易失败", "付款失败", "取消支付", "已取消", "待支付", "未支付",
         "输入支付密码", "验证密码", "短信验证码", "收银台", "安全验证", "风控验证",
-        "正在支付", "处理中", "订单失效", "支付超时"
+        "正在支付", "处理中", "订单失效", "支付超时", "确认支付", "立即支付", "放弃付款"
     )
 
-    /** 强金额标签（优先级最高）。 */
-    private val STRONG_AMOUNT_LABELS = listOf(
-        "实付", "实付款", "支付金额", "付款金额", "订单金额", "交易金额", "扣款金额",
-        "还款金额", "转账金额", "退款金额", "收款金额", "消费金额", "合计", "总额", "共计", "人民币"
+    /** 最高优先级：实际支付口径（主流记账工具共识：实付优先于订单金额）。 */
+    private val ACTUAL_PAY_LABELS = listOf(
+        "实付", "实付款", "实付金额", "实际支付", "实际付款", "支付金额", "付款金额",
+        "扣款金额", "还款金额", "转账金额", "退款金额", "收款金额", "消费金额"
     )
+
+    /** 次强金额标签：订单/交易总额。 */
+    private val ORDER_AMOUNT_LABELS = listOf("订单金额", "交易金额", "合计", "总额", "共计", "人民币")
 
     /** 干扰金额标签：与强标签同屏时排除。 */
-    private val NOISE_AMOUNT_LABELS = listOf("原价", "优惠", "折扣", "立减", "红包", "优惠券", "抵用", "运费", "小计", "已省")
+    private val NOISE_AMOUNT_LABELS = listOf(
+        "原价", "优惠", "折扣", "立减", "红包", "优惠券", "抵用", "运费", "小计", "已省",
+        "满减", "抵扣", "返现", "积分", "淘金币", "可选", "手续费", "利息", "分期金额",
+        "累计待还", "月待还", "可用额度", "可取现金额"
+    )
 
     /** 覆盖主流支付/电商/生活 App；包名可在设置页增减。 */
     val DEFAULT_PROFILES: List<AppProfile> = listOf(
-        AppProfile("com.tencent.mm", "微信", listOf("支付成功", "交易成功", "转账成功", "收款成功", "退款成功", "账单详情", "支付凭证", "零钱明细")),
-        AppProfile("com.eg.android.AlipayGphone", "支付宝", listOf("支付成功", "交易成功", "还款成功", "转账成功", "退款成功", "账单详情", "支付凭证")),
+        AppProfile("com.tencent.mm", "微信", listOf("支付成功", "交易成功", "转账成功", "收款成功", "退款成功", "提现成功", "账单详情", "支付凭证", "零钱明细", "零钱通", "财付通", "当前状态", "交易单号")),
+        AppProfile("com.eg.android.AlipayGphone", "支付宝", listOf("支付成功", "交易成功", "还款成功", "转账成功", "退款成功", "账单详情", "支付凭证", "订单金额", "付款方式", "商品说明", "清算机构")),
         AppProfile("com.unionpay", "云闪付", listOf("支付成功", "交易成功", "还款成功", "账单详情")),
-        AppProfile("com.jingdong.app.mall", "京东", listOf("支付成功", "订单提交成功", "订单支付成功", "白条", "账单详情", "还款成功", "交易成功")),
+        AppProfile("com.jingdong.app.mall", "京东", listOf("支付成功", "订单提交成功", "订单支付成功", "白条支付", "账单详情", "还款成功", "交易成功", "已还款")),
+        AppProfile("com.jd.jrapp", "京东金融", listOf("支付成功", "还款成功", "已还款", "账单详情", "白条支付", "交易成功")),
         AppProfile("com.meituan.waimai", "美团外卖", listOf("支付成功", "订单已支付", "订单提交成功", "交易成功")),
         AppProfile("com.sankuai.meituan", "美团", listOf("支付成功", "订单已支付", "交易成功", "账单详情")),
         AppProfile("com.pinduoduo", "拼多多", listOf("支付成功", "订单支付成功", "交易成功")),
@@ -63,12 +73,15 @@ object AutoBookRules {
         AppProfile("com.ccb.p2p", "建设银行", listOf("交易成功", "支付成功", "转账成功", "还款成功", "交易详情")),
         AppProfile("com.abchina", "农业银行", listOf("交易成功", "支付成功", "转账成功", "还款成功", "交易详情")),
         AppProfile("com.boc", "中国银行", listOf("交易成功", "支付成功", "转账成功", "还款成功", "交易详情")),
+        AppProfile("com.chinamworld.bocmbci", "中国银行", listOf("交易成功", "支付成功", "转账成功", "还款成功", "交易详情")),
+        AppProfile("com.eastmoney.android.berlin", "东方财富", listOf("银证转入成功", "银证转出成功", "买入成功", "卖出成功", "交易确认")),
         AppProfile(SMS_PACKAGE, "银行短信", listOf("支出", "收入", "消费", "扣款", "转账", "还款", "退款", "入账", "白条", "花呗", "尾号"))
     )
 
     /** 付款方式关键词 → 账户别名键（按特异性从高到低）。 */
     private val METHOD_KEYS: List<Pair<String, String>> = listOf(
-        "京东白条" to "白条", "白条" to "白条",
+        "京东白条" to "白条", "白条支付" to "白条", "白条" to "白条",
+        "美团月付" to "美团月付", "抖音月付" to "抖音月付", "月付" to "月付",
         "花呗" to "花呗", "借呗" to "借呗",
         "余额宝" to "余额宝", "零钱通" to "零钱通",
         "京东小金库" to "小金库", "小金库" to "小金库",
@@ -86,6 +99,12 @@ object AutoBookRules {
 
     private val ALIAS_RULES: Map<String, List<AliasRule>> = mapOf(
         "白条" to listOf(AliasRule("白条")),
+        "抖音月付" to listOf(AliasRule("抖音月付")),
+        "美团月付" to listOf(AliasRule("美团月付")),
+        "月付" to listOf(AliasRule("月付")),
+        "东方财富" to listOf(AliasRule("东方财富")),
+        "支付宝基金" to listOf(AliasRule("支付宝基金")),
+        "外汇黄金" to listOf(AliasRule("外汇黄金"), AliasRule("黄金")),
         "花呗" to listOf(AliasRule("花呗")),
         "借呗" to listOf(AliasRule("借呗")),
         "余额宝" to listOf(AliasRule("余额宝")),
@@ -168,7 +187,7 @@ object AutoBookRules {
         var confidence = 55
         if (profile.screenHints.any { joined.contains(it) }) confidence += 20
         else confidence += 8
-        confidence += when (amountTier) { 3 -> 12; 2 -> 8; else -> 0 }
+        confidence += when (amountTier) { 4 -> 12; 3 -> 10; 2 -> 8; else -> 0 }
         confidence += accountBonus
         val merchant = extractMerchant(clean, profile.label)
         if (merchant != profile.label) confidence += 6
@@ -179,6 +198,8 @@ object AutoBookRules {
             TxKind.EXPENSE -> listOf(BalanceDelta(fromAccount, -amount))
             TxKind.INCOME, TxKind.REFUND -> listOf(BalanceDelta(toAccount, amount))
             TxKind.TRANSFER -> listOf(BalanceDelta(fromAccount, -amount), BalanceDelta(toAccount, amount))
+            // 资产校准由 AutoBookSnapshot 直接计算 delta，不经过支付结果页解析。
+            TxKind.BALANCE_SYNC, TxKind.PROFIT_SNAPSHOT -> emptyList()
         }
 
         val category = classify(joined, kind)
@@ -204,17 +225,19 @@ object AutoBookRules {
         return ParseResult(true, "ok", txn, confidence)
     }
 
-    /** @return Pair(金额, 分层 3=强标签 2=¥符号 1=弱金额标签) */
+    /** @return Pair(金额, 分层 4=实付标签 3=订单总额 2=¥符号 1=弱金额标签) */
     private fun extractAmount(lines: List<String>): Pair<Double, Int>? {
         val candidates = mutableListOf<Triple<Double, Int, String>>()
         for (raw in lines) {
             val line = raw.take(160)
             val noise = NOISE_AMOUNT_LABELS.any { line.contains(it) }
-            val strong = STRONG_AMOUNT_LABELS.any { line.contains(it) }
+            val actual = ACTUAL_PAY_LABELS.any { line.contains(it) }
+            val order = ORDER_AMOUNT_LABELS.any { line.contains(it) }
             val currency = line.contains("¥") || line.contains("￥") || line.contains("CNY", true) || line.contains("RMB", true)
             val weak = line.contains("金额") || line.contains("元")
             val tier = when {
-                strong && !noise -> 3
+                actual && !noise -> 4
+                order && !noise -> 3
                 currency && !noise -> 2
                 weak && !noise && line.contains('.') -> 1
                 else -> continue
@@ -257,9 +280,10 @@ object AutoBookRules {
 
     private fun detectKind(joined: String): TxKind = when {
         joined.contains("退款成功") || joined.contains("已退款") || joined.contains("退款到账") -> TxKind.REFUND
-        joined.contains("还款成功") || joined.contains("还白条") || joined.contains("还花呗") ||
+        joined.contains("还款成功") || joined.contains("已还款") || joined.contains("还白条") || joined.contains("还花呗") ||
             joined.contains("还信用卡") || joined.contains("转账成功") || joined.contains("转入成功") ||
-            joined.contains("转出成功") -> TxKind.TRANSFER
+            joined.contains("转出成功") || joined.contains("提现成功") || joined.contains("已提现") ||
+            joined.contains("提现到账") -> TxKind.TRANSFER
         joined.contains("收款成功") || joined.contains("已收款") || joined.contains("到账成功") ||
             joined.contains("已到账") || joined.contains("收入") || joined.contains("入账") ||
             joined.contains("工资") || joined.contains("报销") -> TxKind.INCOME
@@ -301,15 +325,24 @@ object AutoBookRules {
             joined.contains("还白条") || joined.contains("白条还款") -> "白条"
             joined.contains("还花呗") || joined.contains("花呗还款") -> "花呗"
             joined.contains("还信用卡") || joined.contains("信用卡还款") -> "信用卡"
+            joined.contains("提现成功") || joined.contains("已提现") || joined.contains("提现到账") -> "储蓄卡"
             joined.contains("余额宝") -> "余额宝"
             joined.contains("零钱通") -> "零钱通"
             else -> null
         }
-        val to: AccountMatch? = (if (targetAlias != null) matchAlias(targetAlias, accounts) else null)
-            ?: run {
+        // 到账/收款行里若明确写出完整账户名，优先精确命中（多张储蓄卡时避免别名歧义）。
+        val toLine = lines.firstOrNull { l ->
+            listOf("到账账户", "收款账户", "转入账户", "提现至", "收款银行", "到账银行").any { l.contains(it) }
+        }
+        val exactTo = if (toLine != null) accounts.filter { it.name.isNotBlank() && toLine.contains(it.name, true) } else emptyList()
+        val to: AccountMatch? = when {
+            exactTo.size == 1 -> AccountMatch(exactTo.first().name, "exact", 18)
+            targetAlias != null -> matchAlias(targetAlias, accounts)
+            else -> {
                 val exact = accounts.filter { it.name.isNotBlank() && joined.contains(it.name, true) }
                 if (exact.size == 1) AccountMatch(exact.first().name, "exact", 18) else null
             }
+        }
         if (to == null) return null
 
         val methodLine = lines.firstOrNull { l ->

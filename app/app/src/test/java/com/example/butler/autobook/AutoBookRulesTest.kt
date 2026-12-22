@@ -11,7 +11,8 @@ class AutoBookRulesTest {
         AccountRef("花呗", -200.0, "信用账户（负债）"),
         AccountRef("招行储蓄卡", 12000.0, "现金 / 储蓄卡"),
         AccountRef("微信零钱", 800.0, "虚拟账户"),
-        AccountRef("支付宝余额", 300.0, "虚拟账户")
+        AccountRef("支付宝余额", 300.0, "虚拟账户"),
+        AccountRef("中国银行储蓄卡", 5000.0, "现金 / 储蓄卡")
     )
 
     @Test
@@ -88,7 +89,7 @@ class AutoBookRulesTest {
 
     @Test
     fun rejectsAmbiguousAmounts() {
-        val lines = listOf("支付成功", "订单金额 ¥35.60", "实付 ¥40.00", "付款方式：京东白条")
+        val lines = listOf("支付成功", "实付金额 ¥35.60", "支付金额 ¥40.00", "付款方式：京东白条")
         val r = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts)
         assertFalse(r.ok)
         assertTrue(r.reason.contains("金额"))
@@ -111,11 +112,223 @@ class AutoBookRulesTest {
     }
 
     @Test
+    fun wechatWithdrawToBankCardIsTransfer() {
+        val lines = listOf(
+            "提现成功", "提现金额 ¥1.00", "到账账户：中国银行储蓄卡", "付款方式：微信零钱"
+        )
+        val r = AutoBookRules.analyze(lines, "com.tencent.mm", accounts)
+        assertTrue("应识别提现成功页，实际=${r.reason}", r.ok)
+        assertEquals(TxKind.TRANSFER, r.txn!!.kind)
+        assertEquals(1.00, r.txn!!.amount, 0.001)
+        assertEquals("微信零钱", r.txn!!.fromAccount)
+        assertEquals("中国银行储蓄卡", r.txn!!.toAccount)
+        // 内部划转：两端一减一增，净资产不变
+        assertEquals(0.0, r.txn!!.deltas.sumOf { it.delta }, 0.001)
+    }
+
+    @Test
+    fun rejectsZeroChangeBalancePage() {
+        val lines = listOf("零钱", "零钱余额 ¥800.00", "提现")
+        val r = AutoBookRules.analyze(lines, "com.tencent.mm", accounts)
+        assertFalse(r.ok)
+    }
+
+    @Test
+    fun alipayBillDetailIgnoresCouponAndUsesOrderAmount() {
+        val lines = listOf(
+            "账单详情", "订单金额 ¥86.00", "立减 ¥5.00", "红包抵扣 ¥2.00",
+            "实付 ¥79.00", "付款方式：花呗", "商品说明：餐饮", "交易状态：支付成功"
+        )
+        val r = AutoBookRules.analyze(lines, "com.eg.android.AlipayGphone", accounts)
+        assertTrue("实际=${r.reason}", r.ok)
+        assertEquals(79.00, r.txn!!.amount, 0.001)
+        assertEquals("花呗", r.txn!!.fromAccount)
+    }
+
+    @Test
+    fun rejectsConfirmPaymentScreen() {
+        val lines = listOf("确认支付", "实付 ¥35.60", "付款方式：京东白条")
+        val r = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts)
+        assertFalse(r.ok)
+        assertTrue(r.reason.contains("负向"))
+    }
+
+    @Test
     fun dedupKeyStableForSameEvidence() {
         val lines = listOf("支付成功", "实付 ¥35.60", "付款方式：京东白条")
         val a = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts, now = 1000L)!!
         val b = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts, now = 2000L)!!
         assertEquals(a.txn!!.dedupKey, b.txn!!.dedupKey)
         assertNotEquals(a.txn!!.id, b.txn!!.id)
+    }
+
+    // ---- 六类金融页快照抓屏（资产 / 收益 / 全部待还）----
+
+    private val snapshotAccounts = accounts + listOf(
+        AccountRef("东方财富", 10000.0, "投资账户"),
+        AccountRef("支付宝基金", 5000.0, "投资账户"),
+        AccountRef("中国银行储蓄卡", 5000.0, "现金 / 储蓄卡"),
+        AccountRef("外汇黄金", 3000.0, "投资账户"),
+        AccountRef("抖音月付", -28.83, "信用账户（负债）"),
+        AccountRef("美团月付", -100.0, "信用账户（负债）"),
+        AccountRef("出租屋押金", 2000.0, "手动资产"),
+        AccountRef("现金", 300.0, "手动资产")
+    )
+
+    private fun cl(vararg pairs: Triple<String, Int, Int>) = pairs.map { CaptureLine(it.first, it.second, it.third) }
+    private fun c(text: String, x: Int, y: Int) = Triple(text, x, y)
+
+    @Test
+    fun eastmoneyHomeTotalAssetAndProfitSync() {
+        // 蓝框：第一行「总资产  仓位89.2%  当日盈亏」，第二行两列金额
+        val lines = cl(
+            c("总资产", 20, 500), c("仓位 89.2%", 120, 500), c("当日盈亏", 300, 500),
+            c("12,345.67", 20, 560), c("+128.50", 300, 560),
+            c("证券市值", 20, 640), c("10,000.00", 20, 700)
+        )
+        val rs = AutoBookSnapshot.analyzeCapture(lines, "com.eastmoney.android.berlin", snapshotAccounts, 1000L)
+        val bal = rs.first { it.txn?.kind == TxKind.BALANCE_SYNC }.txn!!
+        assertEquals("东方财富", bal.fromAccount)
+        assertEquals(12345.67, bal.amount, 0.001)
+        assertEquals(listOf(BalanceDelta("东方财富", 2345.67)), bal.deltas)
+        val profit = rs.first { it.txn?.kind == TxKind.PROFIT_SNAPSHOT }.txn!!
+        assertEquals(128.50, profit.amount, 0.001)
+        assertTrue(profit.deltas.isEmpty())
+    }
+
+    @Test
+    fun alipayFundHomeTotalAssetAndProfitSync() {
+        val lines = cl(
+            c("总资产(元)", 20, 120), c("免费升级保障", 140, 120), c("昨日收益", 300, 120),
+            c("4,860.20", 20, 185), c("+12.30", 300, 185),
+            c("持有收益", 20, 260), c("+300.00", 20, 320)
+        )
+        val rs = AutoBookSnapshot.analyzeCapture(lines, "com.eg.android.AlipayGphone", snapshotAccounts, 1000L)
+        val bal = rs.first { it.txn?.kind == TxKind.BALANCE_SYNC }.txn!!
+        assertEquals("支付宝基金", bal.fromAccount)
+        assertEquals(4860.20, bal.amount, 0.001)
+        assertEquals(BalanceDelta("支付宝基金", -139.80), bal.deltas.first())
+        assertEquals(12.30, rs.first { it.txn?.kind == TxKind.PROFIT_SNAPSHOT }.txn!!.amount, 0.001)
+    }
+
+    @Test
+    fun bocHomeTotalAssetAndProfitSync() {
+        val lines = cl(
+            c("总资产(折算人民币元)", 40, 140), c("8,888.88", 40, 200),
+            c("昨日收益(元)", 40, 260), c("+3.21", 220, 260),
+            c("账面余额", 40, 480), c("人民币元 520.30", 260, 480)
+        )
+        val rs = AutoBookSnapshot.analyzeCapture(lines, "com.chinamworld.bocmbci", snapshotAccounts, 1000L)
+        val bal = rs.first { it.txn?.kind == TxKind.BALANCE_SYNC }.txn!!
+        assertEquals("中国银行储蓄卡", bal.fromAccount)
+        assertEquals(8888.88, bal.amount, 0.001)
+        assertEquals(3.21, rs.first { it.txn?.kind == TxKind.PROFIT_SNAPSHOT }.txn!!.amount, 0.001)
+    }
+
+    @Test
+    fun meituanAllPendingIsNegativeDebt() {
+        val lines = cl(
+            c("1月15日待还 (元)", 40, 300), c("226.45", 40, 360),
+            c("未计入账单 (元)", 40, 560), c("0.00", 360, 560),
+            c("全部待还 (元)", 40, 840), c("226.45", 340, 840)
+        )
+        val rs = AutoBookSnapshot.analyzeCapture(lines, "com.sankuai.meituan", snapshotAccounts, 1000L)
+        val bal = rs.first().txn!!
+        assertEquals(TxKind.BALANCE_SYNC, bal.kind)
+        assertEquals("美团月付", bal.fromAccount)
+        assertEquals(-226.45, bal.amount, 0.001)
+        assertEquals(BalanceDelta("美团月付", -126.45), bal.deltas.first())
+    }
+
+    @Test
+    fun jdAllPendingBillIsNegativeDebt() {
+        val lines = cl(
+            c("1月15日待还 (元)", 40, 240), c("450.46", 40, 300),
+            c("全部待还账单 (元)", 40, 410), c("501.99", 40, 460)
+        )
+        val rs = AutoBookSnapshot.analyzeCapture(lines, "com.jingdong.app.mall", snapshotAccounts, 1000L)
+        val bal = rs.first().txn!!
+        assertEquals("京东白条", bal.fromAccount)
+        assertEquals(-501.99, bal.amount, 0.001)
+        assertEquals(BalanceDelta("京东白条", -1.99), bal.deltas.first())
+    }
+
+    @Test
+    fun douyinAllBillIsNegativeDebt() {
+        val lines = cl(
+            c("1月15日待还 (元)", 60, 560), c("28.83", 160, 600),
+            c("全部账单 134.61", 40, 900), c("查看", 360, 900)
+        )
+        val rs = AutoBookSnapshot.analyzeCapture(lines, "com.ss.android.ugc.aweme", snapshotAccounts, 1000L)
+        val bal = rs.first().txn!!
+        assertEquals("抖音月付", bal.fromAccount)
+        assertEquals(-134.61, bal.amount, 0.001)
+        assertEquals(BalanceDelta("抖音月付", -105.78), bal.deltas.first())
+    }
+
+    @Test
+    fun snapshotRejectsHiddenMaskedAmount() {
+        val lines = cl(c("总资产(元)", 20, 120), c("****", 20, 185), c("昨日收益", 300, 120), c("****", 300, 185))
+        val rs = AutoBookSnapshot.analyzeCapture(lines, "com.eg.android.AlipayGphone", snapshotAccounts)
+        assertTrue(rs.all { it.txn == null })
+    }
+
+    @Test
+    fun snapshotSkipsUnchangedBalance() {
+        val lines = cl(c("总资产", 20, 500), c("10000.0", 20, 560))
+        val rs = AutoBookSnapshot.analyzeCapture(lines, "com.eastmoney.android.berlin", snapshotAccounts)
+        assertTrue(rs.isEmpty())
+    }
+
+    @Test
+    fun snapshotRejectsMissingTargetAccount() {
+        val lines = cl(c("总资产", 20, 500), c("12345.67", 20, 560))
+        val rs = AutoBookSnapshot.analyzeCapture(lines, "com.eastmoney.android.berlin", accounts)
+        assertFalse(rs.first().ok)
+        assertTrue(rs.first().reason.contains("账户"))
+    }
+
+    @Test
+    fun expenseStatsOnlyCountsActiveExpenses() {
+        val mk = { kind: TxKind, amt: Double, cat: String, acc: String, revoked: Boolean ->
+            AutoTxn("id", 1L, "p", "a", "s", kind, amt, "m", cat, acc, acc,
+                if (kind == TxKind.PROFIT_SNAPSHOT) emptyList() else listOf(BalanceDelta(acc, -amt)),
+                90, "k", "e", revoked)
+        }
+        val txns = listOf(
+            mk(TxKind.EXPENSE, 35.60, "餐饮外卖", "京东白条", false),
+            mk(TxKind.EXPENSE, 18.50, "餐饮外卖", "微信零钱", false),
+            mk(TxKind.EXPENSE, 99.00, "购物消费", "花呗", true),
+            mk(TxKind.TRANSFER, 100.00, "转账还款", "微信零钱", false),
+            mk(TxKind.BALANCE_SYNC, 2345.67, "资产校准", "东方财富", false),
+            mk(TxKind.PROFIT_SNAPSHOT, 128.50, "投资收益", "东方财富", false)
+        )
+        val st = AutoBookStore.expenseStats(txns, 1L)
+        assertEquals(54.10, st.total, 0.001)
+        assertEquals(2, st.count)
+        assertEquals(54.10, st.byCategory["餐饮外卖"]!!, 0.001)
+        assertEquals(18.50, st.byAccount["微信零钱"]!!, 0.001)
+        assertFalse(st.byAccount.containsKey("东方财富"))
+        assertFalse(st.byAccount.containsKey("花呗"))
+    }
+
+    @Test
+    fun manualAccountsNeverAppearInAutoAccountNames() {
+        val names = AutoBookStore.autoAccountNames(snapshotAccounts)
+        assertFalse(names.contains("出租屋押金"))
+        assertFalse(names.contains("现金"))
+        assertTrue(names.contains("东方财富"))
+        assertTrue(names.contains("支付宝基金"))
+        assertTrue(names.contains("微信零钱"))
+    }
+
+    @Test
+    fun defaultManualAccountsMatchWithoutPlaintextPii() {
+        assertEquals(16, manualHash("测试账户").length)
+        assertTrue(isDefaultManualAccount("出租屋押金"))
+        assertTrue(isDefaultManualAccount("现金"))
+        assertFalse(isDefaultManualAccount("微信零钱"))
+        val manual = defaultManualAccounts(listOf("出租屋押金", "现金", "微信零钱"))
+        assertEquals(setOf("出租屋押金", "现金"), manual)
     }
 }

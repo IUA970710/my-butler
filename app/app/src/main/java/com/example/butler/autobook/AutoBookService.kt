@@ -143,13 +143,19 @@ class AutoBookService : AccessibilityService() {
     private fun startForegroundProbe() {
         if (pollActive) return
         pollActive = true
-        worker.execute(object : Runnable {
-            override fun run() {
-                if (!pollActive) return
-                try { probeForeground() } catch (_: Exception) { }
-                captureHandler.postDelayed({ worker.execute(this) }, POLL_INTERVAL_MS)
-            }
-        })
+        try {
+            worker.execute(object : Runnable {
+                override fun run() {
+                    if (!pollActive) return
+                    try { probeForeground() } catch (_: Exception) { }
+                    captureHandler.postDelayed({
+                        if (!pollActive) return@postDelayed
+                        // onDestroy 关闭 worker 后，已排队的轮询回调仍可能触发；捕获拒绝避免进程崩溃。
+                        try { worker.execute(this) } catch (_: java.util.concurrent.RejectedExecutionException) { }
+                    }, POLL_INTERVAL_MS)
+                }
+            })
+        } catch (_: java.util.concurrent.RejectedExecutionException) { }
     }
 
     private fun probeForeground() {

@@ -114,7 +114,12 @@ class AutoBookOverlay(private val service: AccessibilityService) {
     }
 
     @SuppressLint("InflateParams")
-    private fun show(build: (LinearLayout) -> Unit, autoDismissMs: Long, fallback: String = "") {
+    private fun show(
+        build: (LinearLayout) -> Unit,
+        autoDismissMs: Long,
+        fallback: String = "",
+        toastAlways: Boolean = false
+    ) {
         main.post {
             try { current?.let { wm.removeView(it) } } catch (_: Exception) { }
             current = null
@@ -130,6 +135,9 @@ class AutoBookOverlay(private val service: AccessibilityService) {
                 }
                 build(root)
                 val attached = attach(root)
+                // 银行 H5 / 支付保护可能在 WindowManager 层隐藏 TYPE_ACCESSIBILITY_OVERLAY，
+                // 此时 View.windowVisibility 仍是 VISIBLE，220ms 检测抓不到；回执同步发一条 Toast 兜底。
+                if (toastAlways && fallback.isNotBlank()) toastFallback(fallback)
                 if (!attached) {
                     toastFallback(fallback)
                     return@post
@@ -170,7 +178,7 @@ class AutoBookOverlay(private val service: AccessibilityService) {
         )
     }
 
-    /** 已落账回执：4.5 秒自动消失，可当场撤销。 */
+    /** 已落账回执：10 秒自动消失，可当场撤销；同步 Toast 兜底防止银行页面隐藏悬浮层。 */
     fun showReceipt(title: String, detail: String, txnId: String?) = show({ root ->
         root.addView(text(title, 14, "#FFE4E8EA", true))
         root.addView(text(detail, 11, "#FF969FA5").apply {
@@ -187,7 +195,7 @@ class AutoBookOverlay(private val service: AccessibilityService) {
         }
         row.addView(action("知道了", true) { })
         root.addView(row)
-    }, 4_500L, "$title · $detail")
+    }, 10_000L, "$title · $detail", toastAlways = true)
 
     /** 先确认再落账：10 秒无操作自动忽略。 */
     fun showConfirm(title: String, detail: String, evidence: String, txn: AutoTxn) = show({ root ->

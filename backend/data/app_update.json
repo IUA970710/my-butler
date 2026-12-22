@@ -1,8 +1,8 @@
 {
-  "versionCode": 173,
-  "versionName": "0.4.52",
+  "versionCode": 174,
+  "versionName": "0.4.53",
   "asset": "haodong.apk",
-  "sha256": "388ab22ad84144883be317a179cd5c10a88ccd117ed1861b8a7994dbf48c7704",
+  "sha256": "f2be37a572282bfd2393c6c450d84135a6533923bb10b0467b52fb44d88990eb",
   "size": 13164206,
-  "notes": "完成提示同 App 20 秒只弹一次，开始/完成提示延长至 2.0/2.4 秒"
+  "notes": "移除正在抓取/抓取完成两段无金额提示，恢复原带金额回执；保留抓取链路提速与 HyperOS 兜底"
 }

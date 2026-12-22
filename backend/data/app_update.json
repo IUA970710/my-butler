@@ -1,8 +1,8 @@
 {
-  "versionCode": 176,
-  "versionName": "0.4.55",
+  "versionCode": 177,
+  "versionName": "0.4.56",
   "asset": "haodong.apk",
-  "sha256": "75811ad71b4dfe86272ae6cc38bcbdac82a27c70f3cf6b0da41c915aac9bd77e",
-  "size": 13164202,
-  "notes": "修财务/黄金/配置/编辑页点通知被消费不跳转；4项守卫含2故障注入挂门禁；全量1326 passed"
+  "sha256": "ecd6da6daaacbd34a2b002db1209fb4a6cae65d007df66f30aff964ab47e4340",
+  "size": 13164206,
+  "notes": "中国银行目标页已落账但看不到提示：回执悬浮窗延长至10秒并同步Toast兜底，防止银行页面隐藏悬浮层；顺带修复服务销毁时前台轮询线程池竞态；含主对话通知点击直达报告页修复"
 }

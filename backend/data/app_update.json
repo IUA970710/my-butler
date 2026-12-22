@@ -1,8 +1,8 @@
 {
-  "versionCode": 158,
-  "versionName": "0.4.37",
+  "versionCode": 159,
+  "versionName": "0.4.38",
   "asset": "haodong.apk",
-  "sha256": "96c96a59f3a4e1035ddfb03636ef30e588f3b88359fd442612d2c80397b48e33",
-  "size": 13147442,
-  "notes": "自动记账：支付页悬浮回执与先确认再落账、无障碍专属悬浮窗（无需额外权限）、三开关即时刷新、抓屏失败诊断可见、限流优化"
+  "sha256": "4f10b3d5f061e591ff4c3eeb9f2d5052bc4ef7b26727c781d894d9567f72728a",
+  "size": 13163858,
+  "notes": "自动记账：修复窗口错读（包名+windowId 双校验）、悬浮窗双通道与 Toast 兜底、支付保护引导、诊断不再污染"
 }

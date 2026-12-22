@@ -37,7 +37,7 @@ import java.util.Locale
 
 /**
  * 自动记账独立设置/流水页。
- * 全部数据只留本机（A6）；不弹悬浮窗、不模拟点击，全程后台自动完成。
+ * 全部数据只留本机（A6）；不模拟点击、不代操作支付，悬浮回执走无障碍专属窗口。
  */
 @Composable
 fun AutoBookSettingsScreen(onBack: () -> Unit) {
@@ -47,7 +47,20 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var revision by remember { mutableIntStateOf(-1) }
-    fun refresh() { revision = AutoBookStore.revision(ctx) }
+    var enabledOn by remember { mutableStateOf(false) }
+    var toastOn by remember { mutableStateOf(true) }
+    var smsOn by remember { mutableStateOf(false) }
+    var overlayOn by remember { mutableStateOf(true) }
+    var confirmOn by remember { mutableStateOf(false) }
+    fun refresh() {
+        revision = AutoBookStore.revision(ctx)
+        val c = AutoBookStore.config(ctx)
+        enabledOn = c.enabled
+        toastOn = AutoBookStore.toastEnabled(ctx)
+        smsOn = c.smsEnabled
+        overlayOn = AutoBookStore.overlayEnabled(ctx)
+        confirmOn = AutoBookStore.confirmBeforeCommit(ctx)
+    }
     LaunchedEffect(Unit) { refresh() }
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) refresh() }
@@ -89,8 +102,8 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
             // 醒目合规披露
             Section(t, "工作原理与隐私") {
                 Text(
-                    "仅在你主动打开白名单 App 时被动读屏：支付/账单结果页按实付金额与付款方式落账；六类金融页（支付宝基金、东方财富、中国银行、美团月付、京东白条、抖音月付）按资产/收益/全部待还锚点校准余额与记录收益，抓取时弹出小提示。" +
-                        "安全红线：所有财务数据仅存本机（butler_autobook_v1 / butler_assets_v1），不监听通知栏、不拉行情/接口、不上传云端、不模拟点击、不代你操作支付、不自动新建账户。",
+                    "仅在你主动打开白名单 App 时被动读屏：支付/账单结果页按实付金额与付款方式落账；六类金融页（支付宝基金、东方财富、中国银行、美团月付、京东白条、抖音月付）按资产/收益/全部待还锚点校准余额与记录收益。" +
+                        "生效时在当前页弹「衡序已记账」悬浮回执；未生效不弹，原因与证据记入「未落账诊断」。安全红线：所有财务数据仅存本机（butler_autobook_v1 / butler_assets_v1），不监听通知栏、不拉行情/接口、不上传云端、不模拟点击、不代你操作支付、不自动新建账户。",
                     color = t.Sub, fontSize = 12.sp, fontFamily = t.Font, lineHeight = 20.sp
                 )
                 Spacer(Modifier.height(6.dp))
@@ -101,9 +114,13 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
             }
 
             Section(t, "开关与授权") {
-                ToggleRow(t, "启用自动记账", cfg.enabled) { AutoBookStore.setEnabled(ctx, it); refresh() }
+                ToggleRow(t, "启用自动记账", enabledOn) {
+                    enabledOn = it; AutoBookStore.setEnabled(ctx, it); refresh()
+                }
                 Spacer(Modifier.height(6.dp))
                 StatusRow(t, "无障碍服务", if (serviceOn) "已开启（只读屏）" else if (connected) "已连接但未在系统开启" else "未开启", serviceOn)
+                Text("覆盖安装新版本后系统可能重置无障碍权限；若完全静默，请关闭再打开一次。",
+                    color = t.Sub, fontSize = 11.sp, fontFamily = t.Font)
                 Spacer(Modifier.height(6.dp))
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 44.dp)
@@ -114,12 +131,29 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                     Text("前往系统无障碍设置 ›", color = t.Acc, fontSize = 14.sp, fontFamily = t.Font, fontWeight = FontWeight.Medium)
                 }
                 Spacer(Modifier.height(6.dp))
-                ToggleRow(t, "抓取时弹出小提示", AutoBookStore.toastEnabled(ctx)) {
-                    AutoBookStore.setToastEnabled(ctx, it); refresh()
+                ToggleRow(t, "抓取时弹出小提示", toastOn) {
+                    toastOn = it; AutoBookStore.setToastEnabled(ctx, it); refresh()
                 }
                 Spacer(Modifier.height(6.dp))
-                ToggleRow(t, "银行短信解析（可选，默认关）", cfg.smsEnabled) { AutoBookStore.setSmsEnabled(ctx, it); refresh() }
+                ToggleRow(t, "银行短信解析（可选，默认关）", smsOn) {
+                    smsOn = it; AutoBookStore.setSmsEnabled(ctx, it); refresh()
+                }
                 Text("短信同样只在本机匹配落账，需系统授予短信读取权限。", color = t.Sub, fontSize = 11.sp, fontFamily = t.Font)
+            }
+
+            Section(t, "悬浮回执与确认记账") {
+                Text("走无障碍专属悬浮窗通道，无需额外授予「显示在其他应用上层」权限。生效才弹，不弹即未覆盖。",
+                    color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
+                Spacer(Modifier.height(6.dp))
+                ToggleRow(t, "显示记账回执 / 确认弹窗", overlayOn) {
+                    overlayOn = it; AutoBookStore.setOverlayEnabled(ctx, it); refresh()
+                }
+                Spacer(Modifier.height(6.dp))
+                ToggleRow(t, "先确认再落账（测试用，默认关）", confirmOn) {
+                    confirmOn = it; AutoBookStore.setConfirmBeforeCommit(ctx, it); refresh()
+                }
+                Text("默认自动落账 + 4.5 秒回执（可当场撤销）；打开「先确认再落账」后需点「记一笔」才改余额。若小米支付保护拦截，请在系统设置关闭对应 App 的支付保护。",
+                    color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
             }
 
             Section(t, "当前账户映射（${accounts.size}）") {

@@ -26,6 +26,8 @@ object AutoBookStore {
     private const val KEY_SMS = "sms_enabled"
     private const val KEY_MANUAL_ACCOUNTS = "manual_accounts"
     private const val KEY_TOAST = "toast_enabled"
+    private const val KEY_OVERLAY = "overlay_enabled"
+    private const val KEY_CONFIRM = "confirm_before_commit"
     private const val KEY_SNAPSHOT_MIGRATED = "snapshot_migrated_v2"
     private const val KEY_REVISION = "revision"
     private const val KEY_SERVICE_UP = "service_up"
@@ -73,16 +75,38 @@ object AutoBookStore {
 
     fun setMinConfidence(ctx: Context, v: Int) {
         prefs(ctx).edit().putInt(KEY_MIN_CONF, v.coerceIn(50, 100)).apply()
+        bumpRevision(ctx)
     }
 
     fun setDedupWindowMs(ctx: Context, v: Long) {
         prefs(ctx).edit().putLong(KEY_DEDUP_MS, v.coerceIn(10_000L, 600_000L)).apply()
+        bumpRevision(ctx)
     }
 
-    fun setSmsEnabled(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean(KEY_SMS, v).apply() }
+    fun setSmsEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_SMS, v).apply()
+        bumpRevision(ctx)
+    }
 
     fun toastEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_TOAST, true)
-    fun setToastEnabled(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean(KEY_TOAST, v).apply() }
+    fun setToastEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_TOAST, v).apply()
+        bumpRevision(ctx)
+    }
+
+    /** 悬浮回执 / 确认弹窗开关（无障碍专属窗口，不额外申请悬浮窗权限）。 */
+    fun overlayEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_OVERLAY, true)
+    fun setOverlayEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_OVERLAY, v).apply()
+        bumpRevision(ctx)
+    }
+
+    /** 测试模式：先点「记一笔」再落账；默认关，保持全程自动无感。 */
+    fun confirmBeforeCommit(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_CONFIRM, false)
+    fun setConfirmBeforeCommit(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_CONFIRM, v).apply()
+        bumpRevision(ctx)
+    }
 
     /** 手动账户名单：默认脱敏匹配本机账本，用户可在设置页调整；自动记账绝不产生这些账户的 delta。 */
     fun manualAccounts(ctx: Context): Set<String> {

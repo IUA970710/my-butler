@@ -130,3 +130,41 @@ def test_snapshot_capture_and_manual_account_scope():
     assert '自动账户范围' in screen and '消费支出统计' in screen
     assert '抓取时弹出小提示' in screen
 
+
+def test_overlay_uses_accessibility_channel_only():
+    """悬浮回执走无障碍专属通道，不申请 SYSTEM_ALERT_WINDOW，不额外要权限。"""
+    overlay = _s(AB / "AutoBookOverlay.kt")
+    assert 'TYPE_ACCESSIBILITY_OVERLAY' in overlay
+    assert 'FLAG_NOT_TOUCHABLE' not in overlay
+    assert 'SYSTEM_ALERT_WINDOW' not in overlay
+    assert 'TYPE_APPLICATION_OVERLAY' not in overlay
+    assert 'IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS' in overlay
+    assert 'SYSTEM_ALERT_WINDOW' not in _s(MANIFEST)
+
+
+def test_settings_switches_refresh_immediately():
+    """三个开关点击当页即时回显：所有配置 setter 递增 revision + 独立 Compose state。"""
+    store = _s(AB / "AutoBookStore.kt")
+    for fn in ("setEnabled", "setToastEnabled", "setSmsEnabled", "setMinConfidence",
+               "setOverlayEnabled", "setConfirmBeforeCommit", "setPackages", "setManualAccounts"):
+        start = store.find(f"fun {fn}(")
+        assert start >= 0, f"缺少 {fn}"
+        end = store.find("\n    fun ", start + 1)
+        assert 'bumpRevision(ctx)' in store[start:end if end > 0 else None], f"{fn} 未递增 revision"
+    screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    for state in ("enabledOn by remember", "toastOn by remember", "smsOn by remember",
+                  "overlayOn by remember", "confirmOn by remember"):
+        assert state in screen
+    assert '悬浮回执与确认记账' in screen
+    assert '先确认再落账' in screen
+
+
+def test_diagnostics_never_silent_on_capture_failure():
+    """抓屏失败必须写诊断并提示，不再静默盲调；限流不吞页面加载期。"""
+    svc = _s(AB / "AutoBookService.kt")
+    assert 'recordSkippedOnce(' in svc
+    assert 'showDiagnosis(' in svc
+    assert '未读到窗口节点' in svc
+    assert 'COLLECT_GAP_MS' in svc and 'fineAllow(' in svc
+    assert 'showReceipt(' in svc and 'showConfirm(' in svc
+

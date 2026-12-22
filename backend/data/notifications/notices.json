@@ -2100,5 +2100,15 @@
     "consumed": false,
     "opportunity_score": 26.1,
     "opportunity_level": "info"
+  },
+  {
+    "id": "20261222083057-fb2ccdaf-etf_daily",
+    "decision_id": "20261222083057-fb2ccdaf",
+    "task_id": "etf_daily",
+    "title": "ETF看板核验·数据截至 2026-12-21",
+    "body": "云端状态核验完成（非数据重算），数据截至 2026-12-21；新行情由当日 08:25 重建槽抓取，完整数据请到 ETF 报告页查看。",
+    "level": "info",
+    "created_at": "2026-12-22T08:30:57+08:00",
+    "consumed": false
   }
 ]

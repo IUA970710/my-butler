@@ -183,6 +183,14 @@ class AutoBookService : AccessibilityService() {
             if (AutoBookWindowGate.sameApp(probe.pkg, rootPkg)) {
                 trace("窗口ID差异已放行", "${probe.pkg} ev=${probe.windowId} root=$rootWindowId")
             } else {
+                // HyperOS 重绑/窗口切换瞬间 rootInActiveWindow 可能指向衡序自身，event.source 也非目标包；
+                // 此时按严格包名从系统 windows 列表找目标 App 自己的根，绝不误读衡序或桌面。
+                val richer = pickRicherRoot(probe.pkg, null)
+                if (richer != null && collectLines(richer).isNotEmpty()) {
+                    trace("窗口列表兜底", "${probe.pkg} ev=${probe.windowId} root=$rootPkg")
+                    handleCapture(richer, probe, probe.pkg)
+                    return
+                }
                 trace("拒读非目标窗口", "ev=${probe.pkg}:${probe.windowId} root=$rootPkg:$rootWindowId")
                 return
             }

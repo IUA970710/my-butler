@@ -1,8 +1,8 @@
 {
-  "versionCode": 149,
-  "versionName": "0.4.28",
+  "versionCode": 150,
+  "versionName": "0.4.29",
   "asset": "haodong.apk",
-  "sha256": "35dfcc58aaa6d0068ed0963e884a550de84edb90810d6a1bbc81e060c8aef9f1",
-  "size": 13015341,
-  "notes": "修复阴天结论与紫外线柱冲突；建立时间轴契约、同源纠偏与故障注入守卫"
+  "sha256": "8ff4d947f4b8a42ac13aa97051bfd439b1be26055a781e5aa850ffc78e3425f4",
+  "size": 13015301,
+  "notes": "修复12:30任务再生全天阴天与UV柱冲突；判定/文案/计划三层UV否决+故障注入守卫"
 }

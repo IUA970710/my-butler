@@ -37,6 +37,9 @@ def test_contract_registered_and_guard_wired():
     assert "cloud_task_authorship_guard.py" in str(c["guards"])
     pre = (ROOT / "tools/preflight_ci.py").read_text(encoding="utf-8")
     assert "test_cloud_task_authorship_guard.py" in pre, "合同守卫必须挂出包门禁"
+    # A315b：推送层漂移守卫是本事故的直接防线，必须同样挂门禁（否则只堵巡检层）
+    assert "test_atomic_push_cloud_drift_guard.py" in pre, \
+        "推送漂移守卫未挂出包门禁——A315 只堵了一半，仍可本地覆盖误删"
 
 
 def test_user_added_custom_task_only_in_cloud_must_not_block():

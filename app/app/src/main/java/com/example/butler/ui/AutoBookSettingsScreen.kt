@@ -378,8 +378,12 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
             }
 
             Section(t, "服务运行诊断（${trace.size}）") {
-                StatusRow(t, "无障碍服务进程", if (connected) "已连接" else "未连接（覆盖安装后需开关一次无障碍）", connected)
-                Text("仅记录最近收到的白名单事件与链路阶段，不含金额与账户名；完全静默时看这里定位断点。",
+                StatusRow(t, "启用自动记账", if (enabledOn) "已开启" else "未开启", enabledOn)
+                StatusRow(t, "系统无障碍", if (serviceOn) "已开启" else "未开启", serviceOn)
+                StatusRow(t, "服务进程", if (connected) "已连接" else "未连接（覆盖安装后需开关一次无障碍）", connected)
+                Text("白名单 ${cfg.packages.size} 个包。若下方「事件」轨迹为空，说明系统未向衡序派发事件：请关闭再打开系统无障碍权限。",
+                    color = t.Warn, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
+                Text("仅记录最近事件与链路阶段，不含金额与账户名；完全静默时看这里定位断点。",
                     color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
                 Spacer(Modifier.height(4.dp))
                 Text(if (showTrace) "收起" else "展开最近 ${trace.size} 条", color = t.Acc, fontSize = 12.sp,

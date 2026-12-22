@@ -157,7 +157,11 @@ def test_window_gate_prevents_cross_window_misread():
     assert 'AutoBookWindowGate.sameApp(' in svc
     assert 'AutoBookWindowGate.isNoisePackage(' in svc
     assert 'rootInActiveWindow' in svc and 'WINDOW_RETRY_MS' in svc
-    assert 'event.source' in svc
+    assert 'val source = try { event.source }' in svc
+    assert '改用事件源窗口' in svc
+    assert 'probeToken' not in svc, '禁止自增 token 作废重试链导致持续变化时永远静默'
+    assert 'trace("事件"' in svc, '事件入口必须留轨迹'
+    assert 'flagDefault' in _s(ROOT / "app/app/src/main/res/xml/auto_book_service.xml")
 
 
 def test_settings_switches_refresh_immediately():

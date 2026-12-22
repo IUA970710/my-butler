@@ -49,7 +49,6 @@ class AutoBookService : AccessibilityService() {
     private var overlay: AutoBookOverlay? = null
     @Volatile private var pendingKey: String = ""
     @Volatile private var pendingTs: Long = 0L
-    @Volatile private var probeToken: Long = 0L
 
     private fun hint(msg: String) {
         if (!AutoBookStore.toastEnabled(this)) return
@@ -106,7 +105,6 @@ class AutoBookService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        probeToken += 1
         captureHandler.removeCallbacksAndMessages(null)
         overlay?.dismiss()
         overlay = null
@@ -125,36 +123,53 @@ class AutoBookService : AccessibilityService() {
         val type = event.eventType
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
-        if (!AutoBookStore.isEnabled(this)) return
         val pkg = event.packageName?.toString().orEmpty()
-        if (pkg.isBlank() || pkg == packageName || AutoBookWindowGate.isNoisePackage(pkg)) return
+        val enabled = AutoBookStore.isEnabled(this)
         val cfg = AutoBookStore.config(this)
+        // 入口留轨迹：即使总开关关 / 不在白名单 / 噪声包，也能一眼看出系统是否真的派发了事件。
+        trace("事件", "$pkg type=$type on=$enabled wl=${pkg in cfg.packages}")
+        if (!enabled) return
+        if (pkg.isBlank() || pkg == packageName || AutoBookWindowGate.isNoisePackage(pkg)) return
         if (pkg !in cfg.packages) return
-        trace("收到白名单事件", "$pkg w=${event.windowId}")
+        trace("白名单命中", "$pkg w=${event.windowId}")
         if (!coarseAllow(pkg)) return
 
-        val probe = WindowProbe(pkg, event.windowId, 0, cfg.minConfidence, event.source)
-        val token = ++probeToken
-        captureHandler.postDelayed({ verifyAndCapture(probe, token) }, WINDOW_RETRY_MS)
+        val source = try { event.source } catch (_: Exception) { null }
+        val sourcePkg = try { source?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+        val probe = WindowProbe(pkg, event.windowId, 0, cfg.minConfidence, source)
+        val immediateRoot = try { rootInActiveWindow } catch (_: Exception) { null }
+        val immediatePkg = try { immediateRoot?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+        // HyperOS 上 rootInActiveWindow 可能一直指向衡序自身窗口；事件自带的 source 才是目标窗口。
+        // 当场切换，避免延迟后跨进程节点失效，也不再误读衡序页面。
+        if (!AutoBookWindowGate.sameApp(pkg, immediatePkg) && AutoBookWindowGate.sameApp(pkg, sourcePkg)) {
+            trace("改用事件源窗口", "$pkg root=$immediatePkg src=$sourcePkg")
+            handleCapture(source, probe, sourcePkg)
+            return
+        }
+        // 不再用自增 token 作废旧校验链：窗口内容持续变化时，作废机制会让重试永远走不完。
+        captureHandler.postDelayed({ verifyAndCapture(probe) }, WINDOW_RETRY_MS)
     }
 
     /**
-     * 延迟重读 + 包名/windowId 双校验。
-     * 窗口 ID 不一致时先重试；重试耗尽后只要根节点包名仍等于事件包名，说明读到的就是目标 App
+     * 延迟重读 + 包名/windowId 双校验；root 不是目标 App 时回退事件 source。
+     * 重试耗尽后只要根节点包名仍等于事件包名，说明读到的就是目标 App
      * （HyperOS/MIUI 上 windowId 映射常不同），放行并留轨迹；包名不同才拒读，绝不误读别的应用。
      */
-    private fun verifyAndCapture(probe: WindowProbe, token: Long) {
-        if (token != probeToken) return
-        var root = try { rootInActiveWindow } catch (_: Exception) { null }
-        if (root == null && probe.attempt > 0) {
-            root = try { probe.source } catch (_: Exception) { null }
-        }
+    private fun verifyAndCapture(probe: WindowProbe) {
+        val root = try { rootInActiveWindow } catch (_: Exception) { null }
         val rootPkg = try { root?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
         val rootWindowId = try { root?.windowId ?: -1 } catch (_: Exception) { -1 }
         if (!AutoBookWindowGate.matches(probe.pkg, probe.windowId, rootPkg, rootWindowId)) {
+            val src = try { probe.source } catch (_: Exception) { null }
+            val srcPkg = try { src?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+            if (AutoBookWindowGate.sameApp(probe.pkg, srcPkg)) {
+                trace("改用事件源窗口", "${probe.pkg} root=$rootPkg src=$srcPkg")
+                handleCapture(src, probe, srcPkg)
+                return
+            }
             if (probe.attempt + 1 < WINDOW_MAX_ATTEMPTS) {
                 captureHandler.postDelayed({
-                    verifyAndCapture(probe.copy(attempt = probe.attempt + 1), token)
+                    verifyAndCapture(probe.copy(attempt = probe.attempt + 1))
                 }, WINDOW_RETRY_MS)
                 return
             }
@@ -167,6 +182,10 @@ class AutoBookService : AccessibilityService() {
         } else {
             trace("窗口校验通过", "${probe.pkg} w=$rootWindowId")
         }
+        handleCapture(root, probe, rootPkg)
+    }
+
+    private fun handleCapture(root: AccessibilityNodeInfo?, probe: WindowProbe, rootPkg: String) {
         val captureLines = collectLines(root)
         if (captureLines.isEmpty()) {
             trace("窗口无节点", "${probe.pkg} root=$rootPkg")

@@ -1,8 +1,8 @@
 {
-  "versionCode": 160,
-  "versionName": "0.4.39",
+  "versionCode": 161,
+  "versionName": "0.4.40",
   "asset": "haodong.apk",
-  "sha256": "171ddbae1358140d6b2ce98a33dc3a679958f7f022fab604c81c2321ed6e96b5",
-  "size": 13164202,
-  "notes": "自动记账：补入六类金融页白名单、修复窗口ID差异静默、新增服务运行诊断"
+  "sha256": "227539b01d949343ce50d90f81113d13af6120fe62e110aa5f5db2f16b88dcb5",
+  "size": 13164198,
+  "notes": "自动记账：修复 HyperOS 下 rootInActiveWindow 错读衡序窗口，改用事件 source 直读目标窗口；补事件入口轨迹"
 }

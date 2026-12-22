@@ -240,7 +240,6 @@ class MainActivity : ComponentActivity() {
         var showPushGuide by remember { mutableStateOf(false) }
         var startupDialogShown by remember { mutableStateOf(false) }
         var lastDeleted by remember { mutableStateOf<com.example.butler.data.LocalTask?>(null) }
-
         // 通知点进：target 非空直跳报告页不弹中间窗；空则弹"知道了"兜底。
         LaunchedEffect(incomingNotice.value) {
             incomingNotice.value?.let { d ->
@@ -259,6 +258,7 @@ class MainActivity : ComponentActivity() {
                         else -> 0  // weather 或未知 → 天气
                     }
                     jumpTab = -1                  // 通知跳转走报告 tab，不覆盖首页卡片跳来的云端任务 tab
+                    showGold = false; showLocalConfig = false; showFinance = false; showUpdate = false; showCloudEdit = false; showEdit = false // A321：关闭排在 showResults 前的顶层互斥页
                     // A180 首帧不闪旧页 + A182 卡死修复：不能用 suspend scrollToPage——Pager 未
                     // attach 时会挂起，showResults 不执行（点了不跳）。requestScrollToPage 非阻塞，
                     // Pager attach 时首帧直接落目标页，天气/ETF/机票三条 target 共用此路径。

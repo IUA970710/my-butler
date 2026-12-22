@@ -13,7 +13,7 @@ LaunchedEffect 只置 showResults=true 并清空 incomingNotice，未清这些�
 1) 动态解析 when 分支，找出所有排在 showResults 之前的顶层页状态；
 2) 通知跳转 effect 内必须把这些状态全部置 false，且都早于 showResults=true；
 3) 23:30 降级标题 + task_id=flight_hit 的 target 映射不得回退；
-4) 两类故障注入（漏清一个状态、清状态晚于 showResults）必须变红。
+4) 两类故障注入（漏清一个状态、清状态晚于 showResults）必须被纯函数拦住。
 """
 from pathlib import Path
 
@@ -46,10 +46,8 @@ def _earlier_top_level_states(main: str) -> list[str]:
     return states
 
 
-def test_notification_jump_closes_every_shadowing_screen():
-    main = MAIN.read_text(encoding="utf-8")
-    block = _jump_block(main)
-    shadowing = _earlier_top_level_states(main)
+def _assert_jump_closes_shadowing_screens(block: str, shadowing: list[str]) -> None:
+    """被测纯函数：校验通知跳转块关闭了所有遮挡页，且顺序早于 showResults=true。"""
     assert len(shadowing) >= 6, f"顶层互斥页解析异常：{shadowing}"
     assert "showResults = true" in block, "通知跳转未打开结果页"
     results_at = block.find("showResults = true")
@@ -60,6 +58,11 @@ def test_notification_jump_closes_every_shadowing_screen():
         assert at < results_at, f"{reset} 必须早于 showResults = true，否则首帧仍被旧页遮挡"
 
 
+def test_notification_jump_closes_every_shadowing_screen():
+    main = MAIN.read_text(encoding="utf-8")
+    _assert_jump_closes_shadowing_screens(_jump_block(main), _earlier_top_level_states(main))
+
+
 def test_flight_hit_abbreviated_title_still_maps_to_flight():
     """23:30 降级标题「含税 ¥970（春秋航空） 共 3 天达标」+ task_id=flight_hit。"""
     src = NOTIFIER.read_text(encoding="utf-8")
@@ -68,28 +71,30 @@ def test_flight_hit_abbreviated_title_still_maps_to_flight():
 
 
 def test_guard_fails_when_one_shadowing_screen_not_closed():
-    """故障注入：漏关 showFinance，守卫必须变红。"""
+    """故障注入：漏关 showFinance，纯函数必须变红。"""
     main = MAIN.read_text(encoding="utf-8")
     block = _jump_block(main)
-    broken = block.replace("showFinance = false\n", "", 1)
+    broken = block.replace("showFinance = false", "", 1)
     assert broken != block, "故障注入未生效：找不到 showFinance = false"
     try:
-        assert "showFinance = false" in broken, "互斥页未关闭"
+        _assert_jump_closes_shadowing_screens(broken, _earlier_top_level_states(main))
     except AssertionError:
         return
     raise AssertionError("故障注入未被识别：守卫是假绿")
 
 
 def test_guard_fails_when_reset_happens_after_show_results():
-    """故障注入：清状态晚于 showResults=true，守卫必须变红。"""
+    """故障注入：清状态晚于 showResults=true，纯函数必须变红。"""
     main = MAIN.read_text(encoding="utf-8")
     block = _jump_block(main)
     marker = "showResults = true"
     idx = block.find(marker)
     assert idx > 0
-    broken = block[:idx + len(marker)] + "\nshowGold = false\n" + block[idx + len(marker):]
+    broken = block.replace("showGold = false", "", 1)
+    broken = broken[:broken.find(marker) + len(marker)] + "\nshowGold = false\n" + \
+        broken[broken.find(marker) + len(marker):]
     try:
-        assert broken.find("showGold = false") < broken.find(marker), "清状态晚于 showResults"
+        _assert_jump_closes_shadowing_screens(broken, _earlier_top_level_states(main))
     except AssertionError:
         return
     raise AssertionError("故障注入未被识别：守卫是假绿")

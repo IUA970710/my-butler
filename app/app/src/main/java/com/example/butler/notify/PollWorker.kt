@@ -41,6 +41,13 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
                 runCatching { CloudPollAlarm.cancelConfirmPoll(applicationContext, slot) }
             }
             for (n in fresh) {
+                // A316：用户勾选取消的 5 类噪音（执行回执/回执详情/窗口复核/巡检告警/
+                // 历史测试串）不在通知栏弹、不写本地镜像、不发事件。但必须 markProcessed，
+                // 否则 fetchNew 每轮都会把它们当新通知重复拉取（24h 窗口内）。
+                if (NoticeFilter.shouldHide(n.title, n.body)) {
+                    repo.markProcessed(listOf(n))
+                    continue
+                }
                 val target = Notifier.targetForNotice(n.task_id, n.title)
                 // 2026-11-27 漏弹事故：REPLACE 会取消正在跑的 worker，
                 // 若取消发生在 fetchNew 之后、notify 之前，旧实现会把水位提前推走 → 永久漏弹。

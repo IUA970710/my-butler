@@ -43,6 +43,7 @@ import com.example.butler.data.Preferences
 import com.example.butler.data.UpdateInfo
 import com.example.butler.data.UpdateRepository
 import com.example.butler.notify.ForegroundPollService
+import com.example.butler.notify.NoticeFilter
 import com.example.butler.notify.LocalReminder
 import com.example.butler.notify.Notifier
 import com.example.butler.notify.PollWorker
@@ -78,13 +79,11 @@ class MainActivity : ComponentActivity() {
     private fun noticeFrom(intent: Intent?): IncomingNotice? {
         if (intent?.getBooleanExtra(Notifier.EXTRA_FROM_NOTIFICATION, false) != true) return null
         val title = intent.getStringExtra(Notifier.EXTRA_TITLE).orEmpty()
-        if (title.isBlank() && intent.getStringExtra(Notifier.EXTRA_BODY).orEmpty().isBlank()) return null
-        return IncomingNotice(
-            title = title,
-            body = intent.getStringExtra(Notifier.EXTRA_BODY).orEmpty(),
-            createdAt = intent.getStringExtra(Notifier.EXTRA_CREATED_AT).orEmpty(),
-            target = intent.getStringExtra(Notifier.EXTRA_TARGET).orEmpty()
-        )
+        val body = intent.getStringExtra(Notifier.EXTRA_BODY).orEmpty()
+        // A316：历史残留通知栏的噪音（回执/窗口复核/巡检/测试串）点进来不弹详情框
+        if ((title.isBlank() && body.isBlank()) || NoticeFilter.shouldHide(title, body)) return null
+        return IncomingNotice(title, body, intent.getStringExtra(Notifier.EXTRA_CREATED_AT).orEmpty(),
+            intent.getStringExtra(Notifier.EXTRA_TARGET).orEmpty())
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -298,7 +297,8 @@ class MainActivity : ComponentActivity() {
             if (resumeSignal.value == 0) return@LaunchedEffect
             val cloudOnly = notices.filterNot { it.id.startsWith("local-") }
             val local = com.example.butler.data.LocalNoticeStore.all(this@MainActivity)
-                .filterNot { it.id in Preferences.getHiddenNoticeIds(this@MainActivity) }
+                .filterNot { it.id in Preferences.getHiddenNoticeIds(this@MainActivity) ||
+                    NoticeFilter.shouldHide(it.title, it.body) }  // A316：滤历史噪音
             // A105：云端通知的本地镜像用云端 id（非 local- 前缀），会与内存态云端条目同 id，
             // 必须按 id 去重，否则回前台后一条通知显示两遍。
             notices = (cloudOnly + local).distinctBy { it.id }.sortedByDescending { it.created_at }

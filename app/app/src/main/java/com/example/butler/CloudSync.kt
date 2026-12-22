@@ -50,10 +50,15 @@ internal class CloudSync(private val ctx: Context, private val scope: CoroutineS
             Preferences.setNoticeBaseline(ctx, baseline)
             cloudVisible = emptyList()
         } else {
-            cloudVisible = all.filter { it.created_at > baseline && it.id !in hidden }
+            // A316：用户勾选取消的 5 类噪音不在执行动态/首页卡展示（云端记录保留审计）。
+            cloudVisible = all.filter {
+                it.created_at > baseline && it.id !in hidden &&
+                    !com.example.butler.notify.NoticeFilter.shouldHide(it.title, it.body)
+            }
         }
         val local = com.example.butler.data.LocalNoticeStore.all(ctx)
             .filterNot { it.id in hidden }
+            .filterNot { com.example.butler.notify.NoticeFilter.shouldHide(it.title, it.body) }
         return (cloudVisible + local).distinctBy { it.id }.sortedByDescending { it.created_at }
     }
 

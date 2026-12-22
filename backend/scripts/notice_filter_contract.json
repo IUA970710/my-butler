@@ -1,0 +1,54 @@
+{
+  "id": "A316-notice-display-filter",
+  "date": "2026-12-22",
+  "title": "通知展示层统一过滤5类噪音；源头不动保留云端审计链",
+  "incident": {
+    "when": "2026-12-22 用户勾选取消执行回执/回执详情/窗口复核/巡检告警/历史测试串",
+    "root_cause": "executor 默认对每条成功执行生成'XX 执行成功（耗时 Ns）'回执，62条历史噪音；APP 在通知栏/详情弹窗/首页卡/执行动态四处全展示",
+    "why_not_source": "A58 要求云端通知生产链完整+审计价值，源头不动；只在 APP 展示层过滤"
+  },
+  "hide_rules": [
+    {
+      "id": "exec_receipt",
+      "match": "body 含 执行成功（耗时 Ns）",
+      "regex": "执行成功（耗时\\s*[0-9]+(?:\\.[0-9]+)?s）",
+      "field": "body"
+    },
+    {"id": "window_recheck", "match": "title 含 窗口复核", "regex": "窗口复核", "field": "title"},
+    {"id": "patrol", "match": "title 含 任务巡检", "regex": "任务巡检", "field": "title"},
+    {"id": "test_title", "match": "title 含 测试/联调/自测/修复", "regex": "测试|联调|自测|修复", "field": "title"},
+    {"id": "test_body", "match": "body 含 测试推送/测试2/模拟测试/链路验证·非早报", "regex": "【测试推送】|【测试2】|【模拟测试】|【链路验证·非早报】", "field": "body"}
+  ],
+  "keep_rules": [
+    {"id": "flight_hit", "example_title": "【机票低价】【机会分 23】 12-22 含税 ¥950", "example_body": "【机会分 23 · 常规】机会分 23 · 距除夕45天"},
+    {"id": "flight_compare", "example_title": "【16:00档·复核】机票比价 无新低 最低 ¥1070", "example_body": "16:00档比价完成：本档无新增达标票"},
+    {"id": "etf_check", "example_title": "ETF看板核验·数据截至 2026-12-17", "example_body": "云端状态核验完成（非数据重算）"},
+    {"id": "exec_fail", "example_title": "飞行任务", "example_body": "飞行任务 执行失败：exit=1"},
+    {"id": "push_guide", "example_title": "保活引导", "example_body": "请设置电池无限制与自启动"}
+  ],
+  "consume_points": [
+    "PollWorker.kt: 通知栏不弹、不写本地镜像、不发事件，但仍 markProcessed",
+    "CloudSync.kt visibleNotices: 执行动态+首页卡（云端条目+本地镜像）",
+    "MainActivity.kt noticeFrom: 历史残留通知栏点击不弹详情框",
+    "MainActivity.kt resumeSignal: 回前台本地镜像重算过滤历史噪音"
+  ],
+  "invariants": [
+    "NoticeFilter 是唯一真源，5 类规则全部在此定义，消费点禁止各自写正则",
+    "命中噪音时 PollWorker 必须 markProcessed，否则每轮重复拉取",
+    "源头 executor 不生成过滤逻辑（A58 审计链）",
+    "机票比价/ETF核验/失败告警/保活引导/通知渠道/Toast 一律保留",
+    "用户主动触发的「测试弹窗」按钮不受过滤影响（走 Notifier.show 直弹）"
+  ],
+  "fault_injections": [
+    "keep_flight_low_price_must_not_hide",
+    "keep_flight_compare_slot_review_must_not_hide",
+    "keep_etf_check_must_not_hide",
+    "keep_exec_fail_must_not_hide",
+    "hide_exec_receipt_with_suffix_must_hide",
+    "hide_window_recheck_must_hide",
+    "hide_patrol_must_hide",
+    "hide_test_string_must_hide",
+    "all_consume_points_wired"
+  ],
+  "guards": ["backend/tests/test_notice_filter_guard.py"]
+}

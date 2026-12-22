@@ -113,6 +113,7 @@ def check_guards() -> bool:
         "tests/test_atomic_push_cloud_drift_guard.py",
         "tests/test_card_actions_unified_guard.py",
         "tests/test_editor_preview_single_source_guard.py",
+        "tests/test_notice_filter_guard.py",
         "tests/test_artifact_freshness.py",
     ]
     rc = _run([sys.executable, "-m", "pytest", "-q", "-m", "", *key_files],

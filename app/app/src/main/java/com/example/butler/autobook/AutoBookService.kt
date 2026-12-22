@@ -84,8 +84,8 @@ class AutoBookService : AccessibilityService() {
         }
 
     companion object {
-        private const val MAX_NODES = 350
-        private const val MAX_DEPTH = 20
+        private const val MAX_NODES = 1200
+        private const val MAX_DEPTH = 64
         private const val COLLECT_GAP_MS = 220L
         private const val ACCEPT_GAP_MS = 700L
         private const val MAX_PER_MINUTE = 12
@@ -219,6 +219,8 @@ class AutoBookService : AccessibilityService() {
                 if (AutoBookWindowGate.sameApp(pkg, wp)) candidates.add(r)
             }
         }
+        // 原始 event.source 保留为候选：它有时就是 H5 内容子树，比整页根更快命中金额。
+        if (source != null) candidates.add(source)
         windowRoot(source)?.let { candidates.add(it) }
         return candidates.maxByOrNull { collectLines(it).size } ?: windowRoot(source)
     }

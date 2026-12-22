@@ -134,6 +134,7 @@ def test_snapshot_capture_and_manual_account_scope():
     assert 'sortedWith(compareBy<CaptureLine>' in svc, '节点采集必须归一化为屏幕阅读顺序'
     assert 'fun windowRoot(' in svc and 'cur?.parent' in svc, '局部事件源必须上溯到窗口根，避免只读到 8 个 tab 节点'
     assert 'fun pickRicherRoot(' in svc and 'w.root' in svc, 'HyperOS 下必须从 windows 列表按包名选文本最全的窗口根'
+    assert 'MAX_DEPTH = 64' in svc and 'MAX_NODES = 1200' in svc, 'H5/WebView 深层金额节点必须放宽采集深度与节点上限'
     overlay = _s(AB / "AutoBookOverlay.kt")
     assert '衡序正在抓取' in overlay
     assert 'lastHintMs' in overlay, '抓取提示必须按 App 节流去重，禁止重复弹出'

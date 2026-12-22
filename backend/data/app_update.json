@@ -1,8 +1,8 @@
 {
-  "versionCode": 159,
-  "versionName": "0.4.38",
+  "versionCode": 160,
+  "versionName": "0.4.39",
   "asset": "haodong.apk",
-  "sha256": "4f10b3d5f061e591ff4c3eeb9f2d5052bc4ef7b26727c781d894d9567f72728a",
-  "size": 13163858,
-  "notes": "自动记账：修复窗口错读（包名+windowId 双校验）、悬浮窗双通道与 Toast 兜底、支付保护引导、诊断不再污染"
+  "sha256": "171ddbae1358140d6b2ce98a33dc3a679958f7f022fab604c81c2321ed6e96b5",
+  "size": 13164202,
+  "notes": "自动记账：补入六类金融页白名单、修复窗口ID差异静默、新增服务运行诊断"
 }

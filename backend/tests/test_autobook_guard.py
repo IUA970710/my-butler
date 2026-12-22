@@ -181,6 +181,10 @@ def test_window_gate_prevents_cross_window_misread():
     assert '改用事件源窗口' in svc
     assert 'probeToken' not in svc, '禁止自增 token 作废重试链导致持续变化时永远静默'
     assert 'trace("事件"' in svc, '事件入口必须留轨迹'
+    assert 'fun startForegroundProbe(' in svc and 'fun probeForeground(' in svc, 'HyperOS 漏派发目标 App 事件时必须有前台窗口轮询兜底'
+    assert 'AccessibilityWindowInfo.TYPE_APPLICATION' in svc and 'trace("前台轮询"' in svc
+    assert 'clearCache()' in svc, 'API 33+ 读取前必须清 WebView 陈旧节点缓存'
+    assert 'TYPE_WINDOWS_CHANGED' in svc and 'typeWindowsChanged' in _s(ROOT / "app/app/src/main/res/xml/auto_book_service.xml")
     assert 'flagDefault' in _s(ROOT / "app/app/src/main/res/xml/auto_book_service.xml")
 
 

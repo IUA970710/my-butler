@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import java.util.Locale
 import kotlin.math.abs
@@ -50,6 +51,10 @@ class AutoBookService : AccessibilityService() {
     private var overlay: AutoBookOverlay? = null
     @Volatile private var pendingKey: String = ""
     @Volatile private var pendingTs: Long = 0L
+    @Volatile private var pollActive = false
+    private var lastPollPkg = ""
+    private var lastPollWindowId = -1
+    private var lastPollAt = 0L
 
     private fun hint(msg: String) {
         if (!AutoBookStore.toastEnabled(this)) return
@@ -92,6 +97,8 @@ class AutoBookService : AccessibilityService() {
         private const val SKIP_GAP_MS = 45_000L
         private const val WINDOW_RETRY_MS = 160L
         private const val WINDOW_MAX_ATTEMPTS = 3
+        private const val POLL_INTERVAL_MS = 2_000L
+        private const val POLL_RECHECK_MS = 8_000L
         const val COMPONENT = "com.example.butler/.autobook.AutoBookService"
 
         fun isEnabled(ctx: android.content.Context): Boolean {
@@ -109,9 +116,11 @@ class AutoBookService : AccessibilityService() {
         AutoBookStore.setServiceConnected(this, true)
         overlay = AutoBookOverlay(this)
         trace("服务已连接", "overlay=${AutoBookStore.overlayEnabled(this)}")
+        startForegroundProbe()
     }
 
     override fun onDestroy() {
+        pollActive = false
         captureHandler.removeCallbacksAndMessages(null)
         overlay?.dismiss()
         overlay = null
@@ -125,11 +134,61 @@ class AutoBookService : AccessibilityService() {
         AutoBookStore.setServiceConnected(this, false)
     }
 
+    /**
+     * HyperOS 上部分目标 App（如中国银行 H5、东方财富）的窗口事件会被系统漏派发，
+     * 即使 A11yWindow 已可见且节点树完整，服务也收不到 TYPE_WINDOW_STATE_CHANGED。
+     * 后台轻量轮询焦点窗口：仅包名/窗口 ID 变化或 8 秒后复查，命中白名单才采集，
+     * 与事件通道共用节流与去重，不增加落账风险。
+     */
+    private fun startForegroundProbe() {
+        if (pollActive) return
+        pollActive = true
+        worker.execute(object : Runnable {
+            override fun run() {
+                if (!pollActive) return
+                try { probeForeground() } catch (_: Exception) { }
+                captureHandler.postDelayed({ worker.execute(this) }, POLL_INTERVAL_MS)
+            }
+        })
+    }
+
+    private fun probeForeground() {
+        // Android 的 AccessibilityInteractionClient 节点缓存仅由事件失效；H5 WebView 会抑制
+        // TYPE_WINDOW_CONTENT_CHANGED，导致 getWindows()/getRootInActiveWindow() 返回陈旧树。
+        // API 33+ 每次新鲜读取前清缓存，绕开 WebView 事件节流（与 active 事件通道互补）。
+        if (Build.VERSION.SDK_INT >= 33) clearCache()
+        val enabled = AutoBookStore.isEnabled(this)
+        val cfg = AutoBookStore.config(this)
+        val ws = try { windows } catch (_: Exception) { null }.orEmpty()
+        val focused = ws.firstOrNull { w ->
+            try { w.isFocused && w.type == AccessibilityWindowInfo.TYPE_APPLICATION } catch (_: Exception) { false }
+        }
+        val root = try { focused?.root } catch (_: Exception) { null }
+            ?: try { rootInActiveWindow } catch (_: Exception) { null }
+        val pkg = try { root?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+        if (pkg.isBlank() || pkg == packageName || !enabled || pkg !in cfg.packages) {
+            lastPollPkg = pkg
+            lastPollWindowId = -1
+            return
+        }
+        val wid = try { root?.windowId ?: -1 } catch (_: Exception) { -1 }
+        val now = System.currentTimeMillis()
+        val changed = pkg != lastPollPkg || wid != lastPollWindowId
+        if (!changed && now - lastPollAt < POLL_RECHECK_MS) return
+        lastPollPkg = pkg
+        lastPollWindowId = wid
+        lastPollAt = now
+        trace("前台轮询", "$pkg w=$wid changed=$changed")
+        val probe = WindowProbe(pkg, wid, 0, cfg.minConfidence, root)
+        handleCapture(pickRicherRoot(pkg, root), probe, pkg)
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val type = event.eventType
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
+            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
         val pkg = event.packageName?.toString().orEmpty()
         val enabled = AutoBookStore.isEnabled(this)
         val cfg = AutoBookStore.config(this)
@@ -218,6 +277,7 @@ class AutoBookService : AccessibilityService() {
      * 整页内容在 windows 列表的另一窗口里。按包名筛选全部同 App 窗口，选文本最全的根。
      */
     private fun pickRicherRoot(pkg: String, source: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (Build.VERSION.SDK_INT >= 33) clearCache()
         val candidates = ArrayList<AccessibilityNodeInfo>(4)
         val ws = try { windows } catch (_: Exception) { null }
         if (!ws.isNullOrEmpty()) {
@@ -234,28 +294,29 @@ class AutoBookService : AccessibilityService() {
     }
 
     private fun handleCapture(root: AccessibilityNodeInfo?, probe: WindowProbe, rootPkg: String) {
-        val captureLines = collectLines(root)
-        if (captureLines.isEmpty()) {
-            trace("窗口无节点", "${probe.pkg} root=$rootPkg")
-            recordSkippedOnce(probe.pkg, "未读到窗口节点（App 可能屏蔽无障碍或页面为空白）", "")
-            return
-        }
-        val lines = captureLines.map { it.text }
-        val signature = lines.joinToString("|").hashCode().toString()
-        if (!fineAllow(probe.pkg, signature)) {
-            trace("节流跳过", "${probe.pkg} 节点=${captureLines.size}")
-            return
-        }
-        trace("开始解析", "${probe.pkg} 节点=${captureLines.size}")
-
-        val items = AssetStore.load(this)
-        // 第一重过滤：手动账户不进入规则候选，绝不产生 delta。
-        val autoNames = AutoBookStore.autoAccountNames(
-            items.map { AccountRef(it.name, it.amount, it.group) }, AutoBookStore.manualAccounts(this)
-        )
-        val refs = items.filter { it.name in autoNames }.map { AccountRef(it.name, it.amount, it.group) }
-        val cfg = AutoBookStore.config(this)
+        // 节点遍历全部放后台线程：MIUI/HyperOS 对无障碍主线程阻塞敏感，超时会断连并停止派发事件。
         worker.execute {
+            val captureLines = collectLines(root)
+            if (captureLines.isEmpty()) {
+                trace("窗口无节点", "${probe.pkg} root=$rootPkg")
+                recordSkippedOnce(probe.pkg, "未读到窗口节点（App 可能屏蔽无障碍或页面为空白）", "")
+                return@execute
+            }
+            val lines = captureLines.map { it.text }
+            val signature = lines.joinToString("|").hashCode().toString()
+            if (!fineAllow(probe.pkg, signature)) {
+                trace("节流跳过", "${probe.pkg} 节点=${captureLines.size}")
+                return@execute
+            }
+            trace("开始解析", "${probe.pkg} 节点=${captureLines.size}")
+
+            val items = AssetStore.load(this)
+            // 第一重过滤：手动账户不进入规则候选，绝不产生 delta。
+            val autoNames = AutoBookStore.autoAccountNames(
+                items.map { AccountRef(it.name, it.amount, it.group) }, AutoBookStore.manualAccounts(this)
+            )
+            val refs = items.filter { it.name in autoNames }.map { AccountRef(it.name, it.amount, it.group) }
+            val cfg = AutoBookStore.config(this)
             try {
                 val result = AutoBookRules.analyze(lines, probe.pkg, refs, cfg.minConfidence)
                 if (result.ok && result.txn != null) {

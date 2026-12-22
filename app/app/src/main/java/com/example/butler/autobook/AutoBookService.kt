@@ -350,6 +350,7 @@ class AutoBookService : AccessibilityService() {
                 // 跨进程窗口/已销毁节点直接跳过，绝不让无障碍服务抛异常。
             }
         }
-        return out
+        // 节点树 DFS 出栈顺序与屏幕阅读顺序相反；按屏幕行/列归一化，保证锚点与金额配对稳定。
+        return out.sortedWith(compareBy<CaptureLine> { it.y / 45 }.thenBy { it.x })
     }
 }

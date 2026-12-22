@@ -343,4 +343,35 @@ class AutoBookRulesTest {
         assertTrue(AutoBookWindowGate.isNoisePackage("com.miui.home"))
         assertFalse(AutoBookWindowGate.isNoisePackage("com.eastmoney.android.berlin"))
     }
+
+    @Test
+    fun bocTotalAssetIgnoresButtonNoiseAndMaskedCardNumbersEvenInReverseOrder() {
+        // 真机 HyperOS 节点树逆序：按钮「查看更多总资产」排在真标签之前，下方卡号含 ******。
+        val lines = listOf(
+            Triple("全球账户服务 查看您的全球账户、资产情况", 44, 2184),
+            Triple("6217 ****** 4780", 275, 828),
+            Triple("查看更多收益", 528, 529),
+            Triple("查看更多总资产", 412, 430),
+            Triple("1,431.69", 110, 394),
+            Triple("资产说明", 918, 309),
+            Triple("总资产已显示", 110, 309),
+            Triple("点击隐藏总资产", 495, 309),
+            Triple("总资产(折算人民币元)", 110, 309)
+        ).map { CaptureLine(it.first, it.second, it.third) }
+        val snaps = AutoBookSnapshot.analyzeCapture(lines, "com.chinamworld.bocmbci", accounts)
+        val sync = snaps.mapNotNull { it.txn }.firstOrNull { it.kind == TxKind.BALANCE_SYNC }
+        assertNotNull(sync)
+        assertEquals(1431.69, sync!!.amount, 0.001)
+        assertEquals(listOf(BalanceDelta("中国银行储蓄卡", -3568.31)), sync.deltas)
+    }
+
+    @Test
+    fun snapshotRejectsMaskedAmountNearAnchor() {
+        val lines = listOf(
+            CaptureLine("总资产(折算人民币元)", 110, 309),
+            CaptureLine("****", 110, 394)
+        )
+        val snaps = AutoBookSnapshot.analyzeCapture(lines, "com.chinamworld.bocmbci", accounts)
+        assertTrue(snaps.mapNotNull { it.txn }.isEmpty())
+    }
 }

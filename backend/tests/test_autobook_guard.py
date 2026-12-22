@@ -118,8 +118,11 @@ def test_snapshot_capture_and_manual_account_scope():
         assert f'"{pkg}"' in snap, f"缺少快照规则 {pkg}"
     assert '总资产(元)' in snap and '全部待还' in snap and '全部账单' in snap
     assert 'PROFIT_SNAPSHOT' in snap
+    assert 'fun findAnchor(' in snap, '锚点必须长匹配优先并排除按钮噪声'
+    assert 'abs(c.y - anchor.y) <= 220' in snap, '遮蔽检测必须限定锚点附近，禁止全页一票否决'
     svc = _s(AB / "AutoBookService.kt")
     assert 'AutoBookSnapshot.analyzeCapture(' in svc
+    assert 'sortedWith(compareBy<CaptureLine>' in svc, '节点采集必须归一化为屏幕阅读顺序'
     assert '衡序正在抓取' in svc
     assert 'AutoBookStore.autoAccountNames(' in svc
     store = _s(AB / "AutoBookStore.kt")

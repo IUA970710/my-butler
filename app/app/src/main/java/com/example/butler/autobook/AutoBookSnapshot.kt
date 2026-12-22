@@ -95,7 +95,7 @@ object AutoBookSnapshot {
         val out = mutableListOf<ParseResult>()
 
         // 1) 资产 / 待还余额校准
-        val balanceAnchor = clean.firstOrNull { line -> rule.balanceAnchors.any { line.text.contains(it, true) } }
+        val balanceAnchor = findAnchor(clean, rule.balanceAnchors)
         if (balanceAnchor != null) {
             val value = extractValue(balanceAnchor, rule.balanceAnchors, clean, rule, allowSigned = false)
             when {
@@ -113,7 +113,7 @@ object AutoBookSnapshot {
 
         // 2) 收益记录（独立存证，不改余额，避免与总资产重复计算）
         if (rule.profitAnchors.isNotEmpty()) {
-            val profitAnchor = clean.firstOrNull { line -> rule.profitAnchors.any { line.text.contains(it, true) } }
+            val profitAnchor = findAnchor(clean, rule.profitAnchors)
             if (profitAnchor != null) {
                 val profit = extractValue(profitAnchor, rule.profitAnchors, clean, rule, allowSigned = true)
                 if (profit != null && abs(profit) >= 0.005) {
@@ -124,6 +124,17 @@ object AutoBookSnapshot {
             }
         }
         return out
+    }
+
+    /** 长锚点优先，且排除按钮/提示行，避免「查看更多总资产」抢占「总资产(折算人民币元)」。 */
+    private fun findAnchor(clean: List<CaptureLine>, anchors: List<String>): CaptureLine? {
+        val uiNoise = listOf("查看更多", "点击", "已显示", "刷新", "取消关联", "资产说明")
+        for (a in anchors.sortedByDescending { it.length }) {
+            clean.firstOrNull { line ->
+                line.text.contains(a, true) && !uiNoise.any { n -> line.text.contains(n, true) }
+            }?.let { return it }
+        }
+        return null
     }
 
     /** 锚点同行右侧优先，其次紧邻下一行同列；遮蔽或歧义返回 null。 */
@@ -140,7 +151,11 @@ object AutoBookSnapshot {
             .replace("(元)", "").replace("（元）", "").replace("元", "").trim()
         parseAmount(stripped, allowSigned)?.let { return it }
 
-        val hasMask = lines.any { it.text.contains("*") || it.text.contains("＊") }
+        // 只检查锚点附近区域：银行卡号 6217 ****** 4780 在页面下方，不应否决上方清晰的总资产。
+        val hasMask = lines.any { c ->
+            (c.text.contains("*") || c.text.contains("＊")) &&
+                abs(c.y - anchor.y) <= 220 && abs(c.x - anchor.x) <= 400
+        }
         val sameRow = lines.filter { c ->
             c !== anchor && abs(c.y - anchor.y) <= 45 && c.x > anchor.x + 20 &&
                 !rule.excludeLabels.any { c.text.contains(it, true) } &&

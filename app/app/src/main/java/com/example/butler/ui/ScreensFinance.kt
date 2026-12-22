@@ -97,6 +97,8 @@ fun FinanceScreen(
     var assetAsOf by remember { mutableStateOf(AssetStore.asOf(ctx)) }
     // 自动记账在后台修正余额后，回到财务页即按 revision 变化读回最新快照（不改动既有存储键）。
     var autoBookRevision by remember { mutableIntStateOf(AutoBookStore.revision(ctx)) }
+    // 手动账户名单随 revision 重算：弹窗内切「自动/手动」后立刻重组显示，且设置页改动同步可见。
+    val manualNames = remember(autoBookRevision) { AutoBookStore.manualAccounts(ctx) }
     val financeLifecycle = LocalLifecycleOwner.current
     DisposableEffect(financeLifecycle) {
         val obs = LifecycleEventObserver { _, e ->
@@ -221,9 +223,17 @@ fun FinanceScreen(
         }
     }
     editingAmount?.let { item ->
+        // 自动记账账户手动改值会被目标页校准覆盖；弹窗内直接提供「自动/手动」切换，
+        // 与自动记账设置页共用同一份 manualAccounts 名单，切到手动后手动编辑立即生效。
         AmountEditorDialog(
             dark = dark,
             item = item,
+            manual = item.name in manualNames,
+            onToggleManual = {
+                val next = if (item.name in manualNames) manualNames - item.name else manualNames + item.name
+                AutoBookStore.setManualAccounts(ctx, next)
+                autoBookRevision = AutoBookStore.revision(ctx)
+            },
             onDismiss = { editingAmount = null },
             onConfirm = { value ->
                 // A130：数值没变就不写本机、不刷截止日（避免"只点确定"也改数据截至）。
@@ -546,6 +556,8 @@ internal fun AmountInputRow(
 private fun AmountEditorDialog(
     dark: Boolean,
     item: AssetStore.Item,
+    manual: Boolean,
+    onToggleManual: () -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (Double) -> Unit,
     onRename: (String) -> Unit,
@@ -657,7 +669,24 @@ private fun AmountEditorDialog(
                     onValueChange = { field = it },
                     dark = dark
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(t.Item, RoundedCornerShape(t.InputRadius))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (manual) "手动账户 · 不会被自动校准覆盖" else "自动账户 · 目标页会校准余额",
+                            color = if (manual) t.Warn else t.Acc, fontSize = 11.sp, fontFamily = t.Font)
+                        Text(if (manual) "此账户由你手动编辑" else "想自己改余额？先切到「手动」",
+                            color = t.Sub, fontSize = 10.sp, fontFamily = t.Font)
+                    }
+                    Text(if (manual) "改为自动 ›" else "改为手动 ›",
+                        color = t.Acc, fontSize = 12.sp, fontFamily = t.Font, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { onToggleManual() }.padding(start = 8.dp))
+                }
+                Spacer(Modifier.height(8.dp))
                 // A142 方案A：键盘3列 + 右侧竖跨确定键（拇指零位移）。
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {

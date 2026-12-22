@@ -254,3 +254,16 @@ def test_hyperos_greeze_keepalive_and_nonblocking_capture():
     assert 'STALE_CAPTURE_MS' in svc and '过期抓取丢弃' in svc, '迟到结果必须丢弃，禁止冻结解除后迟到落账'
     assert '余额已对齐' in svc, 'delta=0 目标页应记余额已对齐，不误写未命中锚点'
     assert 'NotificationListenerService' not in keep and 'HttpURLConnection' not in keep
+
+
+def test_finance_amount_editor_can_switch_auto_manual():
+    """财务统计页改金额时，自动账户会被目标页校准覆盖；金额编辑弹窗内必须可直接切「手动/自动」，
+    与设置页共用 AutoBookStore.manualAccounts 名单。"""
+    fin = _s(KT / "ui/ScreensFinance.kt")
+    assert "fun AmountEditorDialog(" in fin
+    start = fin.find("fun AmountEditorDialog(")
+    body = fin[start:]
+    assert "manual: Boolean" in body and "onToggleManual: () -> Unit" in body
+    assert "AutoBookStore.manualAccounts(ctx)" in fin and "AutoBookStore.setManualAccounts(ctx, next)" in fin
+    assert "改为手动 ›" in body and "改为自动 ›" in body
+    assert "手动账户 · 不会被自动校准覆盖" in body and "自动账户 · 目标页会校准余额" in body

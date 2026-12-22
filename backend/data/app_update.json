@@ -1,8 +1,8 @@
 {
-  "versionCode": 179,
-  "versionName": "0.4.58",
+  "versionCode": 180,
+  "versionName": "0.4.59",
   "asset": "haodong.apk",
-  "sha256": "8dad8d359f8b6b82d5b6c7e76300a0655ba385a20fd6bd1d11ef06d8fe550515",
-  "size": 13314643,
-  "notes": "修复手动进入目标页无反应：新增电池优化白名单与小米自启动入口，读屏改有界线程池+1.5秒看门狗，金额一致不再误报未命中"
+  "sha256": "fe055edc5b7149555ffd5dcbf0d961e3c61e35f53c6f91ba3019b76cfa887fb4",
+  "size": 13680515,
+  "notes": "财务统计改金额弹窗新增「自动/手动」一键切换：自动账户会被目标页校准覆盖，切到手动即可自己改余额；与自动记账设置页共用名单"
 }

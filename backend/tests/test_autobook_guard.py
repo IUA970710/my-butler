@@ -236,3 +236,21 @@ def test_target_anchor_bypasses_fine_allow_throttle():
     snap = _s(AB / "AutoBookSnapshot.kt")
     assert "fun hasBalanceAnchor(" in snap and "findAnchor(clean, rule.balanceAnchors)" in snap
 
+
+
+def test_hyperos_greeze_keepalive_and_nonblocking_capture():
+    """真机根因：HyperOS GreezeManager 在切到中国银行 0.3s 后冻结 uid 10365，无障碍/轮询停摆 151s，
+    手动进目标页永远无反应；修复 = 电池优化白名单 + 所有无障碍 IPC 离开主线程并带看门狗/过期丢弃。"""
+    keep = _s(AB / "AutoBookKeepAlive.kt")
+    assert 'isIgnoringBatteryOptimizations(' in keep and 'ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS' in keep
+    assert 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS' in _s(MANIFEST)
+    screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    assert '后台防冻结' in screen and 'AutoBookKeepAlive.ignoringBattery(' in screen
+    assert 'AutoBookKeepAlive.requestBatteryWhitelist(' in screen
+    svc = _s(AB / "AutoBookService.kt")
+    assert 'private val ipcPool' in svc and 'fun runIpcGuarded(' in svc, '节点/窗口 IPC 必须有界后台执行'
+    assert 'fun scheduleVerify(' in svc and 'scheduleVerify(probe, WINDOW_RETRY_MS)' in svc
+    assert 'captureHandler.postDelayed({ verifyAndCapture(probe) }' not in svc, '主线程禁止直接跑节点校验 IPC'
+    assert 'STALE_CAPTURE_MS' in svc and '过期抓取丢弃' in svc, '迟到结果必须丢弃，禁止冻结解除后迟到落账'
+    assert '余额已对齐' in svc, 'delta=0 目标页应记余额已对齐，不误写未命中锚点'
+    assert 'NotificationListenerService' not in keep and 'HttpURLConnection' not in keep

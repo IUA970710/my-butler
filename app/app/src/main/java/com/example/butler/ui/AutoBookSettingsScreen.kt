@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.butler.LocalAppDark
+import com.example.butler.autobook.AutoBookKeepAlive
 import com.example.butler.autobook.AutoBookRules
 import com.example.butler.autobook.AutoBookService
 import com.example.butler.autobook.AutoBookStore
@@ -52,6 +53,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
     var smsOn by remember { mutableStateOf(false) }
     var overlayOn by remember { mutableStateOf(true) }
     var confirmOn by remember { mutableStateOf(false) }
+    var batteryFree by remember { mutableStateOf(false) }
     fun refresh() {
         revision = AutoBookStore.revision(ctx)
         val c = AutoBookStore.config(ctx)
@@ -60,6 +62,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
         smsOn = c.smsEnabled
         overlayOn = AutoBookStore.overlayEnabled(ctx)
         confirmOn = AutoBookStore.confirmBeforeCommit(ctx)
+        batteryFree = AutoBookKeepAlive.ignoringBattery(ctx)
     }
     LaunchedEffect(Unit) { refresh() }
     DisposableEffect(lifecycleOwner) {
@@ -128,6 +131,9 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
             Section(t, "开关与授权") {
                 ToggleRow(t, "启用自动记账", enabledOn) {
                     enabledOn = it; AutoBookStore.setEnabled(ctx, it); refresh()
+                    // 小米/OPPO 等系统会立刻冻结后台进程（切到目标 App 后无障碍全部停摆）；
+                    // 打开总开关时顺手拉起系统电池优化白名单授权，一次授权长期有效。
+                    if (it && !AutoBookKeepAlive.ignoringBattery(ctx)) AutoBookKeepAlive.requestBatteryWhitelist(ctx)
                 }
                 Spacer(Modifier.height(6.dp))
                 StatusRow(t, "无障碍服务", if (serviceOn) "已开启（只读屏）" else if (connected) "已连接但未在系统开启" else "未开启", serviceOn)
@@ -141,6 +147,31 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("前往系统无障碍设置 ›", color = t.Acc, fontSize = 14.sp, fontFamily = t.Font, fontWeight = FontWeight.Medium)
+                }
+                Spacer(Modifier.height(6.dp))
+                StatusRow(t, "后台防冻结（电池优化白名单）",
+                    if (batteryFree) "已加入，切到目标 App 不会被系统冻结" else "未加入：小米/OPPO 会冻结后台导致手动进目标页没反应",
+                    batteryFree)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                        .background(t.ActionBg, RoundedCornerShape(t.BtnRadius))
+                        .clickable { AutoBookKeepAlive.requestBatteryWhitelist(ctx); refresh() }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("加入电池优化白名单（防后台冻结）›", color = t.Acc, fontSize = 14.sp, fontFamily = t.Font, fontWeight = FontWeight.Medium)
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 40.dp)
+                        .clickable { AutoBookKeepAlive.openAutoStart(ctx) }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("小米/红米：自启动管理 ›", color = t.Acc, fontSize = 12.sp, fontFamily = t.Font, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.weight(1f))
+                    Text("省电策略设「无限制」并加锁后台", color = t.Sub, fontSize = 11.sp, fontFamily = t.Font)
                 }
                 Spacer(Modifier.height(6.dp))
                 ToggleRow(t, "抓取时弹出小提示", toastOn) {

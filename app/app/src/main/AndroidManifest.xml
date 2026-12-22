@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <!-- 自动记账悬浮回执回退通道：无障碍专属层不可用时由用户授权后启用 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 自动记账后台防冻结：小米/OPPO 等系统会冻结后台进程，导致切到目标 App 后无障碍无响应 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:allowBackup="true"

@@ -9,10 +9,16 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.math.abs
 import com.example.butler.data.AssetStore
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 
 /**
  * 只读屏无障碍服务：不调用 performAction / performGlobalAction，不模拟点击、不代用户操作支付。
@@ -36,7 +42,8 @@ class AutoBookService : AccessibilityService() {
         val windowId: Int,
         val attempt: Int,
         val minConfidence: Int,
-        val source: AccessibilityNodeInfo? = null
+        val source: AccessibilityNodeInfo? = null,
+        val createdAt: Long = System.currentTimeMillis()
     )
 
     private val rates = ConcurrentHashMap<String, RateState>()
@@ -47,6 +54,14 @@ class AutoBookService : AccessibilityService() {
     private val captureHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r ->
         Thread(r, "butler-autobook").apply { priority = Thread.MIN_PRIORITY }
+    }
+    // 无障碍 IPC（rootInActiveWindow / windows / 节点树）单独放在有界线程池，绝不在主线程或解析 worker 上执行。
+    private val ipcPool = ThreadPoolExecutor(
+        0, 4, 30L, TimeUnit.SECONDS, SynchronousQueue(),
+        ThreadFactory { r -> Thread(r, "butler-a11y").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    )
+    private val guard = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "butler-guard").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
     }
     private var overlay: AutoBookOverlay? = null
     @Volatile private var pendingKey: String = ""
@@ -99,6 +114,8 @@ class AutoBookService : AccessibilityService() {
         private const val WINDOW_MAX_ATTEMPTS = 16
         private const val POLL_INTERVAL_MS = 800L
         private const val POLL_RECHECK_MS = 4_000L
+        private const val IPC_TIMEOUT_MS = 1_500L
+        private const val STALE_CAPTURE_MS = 10_000L
         const val COMPONENT = "com.example.butler/.autobook.AutoBookService"
 
         fun isEnabled(ctx: android.content.Context): Boolean {
@@ -126,6 +143,8 @@ class AutoBookService : AccessibilityService() {
         overlay = null
         AutoBookStore.setServiceConnected(this, false)
         worker.shutdownNow()
+        guard.shutdownNow()
+        ipcPool.shutdownNow()
         super.onDestroy()
     }
 
@@ -137,25 +156,57 @@ class AutoBookService : AccessibilityService() {
     /**
      * HyperOS 上部分目标 App（如中国银行 H5、东方财富）的窗口事件会被系统漏派发，
      * 即使 A11yWindow 已可见且节点树完整，服务也收不到 TYPE_WINDOW_STATE_CHANGED。
-     * 后台轻量轮询焦点窗口：仅包名/窗口 ID 变化或 8 秒后复查，命中白名单才采集，
-     * 与事件通道共用节流与去重，不增加落账风险。
+     * 后台轻量轮询焦点窗口：仅包名/窗口 ID 变化或 4 秒后复查，命中白名单才采集，
+     * 与事件通道共用节流与去重，不增加落账风险。轮询同样走 IPC 看门狗线程，不阻塞主线程。
      */
+    private val pollTick = object : Runnable {
+        override fun run() {
+            if (!pollActive) return
+            runIpcGuarded(IPC_TIMEOUT_MS, task = { probeForeground() }, onFailure = { })
+            try { captureHandler.postDelayed(this, POLL_INTERVAL_MS) } catch (_: Exception) { }
+        }
+    }
+
     private fun startForegroundProbe() {
         if (pollActive) return
         pollActive = true
+        try { captureHandler.postDelayed(pollTick, POLL_INTERVAL_MS) } catch (_: Exception) { }
+    }
+
+    /**
+     * 所有可能阻塞的无障碍 IPC（rootInActiveWindow / windows / 节点树遍历）都放到有界 IPC 线程池，
+     * 由看门狗线程等待最多 [timeoutMs]：HyperOS 上切页瞬间顶层节点查询实测可阻塞 151 秒，
+     * 若发生在主线程会卡死 Looper、整个服务后续事件全部失声；超时直接取消并走重试/轮询兜底。
+     */
+    private fun runIpcGuarded(timeoutMs: Long, task: () -> Unit, onFailure: () -> Unit) {
         try {
-            worker.execute(object : Runnable {
-                override fun run() {
-                    if (!pollActive) return
-                    try { probeForeground() } catch (_: Exception) { }
-                    captureHandler.postDelayed({
-                        if (!pollActive) return@postDelayed
-                        // onDestroy 关闭 worker 后，已排队的轮询回调仍可能触发；捕获拒绝避免进程崩溃。
-                        try { worker.execute(this) } catch (_: java.util.concurrent.RejectedExecutionException) { }
-                    }, POLL_INTERVAL_MS)
+            guard.execute {
+                val fut = try {
+                    ipcPool.submit(Callable { task() })
+                } catch (_: Exception) {
+                    onFailure(); return@execute
+                }
+                try {
+                    fut.get(timeoutMs, TimeUnit.MILLISECONDS)
+                } catch (_: TimeoutException) {
+                    fut.cancel(true)
+                    onFailure()
+                } catch (_: Exception) {
+                    onFailure()
+                }
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun scheduleVerify(probe: WindowProbe, delayMs: Long) {
+        captureHandler.postDelayed({
+            runIpcGuarded(IPC_TIMEOUT_MS, task = { verifyAndCapture(probe) }, onFailure = {
+                if (probe.attempt + 1 < WINDOW_MAX_ATTEMPTS) {
+                    if (probe.attempt == 0) trace("窗口校验超时", "${probe.pkg} ev=${probe.windowId}")
+                    scheduleVerify(probe.copy(attempt = probe.attempt + 1), WINDOW_RETRY_MS)
                 }
             })
-        } catch (_: java.util.concurrent.RejectedExecutionException) { }
+        }, delayMs)
     }
 
     private fun probeForeground() {
@@ -207,19 +258,12 @@ class AutoBookService : AccessibilityService() {
         if (!coarseAllow(pkg)) return
 
         val source = try { event.source } catch (_: Exception) { null }
-        val sourcePkg = try { source?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
-        val probe = WindowProbe(pkg, event.windowId, 0, cfg.minConfidence, source)
-        val immediateRoot = try { rootInActiveWindow } catch (_: Exception) { null }
-        val immediatePkg = try { immediateRoot?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
         // HyperOS 上 rootInActiveWindow 可能一直指向衡序自身窗口；事件自带的 source 才是目标窗口。
-        // 当场切换，避免延迟后跨进程节点失效，也不再误读衡序页面。
-        if (!AutoBookWindowGate.sameApp(pkg, immediatePkg) && AutoBookWindowGate.sameApp(pkg, sourcePkg)) {
-            trace("改用事件源窗口", "$pkg root=$immediatePkg src=$sourcePkg")
-            handleCapture(pickRicherRoot(pkg, source), probe, sourcePkg)
-            return
-        }
+        // 关键：主线程只做白名单与节流，绝不在主线程校验/遍历任何节点（IPC 会阻塞，见 runIpcGuarded）。
+        // 统一延迟后交给看门狗保护的 IPC 线程：包名不符时 verifyAndCapture 会自动回退 source / windows 列表。
+        val probe = WindowProbe(pkg, event.windowId, 0, cfg.minConfidence, source)
         // 不再用自增 token 作废旧校验链：窗口内容持续变化时，作废机制会让重试永远走不完。
-        captureHandler.postDelayed({ verifyAndCapture(probe) }, WINDOW_RETRY_MS)
+        scheduleVerify(probe, WINDOW_RETRY_MS)
     }
 
     /**
@@ -248,9 +292,7 @@ class AutoBookService : AccessibilityService() {
                 return
             }
             if (probe.attempt + 1 < WINDOW_MAX_ATTEMPTS) {
-                captureHandler.postDelayed({
-                    verifyAndCapture(probe.copy(attempt = probe.attempt + 1))
-                }, WINDOW_RETRY_MS)
+                scheduleVerify(probe.copy(attempt = probe.attempt + 1), WINDOW_RETRY_MS)
                 return
             }
             if (AutoBookWindowGate.sameApp(probe.pkg, rootPkg)) {
@@ -300,9 +342,20 @@ class AutoBookService : AccessibilityService() {
     }
 
     private fun handleCapture(root: AccessibilityNodeInfo?, probe: WindowProbe, rootPkg: String) {
-        // 节点遍历全部放后台线程：MIUI/HyperOS 对无障碍主线程阻塞敏感，超时会断连并停止派发事件。
+        // 过期结果丢弃：看门狗超时后旧线程可能很晚才返回（真机实测被冻结/阻塞 151 秒），
+        // 迟到落账会误导用户（人早已离开目标页），超过新鲜窗口一律丢弃，交给新事件/轮询重新抓。
+        val age = System.currentTimeMillis() - probe.createdAt
+        if (age > STALE_CAPTURE_MS) {
+            trace("过期抓取丢弃", "${probe.pkg} age=$age")
+            return
+        }
+        // 节点遍历在调用方的受看门狗保护 IPC 线程完成；解析/落账走串行 worker，主线程始终空闲可收事件。
+        val captureLines = try { collectLines(root) } catch (_: Exception) { emptyList() }
         worker.execute {
-            val captureLines = collectLines(root)
+            if (System.currentTimeMillis() - probe.createdAt > STALE_CAPTURE_MS) {
+                trace("过期抓取丢弃", "${probe.pkg} parse")
+                return@execute
+            }
             if (captureLines.isEmpty()) {
                 trace("窗口无节点", "${probe.pkg} root=$rootPkg")
                 recordSkippedOnce(probe.pkg, "未读到窗口节点（App 可能屏蔽无障碍或页面为空白）", "")
@@ -353,10 +406,16 @@ class AutoBookService : AccessibilityService() {
                 val snaps = AutoBookSnapshot.analyzeCapture(captureLines, probe.pkg, refs)
                 val valid = snaps.mapNotNull { it.txn }
                 if (valid.isEmpty()) {
-                    // 未命中目标锚点 = 不是目标页，静默记录，不打扰用户。
-                    val reason = snaps.firstOrNull()?.reason ?: "未命中资产/收益锚点"
-                    val evidence = captureLines.joinToString(" | ") { it.text }.take(240)
-                    recordSkippedOnce(probe.pkg, reason, evidence)
+                    val fail = snaps.firstOrNull()?.reason
+                    if (fail == null && onTargetPage) {
+                        // 目标页金额与衡序余额一致（delta=0）不会产生流水：静默留轨迹，别误记成未命中锚点。
+                        trace("余额已对齐", "${probe.pkg} 目标页金额一致，无需校准")
+                    } else {
+                        // 未命中目标锚点 = 不是目标页，静默记录，不打扰用户。
+                        val reason = fail ?: "未命中资产/收益锚点"
+                        val evidence = captureLines.joinToString(" | ") { it.text }.take(240)
+                        recordSkippedOnce(probe.pkg, reason, evidence)
+                    }
                     return@execute
                 }
                 for (txn in valid) handleResolved(txn)

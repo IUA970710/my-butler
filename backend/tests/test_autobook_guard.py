@@ -221,3 +221,18 @@ def test_diagnostics_never_silent_on_capture_failure():
     screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
     assert '服务运行诊断' in screen and 'AutoBookStore.loadTrace(' in screen
 
+
+def test_target_anchor_bypasses_fine_allow_throttle():
+    """真机根因：加载期高频事件耗尽 12次/分钟配额，目标页 31 节点被节流吞掉。
+    命中六类快照锚点的目标页必须绕过 fineAllow 配额与 5s 同签名节流，只保留 150ms 硬间隔。"""
+    svc = _s(AB / "AutoBookService.kt")
+    start = svc.find("private fun handleCapture(")
+    assert start >= 0, "缺少 handleCapture"
+    body = svc[start:]
+    anchor = body.find("AutoBookSnapshot.hasBalanceAnchor(")
+    throttle = body.find("if (!onTargetPage && !fineAllow(")
+    assert anchor >= 0 and throttle > anchor, "目标锚点判定必须在节流之前且参与放行"
+    assert "if (onTargetPage)" in body and "ACCEPT_GAP_MS" in body, "目标页仍需 150ms 硬间隔"
+    snap = _s(AB / "AutoBookSnapshot.kt")
+    assert "fun hasBalanceAnchor(" in snap and "findAnchor(clean, rule.balanceAnchors)" in snap
+

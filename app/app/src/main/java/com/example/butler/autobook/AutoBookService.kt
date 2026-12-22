@@ -310,9 +310,22 @@ class AutoBookService : AccessibilityService() {
             }
             val lines = captureLines.map { it.text }
             val signature = lines.joinToString("|").hashCode().toString()
-            if (!fineAllow(probe.pkg, signature)) {
+            // 真机取证：手动进目标页时，加载期高频事件会耗尽 fineAllow 的 12次/分钟配额，
+            // 等「账户总览」完整节点已读到却仍被节流吞掉（trace: 节流跳过 节点=31），用户永远等不到落账。
+            // 命中六类快照锚点即已到目标页：绕过分钟配额与同签名 5s 节流，仅保留 150ms 硬间隔；
+            // 重复落账由 AutoBookStore 的证据去重 + 时间窗去重兜底，不会重复记。
+            val onTargetPage = AutoBookSnapshot.hasBalanceAnchor(captureLines, probe.pkg)
+            if (!onTargetPage && !fineAllow(probe.pkg, signature)) {
                 trace("节流跳过", "${probe.pkg} 节点=${captureLines.size}")
                 return@execute
+            }
+            if (onTargetPage) {
+                val now = System.currentTimeMillis()
+                val st = rates.getOrPut(probe.pkg) { RateState() }
+                synchronized(st) {
+                    if (now - st.lastAcceptMs < ACCEPT_GAP_MS) return@execute
+                    st.lastAcceptMs = now
+                }
             }
             trace("开始解析", "${probe.pkg} 节点=${captureLines.size}")
 

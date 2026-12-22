@@ -1,8 +1,8 @@
 {
-  "versionCode": 161,
-  "versionName": "0.4.40",
+  "versionCode": 162,
+  "versionName": "0.4.41",
   "asset": "haodong.apk",
-  "sha256": "227539b01d949343ce50d90f81113d13af6120fe62e110aa5f5db2f16b88dcb5",
+  "sha256": "43689bb3f6db6c52eeec818a39d69de6893360f14cd692697bab46ccbc358cd4",
   "size": 13164198,
-  "notes": "自动记账：修复 HyperOS 下 rootInActiveWindow 错读衡序窗口，改用事件 source 直读目标窗口；补事件入口轨迹"
+  "notes": "自动记账：真机取证定位节点树逆序致锚点误选按钮、全页遮蔽一票否决；按屏幕行列排序、长锚点优先、遮蔽检测限定锚点附近"
 }

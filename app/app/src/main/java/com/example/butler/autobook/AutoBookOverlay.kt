@@ -36,6 +36,8 @@ class AutoBookOverlay(private val service: AccessibilityService) {
     private val main = Handler(Looper.getMainLooper())
     private var current: View? = null
     private var dismissTask: Runnable? = null
+    @Volatile private var lastHintLabel: String = ""
+    @Volatile private var lastHintMs: Long = 0L
 
     private val dp: Float = service.resources.displayMetrics.density
     private fun px(v: Int) = (v * dp).roundToInt()
@@ -156,11 +158,17 @@ class AutoBookOverlay(private val service: AccessibilityService) {
         return if (id > 0) service.resources.getDimensionPixelSize(id) else px(24)
     }
 
-    /** 采集开始轻量提示，结果出来后由回执替换。 */
-    fun showHint(label: String) = show(
-        { root -> root.addView(text("衡序正在抓取：$label", 13, "#FFE4E8EA", true)) },
-        1_800L
-    )
+    /** 仅有效抓屏时显示一次轻量提示，同一 App 8 秒内不重复；结果出来后由回执替换。 */
+    fun showHint(label: String) {
+        val now = System.currentTimeMillis()
+        if (label == lastHintLabel && now - lastHintMs < 8_000L) return
+        lastHintLabel = label
+        lastHintMs = now
+        show(
+            { root -> root.addView(text("衡序正在抓取：$label", 13, "#FFE4E8EA", true)) },
+            1_800L
+        )
+    }
 
     /** 已落账回执：4.5 秒自动消失，可当场撤销。 */
     fun showReceipt(title: String, detail: String, txnId: String?) = show({ root ->

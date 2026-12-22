@@ -41,6 +41,7 @@ class AutoBookService : AccessibilityService() {
     private val rates = ConcurrentHashMap<String, RateState>()
     private val skippedLimiter = ConcurrentHashMap<String, Long>()
     private val traceLimiter = ConcurrentHashMap<String, Long>()
+    private val hintLimiter = ConcurrentHashMap<String, Long>()
     private val toastHandler = Handler(Looper.getMainLooper())
     private val captureHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r ->
@@ -52,6 +53,12 @@ class AutoBookService : AccessibilityService() {
 
     private fun hint(msg: String) {
         if (!AutoBookStore.toastEnabled(this)) return
+        val now = System.currentTimeMillis()
+        synchronized(hintLimiter) {
+            if (now - (hintLimiter[msg] ?: 0L) < 8_000L) return
+            hintLimiter[msg] = now
+            if (hintLimiter.size > 60) hintLimiter.clear()
+        }
         toastHandler.post { Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show() }
     }
 
@@ -208,8 +215,6 @@ class AutoBookService : AccessibilityService() {
         val refs = items.filter { it.name in autoNames }.map { AccountRef(it.name, it.amount, it.group) }
         val cfg = AutoBookStore.config(this)
         val label = AutoBookRules.profileFor(probe.pkg)?.label ?: AutoBookSnapshot.ruleFor(probe.pkg)?.label ?: probe.pkg
-        hint("衡序正在抓取：$label")
-        if (AutoBookStore.overlayEnabled(this)) overlay?.showHint(label)
         worker.execute {
             try {
                 val result = AutoBookRules.analyze(lines, probe.pkg, refs, cfg.minConfidence)
@@ -234,6 +239,8 @@ class AutoBookService : AccessibilityService() {
                     showDiagnosis(snapRule.label, reason)
                     return@execute
                 }
+                // 仅真正抓到金额/收益（对应金额页）才显示一次轻量提示，开屏/登录页不弹。
+                if (AutoBookStore.overlayEnabled(this)) overlay?.showHint(snapRule.label)
                 for (txn in valid) handleResolved(txn)
             } catch (e: Exception) {
                 recordSkippedOnce(probe.pkg, "解析异常: ${e.message}", "")

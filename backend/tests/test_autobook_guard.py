@@ -129,7 +129,11 @@ def test_snapshot_capture_and_manual_account_scope():
     svc = _s(AB / "AutoBookService.kt")
     assert 'AutoBookSnapshot.analyzeCapture(' in svc
     assert 'sortedWith(compareBy<CaptureLine>' in svc, '节点采集必须归一化为屏幕阅读顺序'
-    assert '衡序正在抓取' in svc
+    overlay = _s(AB / "AutoBookOverlay.kt")
+    assert '衡序正在抓取' in overlay
+    assert 'lastHintMs' in overlay, '抓取提示必须按 App 节流去重，禁止重复弹出'
+    assert 'hintLimiter' in svc, 'Toast 提示必须节流去重'
+    assert svc.index('overlay?.showHint(') > svc.index('val valid ='), '抓取提示只能在解析出有效金额后出现，禁止开屏/登录页误弹'
     assert 'AutoBookStore.autoAccountNames(' in svc
     store = _s(AB / "AutoBookStore.kt")
     assert '目标账户不在自动记账范围' in store

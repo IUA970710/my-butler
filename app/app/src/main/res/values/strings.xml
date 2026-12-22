@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auto_book_service_desc">衡序自动记账：读取支付结果页文字以在本机识别金额与付款方式，进而修正账本余额。不模拟点击、不上传云端。</string>
+</resources>

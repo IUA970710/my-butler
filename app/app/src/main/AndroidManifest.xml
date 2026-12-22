@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- APP 内置更新：非系统签名无法静默安装，下载后由用户点一次系统安装确认 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 自动记账可选银行短信解析：默认关闭，仅本机规则匹配，不上传云端 -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
 
     <application
         android:allowBackup="true"
@@ -76,5 +78,34 @@
             android:exported="false"
             android:foregroundServiceType="dataSync"
             android:stopWithTask="false" />
+
+        <!-- 自动记账：只读屏无障碍服务，不模拟点击；仅解析白名单支付结果页并修正本机余额 -->
+        <service
+            android:name=".autobook.AutoBookService"
+            android:enabled="true"
+            android:exported="false"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/auto_book_service" />
+        </service>
+
+        <receiver
+            android:name=".autobook.AutoBookSmsReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name=".ui.AutoBookSettingsActivity"
+            android:exported="false"
+            android:label="自动记账"
+            android:theme="@style/Theme.Butler" />
     </application>
 </manifest>

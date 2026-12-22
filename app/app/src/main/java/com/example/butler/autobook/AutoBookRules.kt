@@ -1,0 +1,398 @@
+package com.example.butler.autobook
+
+import java.security.MessageDigest
+import java.util.Locale
+import kotlin.math.abs
+
+/**
+ * 本地确定性识别规则引擎（纯 JVM，可单测）。
+ *
+ * 设计原则：
+ * 1) 只对「白名单 App + 支付/账单结果页 + 明确金额 + 明确已有账户」落账；
+ * 2) 任何歧义（多金额、账户不匹配、转账缺一端、置信度不足）一律不落账，只记诊断；
+ * 3) 绝不自动新建账户，避免污染用户已验证的资产快照。
+ */
+object AutoBookRules {
+
+    const val SMS_PACKAGE = "sms.bank"
+
+    private data class AccountMatch(val account: String, val via: String, val bonus: Int)
+    private data class TransferMatch(val from: String, val to: String, val via: String, val bonus: Int)
+
+    /** 通用结果页正向信号。 */
+    val POSITIVE_SCREEN = listOf(
+        "支付成功", "交易成功", "付款成功", "支付完成", "已支付", "订单支付成功",
+        "还款成功", "转账成功", "收款成功", "退款成功", "已退款", "支付凭证",
+        "支付结果", "账单详情", "交易详情", "订单详情", "消费记录", "扣款成功",
+        "已到账", "到账成功", "银行扣款", "支付通知", "交易通知"
+    )
+
+    /** 非结果页负向信号：命中即拒绝，防止在收银台/密码页误抓。 */
+    val NEGATIVE_SCREEN = listOf(
+        "支付失败", "交易失败", "付款失败", "取消支付", "已取消", "待支付", "未支付",
+        "输入支付密码", "验证密码", "短信验证码", "收银台", "安全验证", "风控验证",
+        "正在支付", "处理中", "订单失效", "支付超时"
+    )
+
+    /** 强金额标签（优先级最高）。 */
+    private val STRONG_AMOUNT_LABELS = listOf(
+        "实付", "实付款", "支付金额", "付款金额", "订单金额", "交易金额", "扣款金额",
+        "还款金额", "转账金额", "退款金额", "收款金额", "消费金额", "合计", "总额", "共计", "人民币"
+    )
+
+    /** 干扰金额标签：与强标签同屏时排除。 */
+    private val NOISE_AMOUNT_LABELS = listOf("原价", "优惠", "折扣", "立减", "红包", "优惠券", "抵用", "运费", "小计", "已省")
+
+    /** 覆盖主流支付/电商/生活 App；包名可在设置页增减。 */
+    val DEFAULT_PROFILES: List<AppProfile> = listOf(
+        AppProfile("com.tencent.mm", "微信", listOf("支付成功", "交易成功", "转账成功", "收款成功", "退款成功", "账单详情", "支付凭证", "零钱明细")),
+        AppProfile("com.eg.android.AlipayGphone", "支付宝", listOf("支付成功", "交易成功", "还款成功", "转账成功", "退款成功", "账单详情", "支付凭证")),
+        AppProfile("com.unionpay", "云闪付", listOf("支付成功", "交易成功", "还款成功", "账单详情")),
+        AppProfile("com.jingdong.app.mall", "京东", listOf("支付成功", "订单提交成功", "订单支付成功", "白条", "账单详情", "还款成功", "交易成功")),
+        AppProfile("com.meituan.waimai", "美团外卖", listOf("支付成功", "订单已支付", "订单提交成功", "交易成功")),
+        AppProfile("com.sankuai.meituan", "美团", listOf("支付成功", "订单已支付", "交易成功", "账单详情")),
+        AppProfile("com.pinduoduo", "拼多多", listOf("支付成功", "订单支付成功", "交易成功")),
+        AppProfile("com.ss.android.ugc.aweme", "抖音", listOf("支付成功", "订单支付成功", "交易成功", "退款成功")),
+        AppProfile("com.taobao.taobao", "淘宝", listOf("支付成功", "订单支付成功", "交易成功", "退款成功")),
+        AppProfile("com.alibaba.wireless", "阿里", listOf("支付成功", "交易成功", "退款成功")),
+        AppProfile("com.dianping.v1", "大众点评", listOf("支付成功", "订单已支付", "交易成功")),
+        AppProfile("com.xiaomi.mipicks", "小米商城", listOf("支付成功", "订单支付成功", "交易成功")),
+        AppProfile("com.bankcomm", "交通银行", listOf("交易成功", "支付成功", "转账成功", "还款成功", "交易详情")),
+        AppProfile("com.chinamobile.cmbmobile", "招商银行", listOf("交易成功", "支付成功", "转账成功", "还款成功", "交易详情")),
+        AppProfile("com.icbc", "工商银行", listOf("交易成功", "支付成功", "转账成功", "还款成功", "交易详情")),
+        AppProfile("com.ccb.p2p", "建设银行", listOf("交易成功", "支付成功", "转账成功", "还款成功", "交易详情")),
+        AppProfile("com.abchina", "农业银行", listOf("交易成功", "支付成功", "转账成功", "还款成功", "交易详情")),
+        AppProfile("com.boc", "中国银行", listOf("交易成功", "支付成功", "转账成功", "还款成功", "交易详情")),
+        AppProfile(SMS_PACKAGE, "银行短信", listOf("支出", "收入", "消费", "扣款", "转账", "还款", "退款", "入账", "白条", "花呗", "尾号"))
+    )
+
+    /** 付款方式关键词 → 账户别名键（按特异性从高到低）。 */
+    private val METHOD_KEYS: List<Pair<String, String>> = listOf(
+        "京东白条" to "白条", "白条" to "白条",
+        "花呗" to "花呗", "借呗" to "借呗",
+        "余额宝" to "余额宝", "零钱通" to "零钱通",
+        "京东小金库" to "小金库", "小金库" to "小金库",
+        "数字人民币" to "数字人民币",
+        "云闪付" to "云闪付",
+        "微信零钱" to "零钱", "零钱" to "零钱",
+        "支付宝余额" to "支付宝余额",
+        "信用卡" to "信用卡", "贷记卡" to "信用卡",
+        "储蓄卡" to "储蓄卡", "借记卡" to "储蓄卡",
+        "余额" to "余额"
+    )
+
+    /** 别名键 → 账号名匹配规则（优先级从高到低）。 */
+    private data class AliasRule(val keyword: String, val groupBlocking: Boolean = false, val groupPrefer: String? = null)
+
+    private val ALIAS_RULES: Map<String, List<AliasRule>> = mapOf(
+        "白条" to listOf(AliasRule("白条")),
+        "花呗" to listOf(AliasRule("花呗")),
+        "借呗" to listOf(AliasRule("借呗")),
+        "余额宝" to listOf(AliasRule("余额宝")),
+        "零钱通" to listOf(AliasRule("零钱通")),
+        "小金库" to listOf(AliasRule("小金库")),
+        "数字人民币" to listOf(AliasRule("数字人民币"), AliasRule("数币")),
+        "云闪付" to listOf(AliasRule("云闪付")),
+        "零钱" to listOf(AliasRule("零钱"), AliasRule("微信")),
+        "支付宝余额" to listOf(AliasRule("支付宝"), AliasRule("余额")),
+        "信用卡" to listOf(AliasRule("信用卡"), AliasRule("信用", groupPrefer = "信用账户（负债）")),
+        "储蓄卡" to listOf(AliasRule("储蓄卡"), AliasRule("借记卡")),
+        "余额" to listOf(AliasRule("支付宝"), AliasRule("余额"))
+    )
+
+    /** 分类仅用于流水展示与检索，不改动 AssetStore 分组。 */
+    private val CATEGORY_RULES: List<Pair<String, List<String>>> = listOf(
+        "餐饮外卖" to listOf("外卖", "美团", "饿了么", "餐饮", "餐厅", "饭店", "咖啡", "奶茶", "肯德基", "麦当劳", "星巴克"),
+        "交通出行" to listOf("打车", "滴滴", "地铁", "公交", "高铁", "机票", "火车", "加油", "停车", "共享单车"),
+        "购物消费" to listOf("京东", "淘宝", "天猫", "拼多多", "超市", "商城", "便利店", "服饰", "数码"),
+        "生活缴费" to listOf("水电", "燃气", "话费", "宽带", "物业", "学费", "房租"),
+        "娱乐休闲" to listOf("电影", "游戏", "会员", "视频", "音乐", "旅游", "酒店"),
+        "医疗健康" to listOf("医院", "药房", "药店", "挂号", "体检", "诊所"),
+        "转账还款" to listOf("还款", "转账", "转入", "转出", "提现", "充值", "红包"),
+        "退款收入" to listOf("退款", "退货", "收款", "工资", "报销", "到账")
+    )
+
+    fun profileFor(packageName: String): AppProfile? =
+        DEFAULT_PROFILES.firstOrNull { it.packageName == packageName }
+
+    /**
+     * 核心解析。
+     * @param lines 从屏幕/短信采集的有序文本行
+     * @param packageName 来源包名（或 [SMS_PACKAGE]）
+     * @param accounts 用户本机已有账户（AssetStore 当前快照）
+     * @param minConfidence 置信度门槛
+     */
+    fun analyze(
+        lines: List<String>,
+        packageName: String,
+        accounts: List<AccountRef>,
+        minConfidence: Int = 75,
+        now: Long = System.currentTimeMillis()
+    ): ParseResult {
+        val profile = profileFor(packageName) ?: return ParseResult(false, "未在白名单: $packageName")
+        val clean = lines.map { normalize(it) }.filter { it.isNotEmpty() }.distinct()
+        if (clean.isEmpty()) return ParseResult(false, "无可读文本")
+        val joined = clean.joinToString(" | ")
+
+        // 1. 负向信号优先：绝不在非结果页落账。
+        val neg = NEGATIVE_SCREEN.firstOrNull { joined.contains(it) }
+        if (neg != null) return ParseResult(false, "负向界面信号: $neg")
+
+        // 2. 正向结果页信号（App 专属或通用）。
+        val hints = profile.screenHints + POSITIVE_SCREEN
+        val hitHint = hints.firstOrNull { joined.contains(it) }
+        if (hitHint == null) return ParseResult(false, "非结果页（未命中场景信号）")
+
+        // 3. 金额提取（分层，歧义即拒绝）。
+        val amountResult = extractAmount(clean) ?: return ParseResult(false, "未提取到唯一金额")
+        val amount = amountResult.first
+        val amountTier = amountResult.second
+
+        // 4. 账目方向。
+        val kind = detectKind(joined)
+        val transfer = kind == TxKind.TRANSFER
+
+        // 5. 账户解析（必须已存在，绝不自动新建）。
+        val accountResult = if (transfer) {
+            resolveTransfer(clean, joined, accounts)
+        } else {
+            val primary = resolvePrimaryAccount(clean, joined, accounts)
+            primary?.let { TransferMatch(it.account, it.account, it.via, it.bonus) }
+        }
+        if (accountResult == null) {
+            return ParseResult(false, if (transfer) "转账/还款账户端无法唯一匹配" else "付款账户无法唯一匹配（需先在财务统计建好账户）")
+        }
+        val (fromAccount, toAccount, _, accountBonus) = accountResult
+
+        // 6. 置信度门槛。
+        var confidence = 55
+        if (profile.screenHints.any { joined.contains(it) }) confidence += 20
+        else confidence += 8
+        confidence += when (amountTier) { 3 -> 12; 2 -> 8; else -> 0 }
+        confidence += accountBonus
+        val merchant = extractMerchant(clean, profile.label)
+        if (merchant != profile.label) confidence += 6
+        if (confidence < minConfidence) return ParseResult(false, "置信度不足($confidence<$minConfidence)", confidence = confidence)
+
+        // 7. 余额修正量：资产/负债统一口径（负=债务，totals() 自动算净资产）。
+        val deltas = when (kind) {
+            TxKind.EXPENSE -> listOf(BalanceDelta(fromAccount, -amount))
+            TxKind.INCOME, TxKind.REFUND -> listOf(BalanceDelta(toAccount, amount))
+            TxKind.TRANSFER -> listOf(BalanceDelta(fromAccount, -amount), BalanceDelta(toAccount, amount))
+        }
+
+        val category = classify(joined, kind)
+        val evidence = joined.take(600)
+        val dedupKey = dedupKey(packageName, kind, amount, fromAccount, toAccount, evidence)
+        val txn = AutoTxn(
+            id = "ab_${now}_${dedupKey.take(12)}",
+            ts = now,
+            packageName = packageName,
+            appName = profile.label,
+            screen = hitHint,
+            kind = kind,
+            amount = amount,
+            merchant = merchant,
+            category = category,
+            fromAccount = fromAccount,
+            toAccount = toAccount,
+            deltas = deltas,
+            confidence = confidence,
+            dedupKey = dedupKey,
+            evidence = evidence
+        )
+        return ParseResult(true, "ok", txn, confidence)
+    }
+
+    /** @return Pair(金额, 分层 3=强标签 2=¥符号 1=弱金额标签) */
+    private fun extractAmount(lines: List<String>): Pair<Double, Int>? {
+        val candidates = mutableListOf<Triple<Double, Int, String>>()
+        for (raw in lines) {
+            val line = raw.take(160)
+            val noise = NOISE_AMOUNT_LABELS.any { line.contains(it) }
+            val strong = STRONG_AMOUNT_LABELS.any { line.contains(it) }
+            val currency = line.contains("¥") || line.contains("￥") || line.contains("CNY", true) || line.contains("RMB", true)
+            val weak = line.contains("金额") || line.contains("元")
+            val tier = when {
+                strong && !noise -> 3
+                currency && !noise -> 2
+                weak && !noise && line.contains('.') -> 1
+                else -> continue
+            }
+            val value = firstAmount(line) ?: continue
+            if (value <= 0.0 || value > 10_000_000.0) continue
+            candidates.add(Triple(value, tier, line))
+        }
+        if (candidates.isEmpty()) return null
+        val bestTier = candidates.maxOf { it.second }
+        val top = candidates.filter { it.second == bestTier }.map { it.first }.distinct()
+        if (top.size != 1) return null // 同层多金额 → 歧义，拒绝
+        return top.first() to bestTier
+    }
+
+    /** 从单行抽取首个合理金额：支持 ¥ / 逗号千分位 / 全角数字 / 小数。 */
+    private fun firstAmount(line: String): Double? {
+        val normalized = line.map { ch ->
+            when (ch) {
+                in '\uFF10'..'\uFF19' -> ('0'.code + (ch - '\uFF10')).toChar()
+                '，' -> ','
+                '．' -> '.'
+                else -> ch
+            }
+        }.joinToString("")
+        val rx = Regex("""(?:[¥￥$]\s*)?(\d{1,7}(?:,\d{3})*(?:\.\d{1,2})?)""")
+        for (m in rx.findAll(normalized)) {
+            val before = normalized.substring(0, m.range.first).takeLast(14)
+            val after = normalized.substring(m.range.last + 1).take(8)
+            // 排除尾号/卡号/订单号/日期等非金额数字
+            if (listOf("尾号", "卡号", "账号", "订单号", "交易号", "编号", "日期", "时间", "单号")
+                    .any { before.contains(it) }) continue
+            if (after.startsWith("号") || after.startsWith("账户") || after.startsWith("月") || after.startsWith("日")) continue
+            val token = m.groupValues[1].replace(",", "")
+            val v = token.toDoubleOrNull() ?: continue
+            if (v > 0.0 && v <= 10_000_000.0) return v
+        }
+        return null
+    }
+
+    private fun detectKind(joined: String): TxKind = when {
+        joined.contains("退款成功") || joined.contains("已退款") || joined.contains("退款到账") -> TxKind.REFUND
+        joined.contains("还款成功") || joined.contains("还白条") || joined.contains("还花呗") ||
+            joined.contains("还信用卡") || joined.contains("转账成功") || joined.contains("转入成功") ||
+            joined.contains("转出成功") -> TxKind.TRANSFER
+        joined.contains("收款成功") || joined.contains("已收款") || joined.contains("到账成功") ||
+            joined.contains("已到账") || joined.contains("收入") || joined.contains("入账") ||
+            joined.contains("工资") || joined.contains("报销") -> TxKind.INCOME
+        else -> TxKind.EXPENSE
+    }
+
+    /** 解析主账户：必须命中已有账户且唯一。 */
+    private fun resolvePrimaryAccount(
+        lines: List<String>,
+        joined: String,
+        accounts: List<AccountRef>
+    ): AccountMatch? {
+        if (accounts.isEmpty()) return null
+        // 1) 屏幕上直接出现完整账户名，最可靠。
+        val exact = accounts.filter { it.name.isNotBlank() && joined.contains(it.name, true) }
+        if (exact.size == 1) return AccountMatch(exact.first().name, "exact", 18)
+
+        // 2) 付款方式标签行优先。
+        val methodLine = lines.firstOrNull { l ->
+            listOf("付款方式", "支付方式", "支付渠道", "扣款方式", "扣款账户", "使用", "来自", "付款账户").any { l.contains(it) }
+        }
+        val searchText = if (methodLine != null) "$methodLine | $joined" else joined
+        for ((keyWord, aliasKey) in METHOD_KEYS) {
+            if (!searchText.contains(keyWord, true)) continue
+            val match = matchAlias(aliasKey, accounts)
+            if (match != null) return match
+        }
+        return null
+    }
+
+    /** 解析转账/还款的两端账户：任一端不唯一即拒绝。 */
+    private fun resolveTransfer(
+        lines: List<String>,
+        joined: String,
+        accounts: List<AccountRef>
+    ): TransferMatch? {
+        if (accounts.isEmpty()) return null
+        val targetAlias = when {
+            joined.contains("还白条") || joined.contains("白条还款") -> "白条"
+            joined.contains("还花呗") || joined.contains("花呗还款") -> "花呗"
+            joined.contains("还信用卡") || joined.contains("信用卡还款") -> "信用卡"
+            joined.contains("余额宝") -> "余额宝"
+            joined.contains("零钱通") -> "零钱通"
+            else -> null
+        }
+        val to: AccountMatch? = (if (targetAlias != null) matchAlias(targetAlias, accounts) else null)
+            ?: run {
+                val exact = accounts.filter { it.name.isNotBlank() && joined.contains(it.name, true) }
+                if (exact.size == 1) AccountMatch(exact.first().name, "exact", 18) else null
+            }
+        if (to == null) return null
+
+        val methodLine = lines.firstOrNull { l ->
+            listOf("付款方式", "支付方式", "扣款方式", "扣款账户", "转出", "付款账户", "使用").any { l.contains(it) }
+        }
+        val fromText = if (methodLine != null) "$methodLine | $joined" else joined
+        var from: AccountMatch? = null
+        // 优先：扣款行里直接出现完整账户名。
+        val exactFrom = accounts.filter { it.name.isNotBlank() && fromText.contains(it.name, true) && it.name != to.account }
+        if (exactFrom.size == 1) {
+            from = AccountMatch(exactFrom.first().name, "exact", 18)
+        }
+        if (from == null) for ((keyWord, aliasKey) in METHOD_KEYS) {
+            if (!fromText.contains(keyWord, true)) continue
+            if (aliasKey == targetAlias) continue // 避免收付款两端落到同一账户
+            val m = matchAlias(aliasKey, accounts) ?: continue
+            if (m.account == to.account) continue
+            from = m
+            break
+        }
+        if (from == null) {
+            // 目标以外只剩一个账户时也不猜：必须命中文案线索。
+            return null
+        }
+        return TransferMatch(from.account, to.account, "transfer:${from.via}+${to.via}", minOf(from.bonus, to.bonus))
+    }
+
+    /** 别名唯一匹配；多条命中视为歧义，绝不降级猜一个。 */
+    private fun matchAlias(aliasKey: String, accounts: List<AccountRef>): AccountMatch? {
+        val rules = ALIAS_RULES[aliasKey] ?: return null
+        for (rule in rules) {
+            val hits = accounts.filter { acc ->
+                val nameHit = acc.name.contains(rule.keyword, true)
+                val groupHit = rule.groupPrefer == null || acc.group.contains(rule.groupPrefer)
+                val blockHit = !rule.groupBlocking || !acc.group.contains("信用账户")
+                nameHit && groupHit && blockHit
+            }
+            if (hits.size == 1) {
+                return AccountMatch(hits.first().name, "alias:$aliasKey", 12)
+            }
+            // 多条命中时不再降级模糊匹配，直接视为歧义。
+            if (hits.size > 1) return null
+        }
+        return null
+    }
+
+    private fun extractMerchant(lines: List<String>, fallback: String): String {
+        for (line in lines) {
+            val m = Regex("""(?:商户|收款方|商家|收款人|交易对方|商品名称|订单名称)\s*[:：]?\s*([^\s|]{2,30})""")
+                .find(line) ?: continue
+            val v = m.groupValues[1].trim().trim('"', '「', '」')
+            if (v.isNotBlank() && !v.all { it.isDigit() }) return v
+        }
+        return fallback
+    }
+
+    private fun classify(joined: String, kind: TxKind): String {
+        if (kind == TxKind.TRANSFER) return "转账还款"
+        if (kind == TxKind.REFUND) return "退款收入"
+        for ((cat, keys) in CATEGORY_RULES) {
+            if (keys.any { joined.contains(it, true) }) return cat
+        }
+        return if (kind == TxKind.INCOME) "其他收入" else "其他支出"
+    }
+
+    private fun dedupKey(
+        packageName: String, kind: TxKind, amount: Double,
+        from: String, to: String, evidence: String
+    ): String {
+        val raw = listOf(packageName, kind.name, String.format(Locale.US, "%.2f", amount), from, to, evidence)
+            .joinToString("\u0002")
+        val md = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return md.take(16).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun normalize(s: String): String = s.trim()
+        .replace('\u00A0', ' ')
+        .replace(Regex("""\s+"""), " ")
+        .filter { it != '\u0000' }
+
+    /** 账户名/金额一致性校验，供落账前二次兜底。 */
+    fun deltasApplyCleanly(deltas: List<BalanceDelta>, accounts: List<AccountRef>): Boolean =
+        deltas.isNotEmpty() && deltas.all { d ->
+            abs(d.delta) > 0.0 && accounts.any { it.name == d.account }
+        }
+}

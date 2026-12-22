@@ -36,7 +36,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -47,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.util.Locale
+import com.example.butler.autobook.AutoBookStore
 import com.example.butler.data.AssetStore
 import com.example.butler.data.CloudData
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +95,23 @@ fun FinanceScreen(
     // A129：弹层提根层绕开 Pager 手势（点金额不弹键盘根因）；items/asOf 只存本机（A6）。
     var assetItems by remember { mutableStateOf(AssetStore.load(ctx)) }
     var assetAsOf by remember { mutableStateOf(AssetStore.asOf(ctx)) }
+    // 自动记账在后台修正余额后，回到财务页即按 revision 变化读回最新快照（不改动既有存储键）。
+    var autoBookRevision by remember { mutableIntStateOf(AutoBookStore.revision(ctx)) }
+    val financeLifecycle = LocalLifecycleOwner.current
+    DisposableEffect(financeLifecycle) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) {
+                val rev = AutoBookStore.revision(ctx)
+                if (rev != autoBookRevision) {
+                    autoBookRevision = rev
+                    assetItems = AssetStore.load(ctx)
+                    assetAsOf = AssetStore.asOf(ctx)
+                }
+            }
+        }
+        financeLifecycle.lifecycle.addObserver(obs)
+        onDispose { financeLifecycle.lifecycle.removeObserver(obs) }
+    }
     var editingAmount by remember { mutableStateOf<AssetStore.Item?>(null) }
     var addingAccount by remember { mutableStateOf(false) }
     fun persist(next: List<AssetStore.Item>, nextAsOf: String = assetAsOf) {
@@ -404,6 +425,11 @@ private fun AssetOverviewScreen(
         FinanceButton(
             "＋ 新增账户", t.ActionBg, t.Acc, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
         ) { onAddAccount() }
+        FinanceButton(
+            "自动记账 · 流水与余额联动", t.ActionBg, t.Acc, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 0.dp)
+        ) {
+            ctx.startActivity(android.content.Intent(ctx, AutoBookSettingsActivity::class.java))
+        }
         FTxt(
             "点金额可修改 · 资产明细只存本机，不上传云端（A6）。", fs(t.AsofSp), t.Sub,
             modifier = Modifier.padding(16.dp)

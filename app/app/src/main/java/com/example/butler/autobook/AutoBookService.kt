@@ -57,6 +57,8 @@ class AutoBookService : AccessibilityService() {
     private var lastPollAt = 0L
     @Volatile private var lastCaptureStartPkg = ""
     @Volatile private var lastCaptureStartTs = 0L
+    @Volatile private var lastCaptureDonePkg = ""
+    @Volatile private var lastCaptureDoneTs = 0L
 
     private fun hint(msg: String) {
         if (!AutoBookStore.toastEnabled(this)) return
@@ -89,13 +91,17 @@ class AutoBookService : AccessibilityService() {
         if (pkg == lastCaptureStartPkg && now - lastCaptureStartTs < 6_000L) return
         lastCaptureStartPkg = pkg
         lastCaptureStartTs = now
-        if (AutoBookStore.overlayEnabled(this)) overlay?.showStatus("正在抓取 ${rule.label}…", 1_200L)
+        if (AutoBookStore.overlayEnabled(this)) overlay?.showStatus("正在抓取 ${rule.label}…", 2_000L)
         else hint("衡序正在抓取 ${rule.label}…")
     }
 
-    /** 目标金额页解析结束（已更新或余额本就一致）提示可关闭页面。 */
-    private fun showCaptureDone(label: String) {
-        if (AutoBookStore.overlayEnabled(this)) overlay?.showStatus("抓取完成 · 可关闭页面", 1_600L)
+    /** 目标金额页解析结束（已更新或余额本就一致）提示可关闭页面；同一 App 20 秒内只提示一次。 */
+    private fun showCaptureDone(pkg: String, label: String) {
+        val now = System.currentTimeMillis()
+        if (pkg == lastCaptureDonePkg && now - lastCaptureDoneTs < 20_000L) return
+        lastCaptureDonePkg = pkg
+        lastCaptureDoneTs = now
+        if (AutoBookStore.overlayEnabled(this)) overlay?.showStatus("抓取完成 · 可关闭页面", 2_400L)
         else hint("衡序抓取完成，可关闭页面")
     }
 
@@ -360,7 +366,7 @@ class AutoBookService : AccessibilityService() {
                     val evidence = captureLines.joinToString(" | ") { it.text }.take(240)
                     recordSkippedOnce(probe.pkg, reason, evidence)
                     // 已到目标金额页但余额本就一致：也给「抓取完成」回执，用户可安心关闭页面。
-                    if (AutoBookSnapshot.hasBalanceAnchor(captureLines, probe.pkg)) showCaptureDone(snapRule.label)
+                    if (AutoBookSnapshot.hasBalanceAnchor(captureLines, probe.pkg)) showCaptureDone(probe.pkg, snapRule.label)
                     return@execute
                 }
                 for (txn in valid) handleResolved(txn)
@@ -391,6 +397,10 @@ class AutoBookService : AccessibilityService() {
         if (res.committed) {
             if (useOverlay) {
                 val snapshot = txn.kind == TxKind.BALANCE_SYNC || txn.kind == TxKind.PROFIT_SNAPSHOT
+                if (snapshot) {
+                    lastCaptureDonePkg = txn.packageName
+                    lastCaptureDoneTs = System.currentTimeMillis()
+                }
                 val title = if (snapshot) "✓ 抓取完成 · 可关闭页面" else "✓ 衡序已记账 ¥${money(txn.amount)}"
                 overlay?.showReceipt(title, "$dText · ${txn.category}", txn.id)
             } else if (txn.kind == TxKind.PROFIT_SNAPSHOT) {

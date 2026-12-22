@@ -1,6 +1,6 @@
 {
   "id": "A314-weather-timeaxis-contract",
-  "version": 1,
+  "version": 2,
   "description": "天气数据时间轴与同源一致性合同（对象×层级×链路×边界）；新增字段/链路/消费点必须登记，守卫锁死。",
   "objects": {
     "global_vars": ["temperature_2m", "relative_humidity_2m", "apparent_temperature", "surface_pressure", "wind_speed_10m", "wind_gusts_10m", "precipitation"],
@@ -25,12 +25,14 @@
     "column_length_equals_time_axis",
     "same_day_peer_before_stale_cache",
     "no_whole_doc_replacement_with_different_time_axis",
-    "overcast_implies_no_uv_sunlight"
+    "overcast_implies_no_uv_sunlight",
+    "uv_sunlight_vetoes_overcast_even_if_both_sources_code3"
   ],
   "fault_injections": [
     "bm_home_failure_with_stale_baseline",
     "mismatched_g_model_time_axis",
     "stale_bm_home_doc_with_wrong_time_axis",
-    "overcast_vs_uv_conflict"
+    "overcast_vs_uv_conflict",
+    "both_sources_code3_with_high_uv"
   ]
 }

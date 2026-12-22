@@ -81,10 +81,12 @@ def test_contract_registers_full_matrix():
         "mismatched_g_model_time_axis": "test_fault_injection_mismatched_g_model_time_axis",
         "stale_bm_home_doc_with_wrong_time_axis": "test_fault_injection_stale_bm_home_doc_with_wrong_time_axis",
         "overcast_vs_uv_conflict": "test_overcast_vs_uv_conflict_reconcile",
+        "both_sources_code3_with_high_uv": "test_both_sources_code3_with_high_uv",
     }
     assert set(CONTRACT["fault_injections"]) == set(expected_fi), "合同故障注入登记不全"
     for name, fn in expected_fi.items():
         assert fn in globals(), f"合同登记的故障注入未实现：{name}"
+    assert "uv_sunlight_vetoes_overcast_even_if_both_sources_code3" in CONTRACT["invariants"]
 
 
 def test_fault_injection_bm_home_failure_with_stale_baseline():
@@ -181,9 +183,15 @@ def test_overcast_vs_uv_conflict_reconcile():
                                         "weather_code": [3] * 17}},
                             times, "weather_code", hour_fallback=True)
         home_h["weather_code"] = bad
-        assert ws.build_advice(ws.day_stats(home_h, TODAY))["overcast"] is True
+        # A314b：判定层现已用 UV 否决 overcast（即使码全 3），这是第一道防线；
+        # 纠偏层仍须检测码冲突并纠偏（数据层清理），二者独立不可互相替代。
+        assert ws.build_advice(ws.day_stats(home_h, TODAY))["overcast"] is False, \
+            "判定层未用 UV 否决旧日期阴天码"
         assert wd.reconcile_bm_sources(ride_h, home_h) is True, "未检测到阴天 vs UV 冲突"
-        assert ws.build_advice(ws.day_stats(home_h, TODAY))["overcast"] is False
+        idx = [i for i, t in enumerate(times)
+               if t.startswith(TODAY) and 10 <= int(t[11:13]) <= 15]
+        assert home_h["weather_code"][idx[0]] == ride_h["weather_code"][idx[0]], \
+            "纠偏后居家天气码未与骑行同源"
         # 真阴天：两边都 code=3、UV=0，不得误纠偏
         ride_h2, home_h2, _ = wd.build_hourly(_fixture_bm_home_failure()[0], True)
         for h in (ride_h2, home_h2):
@@ -195,6 +203,48 @@ def test_overcast_vs_uv_conflict_reconcile():
         assert wd.reconcile_bm_sources(ride_h2, home_h2) is False, "真阴天被误纠偏"
     finally:
         os.unlink(p)
+
+
+def test_both_sources_code3_with_high_uv():
+    """A314 复发故障注入：两源天气码全 3、UV 峰值 4.8（12:30 任务实况）。
+
+    reconcile 前提「骑行有晴码」不成立，不能靠纠偏兜底；判定层/文案层/计划层
+    三处必须各自用 UV 否决「全天阴天」。任一漏掉即红灯。
+    """
+    # 判定层：code 全 3 + UV>=2 → overcast 必须 False
+    pts = []
+    for hh in range(6, 23):
+        uv = 4.8 if 10 <= hh <= 15 else 0.0
+        pts.append([float(hh), 20.0, 60.0, uv, 0.0, 3, 10.0, 12.0, 0, 0.0, 82.0])
+    adv = ws.build_advice(pts)
+    assert adv["uv_max"] >= 2.0
+    assert adv["overcast"] is False, "判定层未用 UV 否决 overcast（A314 复发）"
+    # 真阴天（UV=0）仍须判 overcast，不许为图绿一律否决
+    dark = [[p[0], p[1], p[2], 0.0, p[4], 3, p[6], p[7], p[8], p[9], p[10]] for p in pts]
+    assert ws.build_advice(dark)["overcast"] is True, "真阴天被误否决"
+
+    # 文案层：两源同阴 + UV 高，真实渲染不得出现「无直射日照 / 日照不足」
+    both = _sample_doc(TODAY, code=3, uv=4.8, pop=0.0, wdir=90.0)
+    aq = {"hourly": {"time": both["hourly"]["time"],
+                     **{v: [82.0] * len(both["hourly"]["time"]) for v in wd.AQ_VARS}}}
+    ride_h, home_h, _ = wd.build_hourly(
+        {"bm:ride": both, "g:model_a": both, "aq": aq}, True)
+    html = rh.build_html(TODAY, ride_h, home_h, {"temp": -1.0, "wind": 1.0}, "test")
+    assert "全天阴天，无直射日照" not in html, "文案层未用 UV 否决阴天文案"
+    assert "云量偏多，日照不足" not in html, "文案层未用 UV 否决日照不足"
+    assert "湿度偏高，不易晾干" in html, "高 UV 时应走湿度文案"
+
+    # 计划层：save_plan 写死 overcast = adv.overcast and uv<2
+    src = (ROOT / "backend/scripts/weather/build_report.py").read_text(encoding="utf-8")
+    assert '"overcast": bool(adv["overcast"]) and (adv.get("uv_max") or 0) < 2.0' in src, \
+        "计划层落盘自检缺失——冲突快照可上云"
+
+
+def _report_stub(pts, adv):
+    """最小报告上下文，仅供 build_html 文案层断言；不跑完整渲染。"""
+    return {"pts": pts, "hpts": pts, "adv": adv, "date": TODAY,
+            "bias_note": "", "model_note": "", "ride_rain": "", "home_rain": "",
+            "cma": "", "sun_tip": "", "site": ""}
 
 
 def test_all_consumers_share_same_reconciled_pipeline():

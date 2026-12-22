@@ -499,11 +499,15 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
     else:
         dry_ok = False
         dry_main = "不建议晾晒"
-        if adv["overcast"]:
+        # A314b：UV>=2 是直射硬证据，任何「无直射/日照不足」文案都不得出现，
+        # 即使天气码全 3（两源同阴时 reconcile 前提不成立）。判定层已否决
+        # overcast，这里对 sunny 分支再做一次 UV 否决，双保险。
+        uv_sun = adv.get("uv_max", 0) >= 2.0
+        if adv["overcast"] and not uv_sun:
             dry_sub = "全天阴天，无直射日照"
         elif adv["dark_wet"] or adv["rain_hours"] > 0:
             dry_sub = "白天有降水，容易返潮"
-        elif not adv["sunny"]:
+        elif not adv["sunny"] and not uv_sun:
             dry_sub = "云量偏多，日照不足"
         else:
             dry_sub = "湿度偏高，不易晾干"

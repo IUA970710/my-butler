@@ -543,7 +543,11 @@ def build_advice(pts):
     rh_noon = avg_range(pts, 11, 16, 2)
     codes = [p[5] for p in pts if 10 <= p[0] <= 15 and p[5] is not None]
     sunny = any(c in SUNNY_CODES for c in codes)
-    overcast = bool(codes) and all(c == 3 for c in codes)
+    # A314b（2026-12-22 复发）：UV>=2 是直射日照的硬证据（A314 已确立）。
+    # 天气码两源同为 3 时 reconcile 的「骑行有晴码」前提不成立 → 旧逻辑仍判
+    # overcast=True → 文案「全天阴天，无直射日照」与 UV 柱冲突。判定层必须
+    # 用 UV 否决 overcast，不能只靠同源纠偏（纠偏只覆盖两源不一致的场景）。
+    overcast = bool(codes) and all(c == 3 for c in codes) and uv_max < 2.0
     rain_hours = sum(1 for p in pts if p[5] is not None and p[5] >= RAIN_CODE and 7 <= p[0] < 19)
     dark_wet = any(p[5] is not None and p[5] >= RAIN_CODE and 10 <= p[0] <= 16 for p in pts)
     nmod_max = max([p[8] or 0 for p in pts if 7 <= p[0] < 19] or [0])

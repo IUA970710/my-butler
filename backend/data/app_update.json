@@ -1,8 +1,8 @@
 {
-  "versionCode": 150,
-  "versionName": "0.4.29",
+  "versionCode": 151,
+  "versionName": "0.4.30",
   "asset": "haodong.apk",
-  "sha256": "8ff4d947f4b8a42ac13aa97051bfd439b1be26055a781e5aa850ffc78e3425f4",
-  "size": 13015301,
-  "notes": "修复12:30任务再生全天阴天与UV柱冲突；判定/文案/计划三层UV否决+故障注入守卫"
+  "sha256": "ede46de770c0877251a7d8751d81e76c3f5cf47fdb4597035eae2c4892394177",
+  "size": 13015225,
+  "notes": "取消执行回执弹窗+通知栏+首页卡+执行动态；新增NoticeFilter单一真源+合同守卫15项；源头保留审计链"
 }

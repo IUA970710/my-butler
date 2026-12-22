@@ -1,8 +1,8 @@
 {
-  "versionCode": 167,
-  "versionName": "0.4.46",
+  "versionCode": 168,
+  "versionName": "0.4.47",
   "asset": "haodong.apk",
-  "sha256": "f5ca53fc8192cda2b7537223cbfc20e293a21f4175c2f96288fddc577b283e0d",
+  "sha256": "55f0ed036da9538938e703231cc0bc543407fca73bcac2caab9928d5d9d140a2",
   "size": 13164198,
-  "notes": "自动记账：HyperOS 下 rootInActiveWindow 指向桌面、event.source 仅底部 tab，改为从 windows 列表按包名选文本最全窗口根，六类页面与支付页同步受益"
+  "notes": "自动记账：真机取证支付宝H5金额节点深度35~45超过原采集上限20，放宽至深度64/1200节点并保留event.source候选，六类页面与支付页同步受益"
 }

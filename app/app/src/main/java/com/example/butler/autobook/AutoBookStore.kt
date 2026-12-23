@@ -163,7 +163,8 @@ object AutoBookStore {
         }
         return ExpenseStats(total, active.size,
             cat.toList().sortedByDescending { it.second }.toMap(),
-            acc.toList().sortedByDescending { it.second }.toMap())
+            acc.toList().sortedByDescending { it.second }.toMap(),
+            active.sortedByDescending { it.ts })
     }
 
     fun isServiceConnected(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SERVICE_UP, false)

@@ -570,15 +570,46 @@ class AutoBookRulesTest {
         // 真机美团外卖包名 takeoutnew，支付成功页与月付快照同包；月付付款必须记消费流水并扣减负债账户。
         val myAccounts = accounts + AccountRef("美团月付", -226.45, "信用账户（负债）")
         val lines = listOf(
-            "支付成功", "美团外卖", "商户：老乡鸡（中关村店）", "实付 ¥28.90", "付款方式：美团月付", "订单号 123456789"
+            "支付成功", "美团外卖", "商户：老乡鸡（中关村店）", "菜品：肥西老母鸡汤、米饭",
+            "实付 ¥28.90", "付款方式：美团月付", "订单号 123456789"
         )
         val r = AutoBookRules.analyze(lines, "com.sankuai.meituan.takeoutnew", myAccounts)
         assertTrue(r.ok)
         val tx = r.txn!!
         assertEquals(TxKind.EXPENSE, tx.kind)
         assertEquals(28.90, tx.amount, 0.001)
+        assertEquals("餐饮外卖", tx.category)
+        assertTrue(tx.merchant.contains("老乡鸡（中关村店）"))
+        assertTrue(tx.merchant.contains("肥西老母鸡汤"))
         assertEquals("美团月付", tx.fromAccount)
         assertEquals(listOf(BalanceDelta("美团月付", -28.90)), tx.deltas)
         assertEquals(-255.35, -226.45 + tx.deltas.first().delta, 0.001)
+    }
+
+    @Test
+    fun takeoutnewAlwaysClassifiedAsFoodEvenWithoutKeyword() {
+        val lines = listOf("支付成功", "实付 ¥21.00", "付款方式：中国银行储蓄卡", "全额抵扣 ¥5 神券")
+        val r = AutoBookRules.analyze(lines, "com.sankuai.meituan.takeoutnew", accounts)
+        assertTrue(r.ok)
+        assertEquals("餐饮外卖", r.txn!!.category)
+        assertEquals("中国银行储蓄卡", r.txn!!.fromAccount)
+    }
+
+    @Test
+    fun expenseStatsCarriesItemsForCategoryBreakdown() {
+        val mk = { amt: Double, cat: String, merchant: String ->
+            AutoTxn("id", 1L, "p", "a", "s", TxKind.EXPENSE, amt, merchant, cat, "花呗", "花呗",
+                listOf(BalanceDelta("花呗", -amt)), 90, "k", "e", false)
+        }
+        val st = AutoBookStore.expenseStats(listOf(
+            mk(28.90, "餐饮外卖", "老乡鸡 · 肥西老母鸡汤"),
+            mk(12.00, "餐饮外卖", "瑞幸咖啡"),
+            mk(100.00, "购物消费", "京东")
+        ), 1L)
+        assertEquals(140.90, st.total, 0.001)
+        assertEquals(3, st.items.size)
+        assertEquals(2, st.items.count { it.category == "餐饮外卖" })
+        assertEquals(40.90, st.byCategory["餐饮外卖"]!!, 0.001)
+        assertEquals(40.90 / 140.90 * 100.0, st.byCategory["餐饮外卖"]!! / st.total * 100.0, 0.001)
     }
 }

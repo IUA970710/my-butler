@@ -52,7 +52,8 @@ data class ExpenseStats(
     val total: Double = 0.0,
     val count: Int = 0,
     val byCategory: Map<String, Double> = emptyMap(),
-    val byAccount: Map<String, Double> = emptyMap()
+    val byAccount: Map<String, Double> = emptyMap(),
+    val items: List<AutoTxn> = emptyList()
 )
 
 /** 对单个账户的余额修正量（正=增加，负=减少）。 */

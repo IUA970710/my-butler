@@ -205,7 +205,8 @@ object AutoBookRules {
             TxKind.BALANCE_SYNC, TxKind.PROFIT_SNAPSHOT -> emptyList()
         }
 
-        val category = classify(joined, kind)
+        // 分类以屏幕文本为主、App 标签兜底：美团外卖即使支付页未写「外卖/美团」也稳定归入「餐饮外卖」。
+        val category = classify("$joined | ${profile.label}", kind)
         val evidence = joined.take(600)
         val dedupKey = dedupKey(packageName, kind, amount, fromAccount, toAccount, evidence)
         val txn = AutoTxn(
@@ -385,14 +386,42 @@ object AutoBookRules {
         return null
     }
 
+    private val DISH_NOISE = listOf(
+        "支付", "订单", "金额", "优惠", "红包", "配送", "运费", "包装", "合计", "实付", "付款",
+        "账户", "月付", "花呗", "白条", "发票", "评价", "退款", "备注", "预计", "送达", "商家",
+        "商户", "神券", "满减", "立减", "折扣", "余额", "银行", "信用卡", "交易", "状态", "编号"
+    )
+
     private fun extractMerchant(lines: List<String>, fallback: String): String {
+        var shop = ""
         for (line in lines) {
             val m = Regex("""(?:商户|收款方|商家|收款人|交易对方|商品名称|订单名称)\s*[:：]?\s*([^\s|]{2,30})""")
                 .find(line) ?: continue
             val v = m.groupValues[1].trim().trim('"', '「', '」')
-            if (v.isNotBlank() && !v.all { it.isDigit() }) return v
+            if (v.isNotBlank() && !v.all { it.isDigit() }) { shop = v; break }
         }
-        return fallback
+        val dish = extractDishSummary(lines.filterNot { shop.isNotBlank() && it.contains(shop) })
+        val parts = listOf(shop, dish).filter { it.isNotBlank() }
+        return if (parts.isEmpty()) fallback else parts.joinToString(" · ").take(60)
+    }
+
+    /** 同屏菜品/商品摘要：有明确标签或「菜名 ×N」才取，避免把优惠/券/金额误当吃了什么。 */
+    private fun extractDishSummary(lines: List<String>): String {
+        val out = mutableListOf<String>()
+        for (raw in lines) {
+            val line = raw.trim().take(80)
+            if (line.length < 2) continue
+            if (line.contains("¥") || line.contains("￥") || line.contains("元")) continue
+            if (NOISE_AMOUNT_LABELS.any { line.contains(it) }) continue
+            val m = Regex("""(?:菜品|餐品|商品(?:名称|详情|清单)?|点了)\s*[:：]?\s*(.{2,50})""").find(line)
+                ?: Regex("""^(.{2,24})\s*[x×]\s*\d+$""").find(line) ?: continue
+            val v = m.groupValues[1].trim().trim('"', '「', '」', '，', ',', '、').take(40)
+            if (v.isBlank() || v.all { it.isDigit() }) continue
+            if (DISH_NOISE.any { v.contains(it, true) }) continue
+            if (v !in out) out.add(v)
+            if (out.size >= 2) break
+        }
+        return out.joinToString("、")
     }
 
     private fun classify(joined: String, kind: TxKind): String {

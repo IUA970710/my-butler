@@ -326,3 +326,16 @@ def test_meituan_waimai_real_package_has_consumption_profile():
     snapshot = _s(AB / "AutoBookSnapshot.kt")
     assert 'SnapshotRule(\n            "com.sankuai.meituan.takeoutnew", "美团月付"' in snapshot
     assert '"美团月付" to "美团月付"' in rules
+
+
+def test_expense_stats_show_percentage_and_category_details():
+    """消费支出统计必须有占比百分比与按分类明细金额，餐饮商户/菜品进入流水商户字段。"""
+    models = _s(AB / "AutoBookModels.kt")
+    assert "val items: List<AutoTxn> = emptyList()" in models
+    store = _s(AB / "AutoBookStore.kt")
+    assert "active.sortedByDescending { it.ts }" in store
+    screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    assert '"%.1f%%"' in screen and "stats.items.filter { it.category == cat }" in screen
+    rules = _s(AB / "AutoBookRules.kt")
+    assert 'classify("$joined | ${profile.label}", kind)' in rules
+    assert "private fun extractDishSummary(" in rules

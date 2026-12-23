@@ -260,7 +260,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
 
             val stats = AutoBookStore.expenseStats(txns, System.currentTimeMillis(), statMonth)
             Section(t, "消费支出统计") {
-                Text("仅统计自动识别且未撤销的消费支出，不含转账、资产校准与手动账。",
+                Text("仅统计自动识别且未撤销的消费支出（不含转账、资产校准与手动账）；按分类显示占比与明细金额，餐饮外卖含商户/菜品。",
                     color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -285,14 +285,30 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 }
                 val maxCat = stats.byCategory.values.maxOrNull() ?: 1.0
                 stats.byCategory.forEach { (cat, v) ->
+                    val pct = if (stats.total > 0) v / stats.total * 100.0 else 0.0
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(cat, color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, modifier = Modifier.weight(1f))
-                        Box(Modifier.weight(1.4f).height(8.dp).background(t.Card, RoundedCornerShape(t.BtnRadius))) {
+                        Box(Modifier.weight(1.2f).height(8.dp).background(t.Card, RoundedCornerShape(t.BtnRadius))) {
                             Box(Modifier.fillMaxWidth(fraction = (v / maxCat).toFloat().coerceIn(0.02f, 1f))
                                 .height(8.dp).background(t.Acc, RoundedCornerShape(t.BtnRadius)))
                         }
-                        Text(t.money(v), color = t.Txt, fontSize = 11.sp, fontFamily = t.Font,
+                        Text("${t.money(v)} (${String.format(Locale.CHINA, "%.1f%%", pct)})",
+                            color = t.Txt, fontSize = 11.sp, fontFamily = t.Font,
                             modifier = Modifier.padding(start = 8.dp))
+                    }
+                    val catItems = stats.items.filter { it.category == cat }
+                    catItems.take(4).forEach { item ->
+                        val fmtItem = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(item.ts))
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("$fmtItem · ${item.merchant.take(30)}", color = t.Sub,
+                                fontSize = 10.sp, fontFamily = t.Font, modifier = Modifier.weight(1f))
+                            Text(t.money(item.amount), color = t.Txt, fontSize = 10.sp, fontFamily = t.Font)
+                        }
+                    }
+                    if (catItems.size > 4) {
+                        Text("另有 ${catItems.size - 4} 笔见下方自动流水", color = t.Sub,
+                            fontSize = 10.sp, fontFamily = t.Font, modifier = Modifier.padding(start = 8.dp))
                     }
                 }
                 if (stats.byAccount.isNotEmpty()) {

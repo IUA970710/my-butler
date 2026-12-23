@@ -4,6 +4,7 @@
     android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews|flagReportViewIds"
     android:accessibilityFeedbackType="feedbackGeneric|feedbackSpoken"
     android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
     android:canPerformGestures="false"
     android:notificationTimeout="100"
     android:settingsActivity="com.example.butler.ui.AutoBookSettingsActivity"

@@ -11,8 +11,10 @@ android {
         applicationId = "com.example.butler"
         minSdk = 24
         targetSdk = 35
-        versionCode = 201
-        versionName = "0.4.80"
+        versionCode = 202
+        versionName = "0.4.81"
+        // 离线中文 OCR 原生库按 ABI 打包；本项目真机为 arm64，只保留 arm64-v8a，避免 APK 多出 28MB 无用 ABI。
+        ndk { abiFilters += "arm64-v8a" }
         // GitHub 只读 token 与仓库，构建时由 CI 从 Secret 注入；默认空，APP 内可手动配置
         buildConfigField("String", "GITHUB_TOKEN", "\"${project.findProperty("githubToken") ?: ""}\"")
         buildConfigField("String", "GITHUB_REPO", "\"${project.findProperty("githubRepo") ?: "IUA970710/my-butler"}\"")
@@ -72,6 +74,8 @@ dependencies {
     implementation("com.squareup.retrofit2:retrofit:2.11.0")
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
     implementation("androidx.webkit:webkit:1.11.0")
+    // 自绘页面（Taro Canvas/View）无无障碍文本时的本机离线 OCR：中文模型随 APK 捆绑，不依赖 GMS/网络。
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // A152 截图测试（预览由代码渲染，根治手绘预览≠实机）。

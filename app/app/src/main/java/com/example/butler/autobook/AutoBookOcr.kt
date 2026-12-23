@@ -1,0 +1,221 @@
+package com.example.butler.autobook
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Display
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 自绘页面（Taro 等把文字画在 View/Canvas 上，无障碍树读不到文本）的离线读屏兜底。
+ *
+ * 两条系统/本机能力：AccessibilityService.takeScreenshot（API 30+，无录屏授权弹窗，
+ * Android 14+ 优先按窗口截图避开自身悬浮胶囊）+ 本机 ML Kit 中文捆绑模型 OCR。
+ * 红线：截图与识别结果只在内存中流转，不落盘、不联网、不模拟点击；只在白名单包触发。
+ */
+object AutoBookOcr {
+    const val JD_PKG = "com.jingdong.app.mall"
+    /**
+     * 外卖平台白名单（按包名，不绑定单个商家/菜品/订单）：页面正常暴露文字时不触发，
+     * 仅当无障碍树读不到文本（<3 行）才走截图 OCR，因此对所有订单通用。
+     */
+    private val SUPPORTED = setOf(
+        JD_PKG, "com.jd.jdtakeout",
+        "com.sankuai.meituan.takeoutnew", "com.meituan.waimai", "com.sankuai.meituan",
+        "me.ele", "com.ele.me"
+    )
+
+    private const val MIN_GAP_MS = 2000L
+    private const val TIMEOUT_MS = 2600L
+    private const val RETRY_GAP_MS = 500L
+
+    private val main = Handler(Looper.getMainLooper())
+    private val shotExec: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "butler-shot").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
+    }
+    private val ocrExec: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "butler-ocr").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
+    }
+    private val client: TextRecognizer by lazy {
+        TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+    }
+    private val ocrBusy = AtomicBoolean(false)
+
+    private var active: Request? = null
+    private var lastShotAt = 0L
+    private var lastKey = ""
+    private var lastHash = 0L
+
+    fun isSupported(pkg: String): Boolean = pkg in SUPPORTED
+
+    /** 请求一帧识别；结果回调在 OCR 线程，回调为空列表表示本帧没有可用文本。 */
+    fun request(
+        service: AccessibilityService,
+        pkg: String,
+        windowId: Int,
+        onResult: (List<String>) -> Unit,
+        onError: (String) -> Unit = {}
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isSupported(pkg)) return
+        val req = Request(pkg, windowId, onResult, onError)
+        synchronized(this) {
+            if (active != null) return
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastShotAt < MIN_GAP_MS) return
+            lastShotAt = now
+            active = req
+        }
+        req.timeout = Runnable { finish(req, null) }
+        main.postDelayed(req.timeout, TIMEOUT_MS)
+        shoot(service, req, useWindow = Build.VERSION.SDK_INT >= 34 && windowId > 0, retry = 0)
+    }
+
+    private class Request(
+        val pkg: String,
+        val windowId: Int,
+        val onResult: (List<String>) -> Unit,
+        val onError: (String) -> Unit
+    ) {
+        val done = AtomicBoolean(false)
+        lateinit var timeout: Runnable
+        var error: String = ""
+    }
+
+    private fun finish(req: Request, bmp: Bitmap?) {
+        if (!req.done.compareAndSet(false, true)) {
+            bmp?.recycle()
+            return
+        }
+        main.removeCallbacks(req.timeout)
+        synchronized(this) { if (active === req) active = null }
+        if (bmp == null) {
+            req.onError(req.error.ifEmpty { "截图超时" })
+            return
+        }
+        if (!ocrBusy.compareAndSet(false, true)) {
+            bmp.recycle()
+            req.onError("OCR忙")
+            return
+        }
+        ocrExec.execute {
+            var handedOff = false
+            try {
+                val hash = frameHash(bmp)
+                val key = "${req.pkg}|${req.windowId}"
+                if (hash == lastHash && key == lastKey) return@execute
+                val task = client.process(InputImage.fromBitmap(bmp, 0))
+                task.addOnCompleteListener(ocrExec) { t ->
+                    try {
+                        if (t.isSuccessful) {
+                            lastHash = hash
+                            lastKey = key
+                            req.onResult(linesOf(t.result))
+                        } else {
+                            req.onError("识别失败")
+                        }
+                    } catch (_: Throwable) {
+                        req.onError("识别异常")
+                    } finally {
+                        bmp.recycle()
+                        ocrBusy.set(false)
+                    }
+                }
+                handedOff = true
+            } catch (_: Throwable) {
+                req.onError("处理异常")
+            } finally {
+                if (!handedOff) {
+                    bmp.recycle()
+                    ocrBusy.set(false)
+                }
+            }
+        }
+    }
+
+    private fun shoot(service: AccessibilityService, req: Request, useWindow: Boolean, retry: Int) {
+        val cb = object : AccessibilityService.TakeScreenshotCallback {
+            override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                finish(req, toBitmap(result))
+            }
+
+            override fun onFailure(errorCode: Int) {
+                req.error = "截图失败($errorCode)"
+                if (errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && retry < 1) {
+                    main.postDelayed({
+                        if (!req.done.get()) shoot(service, req, useWindow, retry + 1)
+                    }, RETRY_GAP_MS)
+                    return
+                }
+                val windowGone = errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_WINDOW ||
+                    errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR
+                if (useWindow && windowGone) {
+                    shoot(service, req, useWindow = false, retry = 0)
+                } else {
+                    finish(req, null)
+                }
+            }
+        }
+        try {
+            if (useWindow) service.takeScreenshotOfWindow(req.windowId, shotExec, cb)
+            else service.takeScreenshot(Display.DEFAULT_DISPLAY, shotExec, cb)
+        } catch (_: Throwable) {
+            if (useWindow) shoot(service, req, useWindow = false, retry = 0) else finish(req, null)
+        }
+    }
+
+    private fun toBitmap(result: AccessibilityService.ScreenshotResult): Bitmap? {
+        val hb = try { result.hardwareBuffer } catch (_: Throwable) { null } ?: return null
+        return try {
+            val hw = Bitmap.wrapHardwareBuffer(hb, result.colorSpace)
+            hw?.copy(Bitmap.Config.ARGB_8888, false)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { hb.close() } catch (_: Throwable) { }
+        }
+    }
+
+    private fun linesOf(text: com.google.mlkit.vision.text.Text): List<String> {
+        // ML Kit 的 block 输出不保证屏幕阅读顺序；按边界框 top→left 排序，还原自上而下、同行从左到右。
+        val rows = ArrayList<Triple<Int, Int, String>>(32)
+        for (block in text.textBlocks) {
+            for (line in block.lines) {
+                val s = line.text.trim()
+                if (s.isEmpty()) continue
+                val box = line.boundingBox
+                rows.add(Triple(box?.top ?: Int.MAX_VALUE, box?.left ?: Int.MAX_VALUE, s))
+            }
+        }
+        rows.sortWith(compareBy<Triple<Int, Int, String>> { it.first }.thenBy { it.second })
+        return rows.map { it.third }
+    }
+
+    /** 画面指纹（16×24 网格采样）：同帧不重复 OCR；仅用于跳过无变化画面，不保存任何像素。 */
+    private fun frameHash(bmp: Bitmap): Long {
+        val w = bmp.width
+        val h = bmp.height
+        if (w <= 0 || h <= 0) return 0L
+        val stepX = (w / 16).coerceAtLeast(1)
+        val stepY = (h / 24).coerceAtLeast(1)
+        var hash = 1125899906842597L
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                hash = hash * 31 + (bmp.getPixel(x, y) and 0x00FFFFFF)
+                x += stepX
+            }
+            y += stepY
+        }
+        return hash
+    }
+}

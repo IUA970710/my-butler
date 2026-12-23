@@ -410,3 +410,39 @@ def test_eastmoney_total_asset_guard_against_securities_value():
     assert "eastmoneyTransientLayoutDoesNotPairSecuritiesValueWithTotalAssetLabel" in test
     assert "eastmoneyTotalAssetRejectedWhenInconsistentWithComponents" in test
     assert "eastmoneyTotalAssetAcceptedWhenConsistentWithComponents" in test
+
+
+def test_self_drawn_page_ocr_fallback_is_on_device_and_memory_only():
+    """Taro 自绘页无无障碍文本时：仅无障碍截图 + 本机离线 OCR，不落盘、不录屏、不联网。"""
+    xml = _s(ROOT / "app/app/src/main/res/xml/auto_book_service.xml")
+    assert 'android:canTakeScreenshot="true"' in xml
+    assert 'canPerformGestures="false"' in xml
+    gradle = _s(ROOT / "app/app/build.gradle.kts")
+    assert 'com.google.mlkit:text-recognition-chinese:16.0.1' in gradle
+    ocr = _s(AB / "AutoBookOcr.kt")
+    assert 'takeScreenshotOfWindow' in ocr and 'takeScreenshot(Display.DEFAULT_DISPLAY' in ocr
+    assert 'ChineseTextRecognizerOptions' in ocr
+    assert 'ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT' in ocr
+    assert 'hardwareBuffer' in ocr and 'hb.close()' in ocr
+    assert '.recycle()' in ocr
+    assert 'InputImage.fromBitmap' in ocr
+    for banned in ("MediaProjection", "createScreenCaptureIntent", "FileOutputStream", "filesDir",
+                   "cacheDir", "openFileOutput", "Bitmap.CompressFormat", ".compress(",
+                   "NotificationListenerService", "performAction", "performGlobalAction",
+                   "HttpURLConnection", "OkHttpClient", "Retrofit", "Socket("):
+        assert banned not in ocr, f"OCR 兜底不应包含 {banned}"
+    svc = _s(AB / "AutoBookService.kt")
+    assert 'AutoBookOcr.isSupported(probe.pkg)' in svc and 'requestOcrEta(probe.pkg' in svc
+    assert 'AutoBookOcr.request(' in svc
+
+
+def test_ocr_fallback_is_generic_for_future_delivery_orders():
+    """不能写死这一单：多平台白名单 + 通用版式规则，生产代码不得出现该单店名/菜名/时间。"""
+    ocr = _s(AB / "AutoBookOcr.kt")
+    for pkg in ("com.jingdong.app.mall", "com.sankuai.meituan.takeoutnew", "me.ele"):
+        assert pkg in ocr, f"OCR 白名单缺少外卖平台 {pkg}"
+    eta = _s(AB / "AutoBookDeliveryEta.kt")
+    for hardcoded in ("示例面馆", "招牌烩面", "示例店", "鸡蛋炒手擀面", "麻油", "18:49", "15.99"):
+        assert hardcoded not in eta, f"送达解析不得写死本单内容: {hardcoded}"
+    assert 'extractJdShopDish(' in eta and '进店' in eta and 'JD_ANCHORS' in eta
+    assert 'supports(pkg: String)' in eta

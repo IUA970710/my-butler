@@ -394,10 +394,17 @@ class AutoBookService : AccessibilityService() {
                 trace("过期抓取丢弃", "${probe.pkg} parse")
                 return@execute
             }
+            // 外卖 App 的自绘页面（Taro 把文字画在 View 上）：无障碍树不足 3 行时并行走本机截图 OCR，
+            // 按通用版式规则识别任意订单的店名/菜品/预计送达，不绑定具体商家或订单。
+            if (AutoBookOcr.isSupported(probe.pkg) && captureLines.size < 3) {
+                requestOcrEta(probe.pkg, probe.windowId)
+            }
             if (captureLines.isEmpty()) {
                 val diag = try { " cls=${root?.className} kids=${root?.childCount}" } catch (_: Exception) { "" }
                 trace("窗口无节点", "${probe.pkg} root=$rootPkg$diag")
-                recordSkippedOnce(probe.pkg, "未读到窗口节点（App 可能屏蔽无障碍或页面为空白）", "")
+                if (!AutoBookOcr.isSupported(probe.pkg)) {
+                    recordSkippedOnce(probe.pkg, "未读到窗口节点（App 可能屏蔽无障碍或页面为空白）", "")
+                }
                 return@execute
             }
             val lines = captureLines.map { it.text }
@@ -475,13 +482,37 @@ class AutoBookService : AccessibilityService() {
         }
     }
 
+    /** 自绘页面无无障碍文本时的离线 OCR 兜底：只取送达/菜品等订单信息，截图与文字均不落盘。 */
+    private fun requestOcrEta(pkg: String, windowId: Int) {
+        AutoBookOcr.request(this, pkg, windowId, onResult = { lines ->
+            if (lines.isEmpty()) return@request
+            worker.execute {
+                trace("OCR文本", lines.joinToString(" | ").take(120))
+                observeDeliveryEta(pkg, lines)
+            }
+        }, onError = { err ->
+            trace("OCR未完成", "$pkg $err")
+        })
+    }
+
     /** 观察外卖订单页：记录预计送达时间到本机并常驻胶囊，同时把店名/菜品回填到最近一笔消费流水。 */
     private fun observeDeliveryEta(pkg: String, lines: List<String>) {
-        if (pkg != AutoBookDeliveryEta.MEITUAN_PKG) return
+        if (!AutoBookDeliveryEta.supports(pkg)) return
         val now = System.currentTimeMillis()
-        val eta = AutoBookDeliveryEta.parse(lines, now, pkg) ?: return
-        HealthHooks.onMealDetected(eta.shop, eta.dish, eta.etaAtMs, pkg)
-        AutoBookStore.attachMerchantToRecentTxn(this, pkg, eta.shop, eta.dish)
+        // 订单详情页可能只露出中段（用户下滑后看菜品，首屏不再含预计送达）：先取本屏字段，再与有效胶囊合并。
+        val partial = AutoBookDeliveryEta.parseOrder(lines, now, pkg) ?: run {
+            trace("OCR未匹配订单", "$pkg ${lines.size}行")
+            return
+        }
+        val eta = AutoBookDeliveryEta.mergePartial(AutoBookStore.loadEta(this), pkg, partial, now)
+        if (eta.shop.isNotBlank() || eta.dish.isNotBlank()) {
+            if (eta.etaAtMs > 0L) HealthHooks.onMealDetected(eta.shop, eta.dish, eta.etaAtMs, pkg)
+            AutoBookStore.attachMerchantToRecentTxn(this, pkg, eta.shop, eta.dish)
+        }
+        if (eta.etaAtMs <= 0L) {
+            trace("订单信息已识别", "$pkg ${eta.shop} · ${eta.dish}".take(100))
+            return
+        }
         val key = etaKey(eta)
         if (dismissedEtaKey == key) return
         dismissedEtaKey = null

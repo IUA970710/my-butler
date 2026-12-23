@@ -1,8 +1,8 @@
 {
-  "versionCode": 182,
-  "versionName": "0.4.61",
+  "versionCode": 183,
+  "versionName": "0.4.62",
   "asset": "haodong.apk",
-  "sha256": "e8ba098d05772209a0dc55d7a083fd0b19c30f73fe566f4955b66ee19c36ace3",
-  "size": 13180754,
-  "notes": "修复天气日报新鲜度、执行概览连续不宜误报、农历日期换行"
+  "sha256": "4db4783c90e681cca5e271da7d7dc522daa23ba165f06bcf625a7ceeb95bf486",
+  "size": 13180662,
+  "notes": "回执停留改为1.5秒；东方财富仅在A股非交易时段（午休/收盘后/周末）抓取校准，避免交易时段实时价格变动反复落账"
 }

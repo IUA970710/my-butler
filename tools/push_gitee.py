@@ -44,6 +44,19 @@ def api(method, path, token, payload=None, timeout=60):
         return e.code, body
 
 
+def list_releases(token, per_page=100):
+    """分页拉全量 releases（Gitee 按创建时间升序，最新 tag 在末页）。"""
+    out = []
+    for page in range(1, 10):
+        code, part = api("GET", "/releases?page=%d&per_page=%d" % (page, per_page), token)
+        if code not in (200, 201) or not isinstance(part, list) or not part:
+            break
+        out.extend(part)
+        if len(part) < per_page:
+            break
+    return out
+
+
 def upload_asset(release_id, apk_path, token, timeout=180):
     """Gitee attach_files 上传：multipart/form-data，字段名 file。"""
     boundary = "----haodongBoundary7MA4YWxk"
@@ -94,11 +107,8 @@ def main():
     tag = f"v{args.version_code}"
 
     # 1. 列出 releases，删掉同 tag 的旧 release（同版本重复构建可覆盖）
-    code, rels = api("GET", "/releases", token)
-    if code not in (200, 201):
-        print(f"ERROR: 列 releases 失败 HTTP={code} {rels}", file=sys.stderr)
-        return 1
-    for rel in rels if isinstance(rels, list) else []:
+    rels = list_releases(token)
+    for rel in rels:
         if rel.get("tag_name") == tag:
             dc, _ = api("DELETE", f"/releases/{rel['id']}", token)
             print(f"[gitee] 删除旧 release {tag} id={rel['id']} HTTP={dc}", flush=True)

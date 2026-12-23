@@ -27,7 +27,7 @@ import urllib.request
 import zipfile
 
 from _common import APK_ASSET_NAME, make_logger, gitee_token
-from push_gitee import api, upload_asset
+from push_gitee import api, list_releases, upload_asset
 
 log = make_logger("publish_gitee")
 DEFAULT_APK = "apk/hengxu/衡序.apk"
@@ -73,9 +73,7 @@ def main(argv=None):
 
     tag = "v%d" % a.version_code
     # 分页拉全量，避免 tag 靠后时误判"不存在"
-    st, rels = api("GET", "/releases?per_page=100", tok)
-    if st not in (200, 201) or not isinstance(rels, list):
-        raise RuntimeError("列 releases 失败 HTTP=%s %s" % (st, str(rels)[:120]))
+    rels = list_releases(tok)
     for rel in rels:
         if rel.get("tag_name") == tag:
             dc, _ = api("DELETE", "/releases/%s" % rel["id"], tok)

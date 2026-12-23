@@ -708,4 +708,28 @@ class AutoBookRulesTest {
         assertNotNull("分项一致的总资产应正常校准", sync)
         assertEquals(232921.67, sync!!.amount, 0.001)
     }
+
+    @Test
+    fun jdPaySuccessWithChannelPrefixAndRecommendedProductPrices() {
+        // 真机 18:10 京东支付成功页：白条付款¥15.99 与下方推荐商品 ¥244 / ¥417.92 同屏，不得判金额歧义。
+        val lines = listOf(
+            "返回", "支付成功", "回首页", "白条付款¥15.99", "查看订单",
+            "已省0.81元，剩余26张可用", "去预订", "下单抽抽乐", "恭喜你，抽中3项奖励",
+            "满15减10", "立即兑奖", "满35减10", "超级餐补券", "立即使用",
+            "满30减8", "¥244", "到手价", "已售5000+", "¥417.92"
+        )
+        val r = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        assertEquals(15.99, r.txn!!.amount, 0.001)
+        assertEquals("京东白条", r.txn!!.fromAccount)
+        assertEquals(TxKind.EXPENSE, r.txn!!.kind)
+    }
+
+    @Test
+    fun channelPayPrefixIsActualAmountAmidOtherCurrencyLines() {
+        val lines = listOf("支付成功", "微信零钱支付¥28.50", "到手价", "¥199", "满减券¥5")
+        val r = AutoBookRules.analyze(lines, "com.tencent.mm", accounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        assertEquals(28.50, r.txn!!.amount, 0.001)
+    }
 }

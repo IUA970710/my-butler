@@ -48,6 +48,8 @@ import com.example.butler.notify.LocalReminder
 import com.example.butler.notify.Notifier
 import com.example.butler.notify.PollWorker
 import com.example.butler.notify.WeatherRecheckScheduler
+import com.example.butler.ui.AutoBookA11yGuard
+import com.example.butler.ui.accessibilitySettingsIntent
 import com.example.butler.ui.CloudTaskEditScreen
 import com.example.butler.ui.FinanceScreen
 import com.example.butler.ui.GoldScreen
@@ -630,6 +632,14 @@ class MainActivity : ComponentActivity() {
                 },
                 onDismiss = { Preferences.markPushGuideShown(this@MainActivity); showPushGuide = false }
             )
+        }
+        // A200：系统剥离无障碍后前台醒目提示，一键跳系统无障碍设置（不静默失效）。
+        AutoBookA11yGuard(this@MainActivity, startupFlowDone.value && !showPushGuide, resumeSignal.value) {
+            try {
+                startActivity(accessibilitySettingsIntent())
+            } catch (_: Exception) {
+                Toast.makeText(this@MainActivity, "请前往系统设置 > 无障碍 > 衡序开启", Toast.LENGTH_LONG).show()
+            }
         }
         } // Box
     }

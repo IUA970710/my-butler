@@ -236,6 +236,9 @@ object AutoBookRules {
     /** 优惠/减免行拆成独立节点时的负号金额，如「支付优惠」+「-¥0.01」。 */
     private val NEGATIVE_AMOUNT_RX = Regex("""[-−–—]\s*[¥￥$]""")
 
+    /** 渠道直付句式：「白条付款¥15.99」「微信支付¥28.50」，等同于实付口径。 */
+    private val CHANNEL_PAY_AMOUNT_RX = Regex("""(?:付款|支付|扣款|扣费)\s*[¥￥]\s*\d""")
+
     /** 判断行是否只是优惠/减免标签（用于跨行金额归组）。 */
     private fun isNoiseLine(line: String): Boolean = NOISE_AMOUNT_LABELS.any { line.contains(it) }
 
@@ -252,8 +255,10 @@ object AutoBookRules {
             val order = ORDER_AMOUNT_LABELS.any { line.contains(it) }
             val currency = line.contains("¥") || line.contains("￥") || line.contains("CNY", true) || line.contains("RMB", true)
             val weak = line.contains("金额") || line.contains("元")
+            val channelPay = CHANNEL_PAY_AMOUNT_RX.containsMatchIn(line)
             val tier = when {
                 actual && !noise -> 4
+                channelPay && !noise -> 4
                 order && !noise -> 3
                 currency && !noise -> 2
                 weak && !noise && line.contains('.') -> 1

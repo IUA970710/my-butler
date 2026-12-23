@@ -61,3 +61,26 @@ def test_app_self_check_reads_global_switch_and_component_list():
     assert "fun isEnabled(" in src
     screen = SCREEN.read_text(encoding="utf-8")
     assert "AutoBookService.isEnabled(ctx)" in screen
+
+
+def test_install_entry_restores_a11y_after_adb_install():
+    """统一安装入口必须在 adb install -r 后自动恢复并核验无障碍，避免两边发版各自漏掉。"""
+    installer = TOOLS / "install_release.py"
+    assert installer.exists(), "缺少统一安装入口 tools/install_release.py"
+    src = installer.read_text(encoding="utf-8")
+    assert "install", "-r" in src or '"-r"' in src
+    assert "ensure_a11y" in src and "restore(" in src
+    handover = ROOT / "docs/自动记账_子任务交接.md"
+    assert "install_release.py" in handover.read_text(encoding="utf-8")
+
+
+def test_app_foreground_guard_alerts_when_service_disabled():
+    """App 前台必须读真实无障碍状态，被剥离时醒目提示并可一键跳系统无障碍设置。"""
+    guard = ROOT / "app/app/src/main/java/com/example/butler/ui/AutoBookA11yGuard.kt"
+    assert guard.exists(), "缺少前台自检提示 AutoBookA11yGuard.kt"
+    src = guard.read_text(encoding="utf-8")
+    assert "AutoBookService.isEnabled(" in src
+    assert "ACTION_ACCESSIBILITY_SETTINGS" in src
+    main = ROOT / "app/app/src/main/java/com/example/butler/MainActivity.kt"
+    assert "AutoBookA11yGuard(" in main.read_text(encoding="utf-8")
+    assert len(main.read_text(encoding="utf-8").splitlines()) <= 650, "MainActivity 超 650 行门禁"

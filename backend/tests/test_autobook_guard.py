@@ -366,3 +366,36 @@ def test_delivery_eta_island_persistent_and_shop_dish_backfill():
     assert "KEY_ETA" in store and "attachMerchantToRecentTxn" in store
     screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
     assert "送达时间灵动岛（顶部常驻）" in screen
+
+
+def test_health_contracts_prewired_local_only_and_noop():
+    """饮食训练提醒 P1 预埋：独立本机存储、四个可插拔接口、自动记账只读钩子，默认零副作用。"""
+    hdir = KT / "health"
+    models = _s(hdir / "HealthModels.kt")
+    store = _s(hdir / "HealthStore.kt")
+    contracts = _s(hdir / "HealthContracts.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    test = _s(ROOT / "app/app/src/test/java/com/example/butler/health/HealthContractsTest.kt")
+    # 全部仅存本机、不进云同步、不监听通知栏、不模拟点击
+    assert 'PREF = "butler_health_v1"' in store
+    assert "import com.example.butler.CloudSync" not in store
+    assert "import com.example.butler.data.CloudData" not in store
+    assert "NotificationListener" not in store
+    assert "performAction(" not in svc and "performGlobalAction(" not in svc
+    # 11 个契约 key 与统一同款键
+    for k in ("body_profile", "food_library", "supplement_library", "nutrition_targets",
+              "meal_entries", "estimate_cache", "supplement_logs", "workout_plans",
+              "workout_logs", "device_vitals", "reminder_state"):
+        assert 'KEY_' in store and f'"{k}"' in store
+    assert "fun dishKey(shop: String, dish: String)" in models
+    assert "NutritionPrecision" in models and "CALIBRATED" in models
+    # 四个可插拔接口与默认 NO-OP
+    assert "interface NutritionEstimator" in contracts and "interface WorkoutCalorieEstimator" in contracts
+    assert "interface DeviceDataProvider" in contracts and "interface ReminderSink" in contracts
+    assert "NoOpNutritionEstimator" in contracts and "NoOpReminderSink" in contracts
+    assert "fun supplementReminderAt(etaAtMs: Long): Long = etaAtMs + 30 * 60_000L" in contracts
+    # 自动记账只读钩子（默认监听器为空，零副作用）
+    assert "import com.example.butler.health.HealthHooks" in svc
+    assert "HealthHooks.onMealDetected(" in svc and "HealthHooks.onExpenseCommitted(" in svc
+    assert "mealDetectedListener" in contracts and "expenseCommittedListener" in contracts
+    assert "HealthContractsTest" in test and "calibratedMealReuseAndEstimateCache" in test

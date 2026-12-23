@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.math.abs
 import com.example.butler.data.AssetStore
+import com.example.butler.health.HealthHooks
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -472,6 +473,7 @@ class AutoBookService : AccessibilityService() {
         if (pkg != AutoBookDeliveryEta.MEITUAN_PKG) return
         val now = System.currentTimeMillis()
         val eta = AutoBookDeliveryEta.parse(lines, now, pkg) ?: return
+        HealthHooks.onMealDetected(eta.shop, eta.dish, eta.etaAtMs, pkg)
         AutoBookStore.attachMerchantToRecentTxn(this, pkg, eta.shop, eta.dish)
         val key = etaKey(eta)
         if (dismissedEtaKey == key) return
@@ -506,6 +508,7 @@ class AutoBookService : AccessibilityService() {
     private fun commitNow(txn: AutoTxn, dText: String, useOverlay: Boolean) {
         val res = AutoBookStore.commit(this, txn)
         if (res.committed) {
+            HealthHooks.onExpenseCommitted(txn.id, txn.packageName, txn.amount, txn.merchant)
             if (useOverlay) {
                 overlay?.showReceipt("✓ 衡序已记账 ¥${money(txn.amount)}", "$dText · ${txn.category}", txn.id)
             } else if (txn.kind == TxKind.PROFIT_SNAPSHOT) {

@@ -124,7 +124,12 @@ object AutoBookRules {
 
     /** 分类仅用于流水展示与检索，不改动 AssetStore 分组。 */
     private val CATEGORY_RULES: List<Pair<String, List<String>>> = listOf(
-        "餐饮外卖" to listOf("外卖", "美团", "饿了么", "餐饮", "餐厅", "饭店", "咖啡", "奶茶", "肯德基", "麦当劳", "星巴克"),
+        "餐饮外卖" to listOf(
+            "外卖", "美团", "饿了么", "餐饮", "餐厅", "饭店", "菜馆", "饭馆", "食堂", "小吃", "快餐", "夜宵",
+            "面馆", "粉面", "拉面", "烩面", "汤粉", "米粉", "米线", "螺蛳粉", "炒饭", "盖饭", "饺子", "馄饨",
+            "包子", "烧烤", "火锅", "麻辣烫", "冒菜", "汉堡", "炸鸡", "披萨", "寿司", "粥铺", "奶茶", "咖啡",
+            "茶饮", "烘焙", "甜品", "肯德基", "麦当劳", "星巴克"
+        ),
         "交通出行" to listOf("打车", "滴滴", "地铁", "公交", "高铁", "机票", "火车", "加油", "停车", "共享单车"),
         "购物消费" to listOf("京东", "淘宝", "天猫", "拼多多", "超市", "商城", "便利店", "服饰", "数码"),
         "生活缴费" to listOf("水电", "燃气", "话费", "宽带", "物业", "学费", "房租"),
@@ -460,6 +465,13 @@ object AutoBookRules {
         }
         return if (kind == TxKind.INCOME) "其他收入" else "其他支出"
     }
+
+    /**
+     * 支付结果页常只有渠道名（如「京东」），OCR 从订单页补回商户/菜品后才暴露餐饮属性。
+     * 用合并后的商户重算分类，渠道名不再压过餐饮信号；非餐饮商户保持原分类。
+     */
+    fun reclassifyWithMerchant(txn: AutoTxn, merchant: String): String =
+        classify("${txn.evidence} | $merchant | ${txn.appName} | ${txn.merchant}", txn.kind)
 
     private fun dedupKey(
         packageName: String, kind: TxKind, amount: Double,

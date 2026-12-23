@@ -8,6 +8,7 @@
 4) 落账必须过去重与"账户已存在"校验，撤销必须写回反向 delta；
 5) 财务入口只是新增按钮 + ON_RESUME 刷新，既有 5 页 Pager / 报告组 / 键盘零改动。
 """
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -446,3 +447,26 @@ def test_ocr_fallback_is_generic_for_future_delivery_orders():
         assert hardcoded not in eta, f"送达解析不得写死本单内容: {hardcoded}"
     assert 'extractJdShopDish(' in eta and '进店' in eta and 'JD_ANCHORS' in eta
     assert 'supports(pkg: String)' in eta
+
+
+def test_expense_category_reclassified_on_ocr_merchant_backfill():
+    """OCR 补回餐饮商户后，渠道名（京东等）不得压过餐饮信号；非餐饮商户保持原分类。"""
+    rules = _s(AB / "AutoBookRules.kt")
+    assert 'fun reclassifyWithMerchant(' in rules
+    assert '"面馆"' in rules and '"牛肉面"' not in rules  # 通用业态词，不写死具体商户
+    store = _s(AB / "AutoBookStore.kt")
+    assert 'AutoBookRules.reclassifyWithMerchant(t, merged)' in store
+
+
+def test_expense_stats_color_categories_without_colored_text():
+    """参照微信/Apple Card 成熟记账：类目色只用于色点/进度条/明细竖条，文字与数值保持中性色。"""
+    screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    assert 'private object CategoryColors' in screen
+    colors = re.findall(r'"[^"]+" to Color\(0xFF[0-9A-F]{6}\)', screen)
+    assert len(colors) >= 8 and len(set(colors)) == len(colors), "类目色必须一类一色且无重复"
+    assert 'background(catColor, RoundedCornerShape(t.BtnRadius))' in screen
+    assert 'background(catColor, RoundedCornerShape(50))' in screen
+    assert 'CategoryColors.of(tx.category)' in screen
+    # 分类名与明细金额仍用中性文字色，颜色不单独传意
+    assert 'Text(cat, color = t.Txt' in screen
+    assert 'Text("${t.money(v)} (${String.format(Locale.CHINA, "%.1f%%", pct)})",\n                            color = t.Txt' in screen

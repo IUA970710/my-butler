@@ -180,7 +180,19 @@ object AutoBookStore {
     }
 
     fun loadTxns(ctx: Context): List<AutoTxn> = synchronized(LOCK) {
-        parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
+        val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
+        // 历史流水迁移：OCR 补回商户后才暴露餐饮属性时，一次性纠正分类（幂等，仅写入变化的账本）。
+        val fixed = txns.map { t ->
+            if (t.kind == TxKind.EXPENSE && !t.revoked) {
+                val cat = AutoBookRules.reclassifyWithMerchant(t, t.merchant)
+                if (cat != t.category) t.copy(category = cat) else t
+            } else t
+        }
+        if (fixed != txns) {
+            prefs(ctx).edit().putString(KEY_TXNS, serializeTxns(fixed)).apply()
+            bumpRevision(ctx)
+            fixed
+        } else txns
     }
 
     fun loadSkipped(ctx: Context): List<SkippedEvent> = synchronized(LOCK) {
@@ -263,7 +275,9 @@ object AutoBookStore {
         if (idx < 0) return@synchronized false
         val target = txns[idx]
         if (target.merchant.contains(" · ") || target.merchant == merged) return@synchronized false
-        val next = txns.mapIndexed { i, t -> if (i == idx) t.copy(merchant = merged) else t }
+        val next = txns.mapIndexed { i, t ->
+            if (i == idx) t.copy(merchant = merged, category = AutoBookRules.reclassifyWithMerchant(t, merged)) else t
+        }
         prefs(ctx).edit().putString(KEY_TXNS, serializeTxns(next)).apply()
         bumpRevision(ctx)
         true

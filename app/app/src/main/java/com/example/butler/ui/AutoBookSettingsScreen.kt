@@ -36,6 +36,22 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** 消费类目识别色：深色底专用，低饱和中明度，只用于色点/进度条/明细竖条，正文一律保持中性文字色。 */
+private object CategoryColors {
+    private val MAP = mapOf(
+        "餐饮外卖" to Color(0xFFF28B5C),
+        "购物消费" to Color(0xFFE8C468),
+        "交通出行" to Color(0xFF6BA8F5),
+        "生活缴费" to Color(0xFFB69BF2),
+        "娱乐休闲" to Color(0xFFF08CB4),
+        "医疗健康" to Color(0xFF5ECFC0),
+        "转账还款" to Color(0xFF9AA7B4),
+        "退款收入" to Color(0xFF7DD39C)
+    )
+    val Fallback = Color(0xFF8C959B)
+    fun of(cat: String): Color = MAP[cat] ?: Fallback
+}
+
 /**
  * 自动记账独立设置/流水页。
  * 全部数据只留本机（A6）；不模拟点击、不代操作支付，悬浮回执双通道 + Toast 兜底。
@@ -293,12 +309,15 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 }
                 val maxCat = stats.byCategory.values.maxOrNull() ?: 1.0
                 stats.byCategory.forEach { (cat, v) ->
+                    val catColor = CategoryColors.of(cat)
                     val pct = if (stats.total > 0) v / stats.total * 100.0 else 0.0
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(cat, color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, modifier = Modifier.weight(1f))
+                        Box(Modifier.size(7.dp).background(catColor, RoundedCornerShape(50)))
+                        Spacer(Modifier.width(5.dp))
+                        Text(cat, color = t.Txt, fontSize = 11.sp, fontFamily = t.Font, modifier = Modifier.weight(1f))
                         Box(Modifier.weight(1.2f).height(8.dp).background(t.Card, RoundedCornerShape(t.BtnRadius))) {
                             Box(Modifier.fillMaxWidth(fraction = (v / maxCat).toFloat().coerceIn(0.02f, 1f))
-                                .height(8.dp).background(t.Acc, RoundedCornerShape(t.BtnRadius)))
+                                .height(8.dp).background(catColor, RoundedCornerShape(t.BtnRadius)))
                         }
                         Text("${t.money(v)} (${String.format(Locale.CHINA, "%.1f%%", pct)})",
                             color = t.Txt, fontSize = 11.sp, fontFamily = t.Font,
@@ -309,6 +328,8 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                         val fmtItem = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(item.ts))
                         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(3.dp).background(catColor, RoundedCornerShape(50)))
+                            Spacer(Modifier.width(5.dp))
                             Text("$fmtItem · ${item.merchant.take(30)}", color = t.Sub,
                                 fontSize = 10.sp, fontFamily = t.Font, modifier = Modifier.weight(1f))
                             Text(t.money(item.amount), color = t.Txt, fontSize = 10.sp, fontFamily = t.Font)
@@ -404,7 +425,11 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("${tx.appName} · ${tx.merchant}", color = t.Txt, fontSize = 14.sp, fontFamily = t.Font, fontWeight = FontWeight.Medium)
-                                    Text("$fmt · ${tx.category} · ${tx.screen}", color = t.Sub, fontSize = 11.sp, fontFamily = t.Font)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(6.dp).background(CategoryColors.of(tx.category), RoundedCornerShape(50)))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("$fmt · ${tx.category} · ${tx.screen}", color = t.Sub, fontSize = 11.sp, fontFamily = t.Font)
+                                    }
                                 }
                                 Text("$sign${t.money(tx.amount)}", color = if (tx.kind == TxKind.EXPENSE || tx.kind == TxKind.TRANSFER) t.Txt else t.Down,
                                     fontSize = 14.sp, fontFamily = t.Font, fontWeight = FontWeight.Bold)

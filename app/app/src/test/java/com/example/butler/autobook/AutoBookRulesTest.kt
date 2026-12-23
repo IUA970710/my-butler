@@ -732,4 +732,25 @@ class AutoBookRulesTest {
         assertTrue("reason=${r.reason}", r.ok)
         assertEquals(28.50, r.txn!!.amount, 0.001)
     }
+
+    @Test
+    fun jdFoodExpenseReclassifiedWhenOcrMerchantBackfilled() {
+        val lines = listOf("支付成功", "白条付款¥15.99", "查看订单", "超级餐补券")
+        val r = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        val tx = r.txn!!
+        assertEquals("购物消费", tx.category)
+
+        val backfilled = AutoBookRules.reclassifyWithMerchant(tx, "示例面馆·羊肉烩面（示例店） · 麻油、鸡蛋炒手擀面")
+        assertEquals("餐饮外卖", backfilled)
+        assertEquals("餐饮外卖", tx.copy(category = backfilled).category)
+    }
+
+    @Test
+    fun jdNonFoodMerchantStaysInShoppingCategory() {
+        val lines = listOf("支付成功", "白条付款¥99.00", "查看订单")
+        val r = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        assertEquals("购物消费", AutoBookRules.reclassifyWithMerchant(r.txn!!, "示例家居专卖店"))
+    }
 }

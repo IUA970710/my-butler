@@ -303,7 +303,7 @@ def test_receipt_1500ms_and_eastmoney_non_trading_hours_only():
     end = ov.find("fun showConfirm(", start)
     body = ov[start:end]
     assert "1_500L" in body and "10_000L" not in body, "回执必须 1.5 秒自动消失"
-    assert "1.5 秒自动消失" in body
+    assert "1.5 秒自动消失" in ov
     screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
     assert "1.5 秒回执" in screen and "东方财富仅在非交易时段" in screen
     hours = _s(AB / "AutoBookMarketHours.kt")

@@ -1,8 +1,8 @@
 {
-  "versionCode": 200,
-  "versionName": "0.4.79",
+  "versionCode": 201,
+  "versionName": "0.4.80",
   "asset": "haodong.apk",
-  "sha256": "5c33f8962fe369b65412a750a43187ff94c50c366f460622f62041723532356d",
+  "sha256": "0035cdf8a38748383b4319385385b6ac3fbc18faedfcc247d980f3823e01ae8e",
   "size": 13246082,
   "notes": "修复京东支付成功页渠道直付金额与推荐商品价同层歧义；新增统一安装入口自动恢复无障碍与 App 前台醒目自检提示"
 }

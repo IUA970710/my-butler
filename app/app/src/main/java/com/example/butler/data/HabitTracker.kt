@@ -283,7 +283,8 @@ object HabitTracker {
                 // 今天与未来都没有窗口 → 天气没给机会，不怪用户。
                 if (remaining == 0 && !todayOk) continue
                 val skips = streakFromToday(byDate, today) { it.ok(key) && !it.done(key) }
-                val level = if (skips >= Rules.SKIP_STREAK || remaining == 0) LEVEL_HIGH else LEVEL_MID
+                val level = if (skips >= Rules.SKIP_STREAK ||
+                    (outlook.isNotEmpty() && remaining == 0 && todayOk)) LEVEL_HIGH else LEVEL_MID
                 val tail = if (remaining == 0) "后面天气转差，抓紧今天的好天气窗口。"
                            else "好天气窗口仅剩 $remaining 天，抓紧安排。"
                 out += Reminder(

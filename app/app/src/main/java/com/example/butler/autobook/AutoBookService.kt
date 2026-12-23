@@ -64,6 +64,7 @@ class AutoBookService : AccessibilityService() {
         Thread(r, "butler-guard").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
     }
     private var overlay: AutoBookOverlay? = null
+    private var etaIsland: AutoBookEtaIsland? = null
     @Volatile private var pendingKey: String = ""
     @Volatile private var pendingTs: Long = 0L
     @Volatile private var pollActive = false
@@ -132,6 +133,15 @@ class AutoBookService : AccessibilityService() {
         super.onServiceConnected()
         AutoBookStore.setServiceConnected(this, true)
         overlay = AutoBookOverlay(this)
+        etaIsland = AutoBookEtaIsland(this)
+        // 服务重启/开机后恢复仍在有效期内的送达胶囊，不依赖美团前台。
+        val savedEta = AutoBookStore.loadEta(this)
+        if (AutoBookStore.etaIslandEnabled(this) && savedEta != null &&
+            AutoBookDeliveryEta.isVisible(savedEta)) {
+            etaIsland?.show(savedEta)
+        } else if (savedEta != null) {
+            AutoBookStore.clearEta(this)
+        }
         trace("服务已连接", "overlay=${AutoBookStore.overlayEnabled(this)}")
         startForegroundProbe()
     }
@@ -141,6 +151,8 @@ class AutoBookService : AccessibilityService() {
         captureHandler.removeCallbacksAndMessages(null)
         overlay?.dismiss()
         overlay = null
+        etaIsland?.hide()
+        etaIsland = null
         AutoBookStore.setServiceConnected(this, false)
         worker.shutdownNow()
         guard.shutdownNow()
@@ -385,6 +397,8 @@ class AutoBookService : AccessibilityService() {
                 return@execute
             }
             if (lastCommittedSig != null) AutoBookStore.setLastCommitSig(this, null)
+            // 送达时间灵动岛 + 菜品回填：在节流之前观察，避免首次进入订单页被配额吞掉。
+            observeDeliveryEta(probe.pkg, lines)
             // 真机取证：手动进目标页时，加载期高频事件会耗尽 fineAllow 的 12次/分钟配额，
             // 等「账户总览」完整节点已读到却仍被节流吞掉（trace: 节流跳过 节点=31），用户永远等不到落账。
             // 命中六类快照锚点即已到目标页：绕过分钟配额与同签名 5s 节流，仅保留 150ms 硬间隔；
@@ -444,6 +458,23 @@ class AutoBookService : AccessibilityService() {
             } catch (e: Exception) {
                 recordSkippedOnce(probe.pkg, "解析异常: ${e.message}", "")
             }
+        }
+    }
+
+    /** 观察外卖订单页：记录预计送达时间到本机并常驻胶囊，同时把店名/菜品回填到最近一笔消费流水。 */
+    private fun observeDeliveryEta(pkg: String, lines: List<String>) {
+        if (pkg != AutoBookDeliveryEta.MEITUAN_PKG) return
+        val now = System.currentTimeMillis()
+        val eta = AutoBookDeliveryEta.parse(lines, now, pkg) ?: return
+        AutoBookStore.attachMerchantToRecentTxn(this, pkg, eta.shop, eta.dish)
+        if (!AutoBookStore.etaIslandEnabled(this)) return
+        val prev = AutoBookStore.loadEta(this)
+        val changed = prev == null || prev.etaAtMs != eta.etaAtMs || prev.shop != eta.shop ||
+            prev.dish != eta.dish || prev.riderInfo != eta.riderInfo || now - prev.capturedAtMs > 60_000L
+        if (changed) {
+            AutoBookStore.saveEta(this, eta)
+            etaIsland?.show(eta)
+            trace("送达时间已识别", pkg)
         }
     }
 

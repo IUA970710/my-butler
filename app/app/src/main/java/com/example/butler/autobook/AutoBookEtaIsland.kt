@@ -1,0 +1,332 @@
+package com.example.butler.autobook
+
+import android.accessibilityservice.AccessibilityService
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.roundToInt
+
+/**
+ * 送达时间灵动岛：顶部居中常驻胶囊，关闭外卖 App 后仍由无障碍悬浮通道显示。
+ *
+ * UI 对齐成熟案例：
+ * - 收起态参考小米超级岛 A/B 双区与 dynamicSpot 深色药丸：状态 + 店铺，品牌色只作小圆点；
+ * - 展开态参考小米超级岛深色大卡与美团配送态：圆形平台图标 + 品牌色进度条 + 店铺/菜品；
+ * - 数据源仅来自本机无障碍读屏，不监听通知栏、不联网、不上传、不模拟点击。
+ * 到点后显示「预计时间已到」并保留 10 分钟，随后自动收起。
+ */
+class AutoBookEtaIsland(private val service: AccessibilityService) {
+
+    private val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val main = Handler(Looper.getMainLooper())
+    private val dp: Float = service.resources.displayMetrics.density
+    private fun px(v: Int) = (v * dp).roundToInt()
+
+    private var root: LinearLayout? = null
+    private var pillA: TextView? = null
+    private var pillB: TextView? = null
+    private var dot: View? = null
+    private var card: LinearLayout? = null
+    private var cardTitle: TextView? = null
+    private var cardSub: TextView? = null
+    private var progressFill: View? = null
+    private var cardDetails: TextView? = null
+    private var avatar: TextView? = null
+    private var expanded = false
+    private var current: DeliveryEta? = null
+    private var tick: Runnable? = null
+
+    private data class Brand(val label: String, val short: String, val bg: String, val fg: String)
+
+    private fun brand(pkg: String): Brand = when (pkg) {
+        "com.sankuai.meituan.takeoutnew", "com.meituan.waimai" -> Brand("美团外卖", "美团", "#FFD100", "#FF1A1A1A")
+        "me.ele", "com.ele.me" -> Brand("饿了么", "饿了么", "#FF0095FF", "#FFFFFFFF")
+        "com.jd.jdtakeout", "com.jingdong.app.mall" -> Brand("京东外卖", "京东", "#FFE1251B", "#FFFFFFFF")
+        else -> Brand("外卖", "外卖", "#FF333B42", "#FFFFFFFF")
+    }
+
+    private fun roundBg(color: String, r: Int, leftOnly: Boolean = false, rightOnly: Boolean = false): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(Color.parseColor(color))
+            val rr = px(r).toFloat()
+            if (leftOnly) cornerRadii = floatArrayOf(rr, rr, 0f, 0f, 0f, 0f, rr, rr)
+            else if (rightOnly) cornerRadii = floatArrayOf(0f, 0f, rr, rr, rr, rr, 0f, 0f)
+            else cornerRadius = rr
+        }
+
+    /** 取对应外卖 App 的真实图标并裁成圆形（dynamicSpot / LiveBridge 同口径，不内置简陋贴图）。 */
+    private fun circularAppIcon(pkg: String, sizeDp: Int): Drawable? {
+        val size = px(sizeDp)
+        val raw = try { service.packageManager.getApplicationIcon(pkg) } catch (_: Exception) { return null }
+        val src = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        raw.setBounds(0, 0, size, size)
+        raw.draw(Canvas(src))
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
+        Canvas(out).drawCircle(size / 2f, size / 2f, size / 2f, paint)
+        return BitmapDrawable(service.resources, out)
+    }
+
+    private fun text(s: String, size: Int, color: String, bold: Boolean = false): TextView =
+        TextView(service).apply {
+            this.text = s
+            textSize = size.toFloat()
+            setTextColor(Color.parseColor(color))
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+        }
+
+    private fun statusBarTop(): Int {
+        val id = service.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) service.resources.getDimensionPixelSize(id) else px(24)
+    }
+
+    private fun layoutParams(): WindowManager.LayoutParams = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        x = 0
+        y = (statusBarTop() - px(20)).coerceAtLeast(px(8))
+    }
+
+    private fun attach(view: View): Boolean {
+        val lp = layoutParams()
+        try {
+            wm.addView(view, lp)
+            return true
+        } catch (_: Exception) {
+            // 无障碍专属层被拦时，已授权 SAW 则回退应用层。
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(service)) return false
+        lp.type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+        }
+        return try {
+            wm.addView(view, lp)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun detach() {
+        tick?.let { main.removeCallbacks(it) }
+        tick = null
+        try { root?.let { wm.removeView(it) } } catch (_: Exception) { }
+        root = null
+        pillA = null
+        pillB = null
+        dot = null
+        card = null
+        cardTitle = null
+        cardSub = null
+        progressFill = null
+        cardDetails = null
+        avatar = null
+        expanded = false
+    }
+
+    @SuppressLint("SetTextI18n")
+    private fun render(eta: DeliveryEta) {
+        val now = System.currentTimeMillis()
+        val arrived = now >= eta.etaAtMs
+        val mins = ((eta.etaAtMs - now) / 60_000L).coerceAtLeast(0L)
+        val b = brand(eta.pkg)
+        val headline = if (arrived) "预计时间已到 · 记得取餐" else "${eta.etaText} · 还剩 ${mins} 分钟"
+        pillA?.text = headline
+        pillB?.text = eta.shop.take(8).ifBlank { b.label }
+        val smallIcon = circularAppIcon(eta.pkg, 22)
+        dot?.background = smallIcon ?: roundBg(b.bg, 7)
+        if (dot is TextView) (dot as TextView).text = ""
+        cardTitle?.text = headline
+        cardSub?.text = if (arrived) "预计时间已到，请留意取餐" else eta.riderInfo.ifBlank { "骑手正在送货" }
+        val bigIcon = circularAppIcon(eta.pkg, 44)
+        avatar?.background = bigIcon ?: roundBg(b.bg, 22)
+        avatar?.text = if (bigIcon == null) b.short else ""
+        avatar?.setTextColor(Color.parseColor(b.fg))
+        val progress = if (arrived) 1f else {
+            val span = (eta.etaAtMs - eta.capturedAtMs).coerceAtLeast(60_000L)
+            val used = (now - eta.capturedAtMs).coerceIn(0L, span)
+            (used.toFloat() / span.toFloat()).coerceIn(0.06f, 0.96f)
+        }
+        progressFill?.let { v ->
+            v.layoutParams = (v.layoutParams as LinearLayout.LayoutParams).apply {
+                weight = progress.toFloat()
+            }
+            v.background = roundBg(b.bg, 2)
+        }
+        val lines = mutableListOf<String>()
+        if (eta.shop.isNotBlank()) lines.add("店铺：${eta.shop}")
+        if (eta.dish.isNotBlank()) lines.add("菜品：${eta.dish}")
+        cardDetails?.text = lines.joinToString("\n")
+        card?.visibility = if (expanded) View.VISIBLE else View.GONE
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    fun show(eta: DeliveryEta) {
+        main.post {
+            current = eta
+            if (root == null) {
+                val shell = LinearLayout(service).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+                    }
+                }
+                // 收起态：深色 A/B 双区药丸
+                val pill = LinearLayout(service).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = roundBg("#F40B0D0F", 22)
+                    setPadding(px(1), px(1), px(1), px(1))
+                }
+                val a = LinearLayout(service).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(px(11), px(11), px(10), px(11))
+                }
+                val d = View(service).apply { layoutParams = LinearLayout.LayoutParams(px(22), px(22)) }
+                val ta = text("", 14, "#FFFFFFFF", true).apply {
+                    setPadding(px(8), 0, 0, 0)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                a.addView(d)
+                a.addView(ta)
+                val tb = text("", 12, "#FFBCC4C9").apply {
+                    setPadding(px(11), px(11), px(13), px(11))
+                    background = roundBg("#FF1B1F23", 22, rightOnly = true)
+                    maxWidth = px(100)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                pill.addView(a)
+                pill.addView(tb)
+                shell.addView(pill)
+
+                // 展开态：深色大卡 + 圆形平台图标 + 品牌色进度条
+                val cardView = LinearLayout(service).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = roundBg("#F4181B1E", 16)
+                    setPadding(px(12), px(14), px(12), px(10))
+                    visibility = View.GONE
+                }
+                val head = LinearLayout(service).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val av = text("", 12, "#FFFFFFFF", true).apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(px(44), px(44))
+                }
+                val titles = LinearLayout(service).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = px(8)
+                    }
+                }
+                val t1 = text("", 14, "#FFFFFFFF", true)
+                val t2 = text("", 11, "#FFAEB7BC").apply { setPadding(0, px(2), 0, 0) }
+                titles.addView(t1)
+                titles.addView(t2)
+                val close = text("×", 15, "#FFAEB7BC", true).apply {
+                    setPadding(px(10), 0, px(2), 0)
+                    isClickable = true
+                    setOnClickListener {
+                        AutoBookStore.clearEta(service)
+                        hide()
+                    }
+                }
+                head.addView(av)
+                head.addView(titles)
+                head.addView(close)
+                cardView.addView(head)
+                val bar = LinearLayout(service).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(4)).apply {
+                        topMargin = px(9)
+                        bottomMargin = px(7)
+                    }
+                    background = roundBg("#FF333A40", 2)
+                }
+                val fill = View(service).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.1f)
+                }
+                bar.addView(fill)
+                cardView.addView(bar)
+                val details = text("", 11, "#FFDCE2E6").apply { setLineSpacing(px(2).toFloat(), 1f) }
+                cardView.addView(details)
+                shell.addView(cardView)
+
+                val toggle = View.OnClickListener { expanded = !expanded; current?.let { render(it) } }
+                pill.setOnClickListener(toggle)
+                cardView.setOnClickListener(toggle)
+                if (!attach(shell)) {
+                    detach()
+                    current = null
+                    return@post
+                }
+                root = shell
+                pillA = ta
+                pillB = tb
+                dot = d
+                card = cardView
+                cardTitle = t1
+                cardSub = t2
+                progressFill = fill
+                cardDetails = details
+                avatar = av
+            }
+            render(eta)
+            scheduleTick()
+        }
+    }
+
+    private fun scheduleTick() {
+        tick?.let { main.removeCallbacks(it) }
+        tick = object : Runnable {
+            override fun run() {
+                val eta = current ?: return
+                val now = System.currentTimeMillis()
+                if (!AutoBookDeliveryEta.isVisible(eta, now) || !AutoBookStore.etaIslandEnabled(service)) {
+                    AutoBookStore.clearEta(service)
+                    hide()
+                    return
+                }
+                render(eta)
+                main.postDelayed(this, 20_000L)
+            }
+        }.also { main.postDelayed(it, 20_000L) }
+    }
+
+    fun hide() = main.post { detach(); current = null }
+}

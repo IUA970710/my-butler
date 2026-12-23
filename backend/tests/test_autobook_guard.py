@@ -346,3 +346,19 @@ def test_expense_stats_show_percentage_and_category_details():
     rules = _s(AB / "AutoBookRules.kt")
     assert 'classify("$joined | ${profile.label}", kind)' in rules
     assert "private fun extractDishSummary(" in rules
+
+
+def test_delivery_eta_island_persistent_and_shop_dish_backfill():
+    """送达时间灵动岛：A/B 双区收起态 + 深色大卡展开态，本机持久化、不监听通知栏、菜品回填流水。"""
+    eta = _s(AB / "AutoBookDeliveryEta.kt")
+    assert "AFTER_ETA_KEEP_MS = 10 * 60_000L" in eta
+    assert "预计\\s*(\\d{1,2})" in eta and "ORDER_STATE" in eta
+    island = _s(AB / "AutoBookEtaIsland.kt")
+    assert "TYPE_ACCESSIBILITY_OVERLAY" in island and "TYPE_APPLICATION_OVERLAY" in island
+    assert "cornerRadii" in island and "progressFill" in island and "cardDetails" in island
+    svc = _s(AB / "AutoBookService.kt")
+    assert "etaIsland = AutoBookEtaIsland(this)" in svc and "observeDeliveryEta(" in svc
+    store = _s(AB / "AutoBookStore.kt")
+    assert "KEY_ETA" in store and "attachMerchantToRecentTxn" in store
+    screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    assert "送达时间灵动岛（顶部常驻）" in screen

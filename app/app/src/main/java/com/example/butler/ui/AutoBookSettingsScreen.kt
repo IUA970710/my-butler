@@ -53,6 +53,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
     var smsOn by remember { mutableStateOf(false) }
     var overlayOn by remember { mutableStateOf(true) }
     var confirmOn by remember { mutableStateOf(false) }
+    var etaIslandOn by remember { mutableStateOf(true) }
     var batteryFree by remember { mutableStateOf(false) }
     fun refresh() {
         revision = AutoBookStore.revision(ctx)
@@ -62,6 +63,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
         smsOn = c.smsEnabled
         overlayOn = AutoBookStore.overlayEnabled(ctx)
         confirmOn = AutoBookStore.confirmBeforeCommit(ctx)
+        etaIslandOn = AutoBookStore.etaIslandEnabled(ctx)
         batteryFree = AutoBookKeepAlive.ignoringBattery(ctx)
     }
     LaunchedEffect(Unit) { refresh() }
@@ -206,6 +208,12 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 ToggleRow(t, "先确认再落账（测试用，默认关）", confirmOn) {
                     confirmOn = it; AutoBookStore.setConfirmBeforeCommit(ctx, it); refresh()
                 }
+                Spacer(Modifier.height(6.dp))
+                ToggleRow(t, "送达时间灵动岛（顶部常驻）", etaIslandOn) {
+                    etaIslandOn = it; AutoBookStore.setEtaIslandEnabled(ctx, it); refresh()
+                }
+                Text("识别外卖订单页的「预计送达时间」，顶部居中双区胶囊常驻显示（关闭外卖 App 后仍在；解锁后任意界面可见，锁屏页受系统限制）。点击胶囊展开店铺/菜品与骑手进度，到点提示并保留 10 分钟后自动收起；仅存本机，不监听通知栏。",
+                    color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
                 Text("默认自动落账 + 3 秒回执（错过撤销可在下方流水列表撤销）；打开「先确认再落账」后需点「记一笔」才改余额。" +
                         "东方财富仅在非交易时段（午休、收盘后、周末）校准资产，避免交易时段价格实时变动导致反复抓取。" +
                         "若目标页仍只弹 Toast 不弹卡片：系统设置搜「支付保护 / 支付保险箱 / 支付安全检测」关闭对应 App 开关；" +

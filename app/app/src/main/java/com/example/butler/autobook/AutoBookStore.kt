@@ -35,6 +35,8 @@ object AutoBookStore {
     private const val KEY_SERVICE_UP = "service_up"
     private const val KEY_TRACE = "trace"
     private const val KEY_LAST_COMMIT_SIG = "last_commit_sig"
+    private const val KEY_ETA = "delivery_eta"
+    private const val KEY_ETA_ISLAND = "eta_island_enabled"
     private const val RS = "\u0001"
     private const val FS = "\u0002"
     private const val DS = "\u0003"
@@ -214,6 +216,57 @@ object AutoBookStore {
 
     fun setLastCommitSig(ctx: Context, sig: String?) {
         prefs(ctx).edit().putString(KEY_LAST_COMMIT_SIG, sig.orEmpty()).apply()
+    }
+
+    /** 送达时间灵动岛：仅本机存储，服务重启后恢复展示。 */
+    fun etaIslandEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ETA_ISLAND, true)
+
+    fun setEtaIslandEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_ETA_ISLAND, v).apply()
+        bumpRevision(ctx)
+    }
+
+    fun saveEta(ctx: Context, eta: DeliveryEta) = synchronized(LOCK) {
+        val raw = listOf(
+            enc(eta.pkg), enc(eta.shop), enc(eta.dish), enc(eta.etaText),
+            eta.etaAtMs.toString(), enc(eta.riderInfo), eta.capturedAtMs.toString()
+        ).joinToString(FS)
+        prefs(ctx).edit().putString(KEY_ETA, raw).apply()
+        bumpRevision(ctx)
+    }
+
+    fun loadEta(ctx: Context): DeliveryEta? = synchronized(LOCK) {
+        val raw = prefs(ctx).getString(KEY_ETA, null)?.takeIf { it.isNotBlank() } ?: return@synchronized null
+        val f = raw.split(FS)
+        if (f.size < 7) return@synchronized null
+        DeliveryEta(
+            pkg = dec(f[0]), shop = dec(f[1]), dish = dec(f[2]), etaText = dec(f[3]),
+            etaAtMs = f[4].toLongOrNull() ?: 0L, riderInfo = dec(f[5]),
+            capturedAtMs = f[6].toLongOrNull() ?: 0L
+        )
+    }
+
+    fun clearEta(ctx: Context) {
+        prefs(ctx).edit().remove(KEY_ETA).apply()
+        bumpRevision(ctx)
+    }
+
+    /**
+     * 支付成功页先落账、订单详情页随后读到店名/菜品时，把它回填到最近一笔同来源消费流水。
+     * 只改 merchant 展示字段，绝不动 evidence / dedupKey，避免影响页面防重签名。
+     */
+    fun attachMerchantToRecentTxn(ctx: Context, pkg: String, shop: String, dish: String): Boolean = synchronized(LOCK) {
+        if (shop.isBlank()) return@synchronized false
+        val merged = if (dish.isNotBlank()) "$shop · $dish" else shop
+        val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
+        val idx = txns.indexOfFirst { !it.revoked && it.packageName == pkg && it.kind == TxKind.EXPENSE }
+        if (idx < 0) return@synchronized false
+        val target = txns[idx]
+        if (target.merchant.contains(" · ") || target.merchant == merged) return@synchronized false
+        val next = txns.mapIndexed { i, t -> if (i == idx) t.copy(merchant = merged) else t }
+        prefs(ctx).edit().putString(KEY_TXNS, serializeTxns(next)).apply()
+        bumpRevision(ctx)
+        true
     }
 
     /** 仅清自动流水记录，不动 AssetStore 余额（调试用）。 */

@@ -1864,5 +1864,15 @@
     "level": "info",
     "created_at": "2026-12-23T08:31:01+08:00",
     "consumed": false
+  },
+  {
+    "id": "20261223083545-004cb81f-weather_daily",
+    "decision_id": "20261223083545-004cb81f",
+    "task_id": "weather_daily",
+    "title": "天气日报已生成",
+    "body": "骑行+居家天气日报 执行成功（耗时 7.7s）",
+    "level": "info",
+    "created_at": "2026-12-23T08:35:53+08:00",
+    "consumed": false
   }
 ]

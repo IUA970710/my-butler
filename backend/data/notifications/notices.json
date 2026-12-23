@@ -1906,5 +1906,17 @@
     "consumed": false,
     "opportunity_score": 24.9,
     "opportunity_level": "info"
+  },
+  {
+    "id": "flight-hit-20261223233138",
+    "decision_id": "20261223233138-flighthit",
+    "task_id": "flight_hit",
+    "title": "含税 ¥1000（春秋航空）",
+    "body": "23:30档比价：【机会分 14 · 常规】机会分 14 · 距除夕 38 天；\n首选 12-29 含税 ¥1000（春秋航空），\n距除夕 38 天；\n最低含税 ¥1000（春秋航空 12-29）。\n已达出手基准，建议查看。",
+    "level": "info",
+    "created_at": "2026-12-23T23:31:38+08:00",
+    "consumed": false,
+    "opportunity_score": 14.4,
+    "opportunity_level": "info"
   }
 ]

@@ -1,8 +1,8 @@
 {
-  "versionCode": 199,
-  "versionName": "0.4.78",
+  "versionCode": 200,
+  "versionName": "0.4.79",
   "asset": "haodong.apk",
-  "sha256": "94d2b9e0c40f7b55c26bd0d46f3146fade83675fd9f8ffe8079785407039e6d1",
+  "sha256": "5c33f8962fe369b65412a750a43187ff94c50c366f460622f62041723532356d",
   "size": 13246082,
-  "notes": "取消所有任务类型的 APP 内通知详情弹窗（知道了），保留系统通知栏与直达报告页"
+  "notes": "修复京东支付成功页渠道直付金额与推荐商品价同层歧义；新增统一安装入口自动恢复无障碍与 App 前台醒目自检提示"
 }

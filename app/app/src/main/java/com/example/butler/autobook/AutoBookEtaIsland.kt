@@ -19,10 +19,12 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -33,8 +35,12 @@ import kotlin.math.roundToInt
  * - 展开态参考小米超级岛深色大卡与美团配送态：圆形平台图标 + 品牌色进度条 + 店铺/菜品；
  * - 数据源仅来自本机无障碍读屏，不监听通知栏、不联网、不上传、不模拟点击。
  * 到点后显示「预计时间已到」并保留 10 分钟，随后自动收起。
+ * 交互：单击胶囊/卡片展开或收起，左右轻滑主动关闭（不占用额外按钮空间）。
  */
-class AutoBookEtaIsland(private val service: AccessibilityService) {
+class AutoBookEtaIsland(
+    private val service: AccessibilityService,
+    private val onDismiss: (DeliveryEta) -> Unit = {}
+) {
 
     private val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val main = Handler(Looper.getMainLooper())
@@ -258,17 +264,8 @@ class AutoBookEtaIsland(private val service: AccessibilityService) {
                 val t2 = text("", 11, "#FFAEB7BC").apply { setPadding(0, px(2), 0, 0) }
                 titles.addView(t1)
                 titles.addView(t2)
-                val close = text("×", 15, "#FFAEB7BC", true).apply {
-                    setPadding(px(10), 0, px(2), 0)
-                    isClickable = true
-                    setOnClickListener {
-                        AutoBookStore.clearEta(service)
-                        hide()
-                    }
-                }
                 head.addView(av)
                 head.addView(titles)
-                head.addView(close)
                 cardView.addView(head)
                 val bar = LinearLayout(service).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -287,9 +284,8 @@ class AutoBookEtaIsland(private val service: AccessibilityService) {
                 cardView.addView(details)
                 shell.addView(cardView)
 
-                val toggle = View.OnClickListener { expanded = !expanded; current?.let { render(it) } }
-                pill.setOnClickListener(toggle)
-                cardView.setOnClickListener(toggle)
+                attachGesture(pill)
+                attachGesture(cardView)
                 if (!attach(shell)) {
                     detach()
                     current = null
@@ -309,6 +305,63 @@ class AutoBookEtaIsland(private val service: AccessibilityService) {
             render(eta)
             scheduleTick()
         }
+    }
+
+    /** 轻点展开/收起；横向轻滑超过阈值即主动关闭，滑动时给跟随位移与淡出反馈。 */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachGesture(v: View) {
+        var downX = 0f
+        var downY = 0f
+        var dx = 0f
+        var dragging = false
+        val threshold = px(36).toFloat()
+        val startSlop = px(8).toFloat()
+        v.setOnTouchListener { view, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x
+                    downY = ev.y
+                    dx = 0f
+                    dragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    dx = ev.x - downX
+                    val dy = ev.y - downY
+                    if (!dragging && abs(dx) > startSlop && abs(dx) > abs(dy) * 1.2f) dragging = true
+                    if (dragging) {
+                        view.translationX = dx * 0.55f
+                        view.alpha = (1f - abs(dx) / px(150).toFloat()).coerceIn(0.3f, 1f)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val dy = ev.y - downY
+                    val dismiss = dragging && abs(dx) >= threshold
+                    view.translationX = 0f
+                    view.alpha = 1f
+                    if (dismiss) {
+                        dismissCurrent()
+                    } else if (!dragging && abs(dx) < startSlop && abs(dy) < px(10).toFloat()) {
+                        expanded = !expanded
+                        current?.let { render(it) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    view.translationX = 0f
+                    view.alpha = 1f
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    private fun dismissCurrent() {
+        val eta = current
+        hide()
+        if (eta != null) onDismiss(eta)
     }
 
     private fun scheduleTick() {

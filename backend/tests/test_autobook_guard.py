@@ -356,8 +356,12 @@ def test_delivery_eta_island_persistent_and_shop_dish_backfill():
     island = _s(AB / "AutoBookEtaIsland.kt")
     assert "TYPE_ACCESSIBILITY_OVERLAY" in island and "TYPE_APPLICATION_OVERLAY" in island
     assert "cornerRadii" in island and "progressFill" in island and "cardDetails" in island
+    # 无按钮关闭：横向轻滑主动关闭 + 单击展开/收起，关闭后抑制同订单读屏复活
+    assert "attachGesture(" in island and "dismissCurrent()" in island
+    assert "MotionEvent.ACTION_MOVE" in island and "view.translationX" in island
     svc = _s(AB / "AutoBookService.kt")
     assert "etaIsland = AutoBookEtaIsland(this)" in svc and "observeDeliveryEta(" in svc
+    assert "dismissedEtaKey" in svc and "private fun etaKey(eta: DeliveryEta)" in svc
     store = _s(AB / "AutoBookStore.kt")
     assert "KEY_ETA" in store and "attachMerchantToRecentTxn" in store
     screen = _s(KT / "ui/AutoBookSettingsScreen.kt")

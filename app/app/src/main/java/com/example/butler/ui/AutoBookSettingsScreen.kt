@@ -212,7 +212,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 ToggleRow(t, "送达时间灵动岛（顶部常驻）", etaIslandOn) {
                     etaIslandOn = it; AutoBookStore.setEtaIslandEnabled(ctx, it); refresh()
                 }
-                Text("识别外卖订单页的「预计送达时间」，顶部居中双区胶囊常驻显示（关闭外卖 App 后仍在；解锁后任意界面可见，锁屏页受系统限制）。点击胶囊展开店铺/菜品与骑手进度，到点提示并保留 10 分钟后自动收起；仅存本机，不监听通知栏。",
+                Text("识别外卖订单页的「预计送达时间」，顶部居中双区胶囊常驻显示（关闭外卖 App 后仍在；解锁后任意界面可见，锁屏页受系统限制）。点击胶囊展开店铺/菜品与骑手进度，左右轻滑可主动关闭；到点提示并保留 10 分钟后自动收起；仅存本机，不监听通知栏。",
                     color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
                 Text("默认自动落账 + 3 秒回执（错过撤销可在下方流水列表撤销）；打开「先确认再落账」后需点「记一笔」才改余额。" +
                         "东方财富仅在非交易时段（午休、收盘后、周末）校准资产，避免交易时段价格实时变动导致反复抓取。" +

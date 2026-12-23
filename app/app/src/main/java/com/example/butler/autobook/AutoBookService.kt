@@ -65,6 +65,8 @@ class AutoBookService : AccessibilityService() {
     }
     private var overlay: AutoBookOverlay? = null
     private var etaIsland: AutoBookEtaIsland? = null
+    // 双击主动关闭后，抑制同一订单页读屏把胶囊重新弹出来；新订单自动解除。
+    @Volatile private var dismissedEtaKey: String? = null
     @Volatile private var pendingKey: String = ""
     @Volatile private var pendingTs: Long = 0L
     @Volatile private var pollActive = false
@@ -118,6 +120,7 @@ class AutoBookService : AccessibilityService() {
         private const val IPC_TIMEOUT_MS = 1_500L
         private const val STALE_CAPTURE_MS = 10_000L
         const val COMPONENT = "com.example.butler/.autobook.AutoBookService"
+        private fun etaKey(eta: DeliveryEta): String = "${eta.etaAtMs}|${eta.shop}"
 
         fun isEnabled(ctx: android.content.Context): Boolean {
             val raw = try {
@@ -133,7 +136,10 @@ class AutoBookService : AccessibilityService() {
         super.onServiceConnected()
         AutoBookStore.setServiceConnected(this, true)
         overlay = AutoBookOverlay(this)
-        etaIsland = AutoBookEtaIsland(this)
+        etaIsland = AutoBookEtaIsland(this) { dismissed ->
+            dismissedEtaKey = etaKey(dismissed)
+            AutoBookStore.clearEta(this)
+        }
         // 服务重启/开机后恢复仍在有效期内的送达胶囊，不依赖美团前台。
         val savedEta = AutoBookStore.loadEta(this)
         if (AutoBookStore.etaIslandEnabled(this) && savedEta != null &&
@@ -467,6 +473,9 @@ class AutoBookService : AccessibilityService() {
         val now = System.currentTimeMillis()
         val eta = AutoBookDeliveryEta.parse(lines, now, pkg) ?: return
         AutoBookStore.attachMerchantToRecentTxn(this, pkg, eta.shop, eta.dish)
+        val key = etaKey(eta)
+        if (dismissedEtaKey == key) return
+        dismissedEtaKey = null
         if (!AutoBookStore.etaIslandEnabled(this)) return
         val prev = AutoBookStore.loadEta(this)
         val changed = prev == null || prev.etaAtMs != eta.etaAtMs || prev.shop != eta.shop ||

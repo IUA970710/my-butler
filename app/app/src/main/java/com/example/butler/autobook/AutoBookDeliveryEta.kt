@@ -220,7 +220,7 @@ object AutoBookDeliveryEta {
             val raw = tidy(tail[i])
             if (raw.isEmpty()) continue
             if (raw.any { it.isDigit() } || raw.contains("¥") || raw.contains("￥")) {
-                // OCR 可能把「菜名」与右侧「到手¥12.25」并成一行：只取价格前的菜名部分。
+                // OCR 可能把「菜名」与右侧「到手¥示例价」并成一行：只取价格前的菜名部分。
                 val cut = raw.indexOf("到手").takeIf { it > 0 } ?: raw.indexOf('¥').takeIf { it > 0 } ?: -1
                 if (cut > 0) {
                     val head = tidy(raw.substring(0, cut))

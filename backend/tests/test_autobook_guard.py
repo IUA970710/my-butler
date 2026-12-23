@@ -442,7 +442,7 @@ def test_ocr_fallback_is_generic_for_future_delivery_orders():
     for pkg in ("com.jingdong.app.mall", "com.sankuai.meituan.takeoutnew", "me.ele"):
         assert pkg in ocr, f"OCR 白名单缺少外卖平台 {pkg}"
     eta = _s(AB / "AutoBookDeliveryEta.kt")
-    for hardcoded in ("示例面馆", "招牌烩面", "示例店", "鸡蛋炒手擀面", "麻油", "18:49", "15.99"):
+    for hardcoded in ("示例面馆", "招牌烩面", "示例店", "示例配料", "示例炒面", "19:20", "18.80"):
         assert hardcoded not in eta, f"送达解析不得写死本单内容: {hardcoded}"
     assert 'extractJdShopDish(' in eta and '进店' in eta and 'JD_ANCHORS' in eta
     assert 'supports(pkg: String)' in eta

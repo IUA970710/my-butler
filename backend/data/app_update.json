@@ -1,8 +1,8 @@
 {
-  "versionCode": 181,
-  "versionName": "0.4.60",
+  "versionCode": 182,
+  "versionName": "0.4.61",
   "asset": "haodong.apk",
-  "sha256": "854b83f77e379166228f80c64aa84430d4e7e2d0826c080224288f905c975de6",
-  "size": 13180618,
-  "notes": "修复财务页金额/改名/删除保存失效（ON_RESUME 引用错配）；新增微信零钱/零钱通、花呗总计账单、京东白条账户设置「我的账单」多账户快照规则"
+  "sha256": "e8ba098d05772209a0dc55d7a083fd0b19c30f73fe566f4955b66ee19c36ace3",
+  "size": 13180754,
+  "notes": "修复天气日报新鲜度、执行概览连续不宜误报、农历日期换行"
 }

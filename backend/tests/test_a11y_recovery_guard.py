@@ -84,3 +84,10 @@ def test_app_foreground_guard_alerts_when_service_disabled():
     main = ROOT / "app/app/src/main/java/com/example/butler/MainActivity.kt"
     assert "AutoBookA11yGuard(" in main.read_text(encoding="utf-8")
     assert len(main.read_text(encoding="utf-8").splitlines()) <= 650, "MainActivity 超 650 行门禁"
+
+
+def test_ensure_a11y_polls_bound_after_install():
+    """覆盖安装后服务绑定存在延迟，恢复脚本必须短暂轮询再判失败。"""
+    src = ENSURE.read_text(encoding="utf-8")
+    assert "time.sleep(" in src, "恢复后缺轮询等待"
+    assert "for _ in range(" in src and "read_state(base)" in src

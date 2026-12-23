@@ -15,6 +15,7 @@ import argparse
 import os
 import shutil
 import subprocess
+import time
 import sys
 from pathlib import Path
 
@@ -94,8 +95,14 @@ def restore(adb: str, serial: str | None = None, check_only: bool = False) -> bo
         return False
     for cmd in restore_commands()[:2]:
         adb_call(base, ["shell", cmd])
-    enabled_raw, enabled_flag, dumpsys = read_state(base)
-    bound = bound_contains_service(dumpsys)
+    # 覆盖安装 force-stop 后 Bound services 会延迟就绪，短暂轮询避免一次读即误判失败。
+    bound = False
+    for _ in range(5):
+        enabled_raw, enabled_flag, dumpsys = read_state(base)
+        bound = bound_contains_service(dumpsys)
+        if not needs_restore(enabled_raw, enabled_flag, bound):
+            break
+        time.sleep(0.6)
     ok = not needs_restore(enabled_raw, enabled_flag, bound)
     print("[ensure-a11y] %s：%s / %s / Bound=%s" % ("已恢复" if ok else "恢复失败", enabled_raw, enabled_flag, bound))
     return ok

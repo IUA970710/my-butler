@@ -1,8 +1,8 @@
 {
-  "versionCode": 193,
-  "versionName": "0.4.72",
+  "versionCode": 194,
+  "versionName": "0.4.73",
   "asset": "haodong.apk",
-  "sha256": "f318cefb713dc1075fbb751c6eed521cc60d48c2dbd8d6560aec65c5ffd1a3aa",
-  "size": 13213430,
-  "notes": "送达灵动岛取消关闭按钮，改为左右轻滑主动关闭（单击仍展开/收起），关闭后抑制同订单读屏复活"
+  "sha256": "37a529ca0d19e90928cedf37e009e0fe2346c465aa3c07a8e3bb43a6f6d701d4",
+  "size": 13246198,
+  "notes": "预埋饮食训练提醒模块：独立本机存储 butler_health_v1、核心模型、四个可插拔接口与自动记账只读钩子；默认 NO-OP 零副作用，不影响现有功能"
 }

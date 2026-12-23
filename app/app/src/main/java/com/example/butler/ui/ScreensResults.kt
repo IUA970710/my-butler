@@ -466,12 +466,17 @@ internal fun ReportPage(
     // A179 首屏优先：先只加载当前报告；首帧回调到达后再预热其余页。
     // A126「快速横滑不空档」由首帧后 0ms 预热保证；658KB 并发不再压在首帧路径。
     // 仍走协程、composable 离开自动取消，杜绝销毁后 loadUrl 闪退。
-    LaunchedEffect(reports, activeKey, firstFrame) {
+    LaunchedEffect(reports, activeKey) {
         reports[activeKey]?.let { pool.get(activeKey, it) }
-        if (firstFrame) {
-            delay(0L)
-            REPORT_KEYS.forEach { k -> reports[k]?.let { pool.get(k, it) } }
-        }
+    }
+    // A332：首帧后延迟串行预热其余报告。原实现 delay(0L) 一次性并发 loadUrl 4 份大 HTML
+    // （ETF 466KB + 两份机票 247KB），冷启动首次进结果页会触发 Chromium tile 内存超限、
+    // 首屏长时间白屏；当前页已在上方优先加载，不受延迟影响。
+    val latestReports by rememberUpdatedState(reports)
+    LaunchedEffect(firstFrame, pool) {
+        if (!firstFrame) return@LaunchedEffect
+        delay(800L)
+        pool.preloadSerial(REPORT_KEYS.mapNotNull { k -> latestReports[k]?.let { k to it } }, intervalMs = 400L)
     }
     val label = REPORT_LABELS[REPORT_KEYS.indexOf(activeKey).coerceIn(0, 3)]
     // A47 报告来源可观测：刷新完成后重读来源/戳，降级（缓存/内置版）必须让用户看见。

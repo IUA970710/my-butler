@@ -260,8 +260,8 @@ class MainActivity : ComponentActivity() {
                     // A180 首帧不闪旧页 + A182 卡死修复：不能用 suspend scrollToPage——Pager 未
                     // attach 时会挂起，showResults 不执行（点了不跳）。requestScrollToPage 非阻塞，
                     // Pager attach 时首帧直接落目标页，天气/ETF/机票三条 target 共用此路径。
-                    val resultStartPage = 1 + jumpReport.coerceIn(0, 2)
-                    resultsPagerState.requestScrollToPage(resultStartPage)
+                    // A332：Pager 未 attach 时预置跨页滚动会与 userScrollEnabled 竞态致首次白屏；首次走 startPage+jumpToken，已打开才显式切页（A180）
+                    if (showResults) resultsPagerState.requestScrollToPage(1 + jumpReport.coerceIn(0, 2))
                     showResults = true
                     jumpToken++                   // 结果页已打开时仍需令牌强制切页
                     incomingNotice.value = null   // 直接跳转，不再显示中间 AlertDialog

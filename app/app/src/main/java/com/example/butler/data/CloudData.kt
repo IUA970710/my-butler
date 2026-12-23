@@ -276,9 +276,11 @@ object CloudData {
             val f = reportCacheFile(ctx, name)
             setMeta(name, "本地缓存（云端拉取失败）",
                 stampOf(if (f.exists()) f.readText(Charsets.UTF_8) else ""))
-            // 降级时文件内容不变、lastModified 也不变；URI 带上 epoch Suffix
-            // 才能让 reports Map 真正变化 → Compose 重组 → 红横幅立刻出现。
-            return reportFileUri(ctx, name, "-d${metaEpoch()}")
+            // A332：降级只更新来源 meta（metaEpoch 递增已驱动 ReportPage/ScreensFinance
+            // 的 LaunchedEffect 重读红横幅），URI 必须与缓存文件保持一致。
+            // 原实现给 URI 加 -d${metaEpoch()} 后缀，导致每次云端超时降级都对同一份
+            // 数百 KB HTML 重新 loadUrl，与冷启动首次渲染竞争，首屏白屏卡约 25s。
+            return reportFileUri(ctx, name)
         }
         return reportFileUri(ctx, name)
     }

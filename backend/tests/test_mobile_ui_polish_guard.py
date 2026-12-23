@@ -45,7 +45,8 @@ def test_webview_pool_optional_first_frame_callback():
     # A179：结果页传首帧回调用于预热提速（不用于骨架），且首帧态只驱动预热。
     assert "WebViewPool(context, onFirstFrame = { firstFrame = true })" in _s(RESULTS), \
         "结果页未接首帧回调（A179 提速）"
-    assert "if (firstFrame)" in _s(RESULTS), "首帧后预热逻辑丢失（A179）"
+    assert "if (!firstFrame) return@LaunchedEffect" in _s(RESULTS) and \
+        "pool.preloadSerial(" in _s(RESULTS), "首帧后串行预热逻辑丢失（A179/A332）"
     assert "Box(Modifier.fillMaxSize().background(t.Bg))" not in _s(RESULTS), \
         "结果页不得套财务骨架，首帧回调仅用于预热"
 

@@ -47,7 +47,10 @@ def test_prewarm_uses_coroutine_delay_not_handler():
     code = _strip_comments(screens)
     assert "postDelayed" not in code, "禁止 Handler.postDelayed——销毁后回调会 loadUrl 已销毁 WebView 闪退"
     assert "import kotlinx.coroutines.delay" in screens, "需显式 import coroutines.delay"
-    assert "delay(0L)" in code, "A126 切页零延迟：预热须首帧后 0ms 启动，且仍走协程可随 composable 取消"
+    assert re.search(r"delay\(\d+L\)", code), \
+        "A126/A332：预热须首帧后延迟启动，且仍走协程可随 composable 取消"
+    assert "pool.preloadSerial(" in code, \
+        "A332：预热须池级串行，避免多份大 HTML 并发 loadUrl 触发 Chromium tile 超限"
 
 
 # ---- ETF 滑动卡 ----

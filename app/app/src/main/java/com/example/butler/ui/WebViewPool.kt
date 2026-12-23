@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import kotlinx.coroutines.sync.withLock
 import com.example.butler.ui.HabitBridge
 import com.example.butler.ui.HabitInject
 
@@ -58,6 +59,22 @@ class WebViewPool(
 
     /** 只有真正加载过内容的 WebView 才需要预热/注入；空 uri 不产生视图内容。 */
     fun hasLoaded(key: String): Boolean = loadedUri[key]?.isNotBlank() == true
+
+    /** 池级串行预热锁：多个可见 ReportPage 共享同一个池，预热必须全局串行。 */
+    private val preloadMutex = kotlinx.coroutines.sync.Mutex()
+
+    /** A332：串行预热其余报告，避免首次进入同时 loadUrl 多份大 HTML
+     *  （ETF 466KB + 两份机票 247KB）触发 Chromium tile 内存超限、首屏长时间白屏。 */
+    suspend fun preloadSerial(entries: List<Pair<String, String>>, intervalMs: Long = 300L) {
+        preloadMutex.withLock {
+            entries.forEach { (key, uri) ->
+                if (uri.isNotBlank() && loadedUri[key] != uri) {
+                    get(key, uri)
+                    kotlinx.coroutines.delay(intervalMs)
+                }
+            }
+        }
+    }
 
     private fun create(key: String): WebView = WebView(context).apply {
         settings.javaScriptEnabled = true       // ETF 内嵌 Chart.js 必需

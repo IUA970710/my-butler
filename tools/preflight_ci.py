@@ -123,6 +123,7 @@ def check_guards() -> bool:
         "tests/test_weather_freshness_guard.py",
         "tests/test_no_notice_detail_dialog_guard.py",
         "tests/test_button_routing_guard.py",
+        "tests/test_a332_first_jump_guard.py",
         "tests/test_artifact_freshness.py",
     ]
     rc = _run([sys.executable, "-m", "pytest", "-q", "-m", "", *key_files],

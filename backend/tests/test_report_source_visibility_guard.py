@@ -55,8 +55,10 @@ def test_cached_fallback_marks_source_and_epoch():
     assert "本地缓存（云端拉取失败）" in CLOUD, '失败兜底必须标记来源为失败'
     assert "metaEpoch" in CLOUD and "metaEpoch" in SCREENS, \
         'file:// URI 不变时也必须靠 epoch 触发横幅重组'
-    assert 'reportFileUri(ctx, name, "-d${metaEpoch()}")' in CLOUD, \
-        '降级 URI 必须带 epoch 后缀，否则 reports Map 相同仍不重组'
+    assert "LaunchedEffect(reports, refreshing, metaEpoch)" in SCREENS, \
+        'A332：降级靠 metaEpoch 驱动红横幅重组，URI 不得带 epoch 后缀触发重复 loadUrl'
+    assert 'reportFileUri(ctx, name, "-d${metaEpoch()}")' not in CLOUD, \
+        'A332：降级 URI 带 epoch 后缀会重复 loadUrl 致首次进报告页白屏卡顿'
     assert "AtomicInteger" in CLOUD, 'epoch 并发递增必须原子'
     assert "cachedReports(degraded = true)" in MAIN, '硬超时/异常路径必须标记降级'
 

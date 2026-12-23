@@ -54,7 +54,8 @@ def test_category_hub_is_table_driven_and_direct_routes_preserved():
     assert "notifier" not in hub.lower() and "CloudSync" not in hub, "大类页不得引入云端/通知写入"
     # 通知直达路由保留
     assert "incomingNotice.value?.let { d ->" in main, "通知直达链路被破坏"
-    assert "requestScrollToPage(resultStartPage)" in main, "通知直达页定位被破坏"
+    assert "if (showResults) resultsPagerState.requestScrollToPage(" in main, \
+        "通知直达页定位被破坏（A332：仅结果页已打开时显式切页，首次走 startPage+jumpToken）"
 
 
 def test_birth_date_derived_age_and_local_only():

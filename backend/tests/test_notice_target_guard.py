@@ -78,15 +78,16 @@ def test_jump_token_forces_page_switch_when_results_already_open():
     assert "pagerState.scrollToPage(startPage)" in screens, "令牌变化未强制瞬切（A180 禁动画闪帧）"
     # A180/A324：已彻底取消通知详情弹窗（A324），带 target 直达永不再闪中间窗。
     assert "NoticeDetailDialog" not in main, "A324：通知详情弹窗应完全移除，杜绝闪窗"
-    assert "resultsPagerState.requestScrollToPage(resultStartPage)" in main, \
-        "跳转前未用非阻塞 requestScrollToPage 设定首帧（A180/A182）"
+    assert "if (showResults) resultsPagerState.requestScrollToPage(" in main, \
+        "跳转前未用非阻塞 requestScrollToPage 设定首帧（A180/A182/A332）"
     # A182（2026-12-10 用户反馈"点查看详情不跳、等半天又跳"）：Pager 未 attach 时
     # suspend 的 scrollToPage 会挂起，showResults/incomingNotice 清理都不执行 → 卡死。
     assert "resultsPagerState.scrollToPage(resultStartPage)" not in main, \
         "禁止在 Pager attach 前用 suspend scrollToPage（A182 卡死回归）"
     assert "showResults = true" in main and \
-        "resultsPagerState.requestScrollToPage(resultStartPage)" in main, \
+        "if (showResults) resultsPagerState.requestScrollToPage(" in main, \
         "必须先设定目标首帧再 showResults，否则首帧旧页闪现"
+    assert "jumpToken++" in main, "首次进入须靠 jumpToken 瞬切直达目标页（A332 禁未 attach 跨页滚动）"
     assert "jumpToken > 0" in screens, "令牌=0（普通进入）时不得覆盖用户当前页"
 
 

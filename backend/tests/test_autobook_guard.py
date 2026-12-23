@@ -296,16 +296,16 @@ def test_finance_amount_edit_survives_resume_reload():
     assert "AssetStore.save(ctx, next); AssetStore.saveAsOf(ctx, nextAsOf)" in fin
 
 
-def test_receipt_1500ms_and_eastmoney_non_trading_hours_only():
-    """悬浮回执停留 1.5 秒；东方财富仅在 A 股非交易时段抓取，避免交易时段实时价格波动反复校准。"""
+def test_receipt_3000ms_and_eastmoney_non_trading_hours_only():
+    """悬浮回执停留 3 秒；东方财富仅在 A 股非交易时段抓取，避免交易时段实时价格波动反复校准。"""
     ov = _s(AB / "AutoBookOverlay.kt")
     start = ov.find("fun showReceipt(")
     end = ov.find("fun showConfirm(", start)
     body = ov[start:end]
-    assert "1_500L" in body and "10_000L" not in body, "回执必须 1.5 秒自动消失"
-    assert "1.5 秒自动消失" in ov
+    assert "3_000L" in body and "10_000L" not in body and "1_500L" not in body, "回执必须 3 秒自动消失"
+    assert "3 秒自动消失" in ov
     screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
-    assert "1.5 秒回执" in screen and "东方财富仅在非交易时段" in screen
+    assert "3 秒回执" in screen and "东方财富仅在非交易时段" in screen
     hours = _s(AB / "AutoBookMarketHours.kt")
     assert "fun isTradingHours(" in hours and "Asia/Shanghai" in hours
     assert "MORNING_OPEN = 9 * 60 + 30" in hours and "MORNING_CLOSE = 11 * 60 + 30" in hours

@@ -239,7 +239,7 @@ class HabitTrackerTest {
     fun a323_futureGoodLessThanNeed_urgesWithRemainingDays() {
         // 周五还差 2 次，未来仅周六 1 天好天气 → 中优先级，报剩余 1 天。
         val fri = "2026-12-25"
-        val okDays = setOf("2026-12-21", "2026-12-22", "2026-12-25")
+        val okDays = setOf(21, 22, 25)
         val days = (21..25).map { day("2026-12-$it", rOk = it in okDays, rDone = it == 21) }
         val future = listOf(outlook("2026-12-26", true), outlook("2026-12-27", false))
         val rem = HabitTracker.reminders(days, fri, future).first { it.key == KEY_RIDE }

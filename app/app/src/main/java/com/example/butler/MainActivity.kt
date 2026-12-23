@@ -119,12 +119,6 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { // A184 根底随主题。
                 AppRoot(onToggleTheme = toggleTheme)
-                // A180：带 target 的通知由 AppRoot effect 直达报告页，此处只兜底未知类型（避免闪帧）。
-                incomingNotice.value?.let { detail ->
-                    if (detail.target.isBlank()) {
-                        NoticeDetailDialog(detail) { incomingNotice.value = null }
-                    }
-                }
             }
             }
             } // CompositionLocalProvider(LocalAppDark)
@@ -238,9 +232,8 @@ class MainActivity : ComponentActivity() {
         var showUpdate by remember { mutableStateOf(false) }
         var checkingUpdate by remember { mutableStateOf(false) }  // 检查更新即时反馈
         var showPushGuide by remember { mutableStateOf(false) }
-        var startupDialogShown by remember { mutableStateOf(false) }
         var lastDeleted by remember { mutableStateOf<com.example.butler.data.LocalTask?>(null) }
-        // 通知点进：target 非空直跳报告页不弹中间窗；空则弹"知道了"兜底。
+        // A324：通知点进仅 target 非空直跳报告页；无 target 一律消费清空，不弹任何详情窗。
         LaunchedEffect(incomingNotice.value) {
             incomingNotice.value?.let { d ->
                 if (d.target.isNotBlank()) {
@@ -276,6 +269,8 @@ class MainActivity : ComponentActivity() {
                         }
                         if (fresh.isNotBlank()) reports = reports + (reportKey to fresh)
                     }
+                } else {
+                    incomingNotice.value = null   // A324：无 target 一律消费，不弹详情窗
                 }
             }
         }
@@ -321,20 +316,9 @@ class MainActivity : ComponentActivity() {
             updateInfo = info
         }
 
-        // 冷启动未读通知弹一次提醒（引导链走完+无详情优先）；不设 target，看详情走首页未读卡。
-        LaunchedEffect(notices, startupFlowDone.value) {
-            if (startupFlowDone.value && !startupDialogShown && notices.isNotEmpty() &&
-                !showResults && incomingNotice.value == null) {
-                startupDialogShown = true
-                incomingNotice.value = IncomingNotice(
-                    title = notices.first().title,
-                    body = notices.first().body,
-                    createdAt = notices.first().created_at
-                )
-            }
-        }
+        // A324：冷启动不再弹未读通知详情窗；未读内容照常显示在首页通知卡与执行动态页。
 
-        // 保活/通知引导弹窗：等系统引导走完 + 通知详情弹窗已关闭后才弹（一次一个）。
+        // 保活/通知引导弹窗：等系统引导走完 + 通知跳转处理完才弹（一次一个）。
         LaunchedEffect(startupFlowDone.value, incomingNotice.value, notices.size) {
             if (startupFlowDone.value && incomingNotice.value == null &&
                 !Preferences.isPushGuideShown(this@MainActivity)) {
@@ -570,8 +554,10 @@ class MainActivity : ComponentActivity() {
                 loading = loading,
                 latestNotice = latestNotice,
                 onOpenNotice = { n ->
-                    incomingNotice.value = IncomingNotice(n.title, n.body, n.created_at,
-                        target = Notifier.targetForNotice(n.task_id, n.title))
+                    val target = Notifier.targetForNotice(n.task_id, n.title)
+                    if (target.isNotBlank()) {
+                        incomingNotice.value = IncomingNotice(n.title, n.body, n.created_at, target = target)
+                    }
                 },
                 onRefresh = {
                     val gen = sync.gen

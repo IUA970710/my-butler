@@ -1,21 +1,12 @@
 package com.example.butler
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 
 /**
  * A183（2026-12-10 用户拍板「按 C 出包」）：全 APP 换为「冷银精密」灰阶主题。
@@ -92,31 +83,7 @@ internal fun SyncSystemBars(dark: Boolean) {
     }
 }
 
-/** 从通知栏点进来的那条推送内容，用于打开 APP 后直接弹详情。 */
+/** A324：通知点击直达报告页的载荷（仅 target 参与跳转；APP 内不再弹详情窗）。 */
 internal data class IncomingNotice(
     val title: String, val body: String, val createdAt: String, val target: String = ""
 )
-
-/** 通知点击/冷启动未读的详情弹层，从 MainActivity 拆出。 */
-@Composable
-internal fun NoticeDetailDialog(detail: IncomingNotice, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(detail.title, fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column {
-                if (detail.createdAt.isNotBlank()) {
-                    Text(detail.createdAt, style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(detail.body, modifier = Modifier.padding(top = 8.dp),
-                    color = MaterialTheme.colorScheme.onSurface)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(if (detail.target.isNotBlank()) "查看报告" else "知道了")
-            }
-        }
-    )
-}

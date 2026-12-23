@@ -6,8 +6,9 @@
 
 闭环约束：
   1) 权限→精确闹钟串行（权限回调里再触发精确闹钟），startupFlowDone 标记链完成。
-  2) Compose 弹窗（PushGuide/冷启动通知）必须等 startupFlowDone。
-  3) 通知详情弹窗优先级最高（incomingNotice != null 时不弹其他）。
+  2) Compose 弹窗（PushGuide）必须等 startupFlowDone。
+  3) A324 起冷启动通知详情弹窗已取消（见 test_no_notice_detail_dialog_guard.py）；
+     PushGuide 仍须等通知跳转处理完（incomingNotice == null），避免并发。
   4) 加载异常兜底保留缓存（onDone 不写死 emptyList）。
 """
 from pathlib import Path
@@ -33,17 +34,17 @@ def test_startup_flow_serialized():
 
 def test_compose_dialogs_wait_for_startup_flow():
     src = _read()
-    # 冷启动通知弹窗与 PushGuide 都要判断 startupFlowDone
-    assert "startupFlowDone.value && !startupDialogShown" in src, "冷启动通知弹窗要等引导链"
-    assert "startupFlowDone.value && incomingNotice.value == null" in src, "PushGuide 要等引导链且无通知详情"
+    assert "startupDialogShown" not in src, "A324：冷启动通知详情弹窗已取消，不得回潮"
+    assert "startupFlowDone.value && incomingNotice.value == null" in src, \
+        "PushGuide 要等引导链且通知跳转已处理"
 
 
-def test_notification_detail_has_top_priority():
+def test_push_guide_waits_for_notice_jump():
     src = _read()
-    # PushGuide 条件里必须排除 incomingNotice（通知点击详情优先）
+    # PushGuide 条件里必须排除 incomingNotice（通知直达优先，避免并发弹窗）
     seg = src[src.index("保活/通知引导弹窗"):]
     seg = seg[:seg.index("\n    }")]
-    assert "incomingNotice.value == null" in seg, "通知详情弹窗显示期间不弹 PushGuide"
+    assert "incomingNotice.value == null" in seg, "通知跳转处理期间不弹 PushGuide"
 
 
 def test_load_failure_keeps_cache():

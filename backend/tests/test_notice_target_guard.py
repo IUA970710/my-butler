@@ -76,8 +76,8 @@ def test_jump_token_forces_page_switch_when_results_already_open():
     assert "jumpToken: Int = 0" in screens, "ResultsScreen 缺 jumpToken 参数"
     assert "LaunchedEffect(jumpToken)" in screens, "结果页未监听 jumpToken"
     assert "pagerState.scrollToPage(startPage)" in screens, "令牌变化未强制瞬切（A180 禁动画闪帧）"
-    # A180：带 target 不得渲染对话框（杜绝一帧闪窗）；跳转前先设定目标首帧。
-    assert "if (detail.target.isBlank())" in main, "带 target 的通知仍会闪一帧详情窗（A180）"
+    # A180/A324：已彻底取消通知详情弹窗（A324），带 target 直达永不再闪中间窗。
+    assert "NoticeDetailDialog" not in main, "A324：通知详情弹窗应完全移除，杜绝闪窗"
     assert "resultsPagerState.requestScrollToPage(resultStartPage)" in main, \
         "跳转前未用非阻塞 requestScrollToPage 设定首帧（A180/A182）"
     # A182（2026-12-10 用户反馈"点查看详情不跳、等半天又跳"）：Pager 未 attach 时

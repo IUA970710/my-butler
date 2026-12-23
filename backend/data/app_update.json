@@ -1,8 +1,8 @@
 {
-  "versionCode": 196,
-  "versionName": "0.4.75",
+  "versionCode": 197,
+  "versionName": "0.4.76",
   "asset": "haodong.apk",
-  "sha256": "97c97ee94a538d1ec683828420bad46c0f478972a06dfea0a509bee4eac5d28c",
+  "sha256": "da40ad01e992293d9f765de594823385fb4f8f1a58ad3ef5607d110fc785a70e",
   "size": 13246094,
   "notes": "修复覆盖安装/冷启导致系统剥离无障碍服务的问题：新增 tools/ensure_a11y.py 幂等恢复与 Bound 核验、冒烟脚本末尾自动恢复、App 自检同时校验全局开关与组件列表"
 }

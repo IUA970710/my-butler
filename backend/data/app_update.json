@@ -1,8 +1,8 @@
 {
-  "versionCode": 183,
-  "versionName": "0.4.62",
+  "versionCode": 184,
+  "versionName": "0.4.63",
   "asset": "haodong.apk",
-  "sha256": "4db4783c90e681cca5e271da7d7dc522daa23ba165f06bcf625a7ceeb95bf486",
+  "sha256": "95f7fd9820d547b52213d9fd6d4234a7e0819464c9fe63072851abc130fdac36",
   "size": 13180662,
   "notes": "回执停留改为1.5秒；东方财富仅在A股非交易时段（午休/收盘后/周末）抓取校准，避免交易时段实时价格变动反复落账"
 }

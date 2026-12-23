@@ -91,6 +91,27 @@ class HomeCardSnapshotTest {
     }
 
     @Test
+    fun lunarTaskCard_singleLine_renderedFromRealCode() {
+        // A322：农历生日任务卡「农历3月27日 · 每年」须单行不换行（真机截图反馈）。
+        val task = LocalTask(
+            id = "lunar-demo", name = "老爹生日", time = "09:00",
+            repeatRule = "yearly", yearMonth = 3, monthDay = 27,
+            calendarType = "lunar", category = "人情"
+        )
+        val fixedNow = java.util.Calendar.getInstance().apply {
+            set(2026, 11, 23, 12, 0, 0)
+        }
+        composeRule.setContent {
+            MaterialTheme(colorScheme = DarkColors) {
+                Column(Modifier.background(MaterialTheme.colorScheme.background).padding(12.dp)) {
+                    LocalTaskCard(task = task, onEdit = {}, onDelete = {}, onToggle = {}, now = fixedNow)
+                }
+            }
+        }
+        composeRule.onRoot().captureRoboImage("${shots}HomeCard_lunar.png")
+    }
+
+    @Test
     fun cloudTaskCard_renderedFromRealCode() {
         val task = CloudTask(
             id = "cloud-demo", name = "骑行+居家天气日报",

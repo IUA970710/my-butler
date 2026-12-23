@@ -117,7 +117,9 @@ interface GitHubApi {
         suspend fun readContent(token: String, repo: String, path: String): GithubContent {
             val parts = repo.split("/")
             require(parts.size == 2) { "仓库格式应为 owner/repo" }
-            return create().getContent("Bearer $token", ACCEPT, VERSION, parts[0], parts[1], path)
+            // A322：显式 ref=master 让 APP 读走独立 CDN 缓存键，
+            // 避开工具链无 ref 请求共享的 s-maxage=60 边缘缓存导致"云端已更新但 APP 拉到昨日报告"。
+            return create().getContent("Bearer $token", ACCEPT, VERSION, parts[0], parts[1], path, "master")
         }
 
         /** 阻塞式读取，供已在 IO 线程执行的调用方使用。 */

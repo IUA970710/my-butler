@@ -86,11 +86,17 @@ internal class CloudSync(private val ctx: Context, private val scope: CoroutineS
                         val t = async(Dispatchers.IO) { CloudTaskStore.load(ctx) }
                         val n = async(Dispatchers.IO) { CloudData.loadNotices(ctx) }
                         fun report(name: String) = async(Dispatchers.IO) {
-                            withTimeoutOrNull(18_000L) { CloudData.loadReportHtml(ctx, name) }
-                                ?: run {
-                                    Log.w("ButlerReport", "report $name timeout 18s, keep cache")
-                                    CloudData.cachedReportUri(ctx, name, degraded = true)
-                                }
+                            // A322：冷启动三报告并行拉取，任一报告瞬时超时会让当天日报停在昨日缓存；
+                            // 单次 2s 退避重试，绝不无限重跑（总超时仍受外层 25s 约束）。
+                            var uri = withTimeoutOrNull(18_000L) { CloudData.loadReportHtml(ctx, name) }
+                            if (uri == null) {
+                                kotlinx.coroutines.delay(2_000L)
+                                uri = withTimeoutOrNull(18_000L) { CloudData.loadReportHtml(ctx, name) }
+                            }
+                            uri ?: run {
+                                Log.w("ButlerReport", "report $name timeout 18s, keep cache")
+                                CloudData.cachedReportUri(ctx, name, degraded = true)
+                            }
                         }
                         val w = report("weather")
                         val e = report("etf")

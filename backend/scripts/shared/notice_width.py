@@ -87,22 +87,27 @@ def guard_body(body: str, line_width: int = BODY_LINE_WIDTH) -> str:
     """
     if not body or display_width(body) <= line_width:
         return body
-    lines, cur = [], ""
-    for seg in re.split(r"(?<=[。；])|(?<=，)", body):
-        if not seg:
-            continue
-        if cur and display_width(cur) + display_width(seg) > line_width:
-            # 旧实现把 seg 直接 append 后，下一轮又拿 lines[-1] 当 cur 再拼一次，
-            # 导致该段重复（A279 发现）。用独立 cur 变量，push 后从 seg 重新开始。
+    # A322：真实通知正文可能已含手工换行（如 23:30 比价多行文案），
+    # 逐原行分别折行再按原换行拼回，避免把原文换行混进 seg 触发无损断言误报。
+    out_lines = []
+    for raw_line in body.split("\n"):
+        lines, cur = [], ""
+        for seg in re.split(r"(?<=[。；])|(?<=，)", raw_line):
+            if not seg:
+                continue
+            if cur and display_width(cur) + display_width(seg) > line_width:
+                # 旧实现把 seg 直接 append 后，下一轮又拿 lines[-1] 当 cur 再拼一次，
+                # 导致该段重复（A279 发现）。用独立 cur 变量，push 后从 seg 重新开始。
+                lines.append(cur)
+                cur = seg
+            else:
+                cur += seg
+        if cur:
             lines.append(cur)
-            cur = seg
-        else:
-            cur += seg
-    if cur:
-        lines.append(cur)
-    result = "\n".join(lines)
+        out_lines.append("\n".join(lines))
+    result = "\n".join(out_lines)
     # 无损校验：去掉换行后必须与原串逐字相同。
-    assert result.replace("\n", "") == body, "正文降级不得增删任何字符"
+    assert result.replace("\n", "") == body.replace("\n", ""), "正文降级不得增删任何字符"
     return result
 
 

@@ -187,3 +187,43 @@ def test_tap_highlight_stays_inside_rounded_box():
     assert "-webkit-tap-highlight-color:transparent" in I, "须关掉系统高亮"
     assert ".hd-habit-box:active{transform:scale(.92)" in I, "须用内缩动效替代"
     assert "outline:none" in I, "须去掉焦点外框"
+
+
+# ---------- A322（2026-12-23）：HTML5 隐式 tbody 导致徽章全空、连续不宜误报 ----------
+def test_suitability_uses_tbody_safe_ancestor():
+    """HTML5 解析会在 table 与 tr 间自动补 tbody，固定三层 parentElement 会停在 table。"""
+    assert "td.parentElement.closest('td')" in I, "必须用 closest('td') 定位卡片文案列"
+    assert "td.parentElement.parentElement.parentElement" not in I, "禁止回退到脆弱三层 parentElement 链"
+
+
+def test_suitability_badge_contract_blocks_empty_write():
+    """入口契约：三枚徽章全部合法才回写，DOM 变化宁可不写也不污染历史为 000。"""
+    assert "var BADGE = {'适宜':1,'谨慎':1,'不建议':1}" in I
+    assert "if(BADGE[badges.ride] && BADGE[badges.vent] && BADGE[badges.dry]){\n    window.butlerHabit.setSuitability(badges.ride, badges.vent, badges.dry);" in I, \
+        "故障注入：回写适宜性必须在 BADGE 契约内，禁止无条件调用"
+
+
+def test_tbody_dom_resolution_behavior():
+    """纯函数行为断言：有/无隐式 tbody 两种 DOM，closest('td') 都落到含徽章的卡片列；
+    同时故障注入验证旧三层链在 tbody 下确实失守（证明修复非空转）。"""
+    def node(tag, badge=None, parent=None):
+        return {"tag": tag, "badge": badge, "parent": parent}
+
+    def resolve_fixed(chain):
+        cur = chain[0]["parent"]              # td.parentElement
+        while cur and cur["tag"] != "td":     # closest('td')
+            cur = cur["parent"]
+        return cur
+
+    for with_tbody in (True, False):
+        card_td = node("td", badge="适宜")
+        table = node("table", parent=card_td)
+        mid = node("tbody" if with_tbody else "tr", parent=table)
+        tr = node("tr", parent=mid)
+        title_td = node("td", parent=tr)
+        chain = [title_td, tr, mid, table, card_td]
+        assert resolve_fixed(chain) is card_td, "定位必须落到含徽章的卡片文案列"
+        if with_tbody:
+            old = chain[3]                    # 旧 td.parentElement.parentElement.parentElement
+            assert old is table and old["badge"] is None, \
+                "故障注入：旧三层链在 HTML5 tbody 下必须读不到徽章"

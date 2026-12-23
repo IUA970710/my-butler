@@ -438,13 +438,28 @@ internal fun LocalTaskCard(
             // Bottom 对齐让按钮与「距下次触发」行底对齐；再下移 10dp 使按钮下缘间隙还原真机。
             Row(verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // A183：时间红宝石点缀（深底深红 / 浅底浅红）——配色不动。
+                    // A183：时间红宝石点缀（深底深红 / 浅底浅红）——配色不动。
+                    val timeText = @Composable {
                         Text(task.time, fontSize = 24.sp, fontWeight = FontWeight.SemiBold,
                             color = androidx.compose.ui.graphics.Color(
                                 if (appDark) 0xFFC05664 else 0xFFD27B87))
-                        Spacer(Modifier.width(10.dp))
-                        Text(ruleLabel(task), fontSize = 14.sp, color = cs.onSurfaceVariant)
+                    }
+                    val ruleText = @Composable {
+                        Text(ruleLabel(task), fontSize = 14.sp, color = cs.onSurfaceVariant,
+                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (task.isLunar) {
+                        // A322：农历「农历X月X日 · 每年」较长，与时间同行会被右侧按钮挤到断行；
+                        // 农历单独占满文字列一行，单行完整显示，其余卡片布局像素不动。
+                        timeText()
+                        Spacer(Modifier.height(t.CompactTextGap))
+                        ruleText()
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            timeText()
+                            Spacer(Modifier.width(10.dp))
+                            ruleText()
+                        }
                     }
                     val dueText = daysUntilText(task, now)
                     if (dueText.isNotBlank()) {

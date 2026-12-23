@@ -163,8 +163,11 @@ object HabitInject {
     var title = (td.textContent||'').trim();
     var key = KEYS[title];
     if(!key || !td.style || td.style.fontSize!=='16px') continue;
-    var col = td.parentElement ? td.parentElement.parentElement ? td.parentElement.parentElement.parentElement : null : null;
-    if(!col) continue;
+    // HTML5 解析会在 <table> 与 <tr> 之间自动补 <tbody>，固定三层 parentElement 会停在
+    // 内层 <table>（不含徽章 <span>）→ badges 全空 → 每天回写 000 → 连续不宜误报。
+    // 从父级向上找最近的 <td>，有无 tbody 都稳定落到卡片文案列。
+    var col = td.parentElement ? td.parentElement.closest('td') : null;
+    if(!col || !col.querySelector('span')) continue;
     // 明细右移，给勾选圈留位，避免压住副文案。
     col.style.paddingRight = '48px';
     // 真机 12-21 反馈：仅靠 td padding 仍会被勾选圈压住末尾文字。
@@ -276,7 +279,11 @@ object HabitInject {
     wrap.innerHTML = window.butlerHabit.summaryHtml(DARK);
   }
   // 先回写今日适宜性，再算概览，保证提醒读到当天 ok 位。
-  window.butlerHabit.setSuitability(badges.ride, badges.vent, badges.dry);
+  // 入口契约：三枚徽章必须全部识别且合法才回写，DOM 结构变化宁可不写也不污染历史为 000。
+  var BADGE = {'适宜':1,'谨慎':1,'不建议':1};
+  if(BADGE[badges.ride] && BADGE[badges.vent] && BADGE[badges.dry]){
+    window.butlerHabit.setSuitability(badges.ride, badges.vent, badges.dry);
+  }
   refreshSummary();
 })()
 """.trimIndent()

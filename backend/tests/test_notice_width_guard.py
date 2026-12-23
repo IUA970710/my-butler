@@ -68,6 +68,17 @@ def test_body_folding_is_lossless():
     assert "¥1030" in out and "春秋航空" in out
 
 
+def test_body_with_existing_newlines_is_lossless():
+    """A322：真实 23:30 比价正文自带手工换行，折行不得触发无损断言误报。"""
+    body = ("23:30档比价：【机会分 22 · 常规】机会分 22 · 距除夕 29 天；\n"
+            "首选 01-07 含税 ¥970（春秋航空），\n"
+            "距除夕 29 天；\n"
+            "最低含税 ¥950（龙江航空 12-29）。\n已达出手基准，建议查看。")
+    out = nw.guard_body(body)
+    assert out.replace("\n", "") == body.replace("\n", "")
+    assert "¥970" in out and "¥950" in out
+
+
 def test_short_text_unchanged():
     """达标文案原样返回——零回归：现有短通知不被改动。"""
     assert nw.guard_title("机票监控") == "机票监控"

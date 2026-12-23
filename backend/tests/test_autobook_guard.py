@@ -316,3 +316,13 @@ def test_receipt_3000ms_and_eastmoney_non_trading_hours_only():
     assert cap < svc.find("AutoBookMarketHours.isTradingHours()") < svc.find("collectLines(root)", cap), \
         "交易时段判断必须在读屏遍历之前"
     assert "交易时段暂停校准" in svc
+
+
+def test_meituan_waimai_real_package_has_consumption_profile():
+    """真机美团外卖包 takeoutnew 必须同时有消费规则与月付快照规则，避免只校准余额不记流水。"""
+    rules = _s(AB / "AutoBookRules.kt")
+    assert 'AppProfile("com.sankuai.meituan.takeoutnew", "美团外卖"' in rules
+    assert '"支付成功"' in rules and '"订单已支付"' in rules
+    snapshot = _s(AB / "AutoBookSnapshot.kt")
+    assert 'SnapshotRule(\n            "com.sankuai.meituan.takeoutnew", "美团月付"' in snapshot
+    assert '"美团月付" to "美团月付"' in rules

@@ -60,6 +60,9 @@ object AutoBookRules {
         AppProfile("com.jingdong.app.mall", "京东", listOf("支付成功", "订单提交成功", "订单支付成功", "白条支付", "账单详情", "还款成功", "交易成功", "已还款")),
         AppProfile("com.jd.jrapp", "京东金融", listOf("支付成功", "还款成功", "已还款", "账单详情", "白条支付", "交易成功")),
         AppProfile("com.meituan.waimai", "美团外卖", listOf("支付成功", "订单已支付", "订单提交成功", "交易成功")),
+        // 真机取证：美团外卖实际包名是 takeoutnew，支付成功页也在此包内；
+        // 仅配快照规则会让美团月付付款只校准余额、不记消费流水。
+        AppProfile("com.sankuai.meituan.takeoutnew", "美团外卖", listOf("支付成功", "订单已支付", "订单提交成功", "交易成功")),
         AppProfile("com.sankuai.meituan", "美团", listOf("支付成功", "订单已支付", "交易成功", "账单详情")),
         AppProfile("com.pinduoduo", "拼多多", listOf("支付成功", "订单支付成功", "交易成功")),
         AppProfile("com.ss.android.ugc.aweme", "抖音", listOf("支付成功", "订单支付成功", "交易成功", "退款成功")),

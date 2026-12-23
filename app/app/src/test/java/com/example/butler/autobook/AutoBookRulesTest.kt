@@ -564,4 +564,21 @@ class AutoBookRulesTest {
         assertEquals(-1.99, rs.first().deltas.first().delta, 0.001)
         assertTrue(AutoBookSnapshot.hasBalanceAnchor(lines, "com.jingdong.app.mall"))
     }
+
+    @Test
+    fun meituanWaimaiTakeoutnewMonthPayExpense() {
+        // 真机美团外卖包名 takeoutnew，支付成功页与月付快照同包；月付付款必须记消费流水并扣减负债账户。
+        val myAccounts = accounts + AccountRef("美团月付", -226.45, "信用账户（负债）")
+        val lines = listOf(
+            "支付成功", "美团外卖", "商户：老乡鸡（中关村店）", "实付 ¥28.90", "付款方式：美团月付", "订单号 123456789"
+        )
+        val r = AutoBookRules.analyze(lines, "com.sankuai.meituan.takeoutnew", myAccounts)
+        assertTrue(r.ok)
+        val tx = r.txn!!
+        assertEquals(TxKind.EXPENSE, tx.kind)
+        assertEquals(28.90, tx.amount, 0.001)
+        assertEquals("美团月付", tx.fromAccount)
+        assertEquals(listOf(BalanceDelta("美团月付", -28.90)), tx.deltas)
+        assertEquals(-255.35, -226.45 + tx.deltas.first().delta, 0.001)
+    }
 }

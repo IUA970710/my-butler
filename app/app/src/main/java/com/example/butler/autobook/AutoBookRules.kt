@@ -134,6 +134,10 @@ object AutoBookRules {
         "退款收入" to listOf("退款", "退货", "收款", "工资", "报销", "到账")
     )
 
+    /** 页面文本指纹（与流水 evidence 同源，供「同一结果页防重复落账」使用）。 */
+    fun evidenceOf(lines: List<String>): String =
+        lines.map { normalize(it) }.filter { it.isNotEmpty() }.distinct().joinToString(" | ").take(600)
+
     fun profileFor(packageName: String): AppProfile? =
         DEFAULT_PROFILES.firstOrNull { it.packageName == packageName }
 
@@ -207,7 +211,7 @@ object AutoBookRules {
 
         // 分类以屏幕文本为主、App 标签兜底：美团外卖即使支付页未写「外卖/美团」也稳定归入「餐饮外卖」。
         val category = classify("$joined | ${profile.label}", kind)
-        val evidence = joined.take(600)
+        val evidence = evidenceOf(clean)
         val dedupKey = dedupKey(packageName, kind, amount, fromAccount, toAccount, evidence)
         val txn = AutoTxn(
             id = "ab_${now}_${dedupKey.take(12)}",

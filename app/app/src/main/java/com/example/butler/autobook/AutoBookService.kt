@@ -375,7 +375,16 @@ class AutoBookService : AccessibilityService() {
                 return@execute
             }
             val lines = captureLines.map { it.text }
-            val signature = lines.joinToString("|").hashCode().toString()
+            val signature = AutoBookRules.evidenceOf(lines).hashCode().toString()
+            // 防重复落账按「是否仍停在同一结果页」判定，不按金额/当日一刀切：
+            // 同一支付页长时间停留，签名不变就不再重复解析；离开页面后清空记忆，
+            // 一天点两次同金额外卖仍会各自真实记账。
+            val lastCommittedSig = AutoBookStore.lastCommitSig(this)
+            if (lastCommittedSig == signature) {
+                trace("同页已记账", "$probe.pkg")
+                return@execute
+            }
+            if (lastCommittedSig != null) AutoBookStore.setLastCommitSig(this, null)
             // 真机取证：手动进目标页时，加载期高频事件会耗尽 fineAllow 的 12次/分钟配额，
             // 等「账户总览」完整节点已读到却仍被节流吞掉（trace: 节流跳过 节点=31），用户永远等不到落账。
             // 命中六类快照锚点即已到目标页：绕过分钟配额与同签名 5s 节流，仅保留 150ms 硬间隔；

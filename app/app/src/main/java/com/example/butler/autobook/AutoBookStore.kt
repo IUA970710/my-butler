@@ -34,6 +34,7 @@ object AutoBookStore {
     private const val KEY_REVISION = "revision"
     private const val KEY_SERVICE_UP = "service_up"
     private const val KEY_TRACE = "trace"
+    private const val KEY_LAST_COMMIT_SIG = "last_commit_sig"
     private const val RS = "\u0001"
     private const val FS = "\u0002"
     private const val DS = "\u0003"
@@ -208,6 +209,13 @@ object AutoBookStore {
         prefs(ctx).edit().remove(KEY_TRACE).apply(); bumpRevision(ctx)
     }
 
+    /** 最近一次落账所在页面的文本签名；null 表示页面已离开，允许同金额新订单再记。 */
+    fun lastCommitSig(ctx: Context): String? = prefs(ctx).getString(KEY_LAST_COMMIT_SIG, null)?.takeIf { it.isNotEmpty() }
+
+    fun setLastCommitSig(ctx: Context, sig: String?) {
+        prefs(ctx).edit().putString(KEY_LAST_COMMIT_SIG, sig.orEmpty()).apply()
+    }
+
     /** 仅清自动流水记录，不动 AssetStore 余额（调试用）。 */
     fun clearLedger(ctx: Context) {
         synchronized(LOCK) { prefs(ctx).edit().remove(KEY_TXNS).apply(); bumpRevision(ctx) }
@@ -273,7 +281,10 @@ object AutoBookStore {
             AssetStore.saveAsOf(ctx, AssetStore.today())
         }
         val next = (listOf(txn) + txns).take(MAX_TXNS)
-        prefs(ctx).edit().putString(KEY_TXNS, serializeTxns(next)).apply()
+        prefs(ctx).edit()
+            .putString(KEY_TXNS, serializeTxns(next))
+            .putString(KEY_LAST_COMMIT_SIG, txn.evidence.hashCode().toString())
+            .apply()
         bumpRevision(ctx)
         CommitResult(true, "ok", txn)
     }

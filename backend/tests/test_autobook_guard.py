@@ -330,6 +330,9 @@ def test_meituan_waimai_real_package_has_consumption_profile():
     assert "NEGATIVE_AMOUNT_RX" in rules and "discountCandidates" in rules and "lastDiscountLine" in rules
     svc = _s(AB / "AutoBookService.kt")
     assert "val reason = fail ?: result.reason" in svc
+    store = _s(AB / "AutoBookStore.kt")
+    assert "KEY_LAST_COMMIT_SIG" in store and "lastCommitSig" in store
+    assert "同页已记账" in svc and "AutoBookRules.evidenceOf(lines)" in svc
 
 
 def test_expense_stats_show_percentage_and_category_details():

@@ -612,4 +612,48 @@ class AutoBookRulesTest {
         assertEquals(40.90, st.byCategory["餐饮外卖"]!!, 0.001)
         assertEquals(40.90 / 140.90 * 100.0, st.byCategory["餐饮外卖"]!! / st.total * 100.0, 0.001)
     }
+
+    @Test
+    fun takeoutnewRealPaymentSuccessPageWithSeparatedDiscountLine() {
+        // 真机美团外卖支付成功页取证：优惠被拆成独立节点「支付优惠」「-¥0.01」，
+        // 与实付「¥10.19」同层，不能判为多金额歧义而拒记。
+        val myAccounts = accounts + AccountRef("美团月付", -226.45, "信用账户（负债）")
+        val lines = listOf(
+            "支付成功", "交易成功", "¥10.19", "已计入【美团月付】账单，点击查看详情",
+            "arrow-black", "支付优惠", "-¥0.01", "➤", "支付方式", "美团月付",
+            "今日下单奖励", "2", "张", "待领取：", "2", "张券", "仅此1次", "领取", "1", "张",
+            "神券可兑换", "限时奖励", "消费已达标(22/22)单", "领取", "完成"
+        )
+        val r = AutoBookRules.analyze(lines, "com.sankuai.meituan.takeoutnew", myAccounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        val tx = r.txn!!
+        assertEquals(TxKind.EXPENSE, tx.kind)
+        assertEquals(10.19, tx.amount, 0.001)
+        assertEquals("美团月付", tx.fromAccount)
+        assertEquals("餐饮外卖", tx.category)
+        assertEquals(listOf(BalanceDelta("美团月付", -10.19)), tx.deltas)
+    }
+
+    @Test
+    fun negativeOnlyAmountStillParsedAsFallback() {
+        val lines = listOf("支付成功", "-¥10.19", "付款方式：美团月付")
+        val myAccounts = accounts + AccountRef("美团月付", -226.45, "信用账户（负债）")
+        val r = AutoBookRules.analyze(lines, "com.sankuai.meituan.takeoutnew", myAccounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        assertEquals(10.19, r.txn!!.amount, 0.001)
+    }
+
+    @Test
+    fun separatedDiscountWithoutMinusSignStillPicksActualAmount() {
+        // 优惠几分钱场景很常见：标签与金额拆行、中间夹图标节点、且金额不带负号。
+        val myAccounts = accounts + AccountRef("美团月付", -236.64, "信用账户（负债）")
+        val lines = listOf(
+            "支付成功", "交易成功", "支付优惠", "arrow-black", "¥0.01",
+            "¥10.19", "支付方式", "美团月付", "原价 ¥10.20", "满减优惠", "¥1.00"
+        )
+        val r = AutoBookRules.analyze(lines, "com.sankuai.meituan.takeoutnew", myAccounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        assertEquals(10.19, r.txn!!.amount, 0.001)
+        assertEquals("美团月付", r.txn!!.fromAccount)
+    }
 }

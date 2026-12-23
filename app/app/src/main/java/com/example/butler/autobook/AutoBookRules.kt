@@ -229,12 +229,21 @@ object AutoBookRules {
         return ParseResult(true, "ok", txn, confidence)
     }
 
+    /** 优惠/减免行拆成独立节点时的负号金额，如「支付优惠」+「-¥0.01」。 */
+    private val NEGATIVE_AMOUNT_RX = Regex("""[-−–—]\s*[¥￥$]""")
+
+    /** 判断行是否只是优惠/减免标签（用于跨行金额归组）。 */
+    private fun isNoiseLine(line: String): Boolean = NOISE_AMOUNT_LABELS.any { line.contains(it) }
+
     /** @return Pair(金额, 分层 4=实付标签 3=订单总额 2=¥符号 1=弱金额标签) */
     private fun extractAmount(lines: List<String>): Pair<Double, Int>? {
         val candidates = mutableListOf<Triple<Double, Int, String>>()
-        for (raw in lines) {
-            val line = raw.take(160)
-            val noise = NOISE_AMOUNT_LABELS.any { line.contains(it) }
+        val discountCandidates = mutableListOf<Triple<Double, Int, String>>()
+        var lastDiscountLine = -1
+        for (i in lines.indices) {
+            val line = lines[i].take(160)
+            val noise = isNoiseLine(line)
+            if (noise) lastDiscountLine = i
             val actual = ACTUAL_PAY_LABELS.any { line.contains(it) }
             val order = ORDER_AMOUNT_LABELS.any { line.contains(it) }
             val currency = line.contains("¥") || line.contains("￥") || line.contains("CNY", true) || line.contains("RMB", true)
@@ -248,11 +257,21 @@ object AutoBookRules {
             }
             val value = firstAmount(line) ?: continue
             if (value <= 0.0 || value > 10_000_000.0) continue
-            candidates.add(Triple(value, tier, line))
+            // 优惠/减免在支付页常被拆成独立节点，且中间可能夹图标文本：
+            // 「支付优惠 | arrow-black | -¥0.01」或「支付优惠 | ¥0.01」。
+            // 负号金额、或紧跟优惠标签后 2 行内的弱/货币金额归入优惠候选，
+            // 消费一次即清零，避免波及后面的实付金额；无实付候选时才回退优惠候选。
+            val nearDiscountLabel = lastDiscountLine >= 0 && i - lastDiscountLine <= 2 &&
+                tier <= 2 && !actual && !order
+            val isDiscount = NEGATIVE_AMOUNT_RX.containsMatchIn(line) || nearDiscountLabel
+            val pool = if (isDiscount) discountCandidates else candidates
+            pool.add(Triple(value, tier, line))
+            if (nearDiscountLabel) lastDiscountLine = -1
         }
-        if (candidates.isEmpty()) return null
-        val bestTier = candidates.maxOf { it.second }
-        val top = candidates.filter { it.second == bestTier }.map { it.first }.distinct()
+        val pool = if (candidates.isNotEmpty()) candidates else discountCandidates
+        if (pool.isEmpty()) return null
+        val bestTier = pool.maxOf { it.second }
+        val top = pool.filter { it.second == bestTier }.map { it.first }.distinct()
         if (top.size != 1) return null // 同层多金额 → 歧义，拒绝
         return top.first() to bestTier
     }

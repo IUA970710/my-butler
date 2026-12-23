@@ -326,6 +326,10 @@ def test_meituan_waimai_real_package_has_consumption_profile():
     snapshot = _s(AB / "AutoBookSnapshot.kt")
     assert 'SnapshotRule(\n            "com.sankuai.meituan.takeoutnew", "美团月付"' in snapshot
     assert '"美团月付" to "美团月付"' in rules
+    # 真机支付成功页把「支付优惠」与「-¥0.01」拆成独立节点，负号优惠行不能与实付金额竞争。
+    assert "NEGATIVE_AMOUNT_RX" in rules and "discountCandidates" in rules and "lastDiscountLine" in rules
+    svc = _s(AB / "AutoBookService.kt")
+    assert "val reason = fail ?: result.reason" in svc
 
 
 def test_expense_stats_show_percentage_and_category_details():

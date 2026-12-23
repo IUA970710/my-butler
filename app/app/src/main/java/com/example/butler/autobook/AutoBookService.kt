@@ -425,7 +425,7 @@ class AutoBookService : AccessibilityService() {
                         trace("余额已对齐", "${probe.pkg} 目标页金额一致，无需校准")
                     } else {
                         // 未命中目标锚点 = 不是目标页，静默记录，不打扰用户。
-                        val reason = fail ?: "未命中资产/收益锚点"
+                        val reason = fail ?: result.reason
                         val evidence = captureLines.joinToString(" | ") { it.text }.take(240)
                         recordSkippedOnce(probe.pkg, reason, evidence)
                     }

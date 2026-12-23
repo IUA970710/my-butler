@@ -153,6 +153,13 @@ def find_adb(explicit: str | None = None) -> str | None:
             candidate = Path(base) / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb")
             if candidate.exists():
                 return str(candidate)
+    exe = "adb.exe" if os.name == "nt" else "adb"
+    for candidate in (
+        Path.home() / ".workbuddy/toolchain/android/sdk/platform-tools" / exe,
+        Path.home() / "AppData/Local/Android/Sdk/platform-tools" / exe,
+    ):
+        if candidate.exists():
+            return str(candidate)
     return None
 
 
@@ -325,6 +332,16 @@ def main(argv: list[str] | None = None) -> int:
     else:
         meta["adb"] = adb
         results = smoke(adb, a.serial, Path(a.apk), out_dir, a.max_taps, a.delay)
+        # A195：覆盖安装/uiautomator 后系统可能剥离无障碍绑定，巡检末尾幂等恢复并核验。
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location(
+                "ensure_a11y", Path(__file__).resolve().parents[1] / "ensure_a11y.py")
+            ensure_a11y = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(ensure_a11y)
+            ensure_a11y.restore(adb, a.serial)
+        except Exception as exc:
+            print(f"[smoke] 无障碍恢复异常：{exc}", flush=True)
 
     path = build_report(results, out_dir, meta)
     failed = sum(1 for r in results if r["status"] == STATUS_FAIL)

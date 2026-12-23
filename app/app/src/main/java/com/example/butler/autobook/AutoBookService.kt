@@ -124,6 +124,13 @@ class AutoBookService : AccessibilityService() {
         private fun etaKey(eta: DeliveryEta): String = "${eta.etaAtMs}|${eta.shop}"
 
         fun isEnabled(ctx: android.content.Context): Boolean {
+            // 覆盖安装/ROM 强停可能只清空全局开关或只摘除组件列表，两者必须同时校验。
+            val on = try {
+                android.provider.Settings.Secure.getInt(
+                    ctx.contentResolver, android.provider.Settings.Secure.ACCESSIBILITY_ENABLED, 0
+                ) == 1
+            } catch (_: Exception) { false }
+            if (!on) return false
             val raw = try {
                 android.provider.Settings.Secure.getString(
                     ctx.contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES

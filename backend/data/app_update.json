@@ -1,8 +1,8 @@
 {
-  "versionCode": 194,
-  "versionName": "0.4.73",
+  "versionCode": 195,
+  "versionName": "0.4.74",
   "asset": "haodong.apk",
-  "sha256": "37a529ca0d19e90928cedf37e009e0fe2346c465aa3c07a8e3bb43a6f6d701d4",
-  "size": 13246198,
-  "notes": "预埋饮食训练提醒模块：独立本机存储 butler_health_v1、核心模型、四个可插拔接口与自动记账只读钩子；默认 NO-OP 零副作用，不影响现有功能"
+  "sha256": "515abfc5947bb50193fc59f03798518c609e0672b002a5fc99ebabaa7e63f430",
+  "size": 13246094,
+  "notes": "提醒改为未来天气窗口驱动：周初不再催次数，窗口将尽才提醒抓紧"
 }

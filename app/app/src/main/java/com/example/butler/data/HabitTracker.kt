@@ -13,6 +13,8 @@ import java.util.Calendar
  *     从根上杜绝"天气天天不宜却怪用户没做"的误提醒。三项共用同一套 W/E 规则。
  *  2) 统计数字照常客观显示（E=打钩天数），只有"提醒"受 W 约束。
  *  3) 评分层 window_score.py 一行不改；本逻辑只作用于提醒文案/紧急度。
+ *  4) A323（2026-12-23 用户纠正）：提醒由「周进度」升级为「未来天气窗口驱动」——
+ *     未来好天气窗口还够补，就不在周初催；只有窗口快用完/后面转坏时才提醒抓紧。
  */
 object HabitTracker {
 
@@ -96,6 +98,16 @@ object HabitTracker {
         }
     }
 
+    /** 云端天气计划中的未来逐日可行性（A323），APP 不本地重算天气。 */
+    data class OutlookDay(
+        val date: String,
+        val rideOk: Boolean, val ventOk: Boolean, val dryOk: Boolean
+    ) {
+        fun ok(key: String): Boolean = when (key) {
+            KEY_RIDE -> rideOk; KEY_VENT -> ventOk; KEY_DRY -> dryOk; else -> false
+        }
+    }
+
     data class Reminder(val key: String, val level: String, val text: String)
 
     // ---------- 日期工具（Calendar，minSdk24 无 java.time） ----------
@@ -112,6 +124,15 @@ object HabitTracker {
     private fun minusDays(date: String, n: Int): String = parse(date).apply {
         add(Calendar.DAY_OF_MONTH, -n)
     }.let { fmt(it) }
+
+    /** 本周剩余天数（不含今天；周一=6，周日=0）。 */
+    private fun daysLeftInWeek(today: String): Int {
+        val dow = parse(today).get(Calendar.DAY_OF_WEEK)
+        return if (dow == Calendar.SUNDAY) 0 else 6 - (dow - Calendar.MONDAY)
+    }
+
+    /** 自然周周日（周一=本周起点）。 */
+    fun weekEnd(today: String): String = minusDays(weekStart(today), -6)
 
     /** 自然周周一（周一=本周起点）。 */
     fun weekStart(today: String): String {
@@ -181,9 +202,13 @@ object HabitTracker {
 
     /**
      * 生成提醒列表（紧急度 high>mid>low；调用方按 high 优先展示）。
-     * 核心：W < windowMin(key) 时不催次数，避免"没机会却怪用户"。
+     * 核心：W < windowMin(key) 时不催次数；A323 起周次数不足也由未来窗口余量决定，
+     * 不在周初机械催办。outlook 为空时退化为「本周剩余天数」保守判定。
      */
-    fun reminders(days: List<HabitDay>, today: String): List<Reminder> {
+    fun reminders(
+        days: List<HabitDay>, today: String,
+        outlook: List<OutlookDay> = emptyList()
+    ): List<Reminder> {
         val byDate = days.associateBy { it.date }
         val out = mutableListOf<Reminder>()
 
@@ -247,11 +272,20 @@ object HabitTracker {
                 }
             }
 
-            // 次数不足（W 达标前提下才催）。
+            // 次数不足（W 达标前提下），A323：由「未来好天气窗口余量」决定是否催。
             if (e < Rules.weekMin(key)) {
+                val need = Rules.weekMin(key) - e
+                val we = weekEnd(today)
+                val futureGood = outlook.filter { it.date > today && it.date <= we }.count { it.ok(key) }
+                // 有云端 outlook 时按天气窗口算；无 outlook 时退化为本周剩余天数，均不周初催。
+                val remaining = if (outlook.isNotEmpty()) futureGood else daysLeftInWeek(today)
+                if (remaining >= need) continue
+                // 今天与未来都没有窗口 → 天气没给机会，不怪用户。
+                if (remaining == 0 && !todayOk) continue
                 val skips = streakFromToday(byDate, today) { it.ok(key) && !it.done(key) }
-                val level = if (skips >= Rules.SKIP_STREAK) LEVEL_HIGH else LEVEL_MID
-                val tail = if (level == LEVEL_HIGH) "别再拖。" else "抓住好天气补一补。"
+                val level = if (skips >= Rules.SKIP_STREAK || remaining == 0) LEVEL_HIGH else LEVEL_MID
+                val tail = if (remaining == 0) "后面天气转差，抓紧今天的好天气窗口。"
+                           else "好天气窗口仅剩 $remaining 天，抓紧安排。"
                 out += Reminder(
                     key, level,
                     "本周${labelText} ${e} 次，建议 ≥${Rules.weekMin(key)} 次/周。${tail}"

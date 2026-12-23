@@ -159,6 +159,26 @@ object CloudData {
         }
     }
 
+    /** A323：从同一份 weather_plan.json 读未来 3 天三项可行性，供执行提醒判断窗口余量。
+     *  仅解析云端权威快照，APP 不本地重算天气。 */
+    fun loadWeatherOutlook(ctx: Context): List<HabitTracker.OutlookDay> = try {
+        val raw = readRaw(ctx, "backend/data/reports/weather_plan.json") ?: return emptyList()
+        val obj = gson.fromJson(raw, Map::class.java) ?: return emptyList()
+        @Suppress("UNCHECKED_CAST")
+        val rows = obj["outlook"] as? List<Map<String, Any>> ?: return emptyList()
+        rows.mapNotNull { r ->
+            val date = r["date"] as? String ?: return@mapNotNull null
+            HabitTracker.OutlookDay(
+                date = date,
+                rideOk = r["ride_ok"] as? Boolean ?: false,
+                ventOk = r["vent_ok"] as? Boolean ?: false,
+                dryOk = r["dry_ok"] as? Boolean ?: false
+            )
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
     private fun reportCacheFile(ctx: Context, name: String) =
         File(ctx.filesDir, "report_${name}.html")
 

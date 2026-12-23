@@ -3,6 +3,7 @@ package com.example.butler.ui
 import android.content.Context
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import com.example.butler.data.CloudData
 import com.example.butler.data.HabitTracker
 import com.example.butler.data.HabitTracker.HabitDay
 import com.example.butler.data.Preferences
@@ -97,7 +98,7 @@ class HabitBridge(private val ctx: Context) {
             }
         }
 
-        val reminders = HabitTracker.reminders(days, t).sortedByDescending {
+        val reminders = HabitTracker.reminders(days, t, CloudData.loadWeatherOutlook(ctx)).sortedByDescending {
             when (it.level) {
                 HabitTracker.LEVEL_HIGH -> 2
                 HabitTracker.LEVEL_MID -> 1

@@ -104,6 +104,31 @@ def save_plan(date, ride_h, home_h, gd=None):
         thermal = ride_thermal(bw["temp"], bw["feel"], bw["wind"]) if bw else None
         cold_bad = bool(thermal and thermal["level"] == 0)
         ride_ok_final = bool(radv["ride_ok"] and best) and not cold_bad
+
+        # A323：未来 3 天三项可行性快照（APP 执行提醒的单一真源）。
+        # 沿用同一套 day_stats/build_advice/pick_windows/ride_thermal，不重复实现评分；
+        # APP 据此判断"好天气窗口是否还够"，而不是周一就按周次数催办。
+        outlook = []
+        d0 = datetime.date.fromisoformat(date)
+        for k in (1, 2, 3):
+            d = (d0 + datetime.timedelta(days=k)).isoformat()
+            rpts_f = day_stats(ride_h, d)
+            hpts_f = day_stats(home_h, d)
+            if not rpts_f or not hpts_f:
+                continue
+            fadv = build_advice(hpts_f)
+            fradv = build_advice(rpts_f)
+            fbest, _fsecond, _fc = pick_windows(ride_h, d)
+            fbw = ride_win(fbest)
+            fthermal = ride_thermal(fbw["temp"], fbw["feel"], fbw["wind"]) if fbw else None
+            fcold = bool(fthermal and fthermal["level"] == 0)
+            outlook.append({
+                "date": d,
+                "ride_ok": bool(fradv["ride_ok"] and fbest) and not fcold,
+                "vent_ok": bool(fadv["vents"]),
+                "dry_ok": bool(fadv["drys"]),
+            })
+
         plan = {
             "date": date,
             "created_at": datetime.datetime.now(
@@ -134,6 +159,7 @@ def save_plan(date, ride_h, home_h, gd=None):
                 "uv_max": round(adv["uv_max"], 1) if adv["uv_max"] is not None else None,
                 "reason": ("全天阴天或湿度高" if not adv["drys"] else ""),
             },
+            "outlook": outlook,
         }
         path = PLAN_PATH.format(date=date)
         with open(path, "w", encoding="utf-8") as f:

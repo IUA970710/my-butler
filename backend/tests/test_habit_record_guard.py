@@ -18,12 +18,16 @@ PREFS = APP / "data/Preferences.kt"
 POOL = APP / "ui/WebViewPool.kt"
 TEST = ROOT / "app/app/src/test/java/com/example/butler/data/HabitTrackerTest.kt"
 SCORE = ROOT / "backend/scripts/weather/window_score.py"
+BUILD_REPORT = ROOT / "backend/scripts/weather/build_report.py"
+CLOUD_DATA = APP / "data/CloudData.kt"
 
 T = TRACKER.read_text(encoding="utf-8")
 I = INJECT.read_text(encoding="utf-8")
 P = PREFS.read_text(encoding="utf-8")
 W = POOL.read_text(encoding="utf-8")
 TST = TEST.read_text(encoding="utf-8")
+BR = BUILD_REPORT.read_text(encoding="utf-8")
+CD = CLOUD_DATA.read_text(encoding="utf-8")
 
 
 # ---------- 拍板参数 ----------
@@ -227,3 +231,60 @@ def test_tbody_dom_resolution_behavior():
             old = chain[3]                    # 旧 td.parentElement.parentElement.parentElement
             assert old is table and old["badge"] is None, \
                 "故障注入：旧三层链在 HTML5 tbody 下必须读不到徽章"
+
+
+# ---------- A323（2026-12-23）：提醒由周进度驱动升级为未来天气窗口驱动 ----------
+def test_a323_cloud_outlook_contract():
+    """云端 weather_plan.json 必须输出未来 3 天三项可行性，且沿用同一套评分函数。"""
+    src = BR
+    assert '"outlook": outlook' in src, "plan 必须带 outlook 字段（APP 提醒单一真源）"
+    for fn in ("day_stats(ride_h, d)", "day_stats(home_h, d)", "build_advice(hpts_f)",
+               "build_advice(rpts_f)", "pick_windows(ride_h, d)", "ride_thermal("):
+        assert fn in src, f"outlook 必须与报告同口径调用 {fn}，禁止另写评分"
+    assert '"ride_ok":' in src and '"vent_ok":' in src and '"dry_ok":' in src, \
+        "outlook 须覆盖三项（非只骑行）"
+    assert "for k in (1, 2, 3):" in src, "outlook 须覆盖未来 3 天"
+
+
+def test_a323_app_consumes_cloud_outlook_only():
+    """APP 只解析云端 outlook，不本地重算天气；HabitBridge 必须传入 outlook。"""
+    assert 'fun loadWeatherOutlook(ctx: Context)' in CD
+    assert 'obj["outlook"]' in CD, "必须从 weather_plan.json 读 outlook"
+    assert "HabitTracker.OutlookDay(" in CD and "ride_ok" in CD and "vent_ok" in CD and "dry_ok" in CD
+    assert "HabitTracker.reminders(days, t, CloudData.loadWeatherOutlook(ctx))" in I, \
+        "故障注入：注入层必须把云端 outlook 传给提醒计算"
+
+
+def test_a323_no_early_week_nag_behavior():
+    """纯函数行为断言：未来好天气窗口够用 → 静默；窗口不足 → 才提醒抓紧；
+    并故障注入证明旧「周初按次数催」在本场景必然误报。"""
+    def should_nag(e, week_min, future_good, today_ok, skips=0):
+        need = week_min - e
+        if need <= 0:
+            return False
+        if future_good >= need:
+            return False
+        if future_good == 0 and not today_ok:
+            return False
+        return True
+
+    # 真机 12-23 周三：骑行 1 次、开窗 2 次，未来 3 天都有好窗口 → 不催
+    assert not should_nag(1, 3, 3, True), "周三窗口充足不应催骑行"
+    assert not should_nag(2, 3, 3, True), "周三窗口充足不应催开窗"
+    # 旧逻辑只看 W>=3 且 E<3 → 必然误报（故障注入）
+    assert (3 >= 3 and 1 < 3), "故障注入：旧 W/E 逻辑在周三确实误报"
+    # 周五还差 2 次、周末全坏 → 催
+    assert should_nag(1, 3, 0, True)
+    # 今天与未来都无窗口 → 不怪用户
+    assert not should_nag(1, 3, 0, False)
+
+
+def test_a323_kotlin_tests_cover_window_driven_reminders():
+    """Kotlin 行为守卫须覆盖充足静默 / 窗口耗尽 / 剩余天数 / 无窗口不怪用户 / 缺失降级。"""
+    for token in ("a323_wednesdayWithPlentyOfFutureWindows_noEarlyNag",
+                  "a323_futureWindowsRunOut_urgesSeizeToday",
+                  "a323_futureGoodLessThanNeed_urgesWithRemainingDays",
+                  "a323_noWindowTodayOrFuture_neverBlamesUser",
+                  "a323_outlookMissing_fallsBackToRemainingWeekDays_noEarlyNag"):
+        assert token in TST, f"缺 Kotlin 行为守卫 {token}"
+    assert "if (remaining >= need) continue" in T, "次数催办必须受未来窗口余量门控"

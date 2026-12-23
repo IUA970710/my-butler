@@ -198,4 +198,85 @@ class HabitTrackerTest {
         assertEquals(5, HabitTracker.Rules.RIDE_MAX)
         assertEquals(1, HabitTracker.Rules.windowMin(KEY_DRY))
     }
+
+    // ---------- A323：未来天气窗口驱动，不再周初按次数催 ----------
+    private fun outlook(date: String, ride: Boolean = false, vent: Boolean = false, dry: Boolean = false) =
+        HabitTracker.OutlookDay(date, ride, vent, dry)
+
+    @Test
+    fun a323_wednesdayWithPlentyOfFutureWindows_noEarlyNag() {
+        // 2026-12-23 周三：本周骑行 1 次、开窗 2 次；未来 3 天三项窗口都充足 → 静默。
+        val wed = "2026-12-23"
+        val days = listOf(
+            day("2026-12-21", rOk = true, vOk = true, rDone = true, vDone = true),
+            day("2026-12-22", rOk = true, vOk = true, vDone = true),
+            day(wed, rOk = true, vOk = true, dOk = true)
+        )
+        val future = listOf(
+            outlook("2026-12-24", true, true, true),
+            outlook("2026-12-25", true, true, true),
+            outlook("2026-12-26", true, true, true)
+        )
+        val rem = HabitTracker.reminders(days, wed, future)
+        assertTrue("未来窗口充足，周三不应催次数", rem.none { "建议 ≥" in it.text })
+    }
+
+    @Test
+    fun a323_futureWindowsRunOut_urgesSeizeToday() {
+        // 周五还差 2 次，周末全坏 → 高优先级提醒抓紧今天窗口。
+        val fri = "2026-12-25"
+        val days = (21..25).map { day("2026-12-$it", rOk = true, rDone = it == 21) }
+        val future = listOf(outlook("2026-12-26", false), outlook("2026-12-27", false))
+        val rem = HabitTracker.reminders(days, fri, future).first { it.key == KEY_RIDE }
+        assertEquals(LEVEL_HIGH, rem.level)
+        assertTrue(rem.text.contains("抓紧今天的好天气窗口"))
+    }
+
+    @Test
+    fun a323_futureGoodLessThanNeed_urgesWithRemainingDays() {
+        // 周五还差 2 次，未来仅周六 1 天好天气 → 中优先级，报剩余 1 天。
+        val fri = "2026-12-25"
+        val days = (21..25).map { day("2026-12-$it", rOk = true, rDone = it == 21) }
+        val future = listOf(outlook("2026-12-26", true), outlook("2026-12-27", false))
+        val rem = HabitTracker.reminders(days, fri, future).first { it.key == KEY_RIDE }
+        assertEquals(LEVEL_MID, rem.level)
+        assertTrue(rem.text.contains("好天气窗口仅剩 1 天"))
+    }
+
+    @Test
+    fun a323_futureGoodEnough_neverNags() {
+        val fri = "2026-12-25"
+        val days = (21..25).map { day("2026-12-$it", rOk = true, rDone = it == 21) }
+        val future = listOf(outlook("2026-12-26", true), outlook("2026-12-27", true))
+        assertTrue(HabitTracker.reminders(days, fri, future).filter { it.key == KEY_RIDE }
+            .none { "建议 ≥" in it.text })
+    }
+
+    @Test
+    fun a323_noWindowTodayOrFuture_neverBlamesUser() {
+        val fri = "2026-12-25"
+        val days = (21..24).map { day("2026-12-$it", rOk = true, rDone = it == 21) } +
+            day(fri, rOk = false)
+        val future = listOf(outlook("2026-12-26", false), outlook("2026-12-27", false))
+        assertTrue(HabitTracker.reminders(days, fri, future).filter { it.key == KEY_RIDE }
+            .none { "建议 ≥" in it.text })
+    }
+
+    @Test
+    fun a323_outlookMissing_fallsBackToRemainingWeekDays_noEarlyNag() {
+        val wed = "2026-12-23"
+        val days = listOf(
+            day("2026-12-21", rOk = true, rDone = true),
+            day("2026-12-22", rOk = true),
+            day(wed, rOk = true)
+        )
+        assertTrue(HabitTracker.reminders(days, wed).filter { it.key == KEY_RIDE }
+            .none { "建议 ≥" in it.text })
+    }
+
+    @Test
+    fun a323_weekEnd_isSunday() {
+        assertEquals("2026-12-27", HabitTracker.weekEnd("2026-12-23"))
+        assertEquals("2026-12-27", HabitTracker.weekEnd("2026-12-27"))
+    }
 }

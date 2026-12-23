@@ -64,10 +64,11 @@ def test_finance_entry_is_additive_only():
     assert "onOpenFinance = { showFinance = true }" in main
     assert "onOpenFinance: () -> Unit = {}" in home, "新参数必须有默认值（其他调用方零改动）"
     # A238（2026-12-13 用户审核通过并拍板出包）：描边大按钮 → 图标+主标题+副标题+箭头入口行。
-    assert 'HomeEntryRow(0, "数据看板", "天气 · ETF · 执行记录", onOpenResults, cs)' in home, \
-        "数据看板入口须为 A238 图标行含副标题"
-    assert 'HomeEntryRow(1, "财务统计", "净资产 · 账户明细", onOpenFinance, cs)' in home, \
-        "财务统计入口须为 A238 图标行含副标题"
+    # 2026-12-23 首页 4 大类重构：原业务入口收敛到对应大类，首页只留 4 个大类图标行。
+    assert 'HomeEntryRow(0, "财务 · 投资", "资产 · 净值 · ETF · 黄金 · 自动记账"' in home, \
+        "财务·投资大类入口须为 A238 图标行含副标题"
+    assert 'HomeEntryRow(2, "情报 · 日程", "天气 · 机票 · 云端与本地任务"' in home, \
+        "情报·日程大类入口须为 A238 图标行含副标题"
     assert "（资产 · 投资净值）" not in home, "财务统计括号副文须删除（A179）"
 
 

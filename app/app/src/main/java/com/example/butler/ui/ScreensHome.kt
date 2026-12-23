@@ -62,7 +62,8 @@ import java.util.Locale
 
 internal val DAY_LABELS = listOf("日", "一", "二", "三", "四", "五", "六")
 
-/** 主看板：概览 + 未读提醒 + 本地提醒 + 云端任务。去掉了对话输入框。 */
+/** 主看板：概览 + 最新提醒 + 4 大类入口 + ＋ 双选。旧参数保留默认值以兼容既有快照测试。 */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun HomeScreen(
     localTasks: List<LocalTask>,
@@ -84,6 +85,10 @@ fun HomeScreen(
     updateInfo: UpdateInfo? = null,
     onOpenUpdate: () -> Unit = {},
     onCheckUpdate: () -> Unit = {},
+    // 2026-12-23 首页 4 大类重构：首页只放大类入口，具体页面在对应大类内选择。
+    onOpenCategory: (String) -> Unit = {},
+    onAddLocal: () -> Unit = onAdd,
+    onAddCloud: () -> Unit = onAdd,
     // A183：点衡序艺术字切换日间浅色/夜间深色（默认值保证快照测试零回归）。
     onToggleTheme: () -> Unit = {},
     // 滚动状态提升：编辑页进出时 HomeScreen 会被移出组合树，若在此内部 remember，
@@ -110,17 +115,12 @@ fun HomeScreen(
                     .clickable { onToggleTheme() }
             )
             Spacer(Modifier.weight(1f))
-            // A178（2026-12-10 用户拍板）：删除「私人管家」，检查更新挪到原位置并放大。
-            // 17sp/600（比原执行动态页顶栏 16sp 稍大）+ 48dp 热区 + 8dp 横向内边距。
-            Text("检查更新 ›", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = cs.secondary,
-                modifier = Modifier.heightIn(min = AppChrome.MIN_HIT_DP.dp).wrapContentSize(Alignment.Center)
-                    .clickable { onCheckUpdate() }.padding(horizontal = 8.dp))
         }
 
         Column(
             Modifier.fillMaxSize().verticalScroll(homeScroll).padding(horizontal = 16.dp)
         ) {
-            // 数据截至徽标 + 检查更新 + 刷新入口都放在首页首行，不用进执行动态页找。
+            // 数据截至徽标 + 刷新入口留在首页首行。检查更新已收进「设置 · 本机」。
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val fresh = dataUpdatedAt.isNotBlank() && !dataUpdatedAt.startsWith("很久")
                 Text(
@@ -137,14 +137,6 @@ fun HomeScreen(
                         .clickable { onRefresh() }.padding(horizontal = 4.dp)
                 )
             }
-            if (updateInfo != null) {
-                Spacer(Modifier.height(6.dp))
-                Text("● 发现新版本 ${updateInfo?.versionName ?: ""}，点此更新 ›",
-                    style = MaterialTheme.typography.labelSmall, color = cs.secondary,
-                    modifier = Modifier.heightIn(min = AppChrome.MIN_HIT_DP.dp).wrapContentSize(Alignment.CenterStart)
-                        .clickable { onOpenUpdate() }.padding(horizontal = 4.dp))
-            }
-
             Spacer(Modifier.height(12.dp))
 
             // 概览卡（A153 抽出真实组件，截图测试与实机同源）
@@ -185,49 +177,32 @@ fun HomeScreen(
                 Spacer(Modifier.height(12.dp))
             }
 
-            // 常用入口（A153 抽出真实组件 + 增高到令牌高度，截图测试同源）
-            WorkspacePrimaryButtons(onOpenResults = onOpenResults, onOpenFinance = onOpenFinance, onOpenGold = onOpenGold, onOpenLocalConfig = onOpenLocalConfig)
-            Spacer(Modifier.height(20.dp))
-
-            // 本地提醒（方案A 时间流清单：按到期分组 + 提前量徽章）
-            SectionTitle("事项提醒（本机到点提醒）")
-            if (localTasks.isEmpty()) {
-                EmptyHint("还没有事项提醒，点右下角 ＋ 新建")
-            } else {
-                val (today, upcoming) = groupTasksByDue(localTasks)
-                if (today.isNotEmpty()) {
-                    Text("● 今天", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                    Spacer(Modifier.height(6.dp))
-                    today.forEach { task ->
-                        LocalTaskCard(task, onEdit, onDelete, onToggle)
-                        Spacer(Modifier.height(6.dp))
-                    }
-                }
-                if (upcoming.isNotEmpty()) {
-                    Text("● 即将到来", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                    Spacer(Modifier.height(6.dp))
-                    upcoming.forEach { task ->
-                        LocalTaskCard(task, onEdit, onDelete, onToggle)
-                        Spacer(Modifier.height(6.dp))
-                    }
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-
-            // 云端任务（只读）
-            SectionTitle("云端任务（定时执行）")
-            EmptyHint("原有的天气/ETF/机票/巡检任务由云端定时执行，可在「执行动态」里查看结果。")
+            // 首页只保留 4 大类入口（2026-12-23 用户拍板）：原业务入口、事项提醒、
+            // 云端任务只读块分别收敛到「情报 · 日程」「设置 · 本机」等大类页。
+            WorkspacePrimaryButtons(
+                onOpenResults = onOpenResults, onOpenFinance = onOpenFinance,
+                onOpenGold = onOpenGold, onOpenLocalConfig = onOpenLocalConfig,
+                onOpenCategory = onOpenCategory
+            )
             Spacer(Modifier.height(80.dp))
         }
     }
 
+    var showAddSheet by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
         FloatingActionButton(
-            onClick = onAdd,
+            onClick = { showAddSheet = true },
             modifier = Modifier.padding(20.dp),
             containerColor = cs.primary,
             contentColor = cs.onPrimary
         ) { Text("＋", style = MaterialTheme.typography.headlineMedium) }
+    }
+    if (showAddSheet) {
+        AddTaskChoiceSheet(
+            onLocal = { showAddSheet = false; onAddLocal() },
+            onCloud = { showAddSheet = false; onAddCloud() },
+            onDismiss = { showAddSheet = false }
+        )
     }
     }
 }
@@ -283,24 +258,25 @@ private fun EntryLineIcon(kind: Int, color: androidx.compose.ui.graphics.Color, 
         val sw = t.EntryIconStroke.toPx()
         val w = size.width; val h = size.height
         when (kind) {
-            0 -> { // 数据看板：柱状图
+            0 -> { // 财务 · 投资：柱状图
                 drawLine(color, Offset(w * .2f, h * .82f), Offset(w * .2f, h * .38f), sw)
                 drawLine(color, Offset(w * .5f, h * .82f), Offset(w * .5f, h * .2f), sw)
                 drawLine(color, Offset(w * .8f, h * .82f), Offset(w * .8f, h * .55f), sw)
                 drawLine(color, Offset(w * .12f, h * .86f), Offset(w * .88f, h * .86f), sw)
             }
-            1 -> { // 财务统计：环形进度
-                val tl = Offset(w * .2f, h * .2f); val sz = Size(w * .6f, h * .6f)
-                drawArc(color, 0f, 360f, false, topLeft = tl, size = sz, style = Stroke(sw))
-                drawArc(color, -90f, 240f, false, topLeft = tl, size = sz, style = Stroke(sw * 2.2f))
+            1 -> { // 健康 · 饮食训练：心率折线
+                val pts = listOf(Offset(w * .12f, h * .55f), Offset(w * .3f, h * .55f),
+                    Offset(w * .42f, h * .24f), Offset(w * .56f, h * .76f),
+                    Offset(w * .7f, h * .42f), Offset(w * .88f, h * .42f))
+                for (i in 0 until pts.size - 1) drawLine(color, pts[i], pts[i + 1], sw)
             }
-            2 -> { // 黄金行情：走势折线
+            2 -> { // 情报 · 日程：走势折线
                 val pts = listOf(Offset(w * .14f, h * .66f), Offset(w * .38f, h * .42f),
                     Offset(w * .6f, h * .56f), Offset(w * .86f, h * .24f))
                 for (i in 0 until pts.size - 1) drawLine(color, pts[i], pts[i + 1], sw)
                 drawLine(color, Offset(w * .1f, h * .86f), Offset(w * .9f, h * .86f), sw)
             }
-            3 -> { // 数据导入与配置：向下导入箭头 + 托盘
+            3 -> { // 设置 · 本机：向下导入箭头 + 托盘
                 drawLine(color, Offset(w * .5f, h * .18f), Offset(w * .5f, h * .6f), sw)
                 drawLine(color, Offset(w * .32f, h * .43f), Offset(w * .5f, h * .61f), sw)
                 drawLine(color, Offset(w * .68f, h * .43f), Offset(w * .5f, h * .61f), sw)
@@ -347,24 +323,70 @@ private fun HomeEntryRow(
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun WorkspacePrimaryButtons(
     onOpenResults: () -> Unit,
     onOpenFinance: () -> Unit,
     onOpenGold: () -> Unit = {},
     onOpenLocalConfig: () -> Unit = {},
+    onOpenCategory: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth()) {
-        HomeEntryRow(0, "数据看板", "天气 · ETF · 执行记录", onOpenResults, cs)
+        HomeEntryRow(0, "财务 · 投资", "资产 · 净值 · ETF · 黄金 · 自动记账", { onOpenCategory("财务") }, cs)
         Spacer(Modifier.height(HomeCardTokens.PrimaryBtnGap))
-        HomeEntryRow(1, "财务统计", "净资产 · 账户明细", onOpenFinance, cs)
+        HomeEntryRow(1, "健康 · 饮食训练", "身体数据 · 摄入 · 补剂 · 训练", { onOpenCategory("健康") }, cs)
         Spacer(Modifier.height(HomeCardTokens.PrimaryBtnGap))
-        HomeEntryRow(2, "黄金行情", "现货黄金 · K线走势", onOpenGold, cs)
-        // A266：本机真值设置（天气坐标/财务真数据）从业务页收敛到独立页，避免误触。
+        HomeEntryRow(2, "情报 · 日程", "天气 · 机票 · 云端与本地任务", { onOpenCategory("情报") }, cs)
         Spacer(Modifier.height(HomeCardTokens.PrimaryBtnGap))
-        HomeEntryRow(3, "数据导入与配置", "天气坐标 · 财务真数据", onOpenLocalConfig, cs)
+        HomeEntryRow(3, "设置 · 本机", "数据导入与配置 · 检查更新", { onOpenCategory("设置") }, cs)
+    }
+}
+
+/** 右下角 ＋ 的双选底部面板（M3 Modal bottom sheet + 独立取消）。 */
+@Composable
+private fun AddTaskChoiceSheet(
+    onLocal: () -> Unit,
+    onCloud: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0x88000000))
+                .clickable { onDismiss() },
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(cs.surface.copy(alpha = 0.96f), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .clickable(enabled = false) {}
+            ) {
+                Text("添加提醒", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+                Text("选择要创建的任务类型", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                HomeEntryRow(3, "本地任务", "仅存本机 · 到点本机提醒", onLocal, cs)
+                Spacer(Modifier.height(HomeCardTokens.PrimaryBtnGap))
+                HomeEntryRow(2, "云端任务", "云端定时执行 · 上报结果", onCloud, cs)
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = AppChrome.MIN_HIT_DP.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(cs.surfaceVariant.copy(alpha = 0.6f))
+                        .clickable { onDismiss() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("取消", style = MaterialTheme.typography.bodyMedium, color = cs.onSurface)
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
     }
 }
 

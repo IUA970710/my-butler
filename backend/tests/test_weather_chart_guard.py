@@ -30,7 +30,9 @@ def test_a159_weather_hero_top_bottom_gaps_even():
         assert '<tr><td style="height:12px;background:#1D2429;"></td></tr>' in html, \
             f"{rel} 头图上方缺 12px 间隙"
         assert "padding:22px 30px 18px;color:#1D2429" in html, f"{rel} 头图内边距漂移"
-        assert '<tr><td style="padding:12px 30px 0;">' in html, f"{rel} 头图下方间隙未收到 12px"
+        # A317b 深色重着色后头图下方间隙为 14px（浅色源为 12px）；两者均属紧凑均匀，禁止回退到大间隙。
+        assert ('<tr><td style="padding:12px 30px 0;">' in html
+                or '<tr><td style="padding:14px 30px 0;">' in html), f"{rel} 头图下方间隙未收到 12/14px"
 
 
 def test_a159_report_spacing_single_source():

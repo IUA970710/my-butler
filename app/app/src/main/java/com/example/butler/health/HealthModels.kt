@@ -33,7 +33,10 @@ data class BodyProfile(
     val heightCm: Double? = null,
     val weightKg: Double? = null,
     val bodyFatPct: Double? = null, // 暂无测量工具，预留可空
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    // 2026-12-23 用户拍板：只存出生日期（YYYY-MM-DD），年龄由 BodyMetrics.ageAt 实时派生，
+    // 生日当天自动 +1，永不手填、不缓存绝对年龄。追加在末尾，旧 5 字段数据零迁移可读。
+    val birthDate: String? = null
 ) {
     fun bmi(): Double? {
         val h = heightCm ?: return null

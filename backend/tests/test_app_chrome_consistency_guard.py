@@ -59,7 +59,10 @@ def test_header_right_actions_use_same_spec():
     assert "AppHeaderAction(" not in r, "结果页顶栏检查更新须删除（A178）"
     assert '"检查中…" else "检查更新"' not in r, "结果页不得残留检查更新文案"
     home = (UI / "ScreensHome.kt").read_text(encoding="utf-8")
-    assert 'Text("检查更新 ›", fontSize = 17.sp' in home, "首页检查更新入口/放大丢失"
+    hub = (UI / "ScreensCategory.kt").read_text(encoding="utf-8")
+    # 2026-12-23 首页 4 大类重构：检查更新收进「设置 · 本机」，首页不再显示。
+    assert 'Text("检查更新 ›"' not in home, "首页不得再显示检查更新入口"
+    assert 'HubItem("更", "检查更新", "版本号与更新说明"' in hub, "设置·本机大类缺检查更新入口"
     f = _s(FINANCE)
     assert "⋯ 编辑" not in f, "财务页编辑按钮必须删除（A128）"
     assert "Spacer(Modifier.width(AppChrome.MIN_HIT_DP.dp))" in f, "删除后标题须用等宽占位保持居中"

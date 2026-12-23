@@ -82,6 +82,9 @@ def test_update_check_has_immediate_feedback_and_real_error():
     assert "checkingUpdate = true" in MAIN and "checkingUpdate = false" in MAIN
     home = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
             / "ui" / "ScreensHome.kt").read_text(encoding="utf-8")
-    assert "检查更新 ›" in home, "A178：检查更新入口只在首页"
+    assert 'Text("检查更新 ›"' not in home, "2026-12-23：检查更新已收进设置·本机，首页不再显示"
+    hub = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
+           / "ui" / "ScreensCategory.kt").read_text(encoding="utf-8")
+    assert 'HubItem("更", "检查更新", "版本号与更新说明"' in hub, "检查更新入口必须在设置·本机大类"
     assert "result.error" in MAIN and "result.info" in MAIN
     assert "已是最新版本" in MAIN, "只有确认无新版本才允许报已是最新"

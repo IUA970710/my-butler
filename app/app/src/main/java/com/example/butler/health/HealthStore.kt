@@ -42,6 +42,7 @@ object HealthStore {
     private fun opt(v: Double?) = v?.toString().orEmpty()
     private fun opt(v: Int?) = v?.toString().orEmpty()
     private fun opt(v: Long?) = v?.toString().orEmpty()
+    private fun opt(v: String?) = v.orEmpty()
 
     private fun splitRows(raw: String): List<List<String>> = raw.split(RS)
         .filter { it.isNotBlank() }
@@ -64,12 +65,15 @@ object HealthStore {
     fun bodyProfile(ctx: Context): BodyProfile = synchronized(LOCK) {
         val f = prefs(ctx).getString(KEY_BODY_PROFILE, "").orEmpty().split(FS)
         if (f.size < 5) return@synchronized BodyProfile()
-        BodyProfile(int(f[0]), num(f[1]), num(f[2]), num(f[3]), lng(f[4]) ?: 0L)
+        // 第 6 字段 birthDate 为 2026-12-23 追加；旧 5 字段记录读为 null，兼容零迁移。
+        BodyProfile(int(f[0]), num(f[1]), num(f[2]), num(f[3]), lng(f[4]) ?: 0L,
+            f.getOrNull(5)?.ifBlank { null })
     }
 
     fun saveBodyProfile(ctx: Context, v: BodyProfile) = synchronized(LOCK) {
         prefs(ctx).edit().putString(KEY_BODY_PROFILE,
-            listOf(opt(v.age), opt(v.heightCm), opt(v.weightKg), opt(v.bodyFatPct), opt(v.updatedAt)).joinToString(FS)
+            listOf(opt(v.age), opt(v.heightCm), opt(v.weightKg), opt(v.bodyFatPct),
+                opt(v.updatedAt), opt(v.birthDate)).joinToString(FS)
         ).apply()
     }
 

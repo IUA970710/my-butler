@@ -149,6 +149,6 @@ def test_main_wires_manual_and_startup_checks():
         "冷启动必须预热连接，否则首次点检查更新要等 10-20 秒"
     assert "checkingUpdate = true" in MAIN and "checkingUpdate = checkingUpdate" in MAIN, \
         "点击检查更新必须立即反馈，不许点了半天没反应"
-    assert "onCheckUpdate =" in MAIN, "结果页必须有检查更新入口"
+    assert "onCheckUpdate =" in MAIN, "设置·本机大类必须有检查更新入口"
     assert "updateInfo = updateInfo" in MAIN and "onOpenUpdate = { showUpdate = true }" in MAIN
     assert "showUpdate && updateInfo != null -> UpdateScreen(" in MAIN

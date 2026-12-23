@@ -43,7 +43,10 @@ def test_other_topbar_entries_kept():
     assert '"检查中…" else "检查更新"' not in s, '报告页顶栏检查更新必须删除'
     home = (ROOT / 'app' / 'app' / 'src' / 'main' / 'java' / 'com' / 'example' / 'butler'
             / 'ui' / 'ScreensHome.kt').read_text(encoding='utf-8')
-    assert '检查更新 ›' in home, '首页检查更新入口被误删（A18 链路）'
+    assert 'Text("检查更新 ›"' not in home, '2026-12-23：检查更新收进设置·本机，首页不再显示'
+    hub = (ROOT / 'app' / 'app' / 'src' / 'main' / 'java' / 'com' / 'example' / 'butler'
+           / 'ui' / 'ScreensCategory.kt').read_text(encoding='utf-8')
+    assert 'HubItem("更", "检查更新", "版本号与更新说明"' in hub, '设置·本机大类缺检查更新入口'
 
 
 def test_pull_to_refresh_and_home_refresh_kept():

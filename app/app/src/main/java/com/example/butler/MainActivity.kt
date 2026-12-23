@@ -49,6 +49,7 @@ import com.example.butler.notify.Notifier
 import com.example.butler.notify.PollWorker
 import com.example.butler.notify.WeatherRecheckScheduler
 import com.example.butler.ui.AutoBookA11yGuard
+import com.example.butler.ui.CategoryRouteScreen
 import com.example.butler.ui.accessibilitySettingsIntent
 import com.example.butler.ui.CloudTaskEditScreen
 import com.example.butler.ui.FinanceScreen
@@ -198,6 +199,8 @@ class MainActivity : ComponentActivity() {
         // P1 财务统计 / 黄金行情：独立入口，不复用 showResults 的 5 页 Pager（零回归面）。
         var showFinance by remember { mutableStateOf(false) }
         var showGold by remember { mutableStateOf(false) }; var showLocalConfig by remember { mutableStateOf(false) } // A266
+        // 2026-12-23 首页 4 大类重构：null=未进大类；"财务/健康/情报/设置/本地任务/身体数据"。
+        var categoryRoute by remember { mutableStateOf<String?>(null) }
         var cloudTasks by remember { mutableStateOf<List<CloudTask>>(emptyList()) }
         // A90：云端任务读取失败的真实原因（compose state，保证错误变化触发重组）
         var cloudReadError by remember { mutableStateOf("") }
@@ -253,7 +256,7 @@ class MainActivity : ComponentActivity() {
                         else -> 0  // weather 或未知 → 天气
                     }
                     jumpTab = -1                  // 通知跳转走报告 tab，不覆盖首页卡片跳来的云端任务 tab
-                    showGold = false; showLocalConfig = false; showFinance = false; showUpdate = false; showCloudEdit = false; showEdit = false // A321：关闭排在 showResults 前的顶层互斥页
+                    showGold = false; showLocalConfig = false; showFinance = false; showUpdate = false; showCloudEdit = false; showEdit = false; categoryRoute = null // A321：关闭排在 showResults 前的顶层互斥页
                     // A180 首帧不闪旧页 + A182 卡死修复：不能用 suspend scrollToPage——Pager 未
                     // attach 时会挂起，showResults 不执行（点了不跳）。requestScrollToPage 非阻塞，
                     // Pager attach 时首帧直接落目标页，天气/ETF/机票三条 target 共用此路径。
@@ -365,6 +368,20 @@ class MainActivity : ComponentActivity() {
         when {
             showGold -> GoldScreen(onBack = { showGold = false }); showLocalConfig -> com.example.butler.ui.LocalConfigScreen({ showLocalConfig = false })
             showFinance -> FinanceScreen(onBack = { showFinance = false }, hoistedWebPool = reportWebHost.pool, hoistedFirstFrame = reportWebHost.financeFirstFrame)
+            categoryRoute != null -> CategoryRouteScreen(
+                route = categoryRoute!!, localTasks = localTasks, updateInfo = updateInfo,
+                onBack = { categoryRoute = null }, onNavigate = { categoryRoute = it },
+                onOpenResults = { jumpTab = -1; jumpReport = -1; resultsPagerState.requestScrollToPage(1); showResults = true; jumpToken++ },
+                onOpenPage = { p -> jumpTab = -1; jumpReport = -1; resultsPagerState.requestScrollToPage(p); showResults = true; jumpToken++ },
+                onOpenFinance = { showFinance = true }, onOpenGold = { showGold = true },
+                onOpenAutoBook = { val ctx = this@MainActivity; ctx.startActivity(Intent(ctx, com.example.butler.ui.AutoBookSettingsActivity::class.java)) },
+                onOpenLocalConfig = { showLocalConfig = true },
+                onOpenCloudTasks = { showResults = true; jumpTab = 2; jumpReport = -1; jumpToken++ },
+                onCheckUpdate = { checkUpdateNow() }, onOpenUpdate = { showUpdate = true },
+                onAddLocal = { editing = null; showEdit = true }, onEditLocal = { editing = it; showEdit = true },
+                onDeleteLocal = { task -> LocalTaskStore.delete(this@MainActivity, task.id); LocalReminder.cancel(this@MainActivity, task); localTasks = LocalTaskStore.load(this@MainActivity); lastDeleted = task },
+                onToggleLocal = { task -> val u = task.copy(enabled = !task.enabled); LocalTaskStore.upsert(this@MainActivity, u); LocalReminder.rescheduleAll(this@MainActivity); localTasks = LocalTaskStore.load(this@MainActivity) }
+            )
             showUpdate && updateInfo != null -> UpdateScreen(
                 info = updateInfo!!,
                 onClose = { showUpdate = false; updateInfo = null }
@@ -401,33 +418,17 @@ class MainActivity : ComponentActivity() {
                 },
                 onCancel = { showCloudEdit = false }
             )
-            showEdit -> TaskEditScreen(
-                editing = editing,
-                onSave = { task ->
-                    LocalTaskStore.upsert(this@MainActivity, task)
-                    LocalReminder.rescheduleAll(this@MainActivity)
-                    localTasks = LocalTaskStore.load(this@MainActivity)
-                    showEdit = false
-                    // 2026-11-27 用户拍板：移除云端同步开关与 Toast。提醒本机执行，不再有同步提示。
-                },
-                onCancel = { showEdit = false }
-            )
+            showEdit -> TaskEditScreen(editing = editing, onSave = { task ->
+                LocalTaskStore.upsert(this@MainActivity, task); LocalReminder.rescheduleAll(this@MainActivity)
+                localTasks = LocalTaskStore.load(this@MainActivity); showEdit = false
+            }, onCancel = { showEdit = false })
             showResults -> ResultsScreen(
-                tasks = cloudTasks,
-                cloudReadError = cloudReadError,
-                notices = notices,
-                reports = reports,
-                loading = loading,
-                refreshingKeys = refreshingKeys,
-                liveWeather = liveWeather, liveWeatherTick = liveWeatherTick,
+                tasks = cloudTasks, cloudReadError = cloudReadError, notices = notices, reports = reports, loading = loading,
+                refreshingKeys = refreshingKeys, liveWeather = liveWeather, liveWeatherTick = liveWeatherTick,
                 liveWeatherConsumedTick = liveWeatherConsumedTick, onLiveWeatherConsumed = { liveWeatherConsumedTick = it },
-                initialReportTab = jumpReport,
-                initialTab = jumpTab,
-                jumpToken = jumpToken,
-                hoistedPagerState = resultsPagerState,
-                hoistedCloudListState = cloudListState,
-                hoistedWebPool = reportWebHost.pool,
-                hoistedFirstFrame = reportWebHost.reportFirstFrame,
+                initialReportTab = jumpReport, initialTab = jumpTab, jumpToken = jumpToken,
+                hoistedPagerState = resultsPagerState, hoistedCloudListState = cloudListState,
+                hoistedWebPool = reportWebHost.pool, hoistedFirstFrame = reportWebHost.reportFirstFrame,
                 onBack = { showResults = false; jumpReport = -1; jumpTab = -1 },
                 // 下拉刷新：天气秒级直抓；ETF/机票只重拉云端已生成报告（不发信、不重抓）。
                 onReportRefresh = { key ->
@@ -590,7 +591,9 @@ class MainActivity : ComponentActivity() {
                 },
                 updateInfo = updateInfo,
                 onOpenUpdate = { showUpdate = true },
-                onCheckUpdate = { checkUpdateNow() },
+                onOpenCategory = { categoryRoute = it; showResults = false; showFinance = false; showGold = false; showLocalConfig = false },
+                onAddLocal = { editing = null; showEdit = true },
+                onAddCloud = { cloudEditing = null; showCloudEdit = true },
                 onToggleTheme = onToggleTheme,
                 scrollState = homeScroll
             )

@@ -135,4 +135,22 @@ class HealthContractsTest {
         HealthHooks.mealDetectedListener = null
         HealthHooks.expenseCommittedListener = null
     }
+
+    @Test
+    fun bodyProfileBirthDateRoundTripAndLegacyFiveFields() {
+        // 旧 5 字段记录必须可读且 birthDate 为 null（零迁移）。
+        val fs = "\u0002"
+        ctx.getSharedPreferences("butler_health_v1", android.content.Context.MODE_PRIVATE)
+            .edit().putString("body_profile", listOf("30", "175.0", "70.0", "", "1000").joinToString(fs)).commit()
+        val legacy = HealthStore.bodyProfile(ctx)
+        assertEquals(30, legacy.age)
+        assertNull(legacy.birthDate)
+
+        HealthStore.saveBodyProfile(ctx, BodyProfile(null, 175.0, 70.0, null, 2000L, "1998-06-15"))
+        val saved = HealthStore.bodyProfile(ctx)
+        assertEquals("1998-06-15", saved.birthDate)
+        assertEquals(70.0, saved.weightKg!!, 0.001)
+        val today = java.util.Calendar.getInstance().apply { clear(); set(2026, 11, 23) }
+        assertEquals(28, BodyMetrics.ageAt(saved.birthDate, today))
+    }
 }

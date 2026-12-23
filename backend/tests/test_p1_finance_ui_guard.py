@@ -167,13 +167,16 @@ def test_check_update_entry_on_home():
             / "ui" / "ScreensHome.kt").read_text(encoding="utf-8")
     main = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
             / "MainActivity.kt").read_text(encoding="utf-8")
-    assert "onCheckUpdate: () -> Unit = {}" in home, "首页检查更新参数缺默认值"
-    assert "检查更新 ›" in home, "首页检查更新入口丢失"
-    assert "onCheckUpdate = { checkUpdateNow() }" in main, "首页入口未接回调"
-    # A178：报告页顶栏检查更新已删，全 APP 只剩首页一个业务入口。
+    hub = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
+           / "ui" / "ScreensCategory.kt").read_text(encoding="utf-8")
+    assert "onCheckUpdate: () -> Unit = {}" in home, "首页检查更新参数缺默认值（兼容旧调用）"
+    assert 'Text("检查更新 ›"' not in home, "2026-12-23：首页不再显示检查更新"
+    assert 'HubItem("更", "检查更新", "版本号与更新说明"' in hub, "检查更新须收敛到设置·本机大类"
+    assert "onCheckUpdate = { checkUpdateNow() }" in main, "大类入口未接回调"
+    # A178：报告页顶栏检查更新已删，全 APP 只剩设置·本机大类一个业务入口。
     results = main[main.index("showResults -> ResultsScreen("):main.index("else -> HomeScreen(")]
     assert "onCheckUpdate" not in results, "报告页不得再接检查更新回调"
-    assert main.count("onCheckUpdate = { checkUpdateNow() }") == 1, "检查更新业务入口只能留在首页"
+    assert main.count("onCheckUpdate = { checkUpdateNow() }") == 1, "检查更新业务入口只能留一处"
 
 
 # ---- 2026-12-08 第三轮真机反馈：字体逐字形一致 + 红圈多出的整框 ----
@@ -217,9 +220,9 @@ def test_check_update_entry_is_in_first_row():
     home = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
             / "ui" / "ScreensHome.kt").read_text(encoding="utf-8")
     overview = home.index("// 概览卡")
-    # A178：检查更新移到顶部品牌栏（原「私人管家」位置），仍在概览卡之前且全页仅一处。
-    assert home.index("检查更新 ›") < overview, "检查更新必须在概览卡之前"
-    assert home.count("检查更新 ›") == 1, "检查更新入口不得重复出现"
+    # 2026-12-23：检查更新收进「设置 · 本机」，首页只剩大类入口，不再有独立检查更新行。
+    assert 'Text("检查更新 ›"' not in home, "首页不得再出现检查更新行"
+    assert home.index("// 首页只保留 4 大类入口") > overview, "4 大类入口须在概览卡之后"
 
 
 def test_guard_fails_when_shared_font_drifts():

@@ -16,7 +16,8 @@ UI_DIR = Path(__file__).resolve().parents[2] / "app" / "app" / "src" / "main" / 
 # 固定顺序：主文件在前，其余按功能域；顺序不影响断言，只保证可复现
 # 顺序：主文件(含 TaskEditScreen) 后紧跟 ScreensResults.kt(含 ResultsScreen)，
 # 保证旧守卫 `s[index("fun TaskEditScreen("):index("fun ResultsScreen(")]` 切片仍精确。
-SCREEN_FILES = ("Screens.kt", "ScreensResults.kt", "ScreensHome.kt", "ScreensCloud.kt", "ScreensGuide.kt")
+SCREEN_FILES = ("Screens.kt", "ScreensResults.kt", "ScreensHome.kt", "ScreensCloud.kt", "ScreensGuide.kt",
+                "ScreensCategory.kt")
 # 注：HomeScreen 切片守卫需要 HomeScreen 在 TaskEditScreen 之后（当前顺序满足：
 # Screens.kt 含 TaskEditScreen 在前，ScreensHome.kt 含 HomeScreen 在后）——
 # 这类"顺序倒挂"的守卫改用独立 helper 从单文件读取。

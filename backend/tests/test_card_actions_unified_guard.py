@@ -190,13 +190,14 @@ def test_cancel_and_clear_hotspots_reach_48dp():
 def test_top_entries_and_chips_reach_48dp():
     """首页顶部入口 + 分类 chip + 资产分组 chip 热区到 48dp。"""
     h = _src("ScreensHome.kt")
-    for label in ('"检查更新 ›"', '"↻ 刷新"', '"● 发现新版本'):
+    hub = _src("ScreensCategory.kt")
+    for label in ('"↻ 刷新"', '"财务 · 投资"', '"健康 · 饮食训练"', '"情报 · 日程"', '"设置 · 本机"'):
         assert label in h, f"首页入口丢失：{label}"
-    assert 'Text("检查更新 ›", fontSize = 17.sp, fontWeight = FontWeight.SemiBold' in h, \
-        "首页检查更新未放大到 17sp/600（A178）"
+    assert 'Text("检查更新 ›"' not in h, "检查更新已收进设置·本机，首页不得显示"
+    assert 'HubItem("更", "检查更新", "版本号与更新说明"' in hub, "设置·本机大类缺检查更新入口"
     assert 'Text("私人管家"' not in h, "私人管家未删除（A178）"
-    # 顶部入口统一用 MIN_HIT_DP（至少 3 处 + 云端统计 1 处）
-    assert h.count("AppChrome.MIN_HIT_DP.dp") >= 4, "首页顶部入口热区未全部达标"
+    # 顶部入口/取消按钮统一用 MIN_HIT_DP
+    assert h.count("AppChrome.MIN_HIT_DP.dp") >= 2, "首页顶部入口热区未全部达标"
     sc = _src("Screens.kt")
     chip = sc.split(".clickable { category = c }", 1)[0].split("Box(", 1)[-1]
     assert "heightIn(min = AppChrome.MIN_HIT_DP.dp)" in chip, "分类 chip 热区不足 48dp"

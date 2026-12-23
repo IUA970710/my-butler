@@ -610,9 +610,10 @@ def test_a205_card_alpha_reveals_decor_both_themes():
     assert "if (appDark) t.CardSurfaceAlpha else t.CardSurfaceAlphaLight" in h, \
         "任务卡深浅主题 alpha 未分流"
     # A238（2026-12-13 用户审核通过并拍板出包）：三个描边大按钮 → 图标+标题+副标题+箭头入口行。
-    assert h.count("HomeEntryRow(0,") == 1 and h.count("HomeEntryRow(1,") == 1 \
-        and h.count("HomeEntryRow(2,") == 1, \
-        "三个主入口未统一为图标入口行（A238）：应有 数据看板/财务统计/黄金行情 各1个 HomeEntryRow"
+    # 2026-12-23 首页 4 大类重构：4 个大类仍沿用 A238 图标入口行组件，＋ 双选面板亦复用。
+    for label in ('HomeEntryRow(0, "财务 · 投资"', 'HomeEntryRow(1, "健康 · 饮食训练"',
+                  'HomeEntryRow(2, "情报 · 日程"', 'HomeEntryRow(3, "设置 · 本机"'):
+        assert h.count(label) == 1, f"首页四大类图标入口行缺失或重复：{label}"
     assert "fun EntryLineIcon(" in h and "fun HomeEntryRow(" in h, \
         "缺 A238 图标入口行组件（自绘线性图标 + 入口行）"
     assert "OutlinedButton(onClick = onOpen" not in h, \

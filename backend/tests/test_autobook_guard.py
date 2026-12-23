@@ -399,3 +399,14 @@ def test_health_contracts_prewired_local_only_and_noop():
     assert "HealthHooks.onMealDetected(" in svc and "HealthHooks.onExpenseCommitted(" in svc
     assert "mealDetectedListener" in contracts and "expenseCommittedListener" in contracts
     assert "HealthContractsTest" in test and "calibratedMealReuseAndEstimateCache" in test
+
+
+def test_eastmoney_total_asset_guard_against_securities_value():
+    """东方财富总资产不得被瞬态坐标或证券市值金额误配（真机 17:21:20 回归锁）。"""
+    snap = _s(AB / "AutoBookSnapshot.kt")
+    test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookRulesTest.kt")
+    assert "hasInterveningLabel(" in snap and "eastmoneyAssetConsistent(" in snap
+    assert "证券市值" in snap and "理财资产" in snap
+    assert "eastmoneyTransientLayoutDoesNotPairSecuritiesValueWithTotalAssetLabel" in test
+    assert "eastmoneyTotalAssetRejectedWhenInconsistentWithComponents" in test
+    assert "eastmoneyTotalAssetAcceptedWhenConsistentWithComponents" in test

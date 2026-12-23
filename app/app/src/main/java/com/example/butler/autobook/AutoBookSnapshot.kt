@@ -168,6 +168,12 @@ object AutoBookSnapshot {
                     value == null -> out.add(ParseResult(false, "总资产/待还金额被隐藏或存在歧义"))
                     else -> {
                         val target = round2(abs(value) * rule.balanceSign)
+                        if (rule.packageName == "com.eastmoney.android.berlin" &&
+                            !eastmoneyAssetConsistent(clean, target)
+                        ) {
+                            out.add(ParseResult(false, "总资产与证券市值/可用/理财资产之和不符，拒绝校准"))
+                            continue
+                        }
                         val delta = round2(target - account.amount)
                         if (abs(delta) >= 0.005) {
                             val txn = makeTxn(rule, account.name, "总资产抓屏", "资产校准",
@@ -258,8 +264,10 @@ object AutoBookSnapshot {
         // 坐标全为 0 的纯文本调用：退化为锚点之后 1~3 行
         val textOnly = lines.all { it.x == 0 && it.y >= 0 }
         val below = eligible.filter { c ->
-            if (textOnly) c.y > anchor.y && c.y - anchor.y <= 300
+            val inColumn = if (textOnly) c.y > anchor.y && c.y - anchor.y <= 300
             else c.y >= anchor.y + 40 && c.y - anchor.y <= 180 && abs(c.x - anchor.x) <= 180
+            // 锚点与候选之间若夹着别的指标标签（如「证券市值」），该金额属于下一组指标，不能配对给当前锚点。
+            inColumn && !hasInterveningLabel(anchor, c, lines, rule)
         }.mapNotNull { parseAmount(it.text, allowSigned) }.distinct()
 
         // 同行与下一行同列合并判歧义：两个方向都出现金额且不同则一律拒绝，绝不猜。
@@ -267,6 +275,38 @@ object AutoBookSnapshot {
         val resolved = (candidates + rightAligned).distinct()
         if (hasMask && resolved.isEmpty()) return null
         return if (resolved.size == 1) resolved.first() else null
+    }
+
+    /** 锚点与下方同列金额之间夹着别的指标标签时，该金额归属于下一组指标，不可配对给当前锚点。 */
+    private fun hasInterveningLabel(
+        anchor: CaptureLine,
+        candidate: CaptureLine,
+        lines: List<CaptureLine>,
+        rule: SnapshotRule
+    ): Boolean {
+        val labels = rule.excludeLabels + rule.balanceAnchors + rule.profitAnchors +
+            listOf("证券市值", "持仓盈亏", "可用", "可取", "理财资产", "总资产", "当日盈亏", "仓位")
+        return lines.any { l ->
+            l !== anchor && l !== candidate &&
+                l.y > anchor.y && l.y < candidate.y &&
+                abs(l.x - anchor.x) <= 120 &&
+                labels.any { w -> l.text.contains(w, true) }
+        }
+    }
+
+    /** 东方财富资产恒等式：总资产 ≈ 证券市值 + 可用 + 理财资产；分项未完整读到时不启用，避免误杀。 */
+    private fun eastmoneyAssetConsistent(lines: List<CaptureLine>, target: Double): Boolean {
+        fun valueBelow(label: String): Double? {
+            val lab = lines.firstOrNull { it.text.trim() == label } ?: return null
+            val amountLine = lines.firstOrNull { c ->
+                c.y >= lab.y + 40 && c.y - lab.y <= 95 && abs(c.x - lab.x) <= 60
+            } ?: return null
+            return parseAmount(amountLine.text, allowSigned = false)
+        }
+        val securities = valueBelow("证券市值") ?: return true
+        val available = valueBelow("可用") ?: return true
+        val wealth = valueBelow("理财资产") ?: 0.0
+        return abs(target - (securities + available + wealth)) <= 0.02
     }
 
     /** 排除「2 份」「3 笔」这类计数数字：纯整数且右侧紧邻计数单位，不是资产金额。 */

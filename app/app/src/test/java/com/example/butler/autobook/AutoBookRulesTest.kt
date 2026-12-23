@@ -656,4 +656,56 @@ class AutoBookRulesTest {
         assertEquals(10.19, r.txn!!.amount, 0.001)
         assertEquals("美团月付", r.txn!!.fromAccount)
     }
+
+    @Test
+    fun eastmoneyTransientLayoutDoesNotPairSecuritiesValueWithTotalAssetLabel() {
+        // 真机 17:21:20 误抓复现：加载瞬态下总资产标签下移，真实总资产金额跑到锚点上方，
+        // 下方 180px 同列只剩「证券市值」的 207,741.20，且两者之间夹着「证券市值」标签。
+        val emAccounts = accounts + AccountRef("东方财富", 232921.67, "投资账户")
+        val lines = cl(
+            c("232,921.67", 28, 1217),
+            c("总资产", 28, 1250),
+            c("证券市值", 28, 1346),
+            c("207,741.20", 28, 1415),
+            c("可用", 748, 1346),
+            c("25,180.47", 748, 1415)
+        )
+        val sync = AutoBookSnapshot.analyzeCapture(lines, "com.eastmoney.android.berlin", emAccounts)
+            .mapNotNull { it.txn }.firstOrNull { it.kind == TxKind.BALANCE_SYNC }
+        assertNull("证券市值不得被配对为总资产", sync)
+    }
+
+    @Test
+    fun eastmoneyTotalAssetRejectedWhenInconsistentWithComponents() {
+        // 恒等式兜底：总资产必须等于证券市值 + 可用 + 理财资产，不一致（抓成证券市值）一律拒记。
+        val emAccounts = accounts + AccountRef("东方财富", 232921.67, "投资账户")
+        val lines = cl(
+            c("总资产", 28, 1145), c("当日盈亏", 702, 1145),
+            c("207,741.20", 28, 1217), c("-131.80", 702, 1217),
+            c("证券市值", 28, 1346), c("持仓盈亏", 388, 1346), c("可用", 748, 1346),
+            c("207,741.20", 28, 1415), c("-9,884.67", 388, 1415), c("25,180.47", 748, 1415),
+            c("理财资产", 28, 1498), c("可取", 748, 1498),
+            c("0.00", 28, 1567), c("0.00", 388, 1567), c("0.00", 748, 1567)
+        )
+        val sync = AutoBookSnapshot.analyzeCapture(lines, "com.eastmoney.android.berlin", emAccounts)
+            .mapNotNull { it.txn }.firstOrNull { it.kind == TxKind.BALANCE_SYNC }
+        assertNull("与分项之和不符的总资产应拒记", sync)
+    }
+
+    @Test
+    fun eastmoneyTotalAssetAcceptedWhenConsistentWithComponents() {
+        val emAccounts = accounts + AccountRef("东方财富", 232771.67, "投资账户")
+        val lines = cl(
+            c("总资产", 28, 1145), c("当日盈亏", 702, 1145),
+            c("232,921.67", 28, 1217), c("-131.80", 702, 1217),
+            c("证券市值", 28, 1346), c("持仓盈亏", 388, 1346), c("可用", 748, 1346),
+            c("207,741.20", 28, 1415), c("-9,884.67", 388, 1415), c("25,180.47", 748, 1415),
+            c("理财资产", 28, 1498), c("可取", 748, 1498),
+            c("0.00", 28, 1567), c("0.00", 388, 1567), c("0.00", 748, 1567)
+        )
+        val sync = AutoBookSnapshot.analyzeCapture(lines, "com.eastmoney.android.berlin", emAccounts)
+            .mapNotNull { it.txn }.firstOrNull { it.kind == TxKind.BALANCE_SYNC }
+        assertNotNull("分项一致的总资产应正常校准", sync)
+        assertEquals(232921.67, sync!!.amount, 0.001)
+    }
 }

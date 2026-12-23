@@ -368,20 +368,7 @@ class MainActivity : ComponentActivity() {
         when {
             showGold -> GoldScreen(onBack = { showGold = false }); showLocalConfig -> com.example.butler.ui.LocalConfigScreen({ showLocalConfig = false })
             showFinance -> FinanceScreen(onBack = { showFinance = false }, hoistedWebPool = reportWebHost.pool, hoistedFirstFrame = reportWebHost.financeFirstFrame)
-            categoryRoute != null -> CategoryRouteScreen(
-                route = categoryRoute!!, localTasks = localTasks, updateInfo = updateInfo,
-                onBack = { categoryRoute = null }, onNavigate = { categoryRoute = it },
-                onOpenResults = { jumpTab = -1; jumpReport = -1; resultsPagerState.requestScrollToPage(1); showResults = true; jumpToken++ },
-                onOpenPage = { p -> jumpTab = -1; jumpReport = -1; resultsPagerState.requestScrollToPage(p); showResults = true; jumpToken++ },
-                onOpenFinance = { showFinance = true }, onOpenGold = { showGold = true },
-                onOpenAutoBook = { val ctx = this@MainActivity; ctx.startActivity(Intent(ctx, com.example.butler.ui.AutoBookSettingsActivity::class.java)) },
-                onOpenLocalConfig = { showLocalConfig = true },
-                onOpenCloudTasks = { showResults = true; jumpTab = 2; jumpReport = -1; jumpToken++ },
-                onCheckUpdate = { checkUpdateNow() }, onOpenUpdate = { showUpdate = true },
-                onAddLocal = { editing = null; showEdit = true }, onEditLocal = { editing = it; showEdit = true },
-                onDeleteLocal = { task -> LocalTaskStore.delete(this@MainActivity, task.id); LocalReminder.cancel(this@MainActivity, task); localTasks = LocalTaskStore.load(this@MainActivity); lastDeleted = task },
-                onToggleLocal = { task -> val u = task.copy(enabled = !task.enabled); LocalTaskStore.upsert(this@MainActivity, u); LocalReminder.rescheduleAll(this@MainActivity); localTasks = LocalTaskStore.load(this@MainActivity) }
-            )
+            // A331：覆盖层排在 categoryRoute 前，否则大类页点新建/编辑/更新「没反应」；关闭后回原分类页。
             showUpdate && updateInfo != null -> UpdateScreen(
                 info = updateInfo!!,
                 onClose = { showUpdate = false; updateInfo = null }
@@ -422,6 +409,20 @@ class MainActivity : ComponentActivity() {
                 LocalTaskStore.upsert(this@MainActivity, task); LocalReminder.rescheduleAll(this@MainActivity)
                 localTasks = LocalTaskStore.load(this@MainActivity); showEdit = false
             }, onCancel = { showEdit = false })
+            categoryRoute != null -> CategoryRouteScreen(
+                route = categoryRoute!!, localTasks = localTasks, updateInfo = updateInfo,
+                onBack = { categoryRoute = null },
+                onOpenResults = { categoryRoute = null; jumpTab = -1; jumpReport = -1; resultsPagerState.requestScrollToPage(1); showResults = true; jumpToken++ },
+                onOpenPage = { p -> categoryRoute = null; jumpTab = -1; jumpReport = -1; resultsPagerState.requestScrollToPage(p); showResults = true; jumpToken++ },
+                onOpenFinance = { showFinance = true }, onOpenGold = { showGold = true },
+                onOpenAutoBook = { val ctx = this@MainActivity; ctx.startActivity(Intent(ctx, com.example.butler.ui.AutoBookSettingsActivity::class.java)) },
+                onOpenLocalConfig = { showLocalConfig = true },
+                onOpenCloudTasks = { categoryRoute = null; showResults = true; jumpTab = 2; jumpReport = -1; jumpToken++ },
+                onCheckUpdate = { checkUpdateNow() }, onOpenUpdate = { showUpdate = true },
+                onAddLocal = { editing = null; showEdit = true }, onEditLocal = { editing = it; showEdit = true },
+                onDeleteLocal = { task -> LocalTaskStore.delete(this@MainActivity, task.id); LocalReminder.cancel(this@MainActivity, task); localTasks = LocalTaskStore.load(this@MainActivity); lastDeleted = task },
+                onToggleLocal = { task -> val u = task.copy(enabled = !task.enabled); LocalTaskStore.upsert(this@MainActivity, u); LocalReminder.rescheduleAll(this@MainActivity); localTasks = LocalTaskStore.load(this@MainActivity) }
+            )
             showResults -> ResultsScreen(
                 tasks = cloudTasks, cloudReadError = cloudReadError, notices = notices, reports = reports, loading = loading,
                 refreshingKeys = refreshingKeys, liveWeather = liveWeather, liveWeatherTick = liveWeatherTick,

@@ -171,7 +171,6 @@ fun CategoryRouteScreen(
     localTasks: List<LocalTask>,
     updateInfo: UpdateInfo?,
     onBack: () -> Unit,
-    onNavigate: (String) -> Unit,
     onOpenFinance: () -> Unit,
     onOpenGold: () -> Unit,
     onOpenResults: () -> Unit,
@@ -186,17 +185,21 @@ fun CategoryRouteScreen(
     onDeleteLocal: (LocalTask) -> Unit,
     onToggleLocal: (LocalTask) -> Unit
 ) {
-    when (route) {
-        "本地任务" -> LocalTasksScreen(localTasks, onBack, onAddLocal, onEditLocal, onDeleteLocal, onToggleLocal)
-        "身体数据" -> HealthBodyScreen(onBack = onBack)
+    // A331：子页在宿主内部局部管理，返回只退到父分类页；旧实现把 onNavigate 直接改顶层
+    // categoryRoute，导致子页 onBack 复用顶层 onBack（清 route）直接跳回首页「乱跳转」。
+    var subRoute by remember(route) { mutableStateOf<String?>(null) }
+    val subBack = { subRoute = null }
+    when (subRoute ?: route) {
+        "本地任务" -> LocalTasksScreen(localTasks, subBack, onAddLocal, onEditLocal, onDeleteLocal, onToggleLocal)
+        "身体数据" -> HealthBodyScreen(onBack = subBack)
         else -> CategoryHubScreen(
             category = route, onBack = onBack,
             onOpenFinance = onOpenFinance, onOpenGold = onOpenGold,
             onOpenWeather = onOpenResults, onOpenEtf = { onOpenPage(2) }, onOpenFlight = { onOpenPage(3) },
             onOpenAutoBook = onOpenAutoBook, onOpenLocalConfig = onOpenLocalConfig,
             onOpenCloudTasks = onOpenCloudTasks,
-            onOpenLocalTasks = { onNavigate("本地任务") },
-            onOpenBody = { onNavigate("身体数据") },
+            onOpenLocalTasks = { subRoute = "本地任务" },
+            onOpenBody = { subRoute = "身体数据" },
             onCheckUpdate = onCheckUpdate, onOpenUpdate = onOpenUpdate,
             updateInfo = updateInfo
         )

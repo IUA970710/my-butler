@@ -470,3 +470,7 @@ def test_expense_stats_color_categories_without_colored_text():
     # 分类名与明细金额仍用中性文字色，颜色不单独传意
     assert 'Text(cat, color = t.Txt' in screen
     assert 'Text("${t.money(v)} (${String.format(Locale.CHINA, "%.1f%%", pct)})",\n                            color = t.Txt' in screen
+    # 明细默认折叠，点击展开；菜品独立首行完整显示，不被长店名挤掉
+    assert 'var expandedCats by remember' in screen and '"收起明细 ▴"' in screen and '"展开明细（${catItems.size} 笔）▾"' in screen
+    assert 'item.merchant.split(" · ", limit = 2)' in screen
+    assert 'Text(if (dish.isNotBlank()) dish else shop, color = t.Txt' in screen

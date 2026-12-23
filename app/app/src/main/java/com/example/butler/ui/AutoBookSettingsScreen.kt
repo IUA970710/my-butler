@@ -103,6 +103,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
     var showDiagnostics by remember { mutableStateOf(false) }
     var showTrace by remember { mutableStateOf(true) }
     var statMonth by remember { mutableStateOf(true) }
+    var expandedCats by remember { mutableStateOf(setOf<String>()) }
 
     fun toggleService() {
         try {
@@ -324,20 +325,36 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                             modifier = Modifier.padding(start = 8.dp))
                     }
                     val catItems = stats.items.filter { it.category == cat }
-                    catItems.take(4).forEach { item ->
-                        val fmtItem = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(item.ts))
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(3.dp).background(catColor, RoundedCornerShape(50)))
-                            Spacer(Modifier.width(5.dp))
-                            Text("$fmtItem · ${item.merchant.take(30)}", color = t.Sub,
-                                fontSize = 10.sp, fontFamily = t.Font, modifier = Modifier.weight(1f))
-                            Text(t.money(item.amount), color = t.Txt, fontSize = 10.sp, fontFamily = t.Font)
+                    val expanded = cat in expandedCats
+                    Text(if (expanded) "收起明细 ▴" else "展开明细（${catItems.size} 笔）▾",
+                        color = t.Acc, fontSize = 10.sp, fontFamily = t.Font,
+                        modifier = Modifier.padding(start = 12.dp, top = 2.dp).clickable {
+                            expandedCats = if (expanded) expandedCats - cat else expandedCats + cat
+                        })
+                    if (expanded) {
+                        catItems.take(4).forEach { item ->
+                            val fmtItem = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(item.ts))
+                            // 商户字段为「店名 · 菜品」，菜品是重点，独立成首行完整显示；店名与时间作次行。
+                            val parts = item.merchant.split(" · ", limit = 2)
+                            val shop = parts.firstOrNull().orEmpty()
+                            val dish = parts.getOrNull(1).orEmpty()
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp)) {
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Box(Modifier.padding(top = 5.dp).size(3.dp).background(catColor, RoundedCornerShape(50)))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(if (dish.isNotBlank()) dish else shop, color = t.Txt,
+                                        fontSize = 11.sp, fontFamily = t.Font, modifier = Modifier.weight(1f))
+                                    Text(t.money(item.amount), color = t.Txt, fontSize = 11.sp, fontFamily = t.Font)
+                                }
+                                Text(if (dish.isNotBlank()) "$fmtItem · ${shop.take(24)}" else fmtItem,
+                                    color = t.Sub, fontSize = 10.sp, fontFamily = t.Font,
+                                    modifier = Modifier.padding(start = 8.dp))
+                            }
                         }
-                    }
-                    if (catItems.size > 4) {
-                        Text("另有 ${catItems.size - 4} 笔见下方自动流水", color = t.Sub,
-                            fontSize = 10.sp, fontFamily = t.Font, modifier = Modifier.padding(start = 8.dp))
+                        if (catItems.size > 4) {
+                            Text("另有 ${catItems.size - 4} 笔见下方自动流水", color = t.Sub,
+                                fontSize = 10.sp, fontFamily = t.Font, modifier = Modifier.padding(start = 8.dp))
+                        }
                     }
                 }
                 if (stats.byAccount.isNotEmpty()) {

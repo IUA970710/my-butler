@@ -1874,5 +1874,15 @@
     "level": "info",
     "created_at": "2026-12-23T08:35:53+08:00",
     "consumed": false
+  },
+  {
+    "id": "20261223123105-76f321ba-custom-mxy6j68l",
+    "decision_id": "20261223123105-76f321ba",
+    "task_id": "custom-mxy6j68l",
+    "title": "天气日报已生成",
+    "body": "天气日报 执行成功（耗时 7.4s）",
+    "level": "info",
+    "created_at": "2026-12-23T12:31:12+08:00",
+    "consumed": false
   }
 ]

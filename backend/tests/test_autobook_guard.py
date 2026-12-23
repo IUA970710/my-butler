@@ -294,3 +294,25 @@ def test_finance_amount_edit_survives_resume_reload():
     assert "it === item" not in fin, "金额/改名保存禁止按对象引用匹配"
     assert "assetItems.filterNot { it.name == item.name }" in fin
     assert "AssetStore.save(ctx, next); AssetStore.saveAsOf(ctx, nextAsOf)" in fin
+
+
+def test_receipt_1500ms_and_eastmoney_non_trading_hours_only():
+    """悬浮回执停留 1.5 秒；东方财富仅在 A 股非交易时段抓取，避免交易时段实时价格波动反复校准。"""
+    ov = _s(AB / "AutoBookOverlay.kt")
+    start = ov.find("fun showReceipt(")
+    end = ov.find("fun showConfirm(", start)
+    body = ov[start:end]
+    assert "1_500L" in body and "10_000L" not in body, "回执必须 1.5 秒自动消失"
+    assert "1.5 秒自动消失" in body
+    screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    assert "1.5 秒回执" in screen and "东方财富仅在非交易时段" in screen
+    hours = _s(AB / "AutoBookMarketHours.kt")
+    assert "fun isTradingHours(" in hours and "Asia/Shanghai" in hours
+    assert "MORNING_OPEN = 9 * 60 + 30" in hours and "MORNING_CLOSE = 11 * 60 + 30" in hours
+    assert "AFTERNOON_OPEN = 13 * 60" in hours and "AFTERNOON_CLOSE = 15 * 60" in hours
+    svc = _s(AB / "AutoBookService.kt")
+    assert "AutoBookMarketHours.EAST_MONEY_PKG && AutoBookMarketHours.isTradingHours()" in svc
+    cap = svc.find("private fun handleCapture(")
+    assert cap < svc.find("AutoBookMarketHours.isTradingHours()") < svc.find("collectLines(root)", cap), \
+        "交易时段判断必须在读屏遍历之前"
+    assert "交易时段暂停校准" in svc

@@ -178,7 +178,7 @@ class AutoBookOverlay(private val service: AccessibilityService) {
         )
     }
 
-    /** 已落账回执：10 秒自动消失，可当场撤销；同步 Toast 兜底防止银行页面隐藏悬浮层。 */
+    /** 已落账回执：1.5 秒自动消失，可当场撤销（也可在设置页流水列表撤销）；同步 Toast 兜底防止银行页面隐藏悬浮层。 */
     fun showReceipt(title: String, detail: String, txnId: String?) = show({ root ->
         root.addView(text(title, 14, "#FFE4E8EA", true))
         root.addView(text(detail, 11, "#FF969FA5").apply {
@@ -195,7 +195,7 @@ class AutoBookOverlay(private val service: AccessibilityService) {
         }
         row.addView(action("知道了", true) { })
         root.addView(row)
-    }, 10_000L, "$title · $detail", toastAlways = true)
+    }, 1_500L, "$title · $detail", toastAlways = true)
 
     /** 先确认再落账：10 秒无操作自动忽略。 */
     fun showConfirm(title: String, detail: String, evidence: String, txn: AutoTxn) = show({ root ->

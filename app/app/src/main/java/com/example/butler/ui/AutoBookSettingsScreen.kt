@@ -206,7 +206,8 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 ToggleRow(t, "先确认再落账（测试用，默认关）", confirmOn) {
                     confirmOn = it; AutoBookStore.setConfirmBeforeCommit(ctx, it); refresh()
                 }
-                Text("默认自动落账 + 4.5 秒回执（可当场撤销）；打开「先确认再落账」后需点「记一笔」才改余额。" +
+                Text("默认自动落账 + 1.5 秒回执（错过撤销可在下方流水列表撤销）；打开「先确认再落账」后需点「记一笔」才改余额。" +
+                        "东方财富仅在非交易时段（午休、收盘后、周末）校准资产，避免交易时段价格实时变动导致反复抓取。" +
                         "若目标页仍只弹 Toast 不弹卡片：系统设置搜「支付保护 / 支付保险箱 / 支付安全检测」关闭对应 App 开关；" +
                         "小米另需开启「后台弹出界面」、省电策略设为「无限制」、允许自启动（主流自动记账 App 官方同口径）。",
                     color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)

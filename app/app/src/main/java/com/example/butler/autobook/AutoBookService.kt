@@ -348,6 +348,12 @@ class AutoBookService : AccessibilityService() {
     }
 
     private fun handleCapture(root: AccessibilityNodeInfo?, probe: WindowProbe, rootPkg: String) {
+        // 东方财富：交易日连续竞价期间总资产实时波动，会导致反复抓取/校准；只在非交易时段校准。
+        // 放在节点遍历之前，交易时段直接返回，避免无谓的无障碍 IPC 与轨迹刷屏（trace 自带 20s 节流）。
+        if (probe.pkg == AutoBookMarketHours.EAST_MONEY_PKG && AutoBookMarketHours.isTradingHours()) {
+            trace("交易时段暂停校准", "东方财富 09:30-11:30/13:00-15:00 仅在非交易时段抓取")
+            return
+        }
         // 过期结果丢弃：看门狗超时后旧线程可能很晚才返回（真机实测被冻结/阻塞 151 秒），
         // 迟到落账会误导用户（人早已离开目标页），超过新鲜窗口一律丢弃，交给新事件/轮询重新抓。
         val age = System.currentTimeMillis() - probe.createdAt

@@ -1,8 +1,8 @@
 {
-  "versionCode": 212,
-  "versionName": "0.4.91",
+  "versionCode": 213,
+  "versionName": "0.4.92",
   "asset": "haodong.apk",
-  "sha256": "28e9099b12327e13290fbd2452016dc67c5a86309014a6bf8557a37d3e4cc298",
-  "size": 28371506,
-  "notes": "修复 DeepSeek/AI 服务充值被泛词「充值」误归转账还款；购物消费新增 DeepSeek/深度求索，转账还款收窄为零钱充值/余额充值，未知充值保守归其他支出。全部仅存本机。"
+  "sha256": "68ba94161034d1e194cb72fd7e676aa93ff008df0b0ccd12bca47c086f19c61c",
+  "size": 28371510,
+  "notes": "微信支付结果页不向无障碍暴露文本：纳入通用离线 OCR 白名单，OCR 文本复用现有规则解析落账；外卖 ETA 链路、本机-only 红线与零截图机制不变。"
 }

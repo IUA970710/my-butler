@@ -115,6 +115,9 @@ object AutoBookDeliveryEta {
         val clean = lines.map { it.trim().replace(Regex("""\s+"""), " ") }.filter { it.isNotEmpty() }
         if (clean.isEmpty()) return null
         val joined = clean.joinToString(" | ")
+        // 退回桌面后全屏 OCR 会读回本应用自己的灵动岛卡片（「预计送达·还剩」「店铺:」「菜品:」）
+        // 及桌面图标名；那不是订单页，绝不能参与店名/菜品合并，否则图标名会被拼进菜品。
+        if (joined.contains("预计送达·还剩") || joined.contains("店铺:") || joined.contains("菜品:")) return null
         val isJd = pkg == JD_PKG || pkg == JD_TAKEOUT_PKG
         var etaIdx = -1
         var hit: EtaHit? = null

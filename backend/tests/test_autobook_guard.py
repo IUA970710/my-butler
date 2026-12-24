@@ -496,12 +496,28 @@ def test_expense_category_reclassified_on_ocr_merchant_backfill():
 
 
 def test_delivery_eta_island_icon_never_degrades_to_flat_color_block():
-    """灵动岛优先真实平台图标，前景丢失时降级到成熟矢量贴图，绝不出现纯色圆块。"""
+    """灵动岛用京东官方 Joy 标志 / 系统真实图标，异常时降级平台短字圆标，绝不用摩托贴图或纯色圆块。"""
     island = _s(AB / "AutoBookEtaIsland.kt")
     assert 'AdaptiveIconDrawable' in island and 'isFlatColor(' in island
-    assert 'mopedIcon(' in island and 'ic_delivery_moped' in island
-    vector = _s(ROOT / "app/app/src/main/res/drawable/ic_delivery_moped.xml")
-    assert '<vector' in vector and 'round_delivery_dining' in vector
+    assert 'ic_jd_logo' in island and 'letterIcon(' in island
+    assert 'mopedIcon' not in island
+    logo = ROOT / "app/app/src/main/res/drawable/ic_jd_logo.png"
+    assert logo.exists() and logo.read_bytes()[:8] == b'\x89PNG\r\n\x1a\n'
+    assert not (ROOT / "app/app/src/main/res/drawable/ic_delivery_moped.xml").exists()
+
+
+def test_ocr_foreground_gate_and_postprocess_prevent_desktop_and_confusable_text():
+    """桌面回读不污染灵动岛菜品；OCR 前台一致性门禁 + 端侧形近字/UI 条带后处理。"""
+    ocr = _s(AB / "AutoBookOcr.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    eta = _s(AB / "AutoBookDeliveryEta.kt")
+    post = _s(AB / "AutoBookOcrPost.kt")
+    assert 'isForeground: () -> Boolean' in ocr and 'if (!req.isForeground())' in ocr
+    assert 'foregroundPkg()' in svc and 'isForeground = { foregroundPkg() == pkg }' in svc
+    assert 'AutoBookWindowGate.isNoisePackage(rootPkg)' in svc
+    assert '"预计送达·还剩"' in eta and '"店铺:"' in eta and '"菜品:"' in eta
+    assert 'CONTEXT_FIXES' in post and 'dropUiBands' in post and 'AMOUNT_TOKEN' in post
+    assert 'AutoBookOcrPost.fix(' in ocr and 'AutoBookOcrPost.dropUiBands(' in ocr
 
 
 def test_expense_stats_color_categories_without_colored_text():

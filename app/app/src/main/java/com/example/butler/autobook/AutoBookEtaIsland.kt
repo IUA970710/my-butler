@@ -9,8 +9,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffColorFilter
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.AdaptiveIconDrawable
@@ -27,8 +25,8 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.abs
 
 /**
  * 送达时间灵动岛：顶部居中常驻胶囊，关闭外卖 App 后仍由无障碍悬浮通道显示。
@@ -85,6 +83,16 @@ class AutoBookEtaIsland(
     /** 取对应外卖 App 的真实图标并裁成圆形（小米超级岛 / dynamicSpot 同口径）。 */
     private fun circularAppIcon(pkg: String, sizeDp: Int): Drawable? {
         val size = px(sizeDp)
+        // 京东官方 Joy 标志：HyperOS 上系统 AdaptiveIcon 偶发丢前景，内置官方图标保证稳定显示。
+        if (pkg == AutoBookOcr.JD_PKG || pkg == AutoBookDeliveryEta.JD_PKG) {
+            val d = try { service.getDrawable(com.example.butler.R.drawable.ic_jd_logo) } catch (_: Exception) { null }
+            if (d != null) {
+                val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                d.setBounds(0, 0, size, size)
+                d.draw(Canvas(b))
+                return circleOf(b)
+            }
+        }
         val raw = try {
             service.packageManager.getApplicationInfo(pkg, 0).loadIcon(service.packageManager)
         } catch (_: Exception) { return null }
@@ -133,19 +141,21 @@ class AutoBookEtaIsland(
         return BitmapDrawable(service.resources, out)
     }
 
-    /** 系统图标异常时的成熟矢量兜底：Google Material Icons round_delivery_dining（Apache 2.0）。 */
-    private fun mopedIcon(pkg: String, sizeDp: Int): Drawable? {
+    /** 系统图标异常时的兜底：平台短字圆标，不依赖任何自绘贴图。 */
+    private fun letterIcon(pkg: String, sizeDp: Int): Drawable? {
         val size = px(sizeDp)
         val b = brand(pkg)
         val src = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(src)
-        c.drawColor(Color.parseColor("#FF242A2E"))
-        val d = try { service.getDrawable(com.example.butler.R.drawable.ic_delivery_moped) } catch (_: Exception) { null }
-            ?: return null
-        val pad = (size * 0.14f).roundToInt()
-        d.setBounds(pad, pad, size - pad, size - pad)
-        d.mutate().colorFilter = PorterDuffColorFilter(Color.parseColor(b.bg), PorterDuff.Mode.SRC_IN)
-        d.draw(c)
+        c.drawColor(Color.parseColor(b.bg))
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor(b.fg)
+            textSize = size * 0.58f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val fm = paint.fontMetrics
+        c.drawText(b.short.take(1), size / 2f, size / 2f - (fm.ascent + fm.descent) / 2f, paint)
         return circleOf(src)
     }
 
@@ -223,12 +233,12 @@ class AutoBookEtaIsland(
         val headline = if (arrived) "预计时间已到 · 记得取餐" else "${eta.etaText} · 还剩 ${mins} 分钟"
         pillA?.text = headline
         pillB?.text = eta.shop.take(8).ifBlank { b.label }
-        val smallIcon = circularAppIcon(eta.pkg, 22) ?: mopedIcon(eta.pkg, 22)
+        val smallIcon = circularAppIcon(eta.pkg, 22) ?: letterIcon(eta.pkg, 22)
         dot?.background = smallIcon ?: roundBg(b.bg, 7)
         if (dot is TextView) (dot as TextView).text = ""
         cardTitle?.text = headline
         cardSub?.text = if (arrived) "预计时间已到，请留意取餐" else eta.riderInfo.ifBlank { "骑手正在送货" }
-        val bigIcon = circularAppIcon(eta.pkg, 44) ?: mopedIcon(eta.pkg, 44)
+        val bigIcon = circularAppIcon(eta.pkg, 44) ?: letterIcon(eta.pkg, 44)
         avatar?.background = bigIcon ?: roundBg(b.bg, 22)
         avatar?.text = if (bigIcon == null) b.short else ""
         avatar?.setTextColor(Color.parseColor(b.fg))

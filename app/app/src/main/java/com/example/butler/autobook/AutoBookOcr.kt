@@ -67,13 +67,19 @@ object AutoBookOcr {
         pkg: String,
         windowId: Int,
         onResult: (List<String>) -> Unit,
-        onError: (String) -> Unit = {}
+        onError: (String) -> Unit = {},
+        isForeground: () -> Boolean = { true }
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isSupported(pkg)) {
             skipLog(service, "OCR跳过", "$pkg 不支持")
             return
         }
-        val req = Request(pkg, windowId, onResult, onError)
+        // 全屏截图可能抓到桌面/其他 App：只有前台仍属于目标包时才允许 OCR。
+        if (!isForeground()) {
+            skipLog(service, "OCR前台不一致", pkg)
+            return
+        }
+        val req = Request(pkg, windowId, onResult, onError, isForeground)
         synchronized(this) {
             if (active != null) {
                 skipLog(service, "OCR跳过", "$pkg 忙")
@@ -103,7 +109,8 @@ object AutoBookOcr {
         val pkg: String,
         val windowId: Int,
         val onResult: (List<String>) -> Unit,
-        val onError: (String) -> Unit
+        val onError: (String) -> Unit,
+        val isForeground: () -> Boolean
     ) {
         val done = AtomicBoolean(false)
         lateinit var timeout: Runnable
@@ -112,6 +119,11 @@ object AutoBookOcr {
 
     private fun finish(req: Request, bmp: Bitmap?) {
         if (!req.done.compareAndSet(false, true)) {
+            bmp?.recycle()
+            return
+        }
+        // 截图/识别期间用户切到桌面：丢弃整帧，绝不让桌面图标进入记账或菜品。
+        if (!req.isForeground()) {
             bmp?.recycle()
             return
         }
@@ -138,7 +150,7 @@ object AutoBookOcr {
                         if (t.isSuccessful) {
                             lastHash = hash
                             lastKey = key
-                            req.onResult(linesOf(t.result))
+                            req.onResult(linesOf(t.result, bmp.height))
                         } else {
                             req.onError("识别失败")
                         }
@@ -177,18 +189,24 @@ object AutoBookOcr {
                 }
                 val windowGone = errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_WINDOW ||
                     errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR
-                if (useWindow && windowGone) {
+                if (useWindow && windowGone && req.isForeground()) {
                     shoot(service, req, useWindow = false, retry = 0)
                 } else {
                     finish(req, null)
                 }
             }
         }
+        // 窗口已失效时降级整屏前必须确认前台仍是目标包，否则抓到的就是桌面。
+        if (!req.isForeground()) {
+            finish(req, null)
+            return
+        }
         try {
             if (useWindow) service.takeScreenshotOfWindow(req.windowId, shotExec, cb)
             else service.takeScreenshot(Display.DEFAULT_DISPLAY, shotExec, cb)
         } catch (_: Throwable) {
-            if (useWindow) shoot(service, req, useWindow = false, retry = 0) else finish(req, null)
+            if (useWindow && req.isForeground()) shoot(service, req, useWindow = false, retry = 0)
+            else finish(req, null)
         }
     }
 
@@ -204,19 +222,22 @@ object AutoBookOcr {
         }
     }
 
-    private fun linesOf(text: com.google.mlkit.vision.text.Text): List<String> {
+    private fun linesOf(text: com.google.mlkit.vision.text.Text, height: Int): List<String> {
         // ML Kit 的 block 输出不保证屏幕阅读顺序；按边界框 top→left 排序，还原自上而下、同行从左到右。
-        val rows = ArrayList<Triple<Int, Int, String>>(32)
+        val rows = ArrayList<Triple<Int, Int, AutoBookOcrPost.BoxedLine>>(32)
         for (block in text.textBlocks) {
             for (line in block.lines) {
                 val s = line.text.trim()
                 if (s.isEmpty()) continue
                 val box = line.boundingBox
-                rows.add(Triple(box?.top ?: Int.MAX_VALUE, box?.left ?: Int.MAX_VALUE, s))
+                rows.add(Triple(
+                    box?.top ?: Int.MAX_VALUE, box?.left ?: Int.MAX_VALUE,
+                    AutoBookOcrPost.BoxedLine(s, box?.top ?: 0, box?.bottom ?: height)
+                ))
             }
         }
-        rows.sortWith(compareBy<Triple<Int, Int, String>> { it.first }.thenBy { it.second })
-        return rows.map { it.third }
+        rows.sortWith(compareBy<Triple<Int, Int, AutoBookOcrPost.BoxedLine>> { it.first }.thenBy { it.second })
+        return AutoBookOcrPost.fix(AutoBookOcrPost.dropUiBands(rows.map { it.third }, height))
     }
 
     /** 画面指纹（16×24 网格采样）：同帧不重复 OCR；仅用于跳过无变化画面，不保存任何像素。 */

@@ -211,6 +211,17 @@ class AutoBookDeliveryEtaTest {
     }
 
     @Test
+    fun desktopOcrWithIslandReadbackNeverPollutesDish() {
+        // 退回桌面后全屏 OCR 读到灵动岛自身卡片 + 桌面图标：不是订单页，不能把图标名当菜品。
+        val lines = listOf(
+            "18:12", "今天18:45预计迭达·还剩32分钟", "今天18:45 预计送达·还剩32分钟",
+            "骑手正在送货", "店铺:A示例面馆·羊内烩面示例店", "菜品:示例饺子", "X",
+            "相册", "计算器", "系统应用", "手机管家", "全融理财", "嘿呼哩", "京东", "微信", "美团外卖"
+        )
+        assertNull(AutoBookDeliveryEta.parseOrder(lines, beijingNow(18, 12), AutoBookDeliveryEta.JD_PKG))
+    }
+
+    @Test
     fun evidenceSignatureStableForSamePage() {
         val a = listOf("支付成功", "交易成功", "¥10.50", "美团月付")
         assertEquals(AutoBookRules.evidenceOf(a), AutoBookRules.evidenceOf(a + "支付成功"))

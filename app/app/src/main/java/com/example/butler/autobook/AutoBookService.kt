@@ -310,7 +310,8 @@ class AutoBookService : AccessibilityService() {
             val srcPkg = try { src?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
             if (AutoBookWindowGate.sameApp(probe.pkg, srcPkg)) {
                 trace("改用事件源窗口", "${probe.pkg} root=$rootPkg src=$srcPkg")
-                handleCapture(pickRicherRoot(probe.pkg, src), probe, srcPkg)
+                // rootPkg 必须是当前全局前台包（可能为桌面），不能传 probe.pkg，否则桌面会被当成目标 App。
+                handleCapture(pickRicherRoot(probe.pkg, src), probe, rootPkg)
                 return
             }
             // HyperOS 窗口切换瞬间 rootInActiveWindow 会短暂停在衡序自身，目标窗口要数百毫秒
@@ -377,7 +378,15 @@ class AutoBookService : AccessibilityService() {
         return candidates.maxByOrNull { collectLines(it).size } ?: active ?: windowRoot(source)
     }
 
+    private fun foregroundPkg(): String? =
+        try { rootInActiveWindow?.packageName?.toString() } catch (_: Exception) { null }
+
     private fun handleCapture(root: AccessibilityNodeInfo?, probe: WindowProbe, rootPkg: String) {
+        // 桌面/系统 UI 不是任何目标 App：滞后事件切到桌面后绝不能继续解析或触发 OCR。
+        if (AutoBookWindowGate.isNoisePackage(rootPkg)) {
+            trace("桌面噪声窗口丢弃", "$rootPkg ev=${probe.pkg}")
+            return
+        }
         // 东方财富：交易日连续竞价期间总资产实时波动，会导致反复抓取/校准；只在非交易时段校准。
         // 放在节点遍历之前，交易时段直接返回，避免无谓的无障碍 IPC 与轨迹刷屏（trace 自带 20s 节流）。
         if (probe.pkg == AutoBookMarketHours.EAST_MONEY_PKG && AutoBookMarketHours.isTradingHours()) {
@@ -488,16 +497,29 @@ class AutoBookService : AccessibilityService() {
 
     /** 自绘页面无无障碍文本时的离线 OCR 兜底：通用规则落账 + 外卖订单信息，截图与文字均不落盘。 */
     private fun requestOcrFallback(pkg: String, windowId: Int) {
+        val fg = foregroundPkg()
+        if (fg != pkg) {
+            trace("OCR前台不一致丢弃", "$pkg fg=$fg")
+            return
+        }
         trace("OCR请求", "$pkg w=$windowId")
         AutoBookOcr.request(this, pkg, windowId, onResult = { lines ->
             if (lines.isEmpty()) return@request
+            if (foregroundPkg() != pkg) {
+                trace("OCR前台已切换丢弃", pkg)
+                return@request
+            }
             worker.execute {
+                if (foregroundPkg() != pkg) {
+                    trace("OCR前台已切换丢弃", pkg)
+                    return@execute
+                }
                 trace("OCR文本", lines.joinToString(" | ").take(120))
                 if (!commitOcrPayment(lines, pkg)) observeDeliveryEta(pkg, lines)
             }
         }, onError = { err ->
             trace("OCR未完成", "$pkg $err")
-        })
+        }, isForeground = { foregroundPkg() == pkg })
     }
 
     /** OCR 读到的支付结果页走同一套规则与账户过滤，失败则静默交回外卖 ETA 观察。 */

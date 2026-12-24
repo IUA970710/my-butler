@@ -43,8 +43,8 @@ def test_fault_injection_window_zero_breaks_decision():
 def test_code_wires_pull_to_force_refresh():
     assert "pullFlight" in RR, "ReportRefresh 缺 pullFlight 入口"
     assert "suspend fun pullFlight(ctx: Context" in RR
-    assert "inAvoidWindow(nowMin)" in RR, "pullFlight 未判避让"
-    assert "forceRefreshFlight(ctx, reportKey)" in RR, "窗口外未走真正重抓"
+    assert "inAvoidWindow(nowMin, activeSlots)" in RR, "pullFlight 未用云端动态槽判避让（A333）"
+    assert "forceRefreshFlight(ctx, reportKey, activeSlots)" in RR, "窗口外未走真正重抓"
     # A299：A298 已单程 dispatch，只拉本程报告；另一程未被重抓，拉它纯浪费一次往返。
     assert "pullReport(ctx, reportKey)" in RR, "重抓成功后未按当前程拉回报告"
     assert "pullBothReports" not in RR, "A299 禁止重拉未被重抓的另一程"

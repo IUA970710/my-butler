@@ -40,10 +40,9 @@ object ReportRefresh {
     // 1s 不增加云端负担，但把「run 已完成→用户看到新报告」的滞后从最多 3s 压到 1s。
     private const val POLL_INTERVAL_MS = 1_000L
 
-    // A271（2026-12-18）：机票强制重抓避让。合同 backend/scripts/rebuild/flight/force_refresh_contract.json
-    // 为唯一权威；A333（2026-12-24）与 tasks.json 真实机票槽对齐，删除已废弃的
-    // 01:00(60)/14:00(840) 幽灵槽，避免凌晨 00:40-01:20 误报"定时抓取窗口冲突"。
-    // 现行槽位为 CST 分钟（06:30=390 / 16:00=960 / 23:30=1410）。
+    // A333（2026-12-24）：避让槽唯一权威 = 云端已启用机票任务（APP 增删改即时生效）。
+    // 本常量仅作离线 / 云端读取失败时的兜底，与 force_refresh_contract.json::flight_slots_cst 一致；
+    // 不再作为硬编码真相，杜绝「APP 删了任务但避让槽还在」的幽灵槽。
     private val FLIGHT_SLOTS_CST = intArrayOf(390, 960, 1410)
     private const val AVOID_WINDOW_MIN = 20
     private const val SCHEDULED_WORKFLOW = "scheduled.yml"
@@ -51,10 +50,25 @@ object ReportRefresh {
     /** A271 强制重抓结果：ok=已避开双写并完成/发起；reason=给用户看的 toast 文案。 */
     data class ForceResult(val ok: Boolean, val reason: String)
 
-    /** A271 纯函数：CST 分钟是否落在任一槽 ±20min 内（环形距离，跨午夜正确）。非法输入保守拒绝。 */
-    fun inAvoidWindow(cstMinutes: Int): Boolean {
+    /** A333：从云端已启用机票任务动态派生避让槽（CST 分钟）。
+     *  与 tasks.json 同源；读取失败或无机票任务时回退合同兜底槽（保守，不放松 A119）。 */
+    fun flightAvoidSlots(ctx: Context): IntArray = try {
+        val derived = CloudTaskStore.load(ctx)
+            .filter { t -> t.enabled && (t.tags.contains("flight") || t.id.startsWith("flight_") || t.name.contains("机票")) }
+            .mapNotNull { t -> CloudTaskStore.slotForCron(t.cron).takeIf { it != "自定义" } }
+            .map { s -> s.split(":").let { it[0].toInt() * 60 + it[1].toInt() } }
+            .distinct().sorted().toIntArray()
+        if (derived.isEmpty()) FLIGHT_SLOTS_CST else derived
+    } catch (e: Exception) {
+        android.util.Log.w("ReportRefresh", "flightAvoidSlots fallback: ${e.message}")
+        FLIGHT_SLOTS_CST
+    }
+
+    /** A271/A333 纯函数：CST 分钟是否落在任一槽 ±20min 内（环形距离，跨午夜正确）。
+     *  槽位默认取合同兜底，实际调用由 flightAvoidSlots 传入云端动态槽。非法输入保守拒绝。 */
+    fun inAvoidWindow(cstMinutes: Int, slots: IntArray = FLIGHT_SLOTS_CST): Boolean {
         if (cstMinutes < 0 || cstMinutes > 1439) return true
-        for (slot in FLIGHT_SLOTS_CST) {
+        for (slot in slots) {
             val d = kotlin.math.abs(cstMinutes - slot)
             if (kotlin.math.min(d, 1440 - d) <= AVOID_WINDOW_MIN) return true
         }
@@ -62,8 +76,8 @@ object ReportRefresh {
     }
 
     /** 下次可抓时刻（CST HH:mm）：取最近一个「槽 + 窗口」结束点。 */
-    private fun nextSlotText(cstMinutes: Int): String {
-        val ends = FLIGHT_SLOTS_CST.map { (it + AVOID_WINDOW_MIN) % 1440 }
+    private fun nextSlotText(cstMinutes: Int, slots: IntArray = FLIGHT_SLOTS_CST): String {
+        val ends = slots.map { (it + AVOID_WINDOW_MIN) % 1440 }
         val next = ends.filter { it > cstMinutes }.minOrNull() ?: (ends.minOrNull() ?: 0)
         return "%02d:%02d".format(next / 60, next % 60)
     }
@@ -108,19 +122,21 @@ object ReportRefresh {
      * 共用已初始化的 Python/chromium 环境，用户一次等待两页都更新，且不发信（B13）。
      * @param reportKey "flight" 或 "flight_return"（仅用于提示文案，重抓任务统一）。
      */
-    suspend fun forceRefreshFlight(ctx: Context, reportKey: String = "flight"): ForceResult = withContext(Dispatchers.IO) {
+    suspend fun forceRefreshFlight(ctx: Context, reportKey: String = "flight",
+                                   slots: IntArray? = null): ForceResult = withContext(Dispatchers.IO) {
         val token = Preferences.getToken(ctx)
         val repo = Preferences.getRepo(ctx)
         val parts = repo.split("/")
         if (token.isBlank() || parts.size != 2) {
             return@withContext ForceResult(false, "未配置云端仓库凭证，无法强制重抓")
         }
-        // 避让①：本地 CST 是否在机票定时槽 ±20min 内
+        // 避让①：本地 CST 是否在云端已启用机票定时槽 ±20min 内（A333 动态派生）
+        val activeSlots = slots ?: flightAvoidSlots(ctx)
         val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai"))
         val nowMin = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
-        if (inAvoidWindow(nowMin)) {
+        if (inAvoidWindow(nowMin, activeSlots)) {
             return@withContext ForceResult(false,
-                "正处机票定时抓取窗口（±20分钟），为避免覆盖准点数据已取消；约 ${nextSlotText(nowMin)} 后可重试")
+                "正处机票定时抓取窗口（±20分钟），为避免覆盖准点数据已取消；约 ${nextSlotText(nowMin, activeSlots)} 后可重试")
         }
         // 避让②：scheduled.yml 是否正在跑（双写实跑检测）
         if (scheduledRunning(parts[0], parts[1], token) == true) {
@@ -150,12 +166,14 @@ object ReportRefresh {
     }
 
     suspend fun pullFlight(ctx: Context, reportKey: String): PullResult {
+        val activeSlots = flightAvoidSlots(ctx)
         val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai"))
         val nowMin = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
-        if (inAvoidWindow(nowMin)) {
-            return PullResult(ForceResult(false, "定时抓取窗口内，已拉取最新报告；${nextSlotText(nowMin)} 后可强制重抓"), emptyMap())
+        if (inAvoidWindow(nowMin, activeSlots)) {
+            return PullResult(ForceResult(false,
+                "定时抓取窗口内，已拉取最新报告；${nextSlotText(nowMin, activeSlots)} 后可强制重抓"), emptyMap())
         }
-        val r = forceRefreshFlight(ctx, reportKey)
+        val r = forceRefreshFlight(ctx, reportKey, activeSlots)
         return PullResult(r, if (r.ok) pullReport(ctx, reportKey) else emptyMap())
     }
 

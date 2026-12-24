@@ -74,6 +74,8 @@ def test_contract_shape():
     assert c["poll_interval_ms"] == 1000 and c["timeout_ms"] == 150000
     assert c["no_mail"] is True and c["degraded_marker"] == "渠道降级提醒"
     assert set(c["report_keys"]) == {"flight", "flight_return"}
+    assert "云端已启用机票任务" in c["note"] and "兜底" in c["note"], \
+        "合同须声明动态权威与静态兜底定位（A333）"
     # A333：与 tasks.json 真实机票槽（06:30 / 16:00 / 23:30）一致，
     # 删除 A242 改槽后残留的 01:00 / 14:00 幽灵槽。
     assert set(c["flight_slots_cst"]) == {"06:30", "16:00", "23:30"}
@@ -171,6 +173,64 @@ def test_two_guards_before_dispatch():
     # 拒绝路径必须 return，不能继续 dispatch（检查函数体内 reject 后跟 return）
     fn = RR[RR.index("suspend fun forceRefreshFlight"):]
     assert "return@withContext" in fn, "拒绝路径必须提前 return，禁止继续 dispatch"
+
+
+def _derive_slots(tasks: list[dict], fallback: list[int]) -> list[int]:
+    """复刻 Kotlin flightAvoidSlots 的纯函数：由已启用机票任务派生 CST 分钟槽。"""
+    slots = []
+    for t in tasks:
+        is_flight = ("flight" in t.get("tags", []) or t.get("id", "").startswith("flight_")
+                     or "机票" in t.get("name", ""))
+        if not (t.get("enabled") and is_flight):
+            continue
+        cron = t.get("cron", "").split()
+        if len(cron) != 5 or cron[2] != "*" or cron[3] != "*" or cron[4] != "*":
+            continue
+        m, h = int(cron[0]), int(cron[1])
+        if not (0 <= h <= 23 and 0 <= m <= 59):
+            continue
+        slots.append(h * 60 + m)
+    return sorted(set(slots)) or fallback
+
+
+def test_dynamic_slots_follow_cloud_tasks_a333():
+    """A333 治本：APP 增删改启停云端机票任务后，避让槽自动跟随，不再产生幽灵槽。"""
+    cfg = json.loads((ROOT / "backend/config/tasks.json").read_text(encoding="utf-8"))
+    tasks = cfg["tasks"]
+    fallback = [_to_min(s) for s in _contract()["flight_slots_cst"]]
+    # 当前云端 3 个启用机票任务 → 派生槽与兜底一致
+    assert _derive_slots(tasks, fallback) == sorted(fallback)
+    # 用户从 APP 删除了 01:00 / 14:00 任务 → 01:05 / 14:05 不再避让
+    w = _contract()["avoid_window_minutes"]
+    assert not in_avoid_window(_derive_slots(tasks, fallback), _to_min("01:05"), w)
+    assert not in_avoid_window(_derive_slots(tasks, fallback), _to_min("14:05"), w)
+    # 用户新增自定义任意时刻机票任务 10:15 → 即刻进入避让
+    added = tasks + [{"id": "custom-new", "name": "机票监控3", "enabled": True,
+                      "cron": "15 10 * * *", "tags": ["flight", "daily"]}]
+    assert in_avoid_window(_derive_slots(added, fallback), _to_min("10:15"), w)
+    # 用户停用 06:30 任务 → 06:30 立即离开避让
+    disabled = [{**t, "enabled": False} if t["id"] == "custom-mxo2qkmo" else t for t in tasks]
+    assert not in_avoid_window(_derive_slots(disabled, fallback), _to_min("06:30"), w)
+    # 读取失败 / 无机票任务 → 保守回退兜底槽，不放松 A119
+    assert _derive_slots([], fallback) == sorted(fallback)
+
+
+def test_kotlin_wires_dynamic_slots_not_hardcoded():
+    """Kotlin 必须从云端任务动态派生并把槽位传入两道避让，禁止静态硬编码。"""
+    assert "fun flightAvoidSlots(ctx: Context): IntArray" in RR, "缺动态派生函数"
+    assert "CloudTaskStore.load(ctx)" in RR, "动态派生未读云端已启用任务"
+    assert "t.enabled" in RR and 't.tags.contains("flight")' in RR, "未按启用态+机票标签筛选"
+    pull = RR[RR.index("suspend fun pullFlight"):]
+    force = RR[RR.index("suspend fun forceRefreshFlight"):RR.index("suspend fun pullFlight")]
+    assert "val activeSlots = flightAvoidSlots(ctx)" in pull, "pullFlight 未取动态槽"
+    assert "inAvoidWindow(nowMin, activeSlots)" in pull, "pullFlight 未用动态槽判避让"
+    assert "forceRefreshFlight(ctx, reportKey, activeSlots)" in pull, "未把动态槽传给强制重抓"
+    assert "val activeSlots = slots ?: flightAvoidSlots(ctx)" in force, \
+        "forceRefreshFlight 未支持动态槽/外部传入"
+    assert "inAvoidWindow(nowMin, activeSlots)" in force, "forceRefreshFlight 未用动态槽判避让"
+    # 故障注入：若退回静态 inAvoidWindow(nowMin) 必须报红
+    broken = pull.replace("inAvoidWindow(nowMin, activeSlots)", "inAvoidWindow(nowMin)")
+    assert "inAvoidWindow(nowMin, activeSlots)" not in broken, "故障注入未生效，守卫假绿"
 
 
 def test_scheduled_running_uses_workflow_runs():

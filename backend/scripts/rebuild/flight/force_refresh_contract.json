@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "note": "A271/A272/A298 机票强制重抓避让合同：1A=时间窗±20min+实跑检测双保险；A298=按当前程单程 dispatch（去程 flight / 返程 flight_return，A79 互斥），flight_both 保留兼容旧版 APP。APP Kotlin 与 Python 守卫共用此唯一权威清单。",
+  "note": "A271/A272/A298/A333 机票强制重抓避让合同：1A=时间窗±20min+实跑检测双保险；A298=按当前程单程 dispatch（去程 flight / 返程 flight_return，A79 互斥），flight_both 保留兼容旧版 APP。A333 避让槽唯一权威=云端已启用机票任务(tasks.json)，flight_slots_cst 仅作离线/读取失败兜底并随之同步，APP 端增删改任务即时生效不再产生幽灵槽。",
   "task_id": "flight_both",
   "workflow": "refresh-report.yml",
   "scheduled_workflow": "scheduled.yml",

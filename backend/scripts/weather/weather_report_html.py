@@ -580,8 +580,10 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         def _fv(v, unit="", digits=1):
             return f"{v:.{digits}f}{unit}" if v is not None else "—"
 
-        # 2026-11-28 用户口径：气温/湿度等其余数据取居家点(home)，
-        # 十分钟平均风取骑行点(ride, sk_ss_wp, 缤纷微天气小程序同款字段)。
+        # 2026-11-28 用户口径：气温/湿度等其余数据取居家点(home)，风况取骑行点(ride)。
+        # A335（2026-12-24 用户拍板）：风况优先对齐缤纷微天气小程序同款 Ra
+        # windDirection + windPowerLevel；Ra 异常回退骑行点最近站点 sk_w（与小程序 JS 同链），
+        # 再降级数值 sk_ss_wp → sk_wp（A278/A334 过滤链不动）。
         home_base = nh.get("temp")
         home_now = _fv(home_base, "℃")
         home_feel = _fv(nh.get("feel"), "℃")
@@ -589,13 +591,15 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         # （反编译小程序 H5 确认，直接读百分比字段，非露点反算）；Ra 失败时该字段回退 sk_h。
         _rh_mini = nh.get("rh_miniprogram")
         home_rh = _fv(_rh_mini if _rh_mini is not None else nh.get("rh"), "%", 0)
-        # 十分钟平均风（骑行点）：优先 ss_wp，缺失时降级瞬时风，绝不显示空。
-        ten_min = nr.get("wind_10m_avg_ms")
-        if ten_min is None:
-            ten_min = nr.get("wind_ms")
-        ten_min_kmh = ten_min * 3.6 if ten_min is not None else None
-        ten_min_txt = (f"{ten_min:.1f} m/s（{beaufort(ten_min_kmh)} 级）"
-                       if ten_min is not None else "—")
+        # 骑行点风况（A335）：小程序 Ra 优先 → 最近站点 sk_w → 数值降级，绝不显示空。
+        ten_min_txt = nr.get("wind_miniprogram") or nr.get("wind_text") or ""
+        if not ten_min_txt.strip() or ten_min_txt.strip() == "—":
+            ten_min = nr.get("wind_10m_avg_ms")
+            if ten_min is None:
+                ten_min = nr.get("wind_ms")
+            ten_min_kmh = ten_min * 3.6 if ten_min is not None else None
+            ten_min_txt = (f"{ten_min:.1f} m/s（{beaufort(ten_min_kmh)} 级）"
+                           if ten_min is not None else "—")
         # 居家地面实况 -> 高处 A（开窗点） / 高处 B（晾晒点）垂直订正
         home_9f = _fv(home_base + VENT_DZ_TEMP, "℃") if home_base is not None else "—"
         home_22f = _fv(home_base + DZ_TEMP, "℃") if home_base is not None else "—"
@@ -617,7 +621,7 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
 
         gd_now_line = (
             f"<b style='color:#0f766e;'>居家点</b> 气温 {home_now}（体感 {home_feel}）· 湿度 {home_rh}<br>"
-            f"<b style='color:#0f766e;'>骑行点</b> 十分钟平均风 {ten_min_txt}<br>"
+            f"<b style='color:#0f766e;'>骑行点</b> 风况 {ten_min_txt}<br>"
             f"<b style='color:#0f766e;'>居家订正</b> 地面 {home_now} → 高处 A {home_9f} / 高处 B {home_22f}"
         )
         gd_html = (
@@ -734,7 +738,7 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         <td align="center" style="padding:11px 1px 6px;font-size:12px;color:#7b8794;">紫外线<br><b style="font-size:14px;color:#1f2a37;">{adv['uv_max']:.1f}</b></td>
       </tr>
       <tr>
-        <td align="center" style="padding:2px 1px 11px;font-size:12px;color:#7b8794;">十分钟平均风<br><b style="font-size:14px;color:#1f2a37;">{ten_min_txt}</b></td>
+        <td align="center" style="padding:2px 1px 11px;font-size:12px;color:#7b8794;">风况<br><b style="font-size:14px;color:#1f2a37;">{ten_min_txt}</b></td>
         <td align="center" colspan="2" style="padding:2px 1px 11px;font-size:12px;color:#7b8794;">空气<br><b style="font-size:14px;color:{aqi_color};">{aqi_line.split(" ")[0]}</b> <span style="font-size:12px;color:{aqi_color};">{aqi_line.split(" ", 1)[1] if " " in aqi_line else ""}</span></td>
       </tr>
     </table>

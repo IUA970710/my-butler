@@ -120,6 +120,7 @@ def check_guards() -> bool:
         "tests/test_notice_filter_guard.py",
         "tests/test_weather_morning_notice_guard.py",
         "tests/test_wind_zero_fallback_guard.py",
+        "tests/test_miniprogram_wind_alignment_guard.py",
         "tests/test_habit_record_guard.py",
         "tests/test_lunar_rule_single_line_guard.py",
         "tests/test_weather_freshness_guard.py",

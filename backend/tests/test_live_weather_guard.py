@@ -25,7 +25,7 @@ def test_live_weather_fetches_gd121_both_points():
     for leaked in ("114.50123", "22.70081", "114.503388", "22.655012"):
         assert leaked not in s, f"公开源码不得残留近似真坐标 {leaked}"
     assert "LiveWeatherConfig.current(ctx)" in s, "实况必须读本机导入配置"
-    assert "fetchRaHumidity(cfg.homeLat, cfg.homeLon, cfg.raAk, cfg.raNano)" in s, \
+    assert "fetchRaNow(cfg.homeLat, cfg.homeLon, cfg.raAk, cfg.raNano)" in s, \
         "Ra 湿度必须带本机导入的 ak/nano"
     assert "sk_ss_wp" in s, "十分钟平均风必须用 sk_ss_wp（不是瞬时风）"
     # JSONP 回调名随请求变化（getdata/jsonp），不能写死前缀。

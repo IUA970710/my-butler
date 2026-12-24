@@ -106,11 +106,12 @@ def _http(url, timeout=20):
 
 
 def fetch_ra_now(lat, lon, timeout=20):
-    """A72：抓小程序同款 Ra 引擎 nowWeather（湿度真值来源）。
+    """A72 / A335：抓小程序同款 Ra 引擎 nowWeather（湿度 + 风况真值来源）。
 
-    返回 {"humidity": int|None, "temperature":..., "weatherTime":...}；失败返回 None。
+    返回 {"humidity": int|None, "wind": str|None, ...}；失败返回 None。
     走过的接口：w.gd121.cn/dmz/pm2/output/getDataInterface（encrypted=0 明文）。
     注意 Ra 用两位小数经纬度；与小程序 JS 的 Number(i).toFixed(2) 一致。
+    A335：小程序 H5 合并逻辑 sk_w = windDirection + windPowerLevel（两字段均有时）。
     """
     try:
         q = urllib.parse.urlencode({
@@ -129,8 +130,12 @@ def fetch_ra_now(lat, lon, timeout=20):
             v = _num(str(hum_raw).replace("%", "").strip())
             if v is not None and 0.0 <= v <= 100.0:
                 hum = int(math.floor(v + 0.5))  # 与 Kotlin roundToInt 一致
+        d = str(nw.get("windDirection") or "").strip()
+        p = str(nw.get("windPowerLevel") or "").strip()
+        wind = (d + p) if (d and p and d != "None" and p != "None") else None
         return {
             "humidity": hum,
+            "wind": wind,
             "temperature": nw.get("temperature"),
             "weather": nw.get("weather"),
             "weatherTime": nw.get("weatherTime"),
@@ -184,17 +189,25 @@ def normalize(row, key, point, ra_now=None):
     wp = _bounded(row.get("sk_wp"), 0, 150)        # m/s（瞬时风）
     # A278：缺测哨兵由 _num 全局拦截；此处再加物理上界。降级到瞬时风由报告端
     # weather_report_html.ten_min_txt 处理，保持 normalize 数据语义不变。
-    ss_wp = _bounded(row.get("sk_ss_wp"), 0, 150)  # m/s（十分钟平均风，缤纷微天气小程序同款字段）
+    ss_wp = _bounded(row.get("sk_ss_wp"), 0, 150)  # m/s（十分钟平均风）
     # A334（2026-12-24 实测骑行点 sk_ss_wp=0 而 sk_wp=2.2、sk_w=西北风2级）：
     # gd121 十分钟平均风偶发填 0 作缺测占位，与同期有效瞬时风矛盾。
     # 此处置 None 交给报告端既有降级链取瞬时风；真静风（wp 也=0）保留 0。
     if ss_wp is not None and ss_wp <= 0 and wp is not None and wp > 0:
         ss_wp = None
+    # A335：小程序同款风文本（Ra windDirection + windPowerLevel），Ra 异常时报告端
+    # 回退 sk_w（骑行点最近站点），与小程序 JS 的 : u.sk_w 同链。
+    wind_mini = None
+    if isinstance(ra_now, dict):
+        cand = ra_now.get("wind")
+        if isinstance(cand, str) and cand.strip() and cand.strip() != "None":
+            wind_mini = cand.strip()
     ss_wd = _bounded(row.get("sk_ss_wd"), 0, 360)  # 十分钟平均风向度数
     wd = _bounded(row.get("sk_wd"), 0, 360)        # 瞬时风向度数
     press = _bounded(row.get("sk_p"), 800, 1100)   # hPa
     now = {
         "temp": t, "feel": feel, "rh": rh, "rh_miniprogram": rh_mini,
+        "wind_miniprogram": wind_mini,
         "wind_kmh": wp * 3.6 if wp is not None else None,
         "wind_ms": wp, "wind_dir": wd,
         "wind_text": row.get("sk_w") or "",
@@ -270,13 +283,13 @@ def normalize(row, key, point, ra_now=None):
 def fetch_both(timeout=20):
     """抓两个点位。返回 {"ride":..., "home":..., "fetched_at":...}；任一点失败记 None。
 
-    A72：Ra 湿度按 home 经纬度抓一次（小程序实况条展示的就是 home 点），两点共用。
+    A72：home 湿度按 home 坐标抓 Ra（小程序实况条展示的就是 home 点）；
+    A335：ride 风况按 ride 坐标抓 Ra（小程序展示的骑行点风况）。
     """
     out = {"ride": None, "home": None,
            "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-    h = POINTS["home"]
-    ra = fetch_ra_now(h["lat"], h["lon"], timeout)
     for key, point in POINTS.items():
+        ra = fetch_ra_now(point["lat"], point["lon"], timeout)
         out[key] = fetch_point(key, point, timeout, ra_now=ra)
     return out
 

@@ -25,9 +25,16 @@ import java.util.TimeZone
  * 坐标/密钥（A262 本机权威）：公开 APK 只内置城市级占位坐标；真坐标由用户从本机
  * 导入到 LiveWeatherConfig（只存手机、不上云、不进公开仓库）。未导入时用占位抓同城气象。
  *  - home 点位 → 气温/湿度/体感
- *  - ride 点位 → 十分钟平均风（sk_ss_wp）
+ *  - ride 点位 → 风况（A335 对齐缤纷微天气小程序）
  * 返回 JSONP（回调名随请求变化，如 getdata(...) / jsonp(...)），按首个 '(' 到末个 ')' 提取。
  * 任何异常一律返回 null——刷新绝不能让 APP 崩溃（P0 铁律）。
+ *
+ * A335（2026-12-24 用户拍板）：风况优先与缤纷微天气小程序同源对齐——反编译小程序 H5
+ * （mp.gd121.cn/scripts/gdqx/main.js）确认其合并逻辑为
+ *   sk_w = Ra.nowWeather.windDirection + Ra.nowWeather.windPowerLevel ?? 老 gd121 最近站点 sk_w
+ * 小程序并无「十分钟平均风」字段。故 ride 风按骑行点坐标抓 Ra 的 windDirection+windPowerLevel；
+ * Ra 异常时回退骑行点坐标最近的 gd121 站点 sk_w（与小程序 JS 同一兜底链），
+ * sk_w 再无效才降级 sk_ss_wp/sk_wp 数值（保留 A278/A334 哨兵与 0 缺测过滤）。
  */
 object LiveWeather {
     private const val TAG = "LiveWeather"
@@ -64,23 +71,27 @@ object LiveWeather {
         return if (validDouble(s, lo, hi) != null) s else "—"
     }
 
+    /** 小程序同款 Ra 引擎实况（湿度 + 风况）。 */
+    private data class RaNow(val humidity: String?, val wind: String?)
+
     /** 实况数据快照。 */
     data class Now(
-        val homeTemp: String,      // 启航 气温
-        val homeFeel: String,      // 启航 体感
-        val homeRh: String,        // 启航 湿度
-        val rideWind10m: String,   // 骑行点 十分钟平均风（m/s + 级）
+        val homeTemp: String,      // 居家点 气温
+        val homeFeel: String,      // 居家点 体感
+        val homeRh: String,        // 居家点 湿度
+        val rideWind: String,      // 骑行点 风况（小程序同款；异常回退最近站点）
+        val windSource: String,    // 风况来源标注（小程序 Ra / 最近站）
         val aqi: String,           // AQI
         val weatherText: String,   // 天气现象
         val obsTime: String,       // 观测时刻
         val stamp: String          // 刷新时刻（北京时间 HH:MM）
     ) {
         /** 用于防呆比较：两次实况内容是否一致。 */
-        fun signature(): String = "$homeTemp|$homeFeel|$homeRh|$rideWind10m|$aqi|$weatherText|$obsTime"
+        fun signature(): String = "$homeTemp|$homeFeel|$homeRh|$rideWind|$aqi|$weatherText|$obsTime"
     }
 
     /**
-     * 并发抓两个点位。IO 线程调用。
+     * 并发抓两个点位 + 两处 Ra 实况。IO 线程调用。
      * @return 实况快照；任一关键字段缺失或抓失败返回 null。
      */
     suspend fun fetch(ctx: Context): Now? = withContext(Dispatchers.IO) {
@@ -88,28 +99,39 @@ object LiveWeather {
             val cfg = LiveWeatherConfig.current(ctx)
             val home = async { fetchPoint(cfg.homeLat, cfg.homeLon) }
             val ride = async { fetchPoint(cfg.rideLat, cfg.rideLon) }
-            val ra = async { fetchRaHumidity(cfg.homeLat, cfg.homeLon, cfg.raAk, cfg.raNano) }
+            val raHome = async { fetchRaNow(cfg.homeLat, cfg.homeLon, cfg.raAk, cfg.raNano) }
+            val raRide = async { fetchRaNow(cfg.rideLat, cfg.rideLon, cfg.raAk, cfg.raNano) }
             val h = home.await()
             val r = ride.await()
             if (h == null || r == null) {
                 Log.w(TAG, "fetch failed home=${h != null} ride=${r != null}")
                 return@withContext null
             }
-            // A278：十分钟平均风缺测（99999）时降级瞬时风 sk_wp；两者都无效显示 —。
-            // 与 Python 报告 ten_min_txt 降级口径一致。
-            val wind10m = formatWind10m(
-                r.optString("sk_ss_wp", ""),
-                r.optString("sk_wp", "")
-            )
+            // A335：风况与小程序同源对齐。
+            // ① Ra  windDirection + windPowerLevel（骑行点坐标）
+            // ② 骑行点最近 gd121 站点 sk_w（与小程序 JS 的 : u.sk_w 同链）
+            // ③ 数值降级 sk_ss_wp → sk_wp（A278 哨兵 + A334 零缺测过滤仍在）
+            val raRideNow = raRide.await()
+            val stationWind = nvl(r.optString("sk_w", ""))
+            val station = r.optString("sk_name", "").trim().ifBlank { "gd121" }
+            val (rideWind, windSource) = when {
+                raRideNow?.wind != null -> raRideNow.wind to "小程序 Ra"
+                stationWind != "—" -> stationWind to "最近站 $station"
+                else -> formatWind10m(
+                    r.optString("sk_ss_wp", ""),
+                    r.optString("sk_wp", "")
+                ) to "最近站 $station（风速降级）"
+            }
             // A72：湿度以小程序同款 Ra nowWeather.humidity 为准（真正和小程序一致）；
             // Ra 失败回退老 sk_h（与小程序 JS 的 ?? u.sk_h 兜底一致），绝不显示"—"。
-            val rhFromRa = ra.await()
+            val rhFromRa = raHome.await()?.humidity
             Now(
                 // A278：气温/体感/湿度/AQI 全部经有效值过滤，缺测显示 —，不臆造 99999。
                 homeTemp = validText(h.optString("sk_t", ""), -90.0, 60.0),
                 homeFeel = validText(h.optString("sk_t_feel", ""), -90.0, 60.0),
                 homeRh = rhFromRa ?: validText(h.optString("sk_h", ""), 0.0, 100.0),
-                rideWind10m = wind10m,
+                rideWind = rideWind,
+                windSource = windSource,
                 aqi = validText(h.optString("pm_aqi", ""), 0.0, 1000.0),
                 weatherText = nvl(h.optString("sk_s", "")),
                 obsTime = nvl(h.optString("sk_time", "")),
@@ -181,17 +203,15 @@ object LiveWeather {
     }
 
     /**
-     * A72（2026-12-01）：抓缤纷微天气小程序同款 Ra 引擎湿度——nowWeather.humidity。
+     * A72 / A335：抓缤纷微天气小程序同款 Ra 引擎 nowWeather（湿度 + 风况）。
      *
-     * 反编译小程序 H5（wxc.gd121.cn 的 main.js）确认其合并逻辑：
+     * 反编译小程序 H5（mp.gd121.cn/scripts/gdqx/main.js）确认其合并逻辑：
      *   sk_h = f.nowWeather?.humidity ? 去掉"%" : u.sk_h
-     * 即小程序湿度直接读 Ra 的 humidity 字段，根本不露点反算。A32 当初"露点反算≈小程序"
-     * 只是两次巧合吻合；2026-12-01 sk_V12310=sk_t=22.5 → 反算必然 100%，漏洞暴露。
-     *
+     *   sk_w = f.nowWeather.windDirection + f.nowWeather.windPowerLevel ? : u.sk_w
+     * 单字段异常只置该字段为 null，由调用方分别回退 sk_h / 最近站点 sk_w（P0 不崩主线程）。
      * Ra 接口参数与小程序一致（ak/nano/encrypted=0），经纬度保留两位小数。
-     * 返回去掉 % 的整数湿度字符串；任何异常返回 null，由调用方回退 sk_h（P0 铁律：不崩主线程）。
      */
-    private fun fetchRaHumidity(lat: String, lon: String, ak: String, nano: String): String? {
+    private fun fetchRaNow(lat: String, lon: String, ak: String, nano: String): RaNow? {
         return try {
             if (ak.startsWith("YOUR_") || nano.startsWith("YOUR_")) return null
             val la = "%.2f".format(Locale.US, lat.toDoubleOrNull() ?: return null)
@@ -207,15 +227,18 @@ object LiveWeather {
                 val txt = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val nw = JSONObject(txt).optJSONObject("data")?.optJSONObject("nowWeather")
                     ?: return null
-                val humRaw = nw.optString("humidity", "")
-                val v = humRaw.replace("%", "").trim().toDoubleOrNull() ?: return null
-                if (v < 0.0 || v > 100.0) return null
-                v.roundToInt().toString()
+                val hum = nw.optString("humidity", "").replace("%", "").trim()
+                    .toDoubleOrNull()?.takeIf { it in 0.0..100.0 }?.roundToInt()?.toString()
+                val dir = nw.optString("windDirection", "").trim()
+                val lvl = nw.optString("windPowerLevel", "").trim()
+                val wind = if (dir.isNotEmpty() && lvl.isNotEmpty()
+                    && dir != "null" && lvl != "null") dir + lvl else null
+                RaNow(hum, wind)
             } finally {
                 conn.disconnect()
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Ra humidity error: ${e.message}")
+            Log.w(TAG, "Ra now error: ${e.message}")
             null
         }
     }

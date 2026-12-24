@@ -51,7 +51,7 @@ def test_android_reads_ra_humidity_miniprogram_true_value():
     assert "17.625" not in s, "禁止 Magnus 露点反算系数残留"
     assert "243.04" not in s, "禁止 Magnus 露点反算系数残留"
     assert "formatRhMiniProgram" not in s, "formatRhMiniProgram（露点反算）必须删除"
-    assert "fetchRaHumidity" in s, "必须提供 Ra 湿度抓取函数"
+    assert "fetchRaNow" in s, "必须提供 Ra 实况（湿度+风况）抓取函数"
     assert "try {" in s and "catch (e: Exception)" in s, "Ra 抓取必须 try-catch 不崩主线程（P0）"
 
 

@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""锁定 2026-11-28 用户口径：
-- 十分钟平均风取 sk_ss_wp（缤纷微天气小程序同款），骑行点展示；
+"""锁定 2026-11-28 用户口径（风显示部分由 A335 覆盖）：
+- 风况取骑行点(ride)，A335 起优先对齐小程序 Ra 风文本，Ra 异常回退最近站点 sk_w，
+  再降级 sk_ss_wp → sk_wp（A278/A334 过滤链不动）；
 - 气温/湿度等其余实况取居家点(home)。
-防止后续改动把字段退回瞬时风 sk_wp 或把来源点搞反。"""
+防止后续改动把来源点搞反或把数值降级链删掉。"""
 import pathlib
 import sys
 
@@ -51,9 +52,9 @@ def test_report_ten_min_wind_from_ride():
 
 
 def test_report_card_and_badge_labels():
-    assert "十分钟平均风" in BR, "主卡片必须显示「十分钟平均风」标签"
+    assert "风况" in BR, "主卡片必须显示「风况」标签（A335 小程序对齐口径）"
     assert "居家点" in BR and "骑行点" in BR, "实况卡片须标注两个泛化来源点"
-    # 主卡片的风力位已改为十分钟平均风，不能退回 beaufort(wmax) 预报峰值
+    # 主卡片的风力位展示 ten_min_txt（小程序 Ra / 最近站点 / 数值降级），不能退回预报峰值
     assert "{ten_min_txt}" in BR, "主卡片风力位必须展示 ten_min_txt"
 
 

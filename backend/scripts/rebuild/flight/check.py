@@ -299,6 +299,33 @@ def mark_run(st, dry=False):
         st['last_run'] = datetime.datetime.now().isoformat(timespec='seconds')
 
 
+def _naive_utc(dt):
+    """统一为 naive UTC，兼容 mark_run 的裸 now() 历史格式与带时区时间戳。"""
+    if dt.tzinfo is None:
+        return dt
+    return dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+
+
+def catchup_gap_note(prev_run, now=None, dry=False):
+    """仅真实定时运行（非 --dry 手动重算）且间隔 > 26h 时输出补跑提示。
+
+    A336：APP 下拉/强制重抓走 refresh-report.yml 的 check.py --dry --force，
+    是用户主动重算，不是定时漏跑补跑；云端 cron 与设备关机/休眠无关，禁止臆测归因。
+    """
+    if dry or not prev_run:
+        return ''
+    try:
+        cur = _naive_utc(now or datetime.datetime.now())
+        last = _naive_utc(datetime.datetime.fromisoformat(prev_run))
+        gap_h = (cur - last).total_seconds() / 3600
+        if gap_h > 26:
+            return ('⚠ 距上次定时运行已 %d 小时，中间调度中断，'
+                    '本次为补跑，已覆盖整个窗口。' % gap_h)
+    except Exception:
+        pass
+    return ''
+
+
 def dates_in_window(cfg):
     start = datetime.date.fromisoformat(cfg['window']['start'])
     end = datetime.date.fromisoformat(cfg['window']['end'])
@@ -518,17 +545,7 @@ def main(argv):
 
     st = load(STATE_PATH, {})
     st.setdefault('alerts', {})
-    prev_run = st.get('last_run')
-    gap_note = ''
-    if prev_run:
-        try:
-            gap_h = (datetime.datetime.now()
-                     - datetime.datetime.fromisoformat(prev_run)).total_seconds() / 3600
-            if gap_h > 26:
-                gap_note = ('⚠ 距上次运行已 %d 小时，中间漏跑（设备关机/休眠），'
-                            '本次为补跑，已覆盖整个窗口。' % gap_h)
-        except Exception:
-            pass
+    gap_note = catchup_gap_note(st.get('last_run'), dry=dry)
 
     off_best = best_by_date(off_offers)
     only = [str(c).strip().upper()

@@ -783,4 +783,20 @@ class AutoBookRulesTest {
         assertTrue("reason=${unknown.reason}", unknown.ok)
         assertEquals("其他支出", unknown.txn!!.category)
     }
+
+    @Test
+    fun wechatWalletAndCreditQuotaOverviewNeverBecomesExpense() {
+        val wallet = listOf(
+            "账单", "钱包", "零钱", "¥0.00", "零钱通收益率0.86%", "银行卡", "亲属卡",
+            "分付", "可用¥3300.00", "支付分", "支付设置", "身份信息", "客服中心"
+        )
+        val r = AutoBookRules.analyze(wallet, "com.tencent.mm", accounts)
+        assertFalse("reason=${r.reason}", r.ok)
+
+        val credit = AutoBookRules.analyze(
+            listOf("支付成功", "分付", "可用¥5000.00", "¥12.00", "付款方式：零钱"),
+            "com.tencent.mm", accounts
+        )
+        assertFalse("reason=${credit.reason}", credit.ok)
+    }
 }

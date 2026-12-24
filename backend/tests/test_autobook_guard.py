@@ -461,6 +461,18 @@ def test_wechat_cross_screen_account_hint_never_guesses_or_persists():
         assert name in test, f"缺跨屏账户提示单测 {name}"
 
 
+def test_wallet_credit_quota_overview_never_becomes_expense():
+    """微信钱包/分付可用额度是授信展示，不是消费扣款；账户名不得充当结果页信号。"""
+    rules = _s(AB / "AutoBookRules.kt")
+    for bad in ("可用¥", "可用￥", "可用额度", "分付", "支付分", "收益率", "亲属卡"):
+        assert f'"{bad}"' in rules, f"钱包额度负向信号缺失：{bad}"
+    wechat_profile = next(l for l in rules.splitlines() if 'AppProfile("com.tencent.mm"' in l)
+    assert '"零钱通"' not in wechat_profile, "账户名「零钱通」不得作为微信结果页信号"
+    assert '"零钱明细"' in wechat_profile
+    test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookRulesTest.kt")
+    assert "wechatWalletAndCreditQuotaOverviewNeverBecomesExpense" in test
+
+
 def test_ocr_fallback_is_generic_for_future_delivery_orders():
     """不能写死这一单：多平台白名单 + 通用版式规则，生产代码不得出现该单店名/菜名/时间。"""
     ocr = _s(AB / "AutoBookOcr.kt")

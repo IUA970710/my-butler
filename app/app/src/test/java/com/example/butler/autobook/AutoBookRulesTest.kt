@@ -755,6 +755,27 @@ class AutoBookRulesTest {
     }
 
     @Test
+    fun jdTakeoutBackfillAlwaysReclassifiesToFoodEvenWithUnusualDishNames() {
+        val lines = listOf("支付成功", "白条付款¥12.20", "查看订单")
+        val r = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        val tx = r.txn!!
+        assertEquals("购物消费", tx.category)
+        val backfilled = AutoBookRules.reclassifyWithMerchant(
+            tx, "示例爆炒牛肉饭(示例店) · 【嫩滑爽口】腐竹炒鲜切、默认", fromDeliveryOrder = true
+        )
+        assertEquals("餐饮外卖", backfilled)
+    }
+
+    @Test
+    fun jdFoodKeywordsInPaymentEvidenceClassifyAsFood() {
+        val lines = listOf("支付成功", "白条付款¥12.20", "示例爆炒牛肉饭(示例店)", "【嫩滑爽口】腐竹炒鲜切")
+        val r = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        assertEquals("餐饮外卖", r.txn!!.category)
+    }
+
+    @Test
     fun deepseekApiTopUpIsServiceExpenseNotTransfer() {
         val lines = listOf("支付成功", "DeepSeek 充值", "商户：北京深度求索人工智能基础技术研究有限公司",
             "支付金额：¥10.00", "付款方式：零钱")

@@ -491,7 +491,17 @@ def test_expense_category_reclassified_on_ocr_merchant_backfill():
     assert 'fun reclassifyWithMerchant(' in rules
     assert '"面馆"' in rules and '"牛肉面"' not in rules  # 通用业态词，不写死具体商户
     store = _s(AB / "AutoBookStore.kt")
-    assert 'AutoBookRules.reclassifyWithMerchant(t, merged)' in store
+    assert 'AutoBookRules.reclassifyWithMerchant(t, merged, fromDeliveryOrder = true)' in store
+    assert 'fromDeliveryOrder' in rules and 'AutoBookDeliveryEta.supports(txn.packageName)' in rules
+
+
+def test_delivery_eta_island_icon_never_degrades_to_flat_color_block():
+    """灵动岛优先真实平台图标，前景丢失时降级到成熟矢量贴图，绝不出现纯色圆块。"""
+    island = _s(AB / "AutoBookEtaIsland.kt")
+    assert 'AdaptiveIconDrawable' in island and 'isFlatColor(' in island
+    assert 'mopedIcon(' in island and 'ic_delivery_moped' in island
+    vector = _s(ROOT / "app/app/src/main/res/drawable/ic_delivery_moped.xml")
+    assert '<vector' in vector and 'round_delivery_dining' in vector
 
 
 def test_expense_stats_color_categories_without_colored_text():

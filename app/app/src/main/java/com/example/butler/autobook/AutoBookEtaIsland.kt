@@ -9,8 +9,11 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -79,19 +82,71 @@ class AutoBookEtaIsland(
             else cornerRadius = rr
         }
 
-    /** 取对应外卖 App 的真实图标并裁成圆形（dynamicSpot / LiveBridge 同口径，不内置简陋贴图）。 */
+    /** 取对应外卖 App 的真实图标并裁成圆形（小米超级岛 / dynamicSpot 同口径）。 */
     private fun circularAppIcon(pkg: String, sizeDp: Int): Drawable? {
         val size = px(sizeDp)
-        val raw = try { service.packageManager.getApplicationIcon(pkg) } catch (_: Exception) { return null }
+        val raw = try {
+            service.packageManager.getApplicationInfo(pkg, 0).loadIcon(service.packageManager)
+        } catch (_: Exception) { return null }
         val src = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        raw.setBounds(0, 0, size, size)
-        raw.draw(Canvas(src))
+        val c = Canvas(src)
+        c.drawColor(Color.WHITE)
+        // 部分 ROM 直接 draw AdaptiveIconDrawable 会丢前景只剩底色（如京东红块），显式分层绘制。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && raw is AdaptiveIconDrawable) {
+            raw.background?.let { it.setBounds(0, 0, size, size); it.draw(c) }
+            raw.foreground?.let { it.setBounds(0, 0, size, size); it.draw(c) }
+        } else {
+            raw.setBounds(0, 0, size, size)
+            raw.draw(c)
+        }
+        // 仍然只剩单色块时拒绝展示，交给成熟矢量兜底，绝不出现纯色圆点。
+        if (isFlatColor(src)) return null
+        return circleOf(src)
+    }
+
+    /** 纯色块检测：中心与内圈采样点色差均极小即判定图标前景丢失。 */
+    private fun isFlatColor(bmp: Bitmap): Boolean {
+        val w = bmp.width
+        val h = bmp.height
+        if (w < 8 || h < 8) return true
+        val center = bmp.getPixel(w / 2, h / 2)
+        val cr = Color.red(center); val cg = Color.green(center); val cb = Color.blue(center)
+        for (i in 1..3) {
+            for (j in 1..3) {
+                val p = bmp.getPixel(w * i / 4, h * j / 4)
+                val dr = abs(Color.red(p) - cr)
+                val dg = abs(Color.green(p) - cg)
+                val db = abs(Color.blue(p) - cb)
+                if (dr + dg + db > 42) return false
+            }
+        }
+        return true
+    }
+
+    private fun circleOf(src: Bitmap): BitmapDrawable {
+        val size = src.width
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
         }
         Canvas(out).drawCircle(size / 2f, size / 2f, size / 2f, paint)
         return BitmapDrawable(service.resources, out)
+    }
+
+    /** 系统图标异常时的成熟矢量兜底：Google Material Icons round_delivery_dining（Apache 2.0）。 */
+    private fun mopedIcon(pkg: String, sizeDp: Int): Drawable? {
+        val size = px(sizeDp)
+        val b = brand(pkg)
+        val src = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(src)
+        c.drawColor(Color.parseColor("#FF242A2E"))
+        val d = try { service.getDrawable(com.example.butler.R.drawable.ic_delivery_moped) } catch (_: Exception) { null }
+            ?: return null
+        val pad = (size * 0.14f).roundToInt()
+        d.setBounds(pad, pad, size - pad, size - pad)
+        d.mutate().colorFilter = PorterDuffColorFilter(Color.parseColor(b.bg), PorterDuff.Mode.SRC_IN)
+        d.draw(c)
+        return circleOf(src)
     }
 
     private fun text(s: String, size: Int, color: String, bold: Boolean = false): TextView =
@@ -168,12 +223,12 @@ class AutoBookEtaIsland(
         val headline = if (arrived) "预计时间已到 · 记得取餐" else "${eta.etaText} · 还剩 ${mins} 分钟"
         pillA?.text = headline
         pillB?.text = eta.shop.take(8).ifBlank { b.label }
-        val smallIcon = circularAppIcon(eta.pkg, 22)
+        val smallIcon = circularAppIcon(eta.pkg, 22) ?: mopedIcon(eta.pkg, 22)
         dot?.background = smallIcon ?: roundBg(b.bg, 7)
         if (dot is TextView) (dot as TextView).text = ""
         cardTitle?.text = headline
         cardSub?.text = if (arrived) "预计时间已到，请留意取餐" else eta.riderInfo.ifBlank { "骑手正在送货" }
-        val bigIcon = circularAppIcon(eta.pkg, 44)
+        val bigIcon = circularAppIcon(eta.pkg, 44) ?: mopedIcon(eta.pkg, 44)
         avatar?.background = bigIcon ?: roundBg(b.bg, 22)
         avatar?.text = if (bigIcon == null) b.short else ""
         avatar?.setTextColor(Color.parseColor(b.fg))

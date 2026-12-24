@@ -131,7 +131,8 @@ object AutoBookRules {
             "外卖", "美团", "饿了么", "餐饮", "餐厅", "饭店", "菜馆", "饭馆", "食堂", "小吃", "快餐", "夜宵",
             "面馆", "粉面", "拉面", "烩面", "汤粉", "米粉", "米线", "螺蛳粉", "炒饭", "盖饭", "饺子", "馄饨",
             "包子", "烧烤", "火锅", "麻辣烫", "冒菜", "汉堡", "炸鸡", "披萨", "寿司", "粥铺", "奶茶", "咖啡",
-            "茶饮", "烘焙", "甜品", "肯德基", "麦当劳", "星巴克"
+            "茶饮", "烘焙", "甜品", "肯德基", "麦当劳", "星巴克",
+            "牛肉饭", "烤肉饭", "拌饭", "盖浇", "便当", "爆炒", "小炒", "黄焖鸡", "麻辣香锅", "麻辣拌", "炒粉", "炒面"
         ),
         "交通出行" to listOf("打车", "滴滴", "地铁", "公交", "高铁", "机票", "火车", "加油", "停车", "共享单车"),
         "购物消费" to listOf("京东", "淘宝", "天猫", "拼多多", "超市", "商城", "便利店", "服饰", "数码", "DeepSeek", "深度求索"),
@@ -477,8 +478,15 @@ object AutoBookRules {
      * 支付结果页常只有渠道名（如「京东」），OCR 从订单页补回商户/菜品后才暴露餐饮属性。
      * 用合并后的商户重算分类，渠道名不再压过餐饮信号；非餐饮商户保持原分类。
      */
-    fun reclassifyWithMerchant(txn: AutoTxn, merchant: String): String =
-        classify("${txn.evidence} | $merchant | ${txn.appName} | ${txn.merchant}", txn.kind)
+    fun reclassifyWithMerchant(
+        txn: AutoTxn, merchant: String, fromDeliveryOrder: Boolean = false
+    ): String {
+        // 来自外卖订单页回填的店名/菜品本身就是外卖强证据，不受渠道名「京东」压过。
+        if (fromDeliveryOrder && txn.kind == TxKind.EXPENSE && AutoBookDeliveryEta.supports(txn.packageName)) {
+            return "餐饮外卖"
+        }
+        return classify("${txn.evidence} | $merchant | ${txn.appName} | ${txn.merchant}", txn.kind)
+    }
 
     private fun dedupKey(
         packageName: String, kind: TxKind, amount: Double,

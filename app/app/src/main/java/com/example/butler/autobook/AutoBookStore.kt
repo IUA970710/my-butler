@@ -276,7 +276,7 @@ object AutoBookStore {
         val target = txns[idx]
         if (target.merchant.contains(" · ") || target.merchant == merged) return@synchronized false
         val next = txns.mapIndexed { i, t ->
-            if (i == idx) t.copy(merchant = merged, category = AutoBookRules.reclassifyWithMerchant(t, merged)) else t
+            if (i == idx) t.copy(merchant = merged, category = AutoBookRules.reclassifyWithMerchant(t, merged, fromDeliveryOrder = true)) else t
         }
         prefs(ctx).edit().putString(KEY_TXNS, serializeTxns(next)).apply()
         bumpRevision(ctx)

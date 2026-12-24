@@ -1,8 +1,8 @@
 {
-  "versionCode": 209,
-  "versionName": "0.4.88",
+  "versionCode": 210,
+  "versionName": "0.4.89",
   "asset": "haodong.apk",
-  "sha256": "829dc1793149d86ba5543f48c0b06c810ffc470da105b03825ea10a2cd2064ff",
-  "size": 28371642,
-  "notes": "修复gd121十分钟平均风sk_ss_wp=0缺测占位显示0级：双端降级瞬时风，真静风保留0；A333天气早报与动态避让槽已含"
+  "sha256": "dff20c3c906614262148b3e3698de4563c3697e43377355491958f89053f0cc3",
+  "size": 28371634,
+  "notes": "风况改走小程序同款Ra nowWeather windDirection+windPowerLevel，Ra异常回退骑行点最近gd121站点sk_w，再降级数值；双端同口径，保留A278/A334过滤"
 }

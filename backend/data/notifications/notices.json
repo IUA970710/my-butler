@@ -1980,5 +1980,27 @@
     "level": "info",
     "created_at": "2026-12-24T12:31:14+08:00",
     "consumed": false
+  },
+  {
+    "id": "20261224155716-c8026d70-custom-mxo2n7d8",
+    "decision_id": "20261224155716-c8026d70",
+    "task_id": "custom-mxo2n7d8",
+    "title": "机票监控",
+    "body": "机票监控 执行成功（耗时 55.8s）",
+    "level": "info",
+    "created_at": "2026-12-24T15:58:11+08:00",
+    "consumed": false
+  },
+  {
+    "id": "flight-hit-20261224155811",
+    "decision_id": "20261224155811-flighthit",
+    "task_id": "flight_hit",
+    "title": "含税 ¥960（春秋航空） 共 5 天达标",
+    "body": "16:00档比价：【机会分 23 · 常规】机会分 23 · 距除夕 41 天；\n首选 12-26 含税 ¥960（春秋航空），\n距除夕 41 天；\n最低含税 ¥960（春秋航空 12-26）。\n已达出手基准，建议查看。",
+    "level": "info",
+    "created_at": "2026-12-24T15:58:11+08:00",
+    "consumed": false,
+    "opportunity_score": 22.6,
+    "opportunity_level": "info"
   }
 ]

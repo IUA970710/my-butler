@@ -1,8 +1,8 @@
 {
-  "versionCode": 219,
-  "versionName": "0.4.98",
+  "versionCode": 220,
+  "versionName": "0.4.99",
   "asset": "haodong.apk",
-  "sha256": "6580ade52eb5b3dc846c44113fc6deefe848a0ed3e0f31e9b4d12bc8689cfdb4",
-  "size": 28380275,
-  "notes": "修复拼多多真机包名 com.xunmeng.pinduoduo 未进规则与OCR白名单导致不落账；归类购物消费，账户唯一匹配"
+  "sha256": "b114b309e35bba22cf0a0929f0339d12268a3b5c99404d6675c43f23881951cc",
+  "size": 28380271,
+  "notes": "修复京东营销页 ¥24.15万抽¥888 误记收入、浏览商家页污染历史流水店名、美团骑手状态误当菜品"
 }

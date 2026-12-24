@@ -1,8 +1,8 @@
 {
-  "versionCode": 214,
-  "versionName": "0.4.93",
+  "versionCode": 215,
+  "versionName": "0.4.94",
   "asset": "haodong.apk",
-  "sha256": "c611ad2c5a0b3e0303fef55ae838a5512cfc5eab676355019fce65b7e7ff5d28",
+  "sha256": "3431ada7af53d3a50504462611183fd2cef177d30897cdee4c13b4da3054a8a1",
   "size": 28371506,
-  "notes": "为定位微信自绘支付页 OCR 是否触发，补充本机 OCR 请求/跳过诊断轨迹，截图与文本仍仅内存流转。"
+  "notes": "微信支付结果页缺扣款账户时，自动利用返回会话列表的「已支付金额 + 银行交易成功提醒」做跨屏唯一账户补全并落账；金额与时间窗双校验、歧义拒绝、不监听通知栏、不上传、全部仅存本机。"
 }

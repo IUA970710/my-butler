@@ -97,8 +97,10 @@ def test_kotlin_filters_sentinels_and_falls_back():
         "Kotlin 必须有统一哨兵判定（A278）"
     assert "fun validText(" in s, "Kotlin 文本字段必须经有效值过滤"
     assert "99999.0" in s and "999999.0" in s, "Kotlin 哨兵集合需含 5 位+6 位"
-    assert "formatWind10m(" in s and "?: validDouble(wpRaw, 0.0, 150.0)" in s, \
+    assert "formatWind10m(" in s and "val wp = validDouble(wpRaw, 0.0, 150.0)" in s, \
         "十分钟平均风缺测必须降级瞬时风 sk_wp"
+    # A334：sk_ss_wp=0 缺测占位也必须降级瞬时风（真静风 0/0 保留 0）
+    assert "ss?.takeIf { it > 0.0 }" in s, "Kotlin 须拦截 sk_ss_wp=0 缺测占位"
     assert "0.0, 150.0" in s, "风速物理上界 150 m/s 不得删（防 99999→12 级）"
     # 所有展示数值字段必须走 validText，不能残留 nvl 直出数字
     body = s[s.index("Now("):s.index("stamp = beijingHm()")]
@@ -136,8 +138,8 @@ def test_fault_injection_removing_python_sentinel_detected():
 def test_fault_injection_removing_kotlin_bound_detected():
     """故障注入：风速降级链删除后必须被识别。"""
     broken = LW.read_text(encoding="utf-8").replace(
-        " ?: validDouble(wpRaw, 0.0, 150.0)", "")
-    assert "?: validDouble(wpRaw, 0.0, 150.0)" not in broken, \
+        "val wp = validDouble(wpRaw, 0.0, 150.0)", "val wp: Double? = null")
+    assert "val wp = validDouble(wpRaw, 0.0, 150.0)" not in broken, \
         "故障注入应已删除降级链"
-    assert "?: validDouble(wpRaw, 0.0, 150.0)" in LW.read_text(encoding="utf-8"), \
+    assert "val wp = validDouble(wpRaw, 0.0, 150.0)" in LW.read_text(encoding="utf-8"), \
         "真实实现必须保留降级链"

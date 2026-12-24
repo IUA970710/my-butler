@@ -156,7 +156,12 @@ object LiveWeather {
      * 物理上限 150 m/s（超此值视为缺测，绝不显示 99999 m/s 12 级）。
      */
     private fun formatWind10m(ssRaw: String, wpRaw: String): String {
-        val ms = validDouble(ssRaw, 0.0, 150.0) ?: validDouble(wpRaw, 0.0, 150.0) ?: return "—"
+        val ss = validDouble(ssRaw, 0.0, 150.0)
+        val wp = validDouble(wpRaw, 0.0, 150.0)
+        // A334（2026-12-24 实测 sk_ss_wp=0 而 sk_wp=2.2、sk_w=西北风2级）：
+        // gd121 十分钟平均风偶发填 0 作缺测占位，与同期有效瞬时风矛盾 → 降级瞬时风；
+        // 真静风（wp 也=0）仍显示 0.0 m/s（0 级），不误伤。
+        val ms = (ss?.takeIf { it > 0.0 }) ?: wp ?: ss ?: return "—"
         val level = when {
             ms < 0.3 -> 0
             ms < 1.6 -> 1

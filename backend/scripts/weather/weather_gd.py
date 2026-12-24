@@ -185,6 +185,11 @@ def normalize(row, key, point, ra_now=None):
     # A278：缺测哨兵由 _num 全局拦截；此处再加物理上界。降级到瞬时风由报告端
     # weather_report_html.ten_min_txt 处理，保持 normalize 数据语义不变。
     ss_wp = _bounded(row.get("sk_ss_wp"), 0, 150)  # m/s（十分钟平均风，缤纷微天气小程序同款字段）
+    # A334（2026-12-24 实测骑行点 sk_ss_wp=0 而 sk_wp=2.2、sk_w=西北风2级）：
+    # gd121 十分钟平均风偶发填 0 作缺测占位，与同期有效瞬时风矛盾。
+    # 此处置 None 交给报告端既有降级链取瞬时风；真静风（wp 也=0）保留 0。
+    if ss_wp is not None and ss_wp <= 0 and wp is not None and wp > 0:
+        ss_wp = None
     ss_wd = _bounded(row.get("sk_ss_wd"), 0, 360)  # 十分钟平均风向度数
     wd = _bounded(row.get("sk_wd"), 0, 360)        # 瞬时风向度数
     press = _bounded(row.get("sk_p"), 800, 1100)   # hPa

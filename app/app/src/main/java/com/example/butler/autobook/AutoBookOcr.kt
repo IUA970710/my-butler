@@ -25,13 +25,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 object AutoBookOcr {
     const val JD_PKG = "com.jingdong.app.mall"
     /**
-     * 外卖平台白名单（按包名，不绑定单个商家/菜品/订单）：页面正常暴露文字时不触发，
+     * 自绘支付/外卖页白名单（按包名，不绑定单个商家/菜品/订单）：页面正常暴露文字时不触发，
      * 仅当无障碍树读不到文本（<3 行）才走截图 OCR，因此对所有订单通用。
+     * 微信支付结果页（小程序/自绘容器）不向无障碍暴露文本，同样纳入通用兜底。
      */
     private val SUPPORTED = setOf(
         JD_PKG, "com.jd.jdtakeout",
         "com.sankuai.meituan.takeoutnew", "com.meituan.waimai", "com.sankuai.meituan",
-        "me.ele", "com.ele.me"
+        "me.ele", "com.ele.me",
+        "com.tencent.mm"
     )
 
     private const val MIN_GAP_MS = 2000L

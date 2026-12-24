@@ -394,10 +394,10 @@ class AutoBookService : AccessibilityService() {
                 trace("过期抓取丢弃", "${probe.pkg} parse")
                 return@execute
             }
-            // 外卖 App 的自绘页面（Taro 把文字画在 View 上）：无障碍树不足 3 行时并行走本机截图 OCR，
-            // 按通用版式规则识别任意订单的店名/菜品/预计送达，不绑定具体商家或订单。
+            // 自绘支付/外卖页（Taro 或小程序容器把文字画在 View 上）：无障碍树不足 3 行时并行走本机截图 OCR，
+            // 按通用规则解析支付结果或店名/菜品/预计送达，不绑定具体商家、订单或金额。
             if (AutoBookOcr.isSupported(probe.pkg) && captureLines.size < 3) {
-                requestOcrEta(probe.pkg, probe.windowId)
+                requestOcrFallback(probe.pkg, probe.windowId)
             }
             if (captureLines.isEmpty()) {
                 val diag = try { " cls=${root?.className} kids=${root?.childCount}" } catch (_: Exception) { "" }
@@ -482,17 +482,38 @@ class AutoBookService : AccessibilityService() {
         }
     }
 
-    /** 自绘页面无无障碍文本时的离线 OCR 兜底：只取送达/菜品等订单信息，截图与文字均不落盘。 */
-    private fun requestOcrEta(pkg: String, windowId: Int) {
+    /** 自绘页面无无障碍文本时的离线 OCR 兜底：通用规则落账 + 外卖订单信息，截图与文字均不落盘。 */
+    private fun requestOcrFallback(pkg: String, windowId: Int) {
         AutoBookOcr.request(this, pkg, windowId, onResult = { lines ->
             if (lines.isEmpty()) return@request
             worker.execute {
                 trace("OCR文本", lines.joinToString(" | ").take(120))
-                observeDeliveryEta(pkg, lines)
+                if (!commitOcrPayment(lines, pkg)) observeDeliveryEta(pkg, lines)
             }
         }, onError = { err ->
             trace("OCR未完成", "$pkg $err")
         })
+    }
+
+    /** OCR 读到的支付结果页走同一套规则与账户过滤，失败则静默交回外卖 ETA 观察。 */
+    private fun commitOcrPayment(lines: List<String>, pkg: String): Boolean {
+        val items = AssetStore.load(this)
+        val autoNames = AutoBookStore.autoAccountNames(
+            items.map { AccountRef(it.name, it.amount, it.group) }, AutoBookStore.manualAccounts(this)
+        )
+        val refs = items.filter { it.name in autoNames }.map { AccountRef(it.name, it.amount, it.group) }
+        val cfg = AutoBookStore.config(this)
+        return try {
+            val result = AutoBookRules.analyze(lines, pkg, refs, cfg.minConfidence)
+            val txn = if (result.ok) result.txn else null
+            if (txn == null) return false
+            handleResolved(txn)
+            trace("OCR支付已解析", pkg)
+            true
+        } catch (e: Exception) {
+            trace("OCR解析异常", "$pkg ${e.message}".take(100))
+            false
+        }
     }
 
     /** 观察外卖订单页：记录预计送达时间到本机并常驻胶囊，同时把店名/菜品回填到最近一笔消费流水。 */

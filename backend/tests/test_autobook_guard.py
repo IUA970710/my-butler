@@ -433,8 +433,10 @@ def test_self_drawn_page_ocr_fallback_is_on_device_and_memory_only():
                    "HttpURLConnection", "OkHttpClient", "Retrofit", "Socket("):
         assert banned not in ocr, f"OCR 兜底不应包含 {banned}"
     svc = _s(AB / "AutoBookService.kt")
-    assert 'AutoBookOcr.isSupported(probe.pkg)' in svc and 'requestOcrEta(probe.pkg' in svc
+    assert 'AutoBookOcr.isSupported(probe.pkg)' in svc and 'requestOcrFallback(probe.pkg' in svc
     assert 'AutoBookOcr.request(' in svc
+    assert 'commitOcrPayment(lines, pkg)' in svc and 'AutoBookRules.analyze(lines, pkg, refs, cfg.minConfidence)' in svc
+    assert '"com.tencent.mm"' in ocr, "微信自绘支付页未纳入 OCR 兜底"
 
 
 def test_ocr_fallback_is_generic_for_future_delivery_orders():

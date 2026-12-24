@@ -820,4 +820,18 @@ class AutoBookRulesTest {
         )
         assertFalse("reason=${credit.reason}", credit.ok)
     }
+
+    @Test
+    fun pinduoduoRealPackageParsesAsShoppingExpense() {
+        val lines = listOf(
+            "订单支付成功", "拼多多", "实付 ¥28.90", "付款方式：中国银行储蓄卡(1431)"
+        )
+        val r = AutoBookRules.analyze(lines, "com.xunmeng.pinduoduo", accounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        val tx = r.txn!!
+        assertEquals(TxKind.EXPENSE, tx.kind)
+        assertEquals(28.90, tx.amount, 0.001)
+        assertEquals("中国银行储蓄卡", tx.fromAccount)
+        assertEquals("购物消费", tx.category)
+    }
 }

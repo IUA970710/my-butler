@@ -222,6 +222,28 @@ class AutoBookDeliveryEtaTest {
     }
 
     @Test
+    fun jdHomepageTakeoutEntranceWithShopRecommendationNeverBackfills() {
+        // 京东首页「秒送外卖」入口 + 推荐商家「进店」按钮不是订单页，绝不能解析出店名回填历史流水。
+        val lines = listOf(
+            "客戶服务", "地址", "设置", "钻石会员", "PLUS会员", "秒送外卖", "京豆", "优惠券",
+            "推荐商家", "示例麻辣烫(示例广场店)", "进店 >", "周边晚餐粉面第6名"
+        )
+        assertNull(AutoBookDeliveryEta.parseOrder(lines, beijingNow(18, 30), AutoBookDeliveryEta.JD_PKG))
+    }
+
+    @Test
+    fun meituanRiderStatusNeverBecomesDishName() {
+        val lines = listOf(
+            "预计23:01送达", "骑手正赶往商家", "金牌手抓饼·烤冷面·小吃（示例店）",
+            "骑手正赶往商家", "联系骑手", "申请退款",
+            "手抓饼+鸡蛋+鸡柳+烤冷面+...", "默认+不加酱+冷面酱", "x1", "实付", "¥11.34"
+        )
+        val p = AutoBookDeliveryEta.parseOrder(lines, beijingNow(22, 45), AutoBookDeliveryEta.MEITUAN_PKG)!!
+        assertEquals("金牌手抓饼·烤冷面·小吃（示例店）", p.shop)
+        assertEquals("手抓饼+鸡蛋+鸡柳+烤冷面+...", p.dish)
+    }
+
+    @Test
     fun evidenceSignatureStableForSamePage() {
         val a = listOf("支付成功", "交易成功", "¥10.50", "美团月付")
         assertEquals(AutoBookRules.evidenceOf(a), AutoBookRules.evidenceOf(a + "支付成功"))

@@ -554,3 +554,7 @@ def test_merchant_backfill_requires_fresh_same_screen_evidence():
     assert 'attachMerchantToRecentTxn(this, pkg, partial.shop, partial.dish, now)' in svc
     assert 'now - target.ts > 120_000L' in store
     assert '"万抽"' in rules and '"抽¥"' in rules
+    eta = _s(AB / "AutoBookDeliveryEta.kt")
+    assert 'val jdFood = hit != null || joined.contains("打包费")' in eta
+    assert 'joined.contains("外卖")' not in eta
+    assert '"骑手正赶往商家"' in eta and '"骑手", "赶往"' in eta

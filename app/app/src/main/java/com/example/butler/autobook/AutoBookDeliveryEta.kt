@@ -41,12 +41,13 @@ object AutoBookDeliveryEta {
         "订单", "完成", "送达", "评价", "晒单", "再次", "购买", "咨询", "问题", "快速", "准时保"
     )
     private val ORDER_STATE = listOf(
-        "骑手正在送货", "骑手配送中", "备餐", "收餐", "取餐中", "配送地址", "联系骑手", "申请退款",
+        "骑手正在送货", "骑手配送中", "骑手正赶往商家", "备餐", "收餐", "取餐中", "配送地址", "联系骑手", "申请退款",
         "骑手已接单", "已送达"
     )
     private val SHOP_RX = Regex("""^[^\s¥￥0-9]{2,22}(?:（[^）]{2,14}店）|\([^)]{2,14}店\))$""")
     private val SHOP_FALLBACK = Regex("""([^\s¥￥0-9]{2,20}[（(][^）)]{2,14}店[）)])""")
-    private val DISH_BAD = listOf("¥", "￥", "赞", "好评", "已拼", "热销", "到手价", "自取价", "评价", "配送费", "销量", "领取", "免拼", "自取")
+    private val DISH_BAD = listOf("¥", "￥", "赞", "好评", "已拼", "热销", "到手价", "自取价", "评价", "配送费", "销量", "领取", "免拼", "自取",
+        "骑手", "赶往", "配送", "联系", "退款", "送达", "预计", "备注", "地址", "更多", "查看", "实付", "分钟", "订单")
     private val RIDER_RX = Regex("""距你[^\d]{0,24}(\d{1,4})\s*m[^\d]{0,24}(\d{1,3})\s*分钟""")
 
     fun supports(pkg: String): Boolean =
@@ -126,11 +127,13 @@ object AutoBookDeliveryEta {
             etaIdx = i
             break
         }
-        // 京东同一 App 里还有商超/快递订单：外卖单才有预计送达、外卖标签、打包费/餐盒或外卖配送状态。
-        val jdFood = hit != null || joined.contains("外卖") || joined.contains("打包费") || joined.contains("餐盒") ||
+        // 京东同一 App 里还有商超/快递订单与首页「秒送外卖」入口：只认预计送达、打包费/餐盒或配送态，
+        // 泛词「外卖」不能当订单态（首页入口和推荐商家页都有「外卖」「进店」，会把浏览店铺误当已下单）。
+        val jdFood = hit != null || joined.contains("打包费") || joined.contains("餐盒") ||
             joined.contains("餐具") || joined.contains("备餐") || joined.contains("取餐") ||
-            joined.contains("骑手已接单") || joined.contains("骑手正在送货") || joined.contains("骑手配送中") ||
-            joined.contains("联系骑手")
+            joined.contains("配送费") || joined.contains("配送骑手") ||
+            joined.contains("骑手已接单") || joined.contains("骑手正在送货") ||
+            joined.contains("骑手配送中") || joined.contains("联系骑手")
         val stateOk = if (isJd) jdFood else ORDER_STATE.any { joined.contains(it) }
         if (!stateOk) return null
         val etaAtMs = hit?.atMs ?: 0L
@@ -154,10 +157,10 @@ object AutoBookDeliveryEta {
                 val line = window[i]
                 if (shop.isEmpty() && (SHOP_RX.matches(line) || SHOP_FALLBACK.containsMatchIn(line))) {
                     shop = if (SHOP_RX.matches(line)) line else SHOP_FALLBACK.find(line)!!.groupValues[1]
-                    if (i + 1 < window.size) {
-                        val candidate = window[i + 1]
-                        if (candidate.length in 4..70 && DISH_BAD.none { candidate.contains(it) }) dish = candidate
-                    }
+                    // 店名后常夹配送状态/按钮（「骑手正赶往商家」「联系骑手」），继续向后找首个真实菜品行。
+                    dish = window.subList((i + 1).coerceAtMost(window.size), window.size).firstOrNull { c ->
+                        c.length in 4..70 && DISH_BAD.none { c.contains(it) }
+                    }.orEmpty()
                     break
                 }
             }

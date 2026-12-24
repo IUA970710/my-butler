@@ -1,6 +1,6 @@
 {
  "date": "2026-12-24",
- "created_at": "2026-12-24T10:00:02+08:00",
+ "created_at": "2026-12-24T12:31:14+08:00",
  "aqi": 134,
  "ride": {
   "ok": true,
@@ -11,16 +11,16 @@
    "pop": 0.0,
    "feel": 22.7,
    "temp": 21.5,
-   "wind": 7.8
+   "wind": 8.6
   },
   "second": {
    "start": 13.5,
    "end": 15.0,
    "risk": "low",
    "pop": 0.0,
-   "feel": 24.2,
-   "temp": 23.0,
-   "wind": 6.7
+   "feel": 24.4,
+   "temp": 23.1,
+   "wind": 7.3
   },
   "thermal": {
    "effective": 21.5,

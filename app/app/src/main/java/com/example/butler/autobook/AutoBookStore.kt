@@ -267,13 +267,18 @@ object AutoBookStore {
      * 支付成功页先落账、订单详情页随后读到店名/菜品时，把它回填到最近一笔同来源消费流水。
      * 只改 merchant 展示字段，绝不动 evidence / dedupKey，避免影响页面防重签名。
      */
-    fun attachMerchantToRecentTxn(ctx: Context, pkg: String, shop: String, dish: String): Boolean = synchronized(LOCK) {
+    fun attachMerchantToRecentTxn(
+        ctx: Context, pkg: String, shop: String, dish: String,
+        now: Long = System.currentTimeMillis()
+    ): Boolean = synchronized(LOCK) {
         if (shop.isBlank()) return@synchronized false
         val merged = if (dish.isNotBlank()) "$shop · $dish" else shop
         val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
         val idx = txns.indexOfFirst { !it.revoked && it.packageName == pkg && it.kind == TxKind.EXPENSE }
         if (idx < 0) return@synchronized false
         val target = txns[idx]
+        // 只回填支付成功后 2 分钟内的同单；浏览别家商家页/残留 ETA 不得污染历史流水店名。
+        if (now - target.ts > 120_000L || target.ts > now + 5_000L) return@synchronized false
         if (target.merchant.contains(" · ") || target.merchant == merged) return@synchronized false
         val next = txns.mapIndexed { i, t ->
             if (i == idx) t.copy(merchant = merged, category = AutoBookRules.reclassifyWithMerchant(t, merged, fromDeliveryOrder = true)) else t

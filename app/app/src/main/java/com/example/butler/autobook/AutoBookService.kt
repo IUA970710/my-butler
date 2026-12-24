@@ -589,7 +589,8 @@ class AutoBookService : AccessibilityService() {
         val eta = AutoBookDeliveryEta.mergePartial(AutoBookStore.loadEta(this), pkg, partial, now)
         if (eta.shop.isNotBlank() || eta.dish.isNotBlank()) {
             if (eta.etaAtMs > 0L) HealthHooks.onMealDetected(eta.shop, eta.dish, eta.etaAtMs, pkg)
-            AutoBookStore.attachMerchantToRecentTxn(this, pkg, eta.shop, eta.dish)
+            // 只用本屏刚识别的店名/菜品回填，避免 mergePartial 继承旧 ETA 后反复污染历史流水。
+            AutoBookStore.attachMerchantToRecentTxn(this, pkg, partial.shop, partial.dish, now)
         }
         if (eta.etaAtMs <= 0L) {
             trace("订单信息已识别", "$pkg ${eta.shop} · ${eta.dish}".take(100))

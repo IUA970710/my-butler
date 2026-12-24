@@ -834,4 +834,22 @@ class AutoBookRulesTest {
         assertEquals("中国银行储蓄卡", tx.fromAccount)
         assertEquals("购物消费", tx.category)
     }
+
+    @Test
+    fun jdMarketingHomepageNeverBecomesIncome() {
+        val lines = listOf(
+            "客戶服务", "地址", "设置", "钻石会员", "PLUS会员", "今日必领极益",
+            "¥24.15万抽¥888", "更多", "秒送外卖", "京豆", "优惠券", "备用金", "红包",
+            "已到账", "京东白条"
+        )
+        val r = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts)
+        assertFalse("reason=${r.reason}", r.ok)
+    }
+
+    @Test
+    fun wanUnitMarketingAmountNeverBecomesExpenseOrIncome() {
+        val lines = listOf("已到账", "京东白条", "¥24.15万抽奖", "秒送外卖")
+        val r = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts)
+        assertFalse("reason=${r.reason}", r.ok)
+    }
 }

@@ -544,3 +544,13 @@ def test_pinduoduo_real_package_in_rules_and_ocr_whitelist():
     ocr = _s(AB / "AutoBookOcr.kt")
     assert 'AppProfile("com.xunmeng.pinduoduo", "拼多多"' in rules
     assert '"com.xunmeng.pinduoduo"' in ocr
+
+
+def test_merchant_backfill_requires_fresh_same_screen_evidence():
+    """商户回填只用本屏证据且限支付后短窗口，营销「万抽」文案绝不落账。"""
+    svc = _s(AB / "AutoBookService.kt")
+    store = _s(AB / "AutoBookStore.kt")
+    rules = _s(AB / "AutoBookRules.kt")
+    assert 'attachMerchantToRecentTxn(this, pkg, partial.shop, partial.dish, now)' in svc
+    assert 'now - target.ts > 120_000L' in store
+    assert '"万抽"' in rules and '"抽¥"' in rules

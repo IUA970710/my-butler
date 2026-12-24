@@ -35,7 +35,9 @@ object AutoBookRules {
         "输入支付密码", "验证密码", "短信验证码", "收银台", "安全验证", "风控验证",
         "正在支付", "处理中", "订单失效", "支付超时", "确认支付", "立即支付", "放弃付款",
         // 钱包/额度总览页的「可用¥X / 收益率 / 分付」是授信额度与账户入口，不是消费或扣款结果。
-        "可用¥", "可用￥", "可用额度", "分付", "支付分", "收益率", "亲属卡"
+        "可用¥", "可用￥", "可用额度", "分付", "支付分", "收益率", "亲属卡",
+        // 京东首页/会员页营销文案「¥24.15万抽¥888」「今日必领」「PLUS会员」不是支付结果页。
+        "万抽", "抽¥", "今日必领", "PLUS会员", "钻石会员"
     )
 
     /** 最高优先级：实际支付口径（主流记账工具共识：实付优先于订单金额）。 */
@@ -306,6 +308,8 @@ object AutoBookRules {
             if (listOf("尾号", "卡号", "账号", "订单号", "交易号", "编号", "日期", "时间", "单号")
                     .any { before.contains(it) }) continue
             if (after.startsWith("号") || after.startsWith("账户") || after.startsWith("月") || after.startsWith("日")) continue
+            // 「¥24.15万抽¥888」是抽奖噱头量级，不是金额；紧跟万/亿的数字一律跳过。
+            if (after.startsWith("万") || after.startsWith("亿")) continue
             val token = m.groupValues[1].replace(",", "")
             val v = token.toDoubleOrNull() ?: continue
             if (v > 0.0 && v <= 10_000_000.0) return v
@@ -320,7 +324,8 @@ object AutoBookRules {
             joined.contains("转出成功") || joined.contains("提现成功") || joined.contains("已提现") ||
             joined.contains("提现到账") -> TxKind.TRANSFER
         joined.contains("收款成功") || joined.contains("已收款") || joined.contains("到账成功") ||
-            joined.contains("已到账") || joined.contains("收入") || joined.contains("入账") ||
+            (joined.contains("已到账") && !listOf("京豆", "红包", "优惠券", "抽", "会员", "积分").any { joined.contains(it) }) ||
+            joined.contains("收入") || joined.contains("入账") ||
             joined.contains("工资") || joined.contains("报销") -> TxKind.INCOME
         else -> TxKind.EXPENSE
     }

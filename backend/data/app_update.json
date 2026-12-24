@@ -1,8 +1,8 @@
 {
-  "versionCode": 213,
-  "versionName": "0.4.92",
+  "versionCode": 214,
+  "versionName": "0.4.93",
   "asset": "haodong.apk",
-  "sha256": "68ba94161034d1e194cb72fd7e676aa93ff008df0b0ccd12bca47c086f19c61c",
-  "size": 28371510,
-  "notes": "微信支付结果页不向无障碍暴露文本：纳入通用离线 OCR 白名单，OCR 文本复用现有规则解析落账；外卖 ETA 链路、本机-only 红线与零截图机制不变。"
+  "sha256": "c611ad2c5a0b3e0303fef55ae838a5512cfc5eab676355019fce65b7e7ff5d28",
+  "size": 28371506,
+  "notes": "为定位微信自绘支付页 OCR 是否触发，补充本机 OCR 请求/跳过诊断轨迹，截图与文本仍仅内存流转。"
 }

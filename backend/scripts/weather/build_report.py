@@ -180,6 +180,52 @@ def save_plan(date, ride_h, home_h, gd=None):
         print("plan save skipped:", e)
         return None
 
+def _hhmm(v):
+    """小时浮点（如 16.5）→ HH:MM。"""
+    h = int(v)
+    return f"{h:02d}:{int(round((v - h) * 60)):02d}"
+
+
+def morning_notice(plan):
+    """A332：天气早报业务正文，走 A121 NOTICE_TITLE/NOTICE_BODY 标记契约。
+
+    A316 隐藏「执行成功（耗时 Ns）」执行回执后，weather_daily / custom-mxy6j68l
+    是唯一仍用 executor 默认回执正文的业务任务，导致连续两天早报被静默丢弃。
+    改为输出真实窗口摘要：既是有用的早报，又天然不被回执规则命中。
+    """
+    if not plan:
+        return "天气早报", "今日天气报告已生成，点通知看天气报告。"
+    date = str(plan.get("date", ""))
+    md = date[5:] if len(date) >= 10 else date
+    title = f"天气早报 · {md}" if md else "天气早报"
+    ride = plan.get("ride") or {}
+    best = ride.get("best") or {}
+    parts = []
+    if ride.get("ok") and best:
+        s, e = best.get("start"), best.get("end")
+        window = f"{_hhmm(s)}-{_hhmm(e)}" if s is not None and e is not None else ""
+        desc = f"最佳骑行窗口 {window}" if window else "有适宜骑行窗口"
+        temp, feel = best.get("temp"), best.get("feel")
+        if temp is not None:
+            desc += f"（{round(temp)}℃"
+            if feel is not None:
+                desc += f"，体感 {round(feel)}℃"
+            desc += "）"
+        parts.append("今日骑行适宜，" + desc)
+    else:
+        parts.append("今日不宜骑行，详见天气报告窗口建议")
+    for key, label in (("vent", "通风"), ("dry", "晾晒")):
+        block = plan.get(key) or {}
+        wins = block.get("windows") or []
+        if block.get("ok") and wins:
+            w = wins[0]
+            parts.append(f"{label} {_hhmm(w['start'])}-{_hhmm(w['end'])}")
+    aqi = plan.get("aqi")
+    if aqi is not None:
+        parts.append(f"AQI {aqi}")
+    return title, "；".join(parts) + "。点通知看天气报告。"
+
+
 def register_wake(date):
     """【2026-11-28 停用】原为窗口复核注册一次性唤醒；用户已明确取消复核，
     保留空函数仅为兼容旧调用点，不再注册任何唤醒。08:25 早报唤醒走独立链路，不受影响。"""
@@ -241,6 +287,10 @@ def main():
         else:
             rcpt = send_mail.send(f"骑行+居家天气 {date}", final_html, subtype="html")
             print("SENT to", ", ".join(rcpt))
+    # A332：始终打印在 stdout 末尾，保证 executor 的 stdout_tail 能提取到标记。
+    notice_title, notice_body = morning_notice(plan)
+    print("NOTICE_TITLE=" + notice_title)
+    print("NOTICE_BODY=" + notice_body)
 
 
 if __name__ == "__main__":

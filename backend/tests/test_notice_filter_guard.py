@@ -86,6 +86,21 @@ def test_keep_etf_check_must_not_hide():
                             "云端状态核验完成（非数据重算），数据截至 2026-12-17")
 
 
+def test_keep_weather_morning_brief_must_not_hide():
+    """A333：天气早报改走 A121 NOTICE_BODY 业务正文后必须放行。
+
+    12-23/12-24 连续两天漏通知根因：weather_daily 是唯一仍用 executor 默认
+    「执行成功（耗时 Ns）」回执正文的业务任务，被 A316 回执过滤整条吞掉。
+    """
+    c = json.loads(CONTRACT.read_text(encoding="utf-8"))
+    brief = next(r for r in c["keep_rules"] if r["id"] == "weather_morning_brief")
+    assert not _should_hide(brief["example_title"], brief["example_body"]), \
+        "新版天气早报正文被 A316 误伤"
+    # 无骑行窗口的降级早报正文同样必须保留
+    assert not _should_hide("天气早报 · 12-24",
+                            "今日不宜骑行，详见天气报告窗口建议；AQI 134。点通知看天气报告。")
+
+
 def test_keep_exec_fail_must_not_hide():
     assert not _should_hide("机票监控", "机票监控 执行失败：exit=1")
     assert not _should_hide("天气日报", "天气日报 执行失败：exit=-2")
@@ -98,6 +113,7 @@ def test_keep_push_guide_must_not_hide():
 # ---- 故障注入：噪音必须隐藏 ----
 def test_hide_exec_receipt_with_suffix_must_hide():
     """执行回执带'报告已在数据报告更新'后缀也要命中。"""
+    # 旧格式天气回执（A333 前）仍按 A316 隐藏；新版天气早报业务正文见 keep_rules
     assert _should_hide("天气日报已生成", "天气日报已生成 执行成功（耗时 66.7s），报告已在「数据报告」更新。")
     assert _should_hide("ETF看板已更新", "ETF看板已更新 执行成功（耗时 142.0s）")
     assert _should_hide("机票监控", "机票监控2 执行成功（耗时 73.7s）")

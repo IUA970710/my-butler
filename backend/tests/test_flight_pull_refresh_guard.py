@@ -27,15 +27,17 @@ def in_avoid(m):
 
 
 def test_mid_window_pull_degrades_to_report_only():
-    """11:15（离所有槽 >20min）= 可重抓；14:05（槽内）= 降级只拉。"""
-    assert in_avoid(14 * 60 + 5) is True, "14:05 应判避让"
+    """11:15（离所有槽 >20min）= 可重抓；16:05（槽内）= 降级只拉；01:05（A333 幽灵槽）= 可重抓。"""
+    assert in_avoid(16 * 60 + 5) is True, "16:05 应判避让"
     assert in_avoid(11 * 60 + 15) is False, "11:15 应允许重抓"
+    assert in_avoid(1 * 60 + 5) is False, "01:05 已无定时机票任务，不得误挡（A333）"
+    assert in_avoid(14 * 60 + 5) is False, "14:00 已无定时机票任务，不得误挡（A333）"
 
 
 def test_fault_injection_window_zero_breaks_decision():
-    """故障注入：窗口归零 → 14:05 不再避让 → 证明判定非假绿。"""
-    assert in_avoid(14 * 60 + 5) is True
-    assert not any(min(abs(845 - s), 1440 - abs(845 - s)) <= 0 for s in SLOTS)
+    """故障注入：窗口归零 → 16:05 不再避让 → 证明判定非假绿。"""
+    assert in_avoid(16 * 60 + 5) is True
+    assert not any(min(abs(965 - s), 1440 - abs(965 - s)) <= 0 for s in SLOTS)
 
 
 def test_code_wires_pull_to_force_refresh():

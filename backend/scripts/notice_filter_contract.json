@@ -23,6 +23,7 @@
     {"id": "flight_hit", "example_title": "【机票低价】【机会分 23】 12-22 含税 ¥950", "example_body": "【机会分 23 · 常规】机会分 23 · 距除夕45天"},
     {"id": "flight_compare", "example_title": "【16:00档·复核】机票比价 无新低 最低 ¥1070", "example_body": "16:00档比价完成：本档无新增达标票"},
     {"id": "etf_check", "example_title": "ETF看板核验·数据截至 2026-12-17", "example_body": "云端状态核验完成（非数据重算）"},
+    {"id": "weather_morning_brief", "example_title": "天气早报 · 12-24", "example_body": "今日骑行适宜，最佳骑行窗口 16:00-17:30（22℃）；通风 15:00-16:00；AQI 134。点通知看天气报告。"},
     {"id": "exec_fail", "example_title": "飞行任务", "example_body": "飞行任务 执行失败：exit=1"},
     {"id": "push_guide", "example_title": "保活引导", "example_body": "请设置电池无限制与自启动"}
   ],
@@ -43,6 +44,7 @@
     "keep_flight_low_price_must_not_hide",
     "keep_flight_compare_slot_review_must_not_hide",
     "keep_etf_check_must_not_hide",
+    "keep_weather_morning_brief_must_not_hide",
     "keep_exec_fail_must_not_hide",
     "hide_exec_receipt_with_suffix_must_hide",
     "hide_window_recheck_must_hide",

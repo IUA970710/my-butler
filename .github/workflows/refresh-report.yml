@@ -7,7 +7,7 @@ name: Refresh Report (APP pull-to-refresh)
 #  - 天气：实况由 APP 直抓 gd121 秒级更新（见 LiveWeather.kt）；整页报告仍走本 workflow 定时。
 #  - ETF：每天 1 次（北京 08:25 / UTC 00:25，A124 起早于 08:30 核验通知）；
 #    只重建数据、不弹通知；下拉收益低已禁用。
-#  - 机票：每天 3 次（北京 14:00/23:30/01:00）由 scheduled.yml 的 check.py 全量重建并写通知，
+#  - 机票：每天 3 次（北京 06:30/16:00/23:30，A242 改槽、A333 同步）由 scheduled.yml 的 check.py 全量重建并写通知，
 #    报告戳与该通道同源；本 workflow 不再定时重建 flight（A119，消除 01:58 覆盖 01:02 的双写）。
 #  - workflow_dispatch 保留供手动/调试、以及 watchdog 在报告陈旧时 dispatch 补跑。
 #

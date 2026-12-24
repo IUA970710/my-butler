@@ -41,8 +41,10 @@ object ReportRefresh {
     private const val POLL_INTERVAL_MS = 1_000L
 
     // A271（2026-12-18）：机票强制重抓避让。合同 backend/scripts/rebuild/flight/force_refresh_contract.json
-    // 为唯一权威；槽位为 CST 分钟（01:00=60 / 06:30=390 / 14:00=840 / 16:00=960 / 23:30=1410）。
-    private val FLIGHT_SLOTS_CST = intArrayOf(60, 390, 840, 960, 1410)
+    // 为唯一权威；A333（2026-12-24）与 tasks.json 真实机票槽对齐，删除已废弃的
+    // 01:00(60)/14:00(840) 幽灵槽，避免凌晨 00:40-01:20 误报"定时抓取窗口冲突"。
+    // 现行槽位为 CST 分钟（06:30=390 / 16:00=960 / 23:30=1410）。
+    private val FLIGHT_SLOTS_CST = intArrayOf(390, 960, 1410)
     private const val AVOID_WINDOW_MIN = 20
     private const val SCHEDULED_WORKFLOW = "scheduled.yml"
 

@@ -74,18 +74,32 @@ def test_contract_shape():
     assert c["poll_interval_ms"] == 1000 and c["timeout_ms"] == 150000
     assert c["no_mail"] is True and c["degraded_marker"] == "渠道降级提醒"
     assert set(c["report_keys"]) == {"flight", "flight_return"}
-    assert set(c["flight_slots_cst"]) == {"01:00", "06:30", "14:00", "16:00", "23:30"}
+    # A333：与 tasks.json 真实机票槽（06:30 / 16:00 / 23:30）一致，
+    # 删除 A242 改槽后残留的 01:00 / 14:00 幽灵槽。
+    assert set(c["flight_slots_cst"]) == {"06:30", "16:00", "23:30"}
+
+
+def _kotlin_slots() -> list[int]:
+    import re
+    m = re.search(r"FLIGHT_SLOTS_CST\s*=\s*intArrayOf\(([^)]*)\)", RR)
+    assert m, "ReportRefresh.kt 缺 FLIGHT_SLOTS_CST 定义"
+    return [int(x.strip()) for x in m.group(1).split(",") if x.strip()]
 
 
 def test_kotlin_slots_and_window_match_contract():
-    """Kotlin 里的槽位/窗口/workflow 必须与合同逐字一致（防单点漂移）。"""
+    """Kotlin 槽位集合必须与合同完全相等（双向，杜绝幽灵槽残留）。"""
     c = _contract()
-    # 槽位：合同 HH:mm -> Kotlin 分钟常量，逐个断言出现在 ReportRefresh.kt
-    for hhmm in c["flight_slots_cst"]:
-        minutes = _to_min(hhmm)
-        assert str(minutes) in RR, f"Kotlin 缺合同槽位 {hhmm}={minutes}min"
+    expected = sorted(_to_min(hhmm) for hhmm in c["flight_slots_cst"])
+    assert _kotlin_slots() == expected, (
+        f"Kotlin 避让槽 {_kotlin_slots()} 与合同 {expected} 不一致（幽灵槽会误挡用户重抓）"
+    )
     assert "AVOID_WINDOW_MIN = %d" % c["avoid_window_minutes"] in RR, "Kotlin 窗口与合同不符"
     assert c["scheduled_workflow"] in RR, "Kotlin 未用合同指定的 scheduled workflow 名"
+    # 与云端真实机票任务 cron 对齐
+    tasks = json.loads((ROOT / "backend/config/tasks.json").read_text(encoding="utf-8"))
+    real = sorted({t["cron"] for t in tasks["tasks"] if "flight" in t.get("tags", []) and t.get("enabled")})
+    assert set(c["flight_slots_cst"]) == {f"{int(cron.split()[1]):02d}:{int(cron.split()[0]):02d}" for cron in real}, \
+        "避让槽必须等于云端已启用的机票任务时刻"
 
 
 # ---------- 2. 时间窗纯函数行为断言 ----------
@@ -99,11 +113,14 @@ def test_avoid_window_boundaries_and_wrap():
         assert in_avoid_window(slots, (slot + w) % 1440, w) is True
         assert in_avoid_window(slots, (slot - w) % 1440, w) is True
     # 槽外 >window 允许（取两槽中点，确保离所有槽都够远）
-    assert in_avoid_window(slots, _to_min("11:15"), w) is False  # 06:30~14:00 中点区
+    assert in_avoid_window(slots, _to_min("11:15"), w) is False  # 06:30~16:00 中点区
     assert in_avoid_window(slots, _to_min("20:15"), w) is False  # 16:00~23:30 中点区
-    # 跨午夜环绕：00:50 距 01:00=10min 拒绝；00:30 距两槽均>20min 允许
-    assert in_avoid_window(slots, _to_min("00:50"), w) is True
-    assert in_avoid_window(slots, _to_min("23:45"), w) is True   # 距 23:30=15min
+    # A333 幽灵槽回归：01:00 / 14:00 已无任务，±20min 不得再挡用户重抓
+    assert in_avoid_window(slots, _to_min("01:05"), w) is False
+    assert in_avoid_window(slots, _to_min("00:50"), w) is False
+    assert in_avoid_window(slots, _to_min("14:00"), w) is False
+    # 跨午夜环绕：23:45 距 23:30=15min 拒绝；00:30 距所有槽>20min 允许
+    assert in_avoid_window(slots, _to_min("23:45"), w) is True
     assert in_avoid_window(slots, _to_min("00:30"), w) is False
 
 
@@ -117,8 +134,9 @@ def test_avoid_window_illegal_input_conservative():
 def test_decide_dual_guard_truth_table():
     slots = [_to_min(s) for s in _contract()["flight_slots_cst"]]
     w = _contract()["avoid_window_minutes"]
-    assert decide(slots, _to_min("14:05"), w, False) == "reject_window"     # 时间窗命中
-    assert decide(slots, _to_min("14:05"), w, True) == "reject_window"      # 双命中取时间窗
+    assert decide(slots, _to_min("16:05"), w, False) == "reject_window"     # 时间窗命中
+    assert decide(slots, _to_min("16:05"), w, True) == "reject_window"      # 双命中取时间窗
+    assert decide(slots, _to_min("01:05"), w, False) == "allow"             # A333 幽灵槽不再挡
     assert decide(slots, _to_min("11:15"), w, True) == "reject_scheduled"   # 实跑命中
     assert decide(slots, _to_min("11:15"), w, False) == "allow"             # 双通过
     assert decide(slots, _to_min("11:15"), w, None) == "allow"              # 查询失败不永久挡
@@ -128,12 +146,16 @@ def test_decide_fault_injection_must_go_red():
     """故障注入：把窗口调成 0（等于取消避让）或删槽，判定必须改变（非假绿）。"""
     slots = [_to_min(s) for s in _contract()["flight_slots_cst"]]
     w = _contract()["avoid_window_minutes"]
-    assert decide(slots, _to_min("14:05"), w, False) == "reject_window", "基线不健康"
-    # 注入：窗口归零 → 14:05 不再命中
-    assert decide(slots, _to_min("14:05"), 0, False) == "allow", "窗口归零未改变判定，纯函数假绿"
-    # 注入：删掉 14:00 槽 → 14:00 不再命中
-    without_1400 = [s for s in slots if s != _to_min("14:00")]
-    assert decide(without_1400, _to_min("14:00"), w, False) == "allow", "删槽未改变判定，纯函数假绿"
+    assert decide(slots, _to_min("16:05"), w, False) == "reject_window", "基线不健康"
+    # 注入：窗口归零 → 16:05 不再命中
+    assert decide(slots, _to_min("16:05"), 0, False) == "allow", "窗口归零未改变判定，纯函数假绿"
+    # 注入：删掉 16:00 槽 → 16:00 不再命中
+    without_1600 = [s for s in slots if s != _to_min("16:00")]
+    assert decide(without_1600, _to_min("16:00"), w, False) == "allow", "删槽未改变判定，纯函数假绿"
+    # 注入：把幽灵槽 01:00 塞回合同 → 01:05 被误挡（复现 A333 事故）
+    with_ghost = slots + [_to_min("01:00")]
+    assert decide(with_ghost, _to_min("01:05"), w, False) == "reject_window", \
+        "幽灵槽故障注入未复现误挡，守卫失去辨别力"
 
 
 # ---------- 3. 双写链路：两道避让 + 失败不 dispatch ----------

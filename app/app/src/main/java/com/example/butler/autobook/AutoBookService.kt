@@ -484,6 +484,7 @@ class AutoBookService : AccessibilityService() {
 
     /** 自绘页面无无障碍文本时的离线 OCR 兜底：通用规则落账 + 外卖订单信息，截图与文字均不落盘。 */
     private fun requestOcrFallback(pkg: String, windowId: Int) {
+        trace("OCR请求", "$pkg w=$windowId")
         AutoBookOcr.request(this, pkg, windowId, onResult = { lines ->
             if (lines.isEmpty()) return@request
             worker.execute {

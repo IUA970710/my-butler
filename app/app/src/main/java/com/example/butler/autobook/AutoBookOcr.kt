@@ -60,6 +60,8 @@ object AutoBookOcr {
     fun isSupported(pkg: String): Boolean = pkg in SUPPORTED
 
     /** 请求一帧识别；结果回调在 OCR 线程，回调为空列表表示本帧没有可用文本。 */
+    private var lastSkipLogAt = 0L
+
     fun request(
         service: AccessibilityService,
         pkg: String,
@@ -67,18 +69,34 @@ object AutoBookOcr {
         onResult: (List<String>) -> Unit,
         onError: (String) -> Unit = {}
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isSupported(pkg)) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isSupported(pkg)) {
+            skipLog(service, "OCR跳过", "$pkg 不支持")
+            return
+        }
         val req = Request(pkg, windowId, onResult, onError)
         synchronized(this) {
-            if (active != null) return
+            if (active != null) {
+                skipLog(service, "OCR跳过", "$pkg 忙")
+                return
+            }
             val now = SystemClock.elapsedRealtime()
-            if (now - lastShotAt < MIN_GAP_MS) return
+            if (now - lastShotAt < MIN_GAP_MS) {
+                skipLog(service, "OCR跳过", "$pkg 限频")
+                return
+            }
             lastShotAt = now
             active = req
         }
         req.timeout = Runnable { finish(req, null) }
         main.postDelayed(req.timeout, TIMEOUT_MS)
         shoot(service, req, useWindow = Build.VERSION.SDK_INT >= 34 && windowId > 0, retry = 0)
+    }
+
+    private fun skipLog(service: AccessibilityService, stage: String, detail: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastSkipLogAt < 5_000L) return
+        lastSkipLogAt = now
+        AutoBookStore.recordTrace(service, stage, detail)
     }
 
     private class Request(

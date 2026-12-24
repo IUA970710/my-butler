@@ -536,3 +536,11 @@ def test_expense_stats_color_categories_without_colored_text():
     assert 'var expandedCats by remember' in screen and '"收起明细 ▴"' in screen and '"展开明细（${catItems.size} 笔）▾"' in screen
     assert 'item.merchant.split(" · ", limit = 2)' in screen
     assert 'Text(if (dish.isNotBlank()) dish else shop, color = t.Txt' in screen
+
+
+def test_pinduoduo_real_package_in_rules_and_ocr_whitelist():
+    """真机拼多多包名 com.xunmeng.pinduoduo 必须同时进规则白名单与自绘页 OCR 兜底。"""
+    rules = _s(AB / "AutoBookRules.kt")
+    ocr = _s(AB / "AutoBookOcr.kt")
+    assert 'AppProfile("com.xunmeng.pinduoduo", "拼多多"' in rules
+    assert '"com.xunmeng.pinduoduo"' in ocr

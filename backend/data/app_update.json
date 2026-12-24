@@ -1,8 +1,8 @@
 {
-  "versionCode": 210,
-  "versionName": "0.4.89",
+  "versionCode": 211,
+  "versionName": "0.4.90",
   "asset": "haodong.apk",
-  "sha256": "dff20c3c906614262148b3e3698de4563c3697e43377355491958f89053f0cc3",
-  "size": 28371634,
-  "notes": "风况改走小程序同款Ra nowWeather windDirection+windPowerLevel，Ra异常回退骑行点最近gd121站点sk_w，再降级数值；双端同口径，保留A278/A334过滤"
+  "sha256": "85944c2bef1d88a00356eadbbbef935106a021316bfecef6b053885693e937e5",
+  "size": 28371510,
+  "notes": "保留十分钟平均风标签与X.X m/s（N级）主显示，数值优先小程序Ra windSpeed并附小程序原文，Ra异常回退骑行点最近站点数值+sk_w；双端同口径"
 }

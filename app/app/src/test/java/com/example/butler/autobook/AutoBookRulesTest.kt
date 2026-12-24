@@ -753,4 +753,34 @@ class AutoBookRulesTest {
         assertTrue("reason=${r.reason}", r.ok)
         assertEquals("购物消费", AutoBookRules.reclassifyWithMerchant(r.txn!!, "示例家居专卖店"))
     }
+
+    @Test
+    fun deepseekApiTopUpIsServiceExpenseNotTransfer() {
+        val lines = listOf("支付成功", "DeepSeek 充值", "商户：北京深度求索人工智能基础技术研究有限公司",
+            "支付金额：¥10.00", "付款方式：零钱")
+        val r = AutoBookRules.analyze(lines, "com.tencent.mm", accounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        val tx = r.txn!!
+        assertEquals(TxKind.EXPENSE, tx.kind)
+        assertEquals(10.00, tx.amount, 0.001)
+        assertEquals("微信零钱", tx.fromAccount)
+        assertEquals("购物消费", tx.category)
+    }
+
+    @Test
+    fun genericTopUpDoesNotMisclassifyAsTransfer() {
+        val phone = AutoBookRules.analyze(
+            listOf("支付成功", "话费充值 ¥50.00", "付款方式：零钱"),
+            "com.tencent.mm", accounts
+        )
+        assertTrue("reason=${phone.reason}", phone.ok)
+        assertEquals("生活缴费", phone.txn!!.category)
+
+        val unknown = AutoBookRules.analyze(
+            listOf("支付成功", "某平台充值 ¥20.00", "付款方式：零钱"),
+            "com.tencent.mm", accounts
+        )
+        assertTrue("reason=${unknown.reason}", unknown.ok)
+        assertEquals("其他支出", unknown.txn!!.category)
+    }
 }

@@ -1,8 +1,8 @@
 {
-  "versionCode": 218,
-  "versionName": "0.4.97",
+  "versionCode": 219,
+  "versionName": "0.4.98",
   "asset": "haodong.apk",
-  "sha256": "3b8028c60787206410adf7ddee2544ad7bc669fa4682df525f7c78844842447d",
-  "size": 28379635,
-  "notes": "根治退回桌面后灵动岛菜品混入桌面图标名（前台一致性门禁+桌面噪声守卫+岛卡自读回拒绝）；灵动岛改用京东官方 Joy 标志，删除摩托贴图，兜底改平台短字圆标；新增端侧 OCR 后处理（UI 条带剔除、形近字混淆集、金额域数字归一）"
+  "sha256": "6580ade52eb5b3dc846c44113fc6deefe848a0ed3e0f31e9b4d12bc8689cfdb4",
+  "size": 28380275,
+  "notes": "修复拼多多真机包名 com.xunmeng.pinduoduo 未进规则与OCR白名单导致不落账；归类购物消费，账户唯一匹配"
 }

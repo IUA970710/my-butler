@@ -1,8 +1,8 @@
 {
-  "versionCode": 208,
-  "versionName": "0.4.87",
+  "versionCode": 209,
+  "versionName": "0.4.88",
   "asset": "haodong.apk",
-  "sha256": "0d8438e97cf3ce19284b99550352c4f9006164d3f19f8d519c60f8ab70b213d8",
-  "size": 28371622,
-  "notes": "修复A316执行回执过滤误杀天气早报（改走NOTICE_BODY真实窗口摘要）；机票避让槽改由云端已启用任务动态派生，清除01:00/14:00幽灵槽"
+  "sha256": "829dc1793149d86ba5543f48c0b06c810ffc470da105b03825ea10a2cd2064ff",
+  "size": 28371642,
+  "notes": "修复gd121十分钟平均风sk_ss_wp=0缺测占位显示0级：双端降级瞬时风，真静风保留0；A333天气早报与动态避让槽已含"
 }

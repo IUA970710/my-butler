@@ -1,8 +1,8 @@
 {
-  "versionCode": 207,
-  "versionName": "0.4.86",
+  "versionCode": 208,
+  "versionName": "0.4.87",
   "asset": "haodong.apk",
-  "sha256": "c595c4b40c744b6a45646060ab90c8f3cf496707d1ee03de04cb93aaa77cf5b7",
-  "size": 28355198,
-  "notes": "修复冷启动首次点首页查看详情进机票页白屏卡顿：Pager 跨页滚动竞态、报告串行预热、降级 URI 不重复 loadUrl；红横幅口径不变"
+  "sha256": "0d8438e97cf3ce19284b99550352c4f9006164d3f19f8d519c60f8ab70b213d8",
+  "size": 28371622,
+  "notes": "修复A316执行回执过滤误杀天气早报（改走NOTICE_BODY真实窗口摘要）；机票避让槽改由云端已启用任务动态派生，清除01:00/14:00幽灵槽"
 }

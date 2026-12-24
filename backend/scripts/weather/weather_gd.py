@@ -136,6 +136,7 @@ def fetch_ra_now(lat, lon, timeout=20):
         return {
             "humidity": hum,
             "wind": wind,
+            "wind_speed": _bounded(nw.get("windSpeed"), 0, 150),
             "temperature": nw.get("temperature"),
             "weather": nw.get("weather"),
             "weatherTime": nw.get("weatherTime"),
@@ -198,16 +199,21 @@ def normalize(row, key, point, ra_now=None):
     # A335：小程序同款风文本（Ra windDirection + windPowerLevel），Ra 异常时报告端
     # 回退 sk_w（骑行点最近站点），与小程序 JS 的 : u.sk_w 同链。
     wind_mini = None
+    wind_mini_ms = None
     if isinstance(ra_now, dict):
         cand = ra_now.get("wind")
         if isinstance(cand, str) and cand.strip() and cand.strip() != "None":
             wind_mini = cand.strip()
+        cand_ms = _bounded(ra_now.get("wind_speed"), 0, 150)
+        if cand_ms is not None:
+            wind_mini_ms = cand_ms
     ss_wd = _bounded(row.get("sk_ss_wd"), 0, 360)  # 十分钟平均风向度数
     wd = _bounded(row.get("sk_wd"), 0, 360)        # 瞬时风向度数
     press = _bounded(row.get("sk_p"), 800, 1100)   # hPa
     now = {
         "temp": t, "feel": feel, "rh": rh, "rh_miniprogram": rh_mini,
         "wind_miniprogram": wind_mini,
+        "wind_miniprogram_ms": wind_mini_ms,
         "wind_kmh": wp * 3.6 if wp is not None else None,
         "wind_ms": wp, "wind_dir": wd,
         "wind_text": row.get("sk_w") or "",

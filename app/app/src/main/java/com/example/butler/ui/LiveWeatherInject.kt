@@ -60,7 +60,7 @@ object LiveWeatherInject {
     '<div style="font-weight:700;color:$accent;margin-bottom:3px;">'+
       '实况秒更 · '+ $stamp +'</div>'+
     '<div>居家点 气温 '+$homeTemp+'℃（体感 '+$homeFeel+'℃）· 湿度 '+$homeRh+'%</div>'+
-    '<div>骑行点 风况 '+$wind+'</div>'+
+    '<div>骑行点 十分钟平均风 '+$wind+'</div>'+
     '<div style="color:$sub;">AQI '+$aqi+' · 观测 '+$obs+' · 风源 '+$windSource+'</div>';
   function dismiss(){
     if(!el.parentNode){ return; }

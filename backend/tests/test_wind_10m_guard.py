@@ -52,7 +52,7 @@ def test_report_ten_min_wind_from_ride():
 
 
 def test_report_card_and_badge_labels():
-    assert "风况" in BR, "主卡片必须显示「风况」标签（A335 小程序对齐口径）"
+    assert "十分钟平均风" in BR, "主卡片必须保留「十分钟平均风」标签（A335 用户拍板保留）"
     assert "居家点" in BR and "骑行点" in BR, "实况卡片须标注两个泛化来源点"
     # 主卡片的风力位展示 ten_min_txt（小程序 Ra / 最近站点 / 数值降级），不能退回预报峰值
     assert "{ten_min_txt}" in BR, "主卡片风力位必须展示 ten_min_txt"

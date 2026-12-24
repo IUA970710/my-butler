@@ -29,12 +29,13 @@ import java.util.TimeZone
  * 返回 JSONP（回调名随请求变化，如 getdata(...) / jsonp(...)），按首个 '(' 到末个 ')' 提取。
  * 任何异常一律返回 null——刷新绝不能让 APP 崩溃（P0 铁律）。
  *
- * A335（2026-12-24 用户拍板）：风况优先与缤纷微天气小程序同源对齐——反编译小程序 H5
+ * A335（2026-12-24 用户拍板）：保留「十分钟平均风 X.X m/s（N 级）」标签与数值，
+ * 数值优先与缤纷微天气小程序同源对齐（Ra nowWeather.windSpeed，按骑行点坐标抓），
+ * 并列小程序原文 windDirection+windPowerLevel 便于核对；反编译小程序 H5
  * （mp.gd121.cn/scripts/gdqx/main.js）确认其合并逻辑为
  *   sk_w = Ra.nowWeather.windDirection + Ra.nowWeather.windPowerLevel ?? 老 gd121 最近站点 sk_w
- * 小程序并无「十分钟平均风」字段。故 ride 风按骑行点坐标抓 Ra 的 windDirection+windPowerLevel；
- * Ra 异常时回退骑行点坐标最近的 gd121 站点 sk_w（与小程序 JS 同一兜底链），
- * sk_w 再无效才降级 sk_ss_wp/sk_wp 数值（保留 A278/A334 哨兵与 0 缺测过滤）。
+ * Ra 异常时回退骑行点坐标最近的 gd121 站点数值（sk_ss_wp → sk_wp，保留 A278/A334 过滤）
+ * + 该站点 sk_w 原文（与小程序 JS 同一兜底链）。
  */
 object LiveWeather {
     private const val TAG = "LiveWeather"
@@ -72,7 +73,11 @@ object LiveWeather {
     }
 
     /** 小程序同款 Ra 引擎实况（湿度 + 风况）。 */
-    private data class RaNow(val humidity: String?, val wind: String?)
+    private data class RaNow(
+        val humidity: String?,
+        val windSpeed: Double?,   // nowWeather.windSpeed（m/s）
+        val windText: String?     // nowWeather.windDirection + windPowerLevel（小程序原文）
+    )
 
     /** 实况数据快照。 */
     data class Now(
@@ -107,20 +112,22 @@ object LiveWeather {
                 Log.w(TAG, "fetch failed home=${h != null} ride=${r != null}")
                 return@withContext null
             }
-            // A335：风况与小程序同源对齐。
-            // ① Ra  windDirection + windPowerLevel（骑行点坐标）
-            // ② 骑行点最近 gd121 站点 sk_w（与小程序 JS 的 : u.sk_w 同链）
-            // ③ 数值降级 sk_ss_wp → sk_wp（A278 哨兵 + A334 零缺测过滤仍在）
+            // A335：保留「十分钟平均风 X.X m/s（N 级）」主显示，数值优先取小程序 Ra windSpeed，
+            // 并列小程序原文 windDirection+windPowerLevel 便于核对；Ra 异常回退骑行点最近
+            // gd121 站点数值（sk_ss_wp → sk_wp，A278/A334 过滤仍在）+ 该站点 sk_w 原文。
             val raRideNow = raRide.await()
             val stationWind = nvl(r.optString("sk_w", ""))
             val station = r.optString("sk_name", "").trim().ifBlank { "gd121" }
+            val stationMs = formatWind10m(
+                r.optString("sk_ss_wp", ""),
+                r.optString("sk_wp", "")
+            )
             val (rideWind, windSource) = when {
-                raRideNow?.wind != null -> raRideNow.wind to "小程序 Ra"
-                stationWind != "—" -> stationWind to "最近站 $station"
-                else -> formatWind10m(
-                    r.optString("sk_ss_wp", ""),
-                    r.optString("sk_wp", "")
-                ) to "最近站 $station（风速降级）"
+                raRideNow?.windSpeed != null && raRideNow.windText != null ->
+                    "${formatWindMs(raRideNow.windSpeed)} · ${raRideNow.windText}" to "小程序 Ra"
+                stationWind != "—" ->
+                    "$stationMs · $stationWind" to "最近站 $station"
+                else -> stationMs to "最近站 $station（风速降级）"
             }
             // A72：湿度以小程序同款 Ra nowWeather.humidity 为准（真正和小程序一致）；
             // Ra 失败回退老 sk_h（与小程序 JS 的 ?? u.sk_h 兜底一致），绝不显示"—"。
@@ -184,6 +191,11 @@ object LiveWeather {
         // gd121 十分钟平均风偶发填 0 作缺测占位，与同期有效瞬时风矛盾 → 降级瞬时风；
         // 真静风（wp 也=0）仍显示 0.0 m/s（0 级），不误伤。
         val ms = (ss?.takeIf { it > 0.0 }) ?: wp ?: ss ?: return "—"
+        return formatWindMs(ms)
+    }
+
+    /** m/s → 「X.X m/s（N 级）」，A335 小程序 windSpeed 与最近站点共用同一换算。 */
+    private fun formatWindMs(ms: Double): String {
         val level = when {
             ms < 0.3 -> 0
             ms < 1.6 -> 1
@@ -231,9 +243,10 @@ object LiveWeather {
                     .toDoubleOrNull()?.takeIf { it in 0.0..100.0 }?.roundToInt()?.toString()
                 val dir = nw.optString("windDirection", "").trim()
                 val lvl = nw.optString("windPowerLevel", "").trim()
-                val wind = if (dir.isNotEmpty() && lvl.isNotEmpty()
+                val windText = if (dir.isNotEmpty() && lvl.isNotEmpty()
                     && dir != "null" && lvl != "null") dir + lvl else null
-                RaNow(hum, wind)
+                val windSpeed = validDouble(nw.optString("windSpeed", ""), 0.0, 150.0)
+                RaNow(hum, windSpeed, windText)
             } finally {
                 conn.disconnect()
             }

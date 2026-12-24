@@ -438,6 +438,10 @@ object AutoBookRules {
         return if (parts.isEmpty()) fallback else parts.joinToString(" · ").take(60)
     }
 
+    /** 供跨屏账户补全使用：走与 analyze 完全相同的唯一金额提取，歧义返回 null。 */
+    fun extractedAmount(lines: List<String>): Double? =
+        extractAmount(lines.map { normalize(it) }.filter { it.isNotEmpty() }.distinct())?.first
+
     /** 同屏菜品/商品摘要：有明确标签或「菜名 ×N」才取，避免把优惠/券/金额误当吃了什么。 */
     private fun extractDishSummary(lines: List<String>): String {
         val out = mutableListOf<String>()

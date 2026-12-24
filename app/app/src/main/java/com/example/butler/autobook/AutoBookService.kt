@@ -70,6 +70,9 @@ class AutoBookService : AccessibilityService() {
     @Volatile private var dismissedEtaKey: String? = null
     @Volatile private var pendingKey: String = ""
     @Volatile private var pendingTs: Long = 0L
+    // 微信支付结果页缺扣款账户时，短时在内存里等会话列表的银行服务号提醒补证据；绝不落盘、绝不猜账户。
+    private data class PendingWechat(val amount: Double, val lines: List<String>, val atMs: Long)
+    @Volatile private var pendingWechat: PendingWechat? = null
     @Volatile private var pollActive = false
     private var lastPollPkg = ""
     private var lastPollWindowId = -1
@@ -118,6 +121,7 @@ class AutoBookService : AccessibilityService() {
         private const val WINDOW_MAX_ATTEMPTS = 16
         private const val POLL_INTERVAL_MS = 800L
         private const val POLL_RECHECK_MS = 4_000L
+        private const val WECHAT_PENDING_MS = 180_000L
         private const val IPC_TIMEOUT_MS = 1_500L
         private const val STALE_CAPTURE_MS = 10_000L
         const val COMPONENT = "com.example.butler/.autobook.AutoBookService"
@@ -504,8 +508,17 @@ class AutoBookService : AccessibilityService() {
         )
         val refs = items.filter { it.name in autoNames }.map { AccountRef(it.name, it.amount, it.group) }
         val cfg = AutoBookStore.config(this)
+        val hint = if (pkg == "com.tencent.mm") AutoBookWechatHint.parse(lines) else AutoBookWechatHint.Hint(null, emptyList())
         return try {
+            if (hint.isChatList) return commitWithChatListHint(hint, refs, cfg)
             val result = AutoBookRules.analyze(lines, pkg, refs, cfg.minConfidence)
+            if (!result.ok && result.reason.startsWith("付款账户无法唯一匹配")) {
+                AutoBookRules.extractedAmount(lines)?.let { amt ->
+                    pendingWechat = PendingWechat(amt, lines, System.currentTimeMillis())
+                    trace("待补付款账户", pkg)
+                }
+                return false
+            }
             val txn = if (result.ok) result.txn else null
             if (txn == null) return false
             handleResolved(txn)
@@ -515,6 +528,31 @@ class AutoBookService : AccessibilityService() {
             trace("OCR解析异常", "$pkg ${e.message}".take(100))
             false
         }
+    }
+
+    /** 会话列表的「已支付¥X + 银行交易成功提醒」与原支付页金额一致且账户唯一时，补账户后落账。 */
+    private fun commitWithChatListHint(
+        hint: AutoBookWechatHint.Hint, refs: List<AccountRef>, cfg: AutoBookConfig
+    ): Boolean {
+        val pending = pendingWechat ?: return false
+        val now = System.currentTimeMillis()
+        if (now - pending.atMs > WECHAT_PENDING_MS) {
+            pendingWechat = null
+            return false
+        }
+        val payAmount = hint.payAmount ?: return false
+        if (abs(payAmount - pending.amount) > 0.005) return false
+        val account = AutoBookWechatHint.resolveAccount(hint.banks, refs) ?: return false
+        val result = AutoBookRules.analyze(pending.lines + "支付方式：$account", "com.tencent.mm", refs, cfg.minConfidence)
+        val txn = if (result.ok) result.txn else null
+        if (txn == null) {
+            trace("跨屏账户补全失败", result.reason.take(60))
+            return false
+        }
+        pendingWechat = null
+        handleResolved(txn)
+        trace("OCR支付已解析", "com.tencent.mm+chatlist")
+        return true
     }
 
     /** 观察外卖订单页：记录预计送达时间到本机并常驻胶囊，同时把店名/菜品回填到最近一笔消费流水。 */

@@ -439,6 +439,28 @@ def test_self_drawn_page_ocr_fallback_is_on_device_and_memory_only():
     assert '"com.tencent.mm"' in ocr, "微信自绘支付页未纳入 OCR 兜底"
 
 
+def test_wechat_cross_screen_account_hint_never_guesses_or_persists():
+    """微信会话列表银行提醒只补唯一账户，金额与时间窗双校验，不落盘、不监听通知栏。"""
+    hint = _s(AB / "AutoBookWechatHint.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    rules = _s(AB / "AutoBookRules.kt")
+    test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookWechatHintTest.kt")
+    assert '已支付\\s*[¥￥]?\\s*(\\d+(?:\\.\\d{1,2})?)' in hint
+    assert '交易成功提醒' in hint and 'singleOrNull()?.name' in hint
+    for banned in ("NotificationListenerService", "FileOutputStream", "filesDir", "cacheDir",
+                   "OkHttpClient", "HttpURLConnection", "MediaProjection", "performAction"):
+        assert banned not in hint, f"跨屏账户提示不应包含 {banned}"
+    assert 'pendingWechat' in svc and 'commitWithChatListHint' in svc
+    assert 'WECHAT_PENDING_MS' in svc and 'abs(payAmount - pending.amount) > 0.005' in svc
+    assert 'AutoBookWechatHint.resolveAccount(hint.banks, refs)' in svc
+    assert 'fun extractedAmount(' in rules
+    for name in ("readsWechatPayAmountAndBankServiceNoticeFromChatList",
+                 "ambiguousOrUnknownBankNeverGuesses",
+                 "paymentResultPageIsNotMistakenForChatList",
+                 "combinedLinesResolveAccountWithExistingRules"):
+        assert name in test, f"缺跨屏账户提示单测 {name}"
+
+
 def test_ocr_fallback_is_generic_for_future_delivery_orders():
     """不能写死这一单：多平台白名单 + 通用版式规则，生产代码不得出现该单店名/菜名/时间。"""
     ocr = _s(AB / "AutoBookOcr.kt")

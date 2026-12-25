@@ -424,7 +424,9 @@ class AutoBookService : AccessibilityService() {
             }
             // 自绘支付/外卖页（Taro 或小程序容器把文字画在 View 上）：无障碍树不足 3 行时并行走本机截图 OCR，
             // 按通用规则解析支付结果或店名/菜品/预计送达，不绑定具体商家、订单或金额。
-            if (AutoBookOcr.isSupported(probe.pkg) && captureLines.size < 3) {
+            if (AutoBookOcr.isSupported(probe.pkg) &&
+                (captureLines.size < 3 || AutoBookOrderDetail.needsOcr(captureLines.map { it.text }))
+            ) {
                 requestOcrFallback(probe.pkg, probe.windowId)
             }
             if (captureLines.isEmpty()) {

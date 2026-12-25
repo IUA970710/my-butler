@@ -23,8 +23,14 @@ jobs:
     # 默认 6h 太长：历史上挂住的 job 会白烧机器。实测全量守卫约 12s、总 run 约 45s，
     # 20min 留足 buffer 且能在卡住时早失败早重跑（与 build-apk 30min、refresh 12min 同口径）。
     timeout-minutes: 20
+    env:
+      HAODONG_STORE_PASSWORD: ${{ secrets.HAODONG_STORE_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
+      - name: Restore signing keystore for fixed-signature guard
+        env:
+          HAODONG_KEYSTORE_B64: ${{ secrets.HAODONG_KEYSTORE_B64 }}
+        run: echo "$HAODONG_KEYSTORE_B64" | base64 -d > app/app/haodong-signing.p12
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'

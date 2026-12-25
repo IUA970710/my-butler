@@ -342,37 +342,49 @@ def publish_and_deliver(timer: Timer, apk: Path, notes: str, dry: bool, files: l
         print("[dry-run] 跳过：回填清单/推送/双源发布/核验/交付", flush=True)
         return 0
 
-    # 1) 清单回填（本地 APK 为权威）
+    # 1) 清单回填（本地 APK 为权威）。新清单只在 GitHub/Gitee 资产都就绪后才推云，
+    #    否则任一下载源失败时，云端清单会指向不存在/未就绪的 APK。
     data = apk.read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     size = len(data)
     mpath = ROOT / "backend/data/app_update.json"
-    m = json.loads(mpath.read_text(encoding="utf-8"))
+    original_manifest = mpath.read_text(encoding="utf-8")
+    m = json.loads(original_manifest)
     m.update({"versionCode": vc, "versionName": vn, "sha256": sha, "size": size,
               "notes": notes})
     mpath.write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print("[local-release] 清单回填 v%d/%s sha=%s size=%d" % (vc, vn, sha[:12], size), flush=True)
 
-    # 2) 原子推送代码 + 清单（--skip-ci 避免中间态触发；审计最后单独 dispatch）
-    push_files = list(dict.fromkeys(files + ["backend/data/app_update.json",
-                                             "tools/handoff.py", "tools/release_local.py"]))
-    if timer.run("原子推送", py("git_atomic_push.py") + ["--message", "release(v%d): %s" % (vc, notes),
-                                                          "--skip-ci", *push_files]):
-        return 1
+    def _restore_local_manifest_on_abort():
+        """资产未就绪就中止时，恢复本地清单，不能留下指向失败版本的脏基线。"""
+        try:
+            mpath.write_text(original_manifest, encoding="utf-8")
+        except Exception as exc:
+            print("[local-release] 恢复本地清单失败：%s" % str(exc)[:120], flush=True)
 
-    # 3) 上传 GitHub Release asset
+    # 2) 先上传 GitHub Release asset：旧清单此时仍指向旧版本，不会诱导用户升级到半成品
     if timer.run("上传 GitHub asset", [sys.executable, "-c",
                                         "import sys;sys.path.insert(0,r'%s');"
                                         "from release_local import upload_github_release;"
                                         "sys.exit(upload_github_release(__import__('pathlib').Path(r'%s'), r'''%s''', r'''%s'''))"
                                         % (TOOLS, apk, notes, sha)]):
+        _restore_local_manifest_on_abort()
         return 1
 
-    # 4) Gitee 加速源（A244：复用构建期已探活 token，子进程不再重复解包 dex 探活）
+    # 3) Gitee 加速源（A244：复用构建期已探活 token，子进程不再重复解包 dex 探活）
     if timer.run("补推 Gitee", py("publish_gitee.py") + ["--apk", str(apk),
                                                           "--version-code", str(vc),
                                                           "--version-name", vn, "--notes", notes],
                  env=_gitee_env(tokens)):
+        _restore_local_manifest_on_abort()
+        return 1
+
+    # 4) 双源资产均就绪后才原子推送代码 + 清单（最后一道发布动作）
+    push_files = list(dict.fromkeys(files + ["backend/data/app_update.json",
+                                             "tools/handoff.py", "tools/release_local.py"]))
+    if timer.run("原子推送", py("git_atomic_push.py") + ["--message", "release(v%d): %s" % (vc, notes),
+                                                          "--skip-ci", *push_files]):
+        _restore_local_manifest_on_abort()
         return 1
 
     # 5) 双源核验（云端实读已并发 15s）

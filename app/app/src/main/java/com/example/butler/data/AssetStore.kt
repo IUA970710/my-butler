@@ -44,9 +44,23 @@ object AssetStore {
         DEFAULTS
     }
 
+    /** 与既有落盘格式逐字一致；仅抽出供自动记账事务先暂存目标状态。 */
+    fun serialize(items: List<Item>): String =
+        items.joinToString(SEP) { "${it.name}|${it.amount}|${it.group}" }
+
     fun save(ctx: Context, items: List<Item>) {
-        val raw = items.joinToString(SEP) { "${it.name}|${it.amount}|${it.group}" }
-        prefs(ctx).edit().putString(KEY_ITEMS, raw).apply()
+        prefs(ctx).edit().putString(KEY_ITEMS, serialize(items)).apply()
+    }
+
+    /** 自动记账事务专用：同步提交「余额+数据截止日」到同一个 SharedPreferences 文件。
+     *  普通 UI 保存沿用 save()/apply() 不变；此函数不改变既有数据格式。 */
+    fun saveRawSync(ctx: Context, rawItems: String, asOf: String): Boolean = try {
+        prefs(ctx).edit()
+            .putString(KEY_ITEMS, rawItems)
+            .putString(KEY_AS_OF, asOf)
+            .commit()
+    } catch (_: Exception) {
+        false
     }
 
     fun asOf(ctx: Context): String =

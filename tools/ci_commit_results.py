@@ -210,8 +210,12 @@ def main(argv):
                         raw = json.dumps(merged, ensure_ascii=False, indent=2).encode('utf-8')
                         log('notices 合并云端: %d 条' % len(merged))
                     except Exception as exc:
-                        log('云端通知合并失败，按本地直推: %s' % str(exc)[:120])
-                        raw = open(abs_path, 'rb').read()
+                        # 云端合并失败绝不能用 checkout 的旧本地副本覆盖远端，
+                        # 否则会静默删掉本机发布器/另一 workflow 期间新增的通知。
+                        # 抛出后由外层重试整轮原子提交（最多 MAX_RETRY 次）。
+                        raise RuntimeError(
+                            '云端通知合并失败，拒绝以本地快照覆盖远端: %s' % str(exc)[:120]
+                        ) from exc
                 else:
                     raw = open(abs_path, 'rb').read()
                 content = base64.b64encode(raw).decode('ascii')

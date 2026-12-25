@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -25,7 +26,28 @@ def _read_json(path: Path, default: Any) -> Any:
 
 
 def _write_json(path: Path, data: Any, *, indent: int | None = None) -> None:
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=indent), encoding="utf-8")
+    """原子替换：同目录临时文件写完后 os.replace，崩溃不会留下半截通知文件。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data, ensure_ascii=False, indent=indent))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _read_json_for_update(path: Path, default: Any) -> Any:
+    """写路径专用：文件不存在才用 default；存在但读不了/坏 JSON 必须抛出，绝不能覆盖成空。"""
+    if not path.exists():
+        return default
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 class Storage(Protocol):
@@ -67,7 +89,7 @@ class LocalStorage:
         return rows[:limit]
 
     def append_notice(self, notice: Notice) -> None:
-        notices = self._read_notices_raw()
+        notices = _read_json_for_update(self.notices_file, [])
         notices.append(notice.to_dict())
         notices = notices[-MAX_NOTICES:]
         _write_json(self.notices_file, notices, indent=2)
@@ -84,7 +106,7 @@ class LocalStorage:
 
     def mark_consumed(self, notice_ids: list[str]) -> None:
         ids = set(notice_ids)
-        rows = self._read_notices_raw()
+        rows = _read_json_for_update(self.notices_file, [])
         for row in rows:
             if row.get("id") in ids:
                 row["consumed"] = True

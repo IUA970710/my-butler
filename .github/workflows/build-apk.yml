@@ -22,9 +22,16 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      HAODONG_STORE_PASSWORD: ${{ secrets.HAODONG_STORE_PASSWORD }}
+      HAODONG_KEY_PASSWORD: ${{ secrets.HAODONG_KEY_PASSWORD }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Restore signing keystore from encrypted secret
+        env:
+          HAODONG_KEYSTORE_B64: ${{ secrets.HAODONG_KEYSTORE_B64 }}
+        run: echo "$HAODONG_KEYSTORE_B64" | base64 -d > app/app/haodong-signing.p12
 
       - name: Set up Python for guards
         uses: actions/setup-python@v5

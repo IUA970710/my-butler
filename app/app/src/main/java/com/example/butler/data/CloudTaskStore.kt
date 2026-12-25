@@ -6,6 +6,8 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.annotations.SerializedName
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 云端任务定义。字段与 backend/config/tasks.json 一一对应。
@@ -44,6 +46,9 @@ object CloudTaskStore {
     private const val ACCEPT = "application/vnd.github+json"
     private const val VERSION = "2022-11-28"
     private val gson = Gson()
+    // 保存是整份列表读-改-写：同一进程内的保存/删除必须串行，否则两个协程各自
+    // 基于旧快照 PUT，409 重试会把另一操作刚删掉的任务写回来。
+    private val saveMutex = Mutex()
 
     /** 时间档位：显示文本 -> cron 表达式（Asia/Shanghai）。 */
     val TIME_SLOTS: List<Pair<String, String>> = listOf(
@@ -184,7 +189,7 @@ object CloudTaskStore {
      * - 3 次重试 + 递增退避
      * - 把失败原因写入 Preferences 供诊断（lastCloudSaveError）
      */
-    suspend fun save(ctx: Context, tasks: List<CloudTask>): Boolean {
+    suspend fun save(ctx: Context, tasks: List<CloudTask>): Boolean = saveMutex.withLock {
         val token = Preferences.getToken(ctx)
         val parts = Preferences.getRepo(ctx).split("/")
         if (token.isBlank() || parts.size != 2) {
@@ -269,7 +274,7 @@ object CloudTaskStore {
                 if (attempt < 2) kotlinx.coroutines.delay(300L * (attempt + 1))
             }
         }
-        return false
+        false
     }
 
     /** 从预设创建一条新任务：脚本配置固定，仅由用户决定名称、通知标题、时间和启停。

@@ -73,6 +73,19 @@ class ForegroundPollService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * Android 15（targetSdk 35）对 dataSync 前台服务限制 24 小时内累计 6 小时；
+     * 到时系统回调本方法，几秒内不 stopSelf 会抛致命异常。这里主动收尾，
+     * 周期轮询仍由 WorkManager 与精确闹钟兜底，不会因此失去通知链路。
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w("ForegroundPoll", "dataSync foreground timeout, stop service; WorkManager/alarm remains")
+        running = false
+        scope.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onDestroy() {
         running = false
         scope.cancel()

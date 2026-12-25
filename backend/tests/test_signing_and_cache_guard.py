@@ -6,6 +6,7 @@
 2. 2026-11-27 天气日报旧版霸屏：升级后旧缓存无条件保留，新内置修复版进不了缓存。
 """
 import re
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -22,16 +23,31 @@ BUNDLED = (APP / "assets" / "reports" / "weather.html").read_text(encoding="utf-
 EXPECTED_FP = "C1:02:0B:39:BB:73:80:08:EE:8B:9C:2F:DE:F6:4D:60:26:78:54:74:A0:28:8F:1B:18:F2:D3:64:57:08:22:53"
 
 
+def _signing_password():
+    """口令不入库：CI 由 Secret 注入，本地从未跟踪的 signing.properties 读取。"""
+    env = os.environ.get("HAODONG_STORE_PASSWORD", "")
+    if env:
+        return env
+    p = ROOT / "app" / "app" / "signing.properties"
+    if p.is_file():
+        for line in p.read_text(encoding="utf-8").splitlines():
+            if line.startswith("storePassword="):
+                return line.split("=", 1)[1].strip()
+    return ""
+
+
 def test_fixed_keystore_committed_to_repo():
-    assert KEYSTORE.exists(), "固定 keystore 必须提交到仓库，CI 才能签出使用"
+    assert KEYSTORE.exists(), "固定 keystore 缺失（CI 应从加密 Secret 还原，本地保留原文件）"
     assert KEYSTORE.stat().st_size > 1000, "keystore 文件异常（过小）"
 
 
 def test_keystore_fingerprint_is_locked():
     """从 PKCS12 提取证书指纹，必须与锁定值一致——防任何人换 keystore 导致签名漂移。"""
+    password = _signing_password()
+    assert password, "未配置 HAODONG_STORE_PASSWORD 或本地 signing.properties"
     out = Path(tempfile.mkdtemp()) / "cert.pem"
     r = subprocess.run(
-        ["openssl", "pkcs12", "-in", str(KEYSTORE), "-passin", "pass:haodong2026",
+        ["openssl", "pkcs12", "-in", str(KEYSTORE), "-passin", "pass:" + password,
          "-nokeys", "-clcerts", "-out", str(out)],
         capture_output=True, text=True,
     )
@@ -49,6 +65,8 @@ def test_gradle_signs_debug_with_fixed_keystore():
     assert 'haodong-signing.p12' in GRADLE, "debug 签名未指向仓库内固定 keystore"
     assert 'storeType = "PKCS12"' in GRADLE, "PKCS12 keystore 必须声明 storeType"
     assert 'keyAlias = "haodong"' in GRADLE
+    assert 'signingValue("HAODONG_STORE_PASSWORD"' in GRADLE, "签名口令必须从 Secret/本地未跟踪配置读取"
+    assert 'storePassword = "' not in GRADLE and 'keyPassword = "' not in GRADLE, "签名口令不得硬编码入库"
     # 必须真的应用到 debug buildType（AGP 默认 debug 用 signingConfigs.debug，这里显式锁定）
     assert 'signingConfig = signingConfigs.getByName("debug")' in GRADLE or \
         'getByName("debug")' in GRADLE, "debug 构建未应用固定签名配置"

@@ -38,6 +38,12 @@ object AutoBookStore {
     private const val KEY_LAST_COMMIT_SIG = "last_commit_sig"
     private const val KEY_ETA = "delivery_eta"
     private const val KEY_ETA_ISLAND = "eta_island_enabled"
+    // 跨两个 SharedPreferences 的事务日志：先同步写下目标状态，再依次应用到
+    // 资产库与流水库；任何一步崩溃，下次访问时幂等前滚。
+    private const val KEY_PENDING_ITEMS = "pending_atomic_items_v1"
+    private const val KEY_PENDING_ASOF = "pending_atomic_asof_v1"
+    private const val KEY_PENDING_TXNS = "pending_atomic_txns_v1"
+    private const val KEY_PENDING_SIG = "pending_atomic_sig_v1"
     private const val RS = "\u0001"
     private const val FS = "\u0002"
     private const val DS = "\u0003"
@@ -51,6 +57,40 @@ object AutoBookStore {
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
     private fun dec(s: String): String = try { URLDecoder.decode(s, "UTF-8") } catch (_: Exception) { s }
     private fun round2(v: Double): Double = round(v * 100.0) / 100.0
+
+    private fun clearPending(p: android.content.SharedPreferences): Boolean = try {
+        p.edit().remove(KEY_PENDING_ITEMS).remove(KEY_PENDING_ASOF)
+            .remove(KEY_PENDING_TXNS).remove(KEY_PENDING_SIG).commit()
+    } catch (_: Exception) { false }
+
+    /**
+     * 将未完成的“余额 + 流水”事务前滚到终态（幂等）。
+     * 目标状态已完整写在 butler_autobook_v1，不依赖原操作是否仍在内存；可放心重复调用。
+     */
+    fun recoverPending(ctx: Context): Boolean = synchronized(LOCK) {
+        val p = prefs(ctx)
+        val itemsRaw = p.getString(KEY_PENDING_ITEMS, null) ?: return@synchronized true
+        val asof = p.getString(KEY_PENDING_ASOF, AssetStore.DEFAULT_AS_OF).orEmpty()
+        val txnsRaw = p.getString(KEY_PENDING_TXNS, null) ?: run {
+            return@synchronized clearPending(p)
+        }
+        if (!AssetStore.saveRawSync(ctx, itemsRaw, asof)) return@synchronized false
+        val e = p.edit().putString(KEY_TXNS, txnsRaw)
+        p.getString(KEY_PENDING_SIG, null)?.let { e.putString(KEY_LAST_COMMIT_SIG, it) }
+        if (!e.commit()) return@synchronized false
+        clearPending(p)
+    }
+
+    private fun stagePending(
+        ctx: Context, itemsRaw: String, asof: String, txnsRaw: String, sig: String?
+    ): Boolean {
+        val e = prefs(ctx).edit()
+            .putString(KEY_PENDING_ITEMS, itemsRaw)
+            .putString(KEY_PENDING_ASOF, asof)
+            .putString(KEY_PENDING_TXNS, txnsRaw)
+        if (sig != null) e.putString(KEY_PENDING_SIG, sig) else e.remove(KEY_PENDING_SIG)
+        return try { e.commit() } catch (_: Exception) { false }
+    }
 
     fun config(ctx: Context): AutoBookConfig {
         val p = prefs(ctx)
@@ -183,6 +223,7 @@ object AutoBookStore {
     }
 
     fun loadTxns(ctx: Context): List<AutoTxn> = synchronized(LOCK) {
+        recoverPending(ctx)
         val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
         // 历史流水迁移：OCR 补回商户后才暴露餐饮属性时，一次性纠正分类（幂等，仅写入变化的账本）。
         val fixed = txns.map { t ->
@@ -336,6 +377,7 @@ object AutoBookStore {
      * 落账：去重 + 账户存在性校验 + 直接修正 AssetStore + 存证。
      */
     fun commit(ctx: Context, txn: AutoTxn): CommitResult = synchronized(LOCK) {
+        if (!recoverPending(ctx)) return CommitResult(false, "上一笔落账尚未恢复完成")
         if (!isEnabled(ctx)) return CommitResult(false, "自动记账未启用")
         val cfg = config(ctx)
         if (txn.packageName != AutoBookRules.SMS_PACKAGE && txn.packageName !in cfg.packages) {
@@ -371,26 +413,28 @@ object AutoBookStore {
                 return CommitResult(false, "目标账户不在自动记账范围")
             }
         }
-        if (txn.kind != TxKind.PROFIT_SNAPSHOT) {
-            val updated = items.map { item ->
+        val updatedItems = if (txn.kind != TxKind.PROFIT_SNAPSHOT) {
+            items.map { item ->
                 val d = txn.deltas.firstOrNull { it.account == item.name }?.delta ?: 0.0
                 item.copy(amount = round2(item.amount + d))
             }
-            // 只写余额与截止日，绝不触碰 AssetStore 的存储键与 totals() 口径。
-            AssetStore.save(ctx, updated)
-            AssetStore.saveAsOf(ctx, AssetStore.today())
-        }
+        } else items
         val next = (listOf(txn) + txns).take(MAX_TXNS)
-        prefs(ctx).edit()
-            .putString(KEY_TXNS, serializeTxns(next))
-            .putString(KEY_LAST_COMMIT_SIG, txn.evidence.hashCode().toString())
-            .apply()
+        // 先同步写下目标状态（余额+流水），再统一前滚；不在中途用异步 apply 拆成两步。
+        // 收益快照不动余额/截止日，但仍与流水一起走同一可恢复路径。
+        val targetAsOf = if (txn.kind != TxKind.PROFIT_SNAPSHOT) AssetStore.today() else AssetStore.asOf(ctx)
+        if (!stagePending(ctx, AssetStore.serialize(updatedItems), targetAsOf,
+                serializeTxns(next), txn.evidence.hashCode().toString())) {
+            return CommitResult(false, "落账暂存失败")
+        }
+        if (!recoverPending(ctx)) return CommitResult(false, "落账写入未完成，已保留恢复日志")
         bumpRevision(ctx)
         CommitResult(true, "ok", txn)
     }
 
     /** 撤销一条自动流水并回滚余额增量；已撤销的不会重复回滚。 */
     fun revoke(ctx: Context, txnId: String): Boolean = synchronized(LOCK) {
+        if (!recoverPending(ctx)) return false
         val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
         val target = txns.firstOrNull { it.id == txnId && !it.revoked } ?: return false
         val items = AssetStore.load(ctx)
@@ -398,10 +442,10 @@ object AutoBookStore {
             val d = target.deltas.firstOrNull { it.account == item.name }?.delta ?: 0.0
             item.copy(amount = round2(item.amount - d))
         }
-        AssetStore.save(ctx, updated)
-        AssetStore.saveAsOf(ctx, AssetStore.today())
         val next = txns.map { if (it.id == txnId) it.copy(revoked = true) else it }
-        prefs(ctx).edit().putString(KEY_TXNS, serializeTxns(next)).apply()
+        if (!stagePending(ctx, AssetStore.serialize(updated), AssetStore.today(),
+                serializeTxns(next), null)) return false
+        if (!recoverPending(ctx)) return false
         bumpRevision(ctx)
         true
     }

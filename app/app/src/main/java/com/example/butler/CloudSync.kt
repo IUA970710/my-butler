@@ -103,7 +103,10 @@ internal class CloudSync(private val ctx: Context, private val scope: CoroutineS
                         val f = report("flight")
                         val fetchedTasks = t.await()
                         val cachedTasks = snap?.tasks ?: emptyList()
-                        val tasks = if (fetchedTasks.isEmpty() && cachedTasks.isNotEmpty())
+                        // load() 失败和云端合法空列表都返回 emptyList；只有带错误标记的失败才回退缓存，
+                        // 否则另一设备把任务删光后，旧缓存将永远“复活”。
+                        val readFailed = Preferences.getLastCloudReadError(ctx).isNotBlank()
+                        val tasks = if (fetchedTasks.isEmpty() && cachedTasks.isNotEmpty() && readFailed)
                             cachedTasks else fetchedTasks
                         val notices = when (val nr = n.await()) {
                             is CloudResult.Success -> nr.data

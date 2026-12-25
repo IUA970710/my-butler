@@ -78,7 +78,6 @@ class MainActivity : ComponentActivity() {
     private val incomingNotice = mutableStateOf<IncomingNotice?>(null)
     // A141：云同步逻辑拆到 CloudSync，Activity 只持实例；gen 只读比对、写走 bump()。
     private val sync = CloudSync(this, lifecycleScope)
-
     private fun noticeFrom(intent: Intent?): IncomingNotice? {
         if (intent?.getBooleanExtra(Notifier.EXTRA_FROM_NOTIFICATION, false) != true) return null
         val title = intent.getStringExtra(Notifier.EXTRA_TITLE).orEmpty()
@@ -96,7 +95,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        super.onCreate(savedInstanceState); StartupRecovery.onCreated(this)
         Preferences.seedFromBuildConfig(this, BuildConfig.GITHUB_TOKEN, BuildConfig.GITHUB_REPO)
         Notifier.ensureChannel(this)
         incomingNotice.value = noticeFrom(intent)
@@ -166,7 +165,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         resumeSignal.value += 1  // 触发执行动态页重算本地提醒记录（A34）
         // 回前台立刻补拉：国产 ROM 节流 WorkManager 时仍能拿到刚发布的命中（台账去重）。
-        try { PollWorker.triggerNow(this) } catch (_: Exception) { }
+        try { PollWorker.triggerNow(this) } catch (_: Exception) { }; StartupRecovery.onResume(this)
     }
 
     /** Android 12+ 精确闹钟需用户授权，跳系统设置页一次即可。 */
@@ -377,7 +376,7 @@ class MainActivity : ComponentActivity() {
                 editing = cloudEditing,
                 allTasks = cloudTasks,
                 onSave = { task ->
-                    val next = if (cloudEditing == null) cloudTasks + task
+                    val before = cloudTasks; val next = if (cloudEditing == null) cloudTasks + task
                     else cloudTasks.map { if (it.id == cloudEditing?.id) task else it }
                     showCloudEdit = false
                     sync.bump()                 // A44：乐观更新，在途拉取不得覆盖
@@ -400,7 +399,7 @@ class MainActivity : ComponentActivity() {
                                     this@MainActivity, latest, notices
                                 )
                             }
-                        }
+                        } else if (cloudTasks == next) cloudTasks = before
                     }
                 },
                 onCancel = { showCloudEdit = false }
@@ -505,7 +504,7 @@ class MainActivity : ComponentActivity() {
                 onEditCloud = { cloudEditing = it; showCloudEdit = true },
                 onAddCloud = { cloudEditing = null; showCloudEdit = true },
                 onDeleteCloud = { task ->
-                    val next = cloudTasks.filterNot { it.id == task.id }
+                    val before = cloudTasks; val next = cloudTasks.filterNot { it.id == task.id }
                     sync.bump()                 // A44：乐观删除，在途拉取不得覆盖
                     cloudTasks = next
                     scope.launch {
@@ -520,7 +519,7 @@ class MainActivity : ComponentActivity() {
                                     this@MainActivity, latest, notices
                                 )
                             }
-                        } else cloudTasks = cloudTasks + task   // 失败才回滚（保持原语义）
+                        } else if (cloudTasks == next) cloudTasks = before
                     }
                 },
                 checkingUpdate = checkingUpdate,

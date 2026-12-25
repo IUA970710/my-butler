@@ -124,13 +124,15 @@ object AutoBookOcr {
             bmp?.recycle()
             return
         }
+        // 先无条件释放请求占位，再做前台判断：此前前台切换时提前 return，
+        // active 永远清不掉，之后所有 OCR 都会以“忙”被丢弃。
+        main.removeCallbacks(req.timeout)
+        synchronized(this) { if (active === req) active = null }
         // 截图/识别期间用户切到桌面：丢弃整帧，绝不让桌面图标进入记账或菜品。
         if (!req.isForeground()) {
             bmp?.recycle()
             return
         }
-        main.removeCallbacks(req.timeout)
-        synchronized(this) { if (active === req) active = null }
         if (bmp == null) {
             req.onError(req.error.ifEmpty { "截图超时" })
             return

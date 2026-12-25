@@ -26,8 +26,9 @@ def _s(p: Path) -> str:
 def test_autobook_storage_isolated_from_asset_store():
     store = _s(AB / "AutoBookStore.kt")
     assert 'PREF = "butler_autobook_v1"' in store
-    assert 'AssetStore.save(ctx, updated)' in store
-    assert 'AssetStore.saveAsOf(ctx, AssetStore.today())' in store
+    # 落账改为可恢复事务：仍只通过 AssetStore 的公开接口改余额/截止日，不直接碰其存储键。
+    assert 'AssetStore.saveRawSync(ctx, itemsRaw, asof)' in store
+    assert 'AssetStore.serialize(updated' in store
     assert 'AssetStore.reset(' not in store
     assert 'butler_assets_v1' not in store
     # AssetStore 本体逐字不动：存储键与 totals 口径保持已验证基线

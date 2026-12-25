@@ -1,7 +1,17 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// 签名口令绝不入库：CI 从 GitHub Actions Secrets 注入，本地从未跟踪的 signing.properties 读取。
+val localSigning = Properties().apply {
+    val f = file("signing.properties")
+    if (f.exists()) f.inputStream().use { this.load(it) }
+}
+fun signingValue(envName: String, propName: String): String =
+    System.getenv(envName)?.takeIf { it.isNotBlank() } ?: localSigning.getProperty(propName, "")
 
 android {
     namespace = "com.example.butler"
@@ -28,10 +38,12 @@ android {
     // 从此每次构建签名一致，APP 内更新可无缝覆盖。密码仅用于本地私有仓库的 debug 签名。
     signingConfigs {
         getByName("debug") {
-            storeFile = file("haodong-signing.p12")
-            storePassword = "haodong2026"
+            // keystore 本身也不再入库：CI 由 HAODONG_KEYSTORE_B64 还原；本地保留原文件避免换签名。
+            storeFile = file(System.getenv("HAODONG_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+                ?: "haodong-signing.p12")
+            storePassword = signingValue("HAODONG_STORE_PASSWORD", "storePassword")
             keyAlias = "haodong"
-            keyPassword = "haodong2026"
+            keyPassword = signingValue("HAODONG_KEY_PASSWORD", "keyPassword")
             storeType = "PKCS12"
         }
     }

@@ -105,11 +105,11 @@ def api(method, path, body, tok):
 
 def _cloud_blobs(tree_sha, base, repo, tok):
     """取云端当前 HEAD tree 的 path→blob sha 映射（Git Data API，只读、不触发 CI）。"""
-    try:
-        tree = api('GET', base + '/git/trees/' + tree_sha + '?recursive=1', None, tok)
-        return {it.get('path'): it.get('sha') for it in tree.get('tree', []) if it.get('path')}
-    except Exception:
-        return {}
+    # 漂移保护必须 fail-closed：读取失败/截断树时不能假装“云端没有文件”而放行覆盖。
+    tree = api('GET', base + '/git/trees/' + tree_sha + '?recursive=1', None, tok)
+    if tree.get('truncated'):
+        raise RuntimeError('云端 tree 被截断，无法确认 tasks.json 漂移，拒绝推送')
+    return {it.get('path'): it.get('sha') for it in tree.get('tree', []) if it.get('path')}
 
 
 def check_cloud_drift(rel_names, base, repo, tok, tree_sha=None):
@@ -135,7 +135,9 @@ def check_cloud_drift(rel_names, base, repo, tok, tree_sha=None):
         if not baseline:
             continue  # 首次推送、无基线可比：放行（record_sync 会建立基线）
         current = cloud.get(rel)
-        if current and current != baseline:
+        if not current:
+            drifted.append((rel, baseline[:8], 'missing'))
+        elif current != baseline:
             drifted.append((rel, baseline[:8], current[:8]))
     return drifted
 

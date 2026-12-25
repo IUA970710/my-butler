@@ -1,8 +1,8 @@
 {
-  "versionCode": 242,
-  "versionName": "0.5.21",
+  "versionCode": 243,
+  "versionName": "0.5.22",
   "asset": "haodong.apk",
-  "sha256": "6cd90c675e0fcade8b97d0862a00922b3cd73e51e334a47c25533d51b38c6ffd",
+  "sha256": "e5d9c23db6c800e7073b4f93dd9364ece3aff348cf57574299ee1eaaa7022825",
   "size": 50712985,
-  "notes": "v242: 独立 hengxu_gesture/listener_enabled 偏好；start/stop/通知栏停止三入口同步；restoreIfEnabled 仅权限齐备时恢复；守卫16项含3故障注入"
+  "notes": "v243: handScale仅诊断不阻塞；analyze统一state.onFrame；去显式bmp.recycle+isRecycled前置；守卫17项含3故障注入"
 }

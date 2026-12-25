@@ -27,8 +27,10 @@ BASE = "https://gitee.com/api/v5/repos/iua970710/haodong-apk"
 
 def api(method, path, token, payload=None, timeout=60):
     url = f"{BASE}{path}"
-    sep = "&" if "?" in url else "?"
-    url = f"{url}{sep}access_token={token}"
+    # A343：公开仓库只读可匿名；只有写入/带凭据调用才附加 access_token，绝不拼空 token。
+    if token:
+        sep = "&" if "?" in url else "?"
+        url = f"{url}{sep}access_token={token}"
     data = None
     headers = {"Accept": "application/json"}
     if payload is not None:

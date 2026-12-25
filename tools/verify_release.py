@@ -79,10 +79,8 @@ def main(argv=None):
     ok = ok and gh_ok
 
     # 2. Gitee
-    # A343：验证只从本机环境变量取 token，绝不从交付 APK 提取；APK 内零凭据。
+    # A343：公开 Gitee 镜像可匿名验证；有本机环境令牌则复用，绝不再从交付 APK 提取。
     gt = gitee_token()
-    if not gt:
-        raise RuntimeError("Gitee token 不可用：请在发布/验证进程设置 GITEE_TOKEN")
     # A278（v126）：Gitee /releases 按 tag 升序返回，per_page=100 只到 v125，
     # 从此版本起 v126 落在第 101 条被截断 → 双源核验假 FAIL。
     # 优先按 tag 精确查（单 release 端点，不受分页影响），失败再翻页兜底。

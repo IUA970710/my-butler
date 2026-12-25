@@ -56,7 +56,7 @@ def _local_sha256(path):
     return h.hexdigest()
 
 
-def record_sync(rels, abs_paths, blob_shas, commit_sha, branch):
+def record_sync(rels, abs_paths, blob_shas, commit_sha, branch, deleted=None):
     """原子推送成功后记录本地→云端的同步指纹（只写本地，绝不推送）。"""
     ledger = {'branch': branch, 'commit': commit_sha,
               'synced_at': datetime.datetime.now().isoformat(timespec='seconds'),
@@ -73,6 +73,9 @@ def record_sync(rels, abs_paths, blob_shas, commit_sha, branch):
             'local_sha256': _local_sha256(path),
             'cloud_blob_sha': bsha,
         }
+    # 云端 --delete 成功后同步摘除台账条目，否则 handoff.cloud_report 把本地已删文件判为 missing 阻塞发版
+    for rel in (deleted or []):
+        ledger['files'].pop(rel, None)
     ledger['commit'] = commit_sha
     ledger['synced_at'] = datetime.datetime.now().isoformat(timespec='seconds')
     os.makedirs(os.path.dirname(SYNC_LEDGER), exist_ok=True)
@@ -223,7 +226,7 @@ def push(repo, branch, message, files, tok, skip_ci=False, dry_run=False, delete
 
     # 6) A方案：成功后记录本地同步指纹（失败不影响推送结果）
     try:
-        record_sync(rel_names, abs_paths, blob_shas, commit['sha'], branch)
+        record_sync(rel_names, abs_paths, blob_shas, commit['sha'], branch, deleted=dels)
     except Exception as e:
         log('同步台账写入失败（不影响推送）：%s' % str(e)[-100:])
 

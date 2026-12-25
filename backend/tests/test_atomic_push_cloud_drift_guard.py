@@ -146,3 +146,17 @@ def test_push_allows_drift_with_flag(tmp_path, monkeypatch):
     assert 'if drifted:' in seg, '漂移判定必须是独立 if drifted 外层'
     assert seg.index('detail =') < seg.index('if not allow_cloud_drift:') < seg.index("log('WARN: 显式放行云端漂移"), \
         'detail 必须在放行 WARN 之前定义，否则放行分支引用未定义变量'
+
+
+def test_record_sync_drops_deleted_paths(tmp_path):
+    """A339：云端 --delete 成功后必须同步摘除台账条目，否则 cloud_report 误判 missing 阻塞发版。"""
+    gap = _mod()
+    ledger_path = _patch_ledger(gap, tmp_path, {
+        'gesture/GestureOverlay.kt': {'cloud_blob_sha': 'a' * 40},
+        'gesture/GestureRgba.kt': {'cloud_blob_sha': 'b' * 40},
+    })
+    gap.record_sync([], [], [], 'c' * 40, 'master', deleted=['gesture/GestureOverlay.kt'])
+    out = json.loads(ledger_path.read_text(encoding='utf-8'))
+    assert 'gesture/GestureOverlay.kt' not in out['files']
+    assert 'gesture/GestureRgba.kt' in out['files']
+    assert 'deleted=dels' in _src(), 'push 必须把删除列表传给 record_sync'

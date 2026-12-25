@@ -16,16 +16,13 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker.HandLandmarkerOptions
 import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.FileOutputStream
 import java.util.Locale
 
 data class GestureDetection(val gesture: Gesture, val hasHand: Boolean, val ratios: List<Float>)
 
 /** MediaPipe HandLandmarker + 规则法手势判定；不依赖 Activity，由前台服务持有。 */
 class GestureHandDetector(context: Context) {
-    private val debugFile = File(context.applicationContext.getExternalFilesDir(null), "gesture_debug.jpg")
-    private var debugSaved = false
+    private var loggedCenterRgb = false
     private val landmarker: HandLandmarker = HandLandmarker.createFromOptions(
         context,
         HandLandmarkerOptions.builder()
@@ -36,9 +33,9 @@ class GestureHandDetector(context: Context) {
             )
             .setRunningMode(RunningMode.VIDEO)
             .setNumHands(1)
-            .setMinHandDetectionConfidence(0.55f)
-            .setMinHandPresenceConfidence(0.55f)
-            .setMinTrackingConfidence(0.50f)
+            .setMinHandDetectionConfidence(0.45f)
+            .setMinHandPresenceConfidence(0.45f)
+            .setMinTrackingConfidence(0.40f)
             .build()
     )
     private var loggedFormat = false
@@ -66,9 +63,9 @@ class GestureHandDetector(context: Context) {
                 }
             }
         }
-        if (!debugSaved) {
-            debugSaved = true
-            saveDebug(rotated)
+        if (!loggedCenterRgb) {
+            loggedCenterRgb = true
+            logCenterRgb(rotated)
         }
         val mpImage = BitmapImageBuilder(rotated).build()
         val result = landmarker.detectForVideo(mpImage, timestampMs)
@@ -87,8 +84,8 @@ class GestureHandDetector(context: Context) {
 
     fun close() = landmarker.close()
 
-    /** 首次检测落盘一帧旋转后图像，并打印中心区域平均 RGB，便于肉眼核对通道序。 */
-    private fun saveDebug(bmp: Bitmap) {
+    /** 仅打印中心区域平均 RGB 核对通道序；前摄画面不落盘、不上传。 */
+    private fun logCenterRgb(bmp: Bitmap) {
         runCatching {
             val x0 = bmp.width / 4
             val x1 = bmp.width * 3 / 4
@@ -112,10 +109,7 @@ class GestureHandDetector(context: Context) {
                 y += 8
             }
             if (n > 0) Log.i(TAG, "debug avgRGB=[${r / n},${g / n},${b / n}]")
-            debugFile.parentFile?.mkdirs()
-            FileOutputStream(debugFile).use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            Log.i(TAG, "debug saved=${debugFile.absolutePath}")
-        }.onFailure { Log.w(TAG, "debug save failed: ${it.message}") }
+        }.onFailure { Log.w(TAG, "debug rgb failed: ${it.message}") }
     }
 
     private fun imageToBitmap(image: ImageProxy): Bitmap {

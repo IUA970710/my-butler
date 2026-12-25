@@ -31,14 +31,14 @@ class GestureProtocolTest {
     @Test
     fun holdCooldownAndLatch() {
         val sm = GestureStateMachine()
-        for (t in 0L..300L step 100L) assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, t))
-        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 400L))
+        for (t in 0L..200L step 100L) assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, t))
+        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 300L))
         // 持续握拳 + 冷却期内不得重复触发
-        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 1900L))
-        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 2000L))
-        // 张手 400ms 触发投送
-        for (t in 2100L..2400L step 100L) sm.onFrame(Gesture.OPEN_PALM, t)
-        assertEquals(GestureEvent.SEND, sm.onFrame(Gesture.OPEN_PALM, 2500L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 1300L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 1400L))
+        // 张手 300ms 触发投送
+        for (t in 1500L..1700L step 100L) sm.onFrame(Gesture.OPEN_PALM, t)
+        assertEquals(GestureEvent.SEND, sm.onFrame(Gesture.OPEN_PALM, 1800L))
     }
 
     @Test
@@ -48,22 +48,22 @@ class GestureProtocolTest {
         var captures = 0
         var sends = 0
         repeat(20) {
-            for (k in 0..3) {
+            for (k in 0..2) {
                 assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, t))
                 t += 100L
             }
             assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, t))
             captures++
-            t += 1600L
+            t += 1000L
             sm.onFrame(Gesture.NONE, t) // 松手解锁
             t += 100L
-            for (k in 0..3) {
+            for (k in 0..2) {
                 assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, t))
                 t += 100L
             }
             assertEquals(GestureEvent.SEND, sm.onFrame(Gesture.OPEN_PALM, t))
             sends++
-            t += 1600L
+            t += 1000L
             sm.onFrame(Gesture.NONE, t)
             t += 100L
         }
@@ -95,7 +95,7 @@ class GestureProtocolTest {
 
     @Test
     fun grabDropMessagesMatchContract() {
-        val ready = GrabDropProtocol.screenshotReadyJson("A1B2C3D4", "Note 11T", 43210, 12345, 1766622000L)
+        val ready = GrabDropProtocol.screenshotReadyJson("A1B2C3D4", "Note 11T", 43210, 12345, ts = 1766622000L)
         assertTrue(ready.contains("\"type\":\"SCREENSHOT_READY\""))
         assertTrue(ready.contains("\"sender_id\":\"A1B2C3D4\""))
         assertTrue(ready.contains("\"tcp_port\":43210"))
@@ -105,5 +105,70 @@ class GestureProtocolTest {
         assertFalse(release.contains("SCREENSHOT_READY"))
         val hb = GrabDropProtocol.heartbeatJson("A1B2C3D4", "Note 11T", 43210, 1766622003L)
         assertTrue(hb.contains("\"type\":\"HEARTBEAT\""))
+    }
+
+    private fun landmarksByRatios(rs: List<Float>): List<Pair<Float, Float>> {
+        val pts = MutableList(21) { 0.5f to 0.6f }
+        pts[0] = 0.0f to 0.0f // wrist
+        for (i in 0..3) {
+            pts[intArrayOf(5, 9, 13, 17)[i]] = 0.0f to 1.0f
+            pts[intArrayOf(8, 12, 16, 20)[i]] = 0.0f to rs[i]
+        }
+        return pts
+    }
+
+    @Test
+    fun classifyThreeQuarterMajorityWithHysteresis() {
+        // 真机过渡态：食指未完全收拢，其余三指已握拳
+        assertEquals(Gesture.FIST, GestureRule.classify(landmarksByRatios(listOf(1.209f, 0.711f, 0.708f, 0.704f))))
+        assertEquals(Gesture.FIST, GestureRule.classify(landmarksByRatios(listOf(0.83f, 0.75f, 0.73f, 1.25f))))
+        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(landmarksByRatios(listOf(1.93f, 2.02f, 2.02f, 1.95f))))
+        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(landmarksByRatios(listOf(1.93f, 2.02f, 1.50f, 1.33f))))
+        // 滞回：任何一指越过硬边界即判 NONE，避免半张手误触
+        assertEquals(Gesture.NONE, GestureRule.classify(landmarksByRatios(listOf(1.50f, 1.46f, 1.44f, 1.20f))))
+        assertEquals(Gesture.NONE, GestureRule.classify(landmarksByRatios(listOf(0.85f, 0.90f, 1.25f, 1.31f))))
+        assertEquals(Gesture.NONE, GestureRule.classify(landmarksByRatios(listOf(1.20f, 1.20f, 1.20f, 1.20f))))
+    }
+
+    @Test
+    fun stateMachineToleratesJitterAndUnlatchesOnGestureChange() {
+        val sm = GestureStateMachine()
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 0L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 100L))
+        // 单帧 NONE 抖动 <180ms：不清零保持计时
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 150L))
+        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 300L))
+        // 冷却期内张手被吞，但冷却到期后不同手势无需等长 NONE 即可触发
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 500L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 1300L))
+        assertEquals(GestureEvent.SEND, sm.onFrame(Gesture.OPEN_PALM, 1600L))
+        // 持续握拳只触发一次（防重复截图）
+        val sm2 = GestureStateMachine()
+        assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 0L))
+        assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 150L))
+        assertEquals(GestureEvent.CAPTURE, sm2.onFrame(Gesture.FIST, 300L))
+        assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 1300L))
+        assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 2000L))
+    }
+
+    @Test
+    fun tokenAuthRejectsPlainGetAndWrongToken() {
+        val token = "a".repeat(64)
+        assertFalse(GrabDropProtocol.isAuthorizedGet("GET", token))
+        assertFalse(GrabDropProtocol.isAuthorizedGet("GET ", token))
+        val wrong = "b".repeat(64)
+        assertFalse(GrabDropProtocol.isAuthorizedGet("GET $wrong", token))
+        assertFalse(GrabDropProtocol.isAuthorizedGet(null, ""))
+        assertTrue(GrabDropProtocol.isAuthorizedGet("GET $token", token))
+        assertTrue(GrabDropProtocol.isAuthorizedGet("GET $token\n", token))
+    }
+
+    @Test
+    fun readyJsonCarriesOneTimeTokenAndFormat() {
+        val token = "0123456789abcdef".repeat(4)
+        val ready = GrabDropProtocol.screenshotReadyJson("A1B2C3D4", "Note 11T", 43210, 300000, token, "jpeg", 1766622000L)
+        assertTrue(ready.contains("\"token\":\"$token\""))
+        assertTrue(ready.contains("\"format\":\"jpeg\""))
+        assertEquals(30_000L, GrabDropProtocol.OFFER_TTL_MS)
     }
 }

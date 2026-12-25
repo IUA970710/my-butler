@@ -27,6 +27,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import com.example.butler.R
+import com.example.butler.autobook.AutoBookService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -124,6 +125,7 @@ class GestureCaptureService : Service(), LifecycleOwner {
         main.removeCallbacks(selfCheck)
         runCatching { unregisterReceiver(screenReceiver) }
         detachCamera()
+        GestureScreenshot.clear(this)
         sender?.stop()
         sender = null
         val d = detector
@@ -145,12 +147,17 @@ class GestureCaptureService : Service(), LifecycleOwner {
             this, 12, Intent(this, GestureSettingsActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val stopPi = PendingIntent.getService(
+            this, 13, Intent(this, GestureCaptureService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_hengxu)
             .setContentTitle("衡序 · 手势投送监听中")
             .setContentText("握拳截图 · 张手投送 PC")
             .setOngoing(true)
             .setContentIntent(pi)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止监听", stopPi)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -202,10 +209,29 @@ class GestureCaptureService : Service(), LifecycleOwner {
         Log.d(TAG, "camera detached")
     }
 
+    /** 隐私门禁：敏感前台（支付/银行/聊天/密码管理器/系统设置）暂停手势识别与截图。 */
+    private fun gestureAllowed(): Boolean {
+        val pkg = AutoBookService.foregroundPackage
+        if (GesturePrivacy.isSensitivePackage(pkg)) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastStateLogMs >= 500L) {
+                lastStateLogMs = now
+                Log.d(TAG, "privacy gate blocked pkg=$pkg")
+            }
+            return false
+        }
+        return true
+    }
+
     private fun analyze(image: androidx.camera.core.ImageProxy) {
         try {
             val d = detector ?: return
             val now = SystemClock.elapsedRealtime()
+            if (!gestureAllowed()) {
+                state.reset()
+                lastFrameMs = now
+                return
+            }
             val interval = if (now - handSeenMs < 1500L) 33L else 100L
             if (now - lastFrameMs < interval) return
             lastFrameMs = now
@@ -230,19 +256,18 @@ class GestureCaptureService : Service(), LifecycleOwner {
 
     private fun onCapture() {
         Log.i(TAG, "onCapture")
-        if (!screenUsable()) return
+        if (!screenUsable() || !gestureAllowed()) return
         main.post {
             GestureScreenshot.requestNativeScreenshot { ok ->
                 if (!ok) Log.w(TAG, "native screenshot rejected")
-                GestureScreenshot.capture(this) { captured ->
-                    if (captured) {
+                GestureScreenshot.capture(this@GestureCaptureService) { bytes ->
+                    if (bytes != null) {
                         scope.launch {
-                            val png = GestureScreenshot.latest(this@GestureCaptureService)
-                            if (png != null) sender?.offer(png)
-                            else Log.w(TAG, "captured png missing")
+                            sender?.offer(bytes, GestureScreenshot.formatOf(bytes))
+                            Log.i(TAG, "offer ready size=${bytes.size}")
                         }
                     } else {
-                        Log.w(TAG, "capture png failed")
+                        Log.w(TAG, "capture bytes failed")
                     }
                 }
             }
@@ -251,12 +276,20 @@ class GestureCaptureService : Service(), LifecycleOwner {
 
     private fun onSend() {
         Log.i(TAG, "onSend")
-        val png = GestureScreenshot.latest(this)
-        if (png == null) {
-            Log.w(TAG, "no cached screenshot")
-            return
+        if (!gestureAllowed()) return
+        scope.launch {
+            val s = sender
+            if (s == null || !s.hasValidOffer()) {
+                val bytes = GestureScreenshot.latest(this@GestureCaptureService)
+                if (bytes != null) s?.offer(bytes, GestureScreenshot.formatOf(bytes))
+                else {
+                    Log.w(TAG, "no cached screenshot")
+                    return@launch
+                }
+            }
+            s?.release()
+            GestureScreenshot.clear(this@GestureCaptureService)
         }
-        scope.launch { sender?.release() }
     }
 
     companion object {

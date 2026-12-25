@@ -133,8 +133,9 @@ class AutoBookService : AccessibilityService() {
         private const val IPC_TIMEOUT_MS = 1_500L
         private const val STALE_CAPTURE_MS = 10_000L
         const val COMPONENT = "com.example.butler/.autobook.AutoBookService"
-        /** 手势投送模块只读桥接：不参与无障碍事件流，仅提供系统截图入口。 */
+        /** 手势投送模块只读桥接：不参与无障碍事件流，仅提供系统截图入口与前台包名。 */
         @Volatile var activeScreenshotService: AutoBookService? = null
+        @Volatile var foregroundPackage: String? = null
         private fun etaKey(eta: DeliveryEta): String = "${eta.etaAtMs}|${eta.shop}"
 
         fun isEnabled(ctx: android.content.Context): Boolean {
@@ -177,6 +178,7 @@ class AutoBookService : AccessibilityService() {
 
     override fun onDestroy() {
         activeScreenshotService = null
+        foregroundPackage = null
         pollActive = false
         captureHandler.removeCallbacksAndMessages(null)
         overlay?.dismiss()
@@ -291,6 +293,7 @@ class AutoBookService : AccessibilityService() {
             type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             type != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
         val pkg = event.packageName?.toString().orEmpty()
+        foregroundPackage = pkg.ifBlank { null }
         val enabled = AutoBookStore.isEnabled(this)
         val cfg = AutoBookStore.config(this)
         // 入口留轨迹：即使总开关关 / 不在白名单 / 噪声包，也能一眼看出系统是否真的派发了事件。

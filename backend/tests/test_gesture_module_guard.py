@@ -4,20 +4,24 @@
 锁死用户已拍板约束：
   - 独立模块，不新建 APP，不重构既有 ForegroundPollService / AutoBookService / 自动记账
   - 亮屏使用、锁屏停相机、ACTION_SCREEN_ON/OFF 停启、不新增 WAKE_LOCK 用途
-  - 握拳触发系统原生截屏动效 GLOBAL_ACTION_TAKE_SCREENSHOT + 无障碍 takeScreenshot() 取 PNG + HardwareBuffer.close()
-  - 无可见悬浮窗，停止入口保留设置页开关
+  - 握拳触发系统原生截屏动效 GLOBAL_ACTION_TAKE_SCREENSHOT + 无障碍 takeScreenshot() 取 JPEG + HardwareBuffer.close()
+  - 无可见悬浮窗，停止入口保留设置页开关与通知栏「停止监听」Action
   - MediaPipe HandLandmarker + 规则法距离比，无 ONNX TCN / 无 MediaProjection
   - 服务自建 LifecycleOwner（不依赖 Activity/ProcessLifecycleOwner）+ camera 前台服务
-  - RGBA_8888 逐像素重排（禁止 asIntBuffer 直读导致红蓝互换）+ 首帧调试图落盘
+  - RGBA_8888 逐像素重排（禁止 asIntBuffer 直读导致红蓝互换）+ 仅打印 avgRGB，前摄不落盘
+  - 3/4 多数决 + 滞回、NONE 容忍 180ms、300ms 保持、1.0s 冷却、防重复触发
+  - 隐私红线：一次性 32B token 认证 GET、敏感前台暂停、投送后清缓存
   - GrabDrop v1.0 + SCREENSHOT_READY / SCREENSHOT_RELEASE / HEARTBEAT(3s) +
-    TCP GET\\n → [4字节大端长度][PNG] + MulticastLock
+    TCP GET <token>\\n → [4字节大端长度][JPEG/PNG] + MulticastLock
 """
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 GESTURE = ROOT / "app/app/src/main/java/com/example/butler/gesture"
+TESTS = ROOT / "app/app/src/test/java/com/example/butler/gesture"
 MANIFEST = (ROOT / "app/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
 A11Y_XML = (ROOT / "app/app/src/main/res/xml/auto_book_service.xml").read_text(encoding="utf-8")
+AUTOBOOK = (ROOT / "app/app/src/main/java/com/example/butler/autobook/AutoBookService.kt").read_text(encoding="utf-8")
 BUILD = (ROOT / "app/app/build.gradle.kts").read_text(encoding="utf-8")
 PROTOCOL = (GESTURE / "GestureProtocol.kt").read_text(encoding="utf-8")
 SENDER = (GESTURE / "GestureDropSender.kt").read_text(encoding="utf-8")
@@ -26,6 +30,9 @@ SHOT = (GESTURE / "GestureScreenshot.kt").read_text(encoding="utf-8")
 DETECTOR = (GESTURE / "GestureHandDetector.kt").read_text(encoding="utf-8")
 YUV = (GESTURE / "GestureYuv.kt").read_text(encoding="utf-8")
 RGBA = (GESTURE / "GestureRgba.kt").read_text(encoding="utf-8")
+PRIVACY = (GESTURE / "GesturePrivacy.kt").read_text(encoding="utf-8")
+PROTOCOL_TEST = (TESTS / "GestureProtocolTest.kt").read_text(encoding="utf-8")
+PRIVACY_TEST = (TESTS / "GesturePrivacyTest.kt").read_text(encoding="utf-8")
 
 
 def test_manifest_declares_camera_fgs_and_permissions():
@@ -60,6 +67,8 @@ def test_camera_fgs_screen_cycle_and_lifecycle():
     assert "TYPE_APPLICATION_OVERLAY" not in SERVICE
     assert "WAKE_LOCK" not in SERVICE
     assert "MediaProjection" not in SERVICE and "MediaProjection" not in SHOT
+    assert '"停止监听"' in SERVICE and "setAction(ACTION_STOP)" in SERVICE
+    assert "GestureScreenshot.clear(this)" in SERVICE
 
 
 def test_screenshot_bridge_and_hardware_buffer_close():
@@ -69,24 +78,36 @@ def test_screenshot_bridge_and_hardware_buffer_close():
     assert "Bitmap.wrapHardwareBuffer(" in SHOT
     assert "buffer.close()" in SHOT
     assert "requestNativeScreenshot" in SERVICE
-    assert "activeScreenshotService = this" in (ROOT / "app/app/src/main/java/com/example/butler/autobook/AutoBookService.kt").read_text(encoding="utf-8")
+    assert "CompressFormat.JPEG, 92" in SHOT
+    assert "fun clear(context: Context)" in SHOT
+    assert "activeScreenshotService = this" in AUTOBOOK
 
 
 def test_rgba_channel_order_debug_frame_and_state_machine():
-    """RGBA_8888 必须逐像素重排为 ARGB_8888，禁止 asIntBuffer 直读。"""
+    """RGBA_8888 必须逐像素重排为 ARGB_8888；仅日志，前摄帧不落盘。"""
     assert "fun rgbaToArgb(" in RGBA
     assert "(a shl 24) or (r shl 16) or (g shl 8) or b" in RGBA
     assert "GestureRgba.rgbaToArgb(" in DETECTOR
     assert "asIntBuffer()" not in DETECTOR
-    assert "debug saved=" in DETECTOR and "debug avgRGB=" in DETECTOR
+    assert "debug avgRGB=" in DETECTOR
+    assert "gesture_debug.jpg" not in DETECTOR and "FileOutputStream" not in DETECTOR
     assert "HandLandmarker.createFromOptions" in DETECTOR
+    assert "setMinHandDetectionConfidence(0.45f)" in DETECTOR
+    assert "setMinHandPresenceConfidence(0.45f)" in DETECTOR
+    assert "setMinTrackingConfidence(0.40f)" in DETECTOR
     assert "GestureRule.classify(" in DETECTOR
-    assert "FIST_MAX_RATIO" in PROTOCOL and "OPEN_MIN_RATIO" in PROTOCOL
-    assert "holdMs: Long = 400L" in PROTOCOL and "cooldownMs: Long = 1500L" in PROTOCOL
+    assert "FIST_MAX_RATIO = 1.15f" in PROTOCOL and "OPEN_MIN_RATIO = 1.45f" in PROTOCOL
+    assert "FIST_HARD_MAX_RATIO = 1.30f" in PROTOCOL and "OPEN_HARD_MIN_RATIO = 1.30f" in PROTOCOL
+    assert "fist >= 3" in PROTOCOL and "open >= 3" in PROTOCOL
+    assert "holdMs: Long = 300L" in PROTOCOL and "cooldownMs: Long = 1000L" in PROTOCOL
+    assert "noneToleranceMs: Long = 180L" in PROTOCOL
+    assert "latchedGesture" in PROTOCOL
     assert "now - handSeenMs < 1500L) 33L else 100L" in SERVICE
+    assert "classifyThreeQuarterMajorityWithHysteresis" in PROTOCOL_TEST
+    assert "stateMachineToleratesJitterAndUnlatchesOnGestureChange" in PROTOCOL_TEST
 
 
-def test_grabdrop_v1_protocol_contract():
+def test_grabdrop_v1_token_protocol_contract():
     assert 'MULTICAST_GROUP = "239.255.77.88"' in PROTOCOL
     assert 'BROADCAST_ADDRESS = "255.255.255.255"' in PROTOCOL
     assert "DISCOVERY_PORT = 9877" in PROTOCOL
@@ -94,11 +115,34 @@ def test_grabdrop_v1_protocol_contract():
     assert '\\"type\\":\\"SCREENSHOT_RELEASE\\"' in PROTOCOL
     assert '\\"type\\":\\"HEARTBEAT\\"' in PROTOCOL
     assert "HEARTBEAT_INTERVAL_MS = 3_000L" in PROTOCOL
+    assert "OFFER_TTL_MS = 30_000L" in PROTOCOL
+    assert '\\"token\\":\\"$token\\"' in PROTOCOL and '\\"format\\":\\"$format\\"' in PROTOCOL
+    assert "fun isAuthorizedGet(" in PROTOCOL and 'token.length == 64' in PROTOCOL
     assert "putInt(png.size).put(png)" in PROTOCOL
     assert "ServerSocket(0" in SENDER
-    assert "startsWith(\"GET\")" in SENDER
+    assert "isAuthorizedGet(line, activeToken)" in SENDER
+    assert "SecureRandom().nextBytes(bytes)" in SENDER
+    assert "hasValidOffer()" in SENDER and "offerExpiresAt" in SENDER
     assert "createMulticastLock(" in SENDER
     assert "sender_id" in PROTOCOL and "tcp_port" in PROTOCOL and "file_size" in PROTOCOL
+    assert "tokenAuthRejectsPlainGetAndWrongToken" in PROTOCOL_TEST
+    assert "readyJsonCarriesOneTimeTokenAndFormat" in PROTOCOL_TEST
+
+
+def test_privacy_gate_and_sensitive_foreground_pause():
+    """隐私红线：敏感 App 前台暂停监听 + 只读包名桥接，不改自动记账事件流。"""
+    assert "fun isSensitivePackage(" in PRIVACY
+    assert "BLOCKED_EXACT" in PRIVACY and "BLOCKED_KEYWORDS" in PRIVACY
+    assert "sensitiveForegroundPackagesAreBlocked" in PRIVACY_TEST
+    assert "ordinaryAndOwnPackagesAreAllowed" in PRIVACY_TEST
+    assert "@Volatile var foregroundPackage: String? = null" in AUTOBOOK
+    assert "foregroundPackage = pkg.ifBlank { null }" in AUTOBOOK
+    assert "foregroundPackage = null" in AUTOBOOK
+    assert "GesturePrivacy.isSensitivePackage(pkg)" in SERVICE
+    assert "gestureAllowed()" in SERVICE
+    assert "privacy gate blocked" in SERVICE
+    assert "if (!screenUsable() || !gestureAllowed()) return" in SERVICE
+    assert "GestureScreenshot.clear(this@GestureCaptureService)" in SERVICE
 
 
 def test_fault_injection_old_discovery_only_protocol_rejected():
@@ -106,6 +150,8 @@ def test_fault_injection_old_discovery_only_protocol_rejected():
     bad = SENDER.replace("srv.accept()", "// srv.accept()")
     assert "srv.accept()" in bad  # 验证注入确实破坏接收
     assert 'broadcast(json: String)' in SENDER
+    # 故障注入：明文 GET 放行必须红灯
+    assert "startsWith(\"GET\")" not in SENDER
 
 
 SETTINGS = (GESTURE / "GestureSettingsActivity.kt").read_text(encoding="utf-8")
@@ -118,7 +164,6 @@ def test_service_owned_lifecycle_survives_background():
     assert "override val lifecycle: Lifecycle" in SERVICE
     assert "p.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, a)" in SERVICE
     assert "lifecycleRegistry.currentState = Lifecycle.State.DESTROYED" in SERVICE
-    # 故障注入：回到 ProcessLifecycleOwner 必须红灯
     assert "ProcessLifecycleOwner" not in SERVICE
 
 
@@ -137,7 +182,7 @@ def test_diagnostic_logging_and_evict_recovery():
     assert "landmarks=" in DETECTOR and "ratios=" in DETECTOR
     assert "state.debugState(now)" in SERVICE
     assert "candidate=" in PROTOCOL and "holdMs=" in PROTOCOL and "latched=" in PROTOCOL
-    assert "Log.i(TAG, \"onCapture\")" in SERVICE and "Log.i(TAG, \"onSend\")" in SERVICE
+    assert 'Log.i(TAG, "onCapture")' in SERVICE and 'Log.i(TAG, "onSend")' in SERVICE
     assert "SELF_CHECK_INTERVAL_MS" in SERVICE and "FRAME_STALE_MS" in SERVICE
     assert "detachCamera()" in SERVICE and "attachCamera()" in SERVICE
 
@@ -155,4 +200,4 @@ def test_fault_injection_silent_capture_or_swapped_channels_rejected():
     assert "requestNativeScreenshot" in SERVICE
     assert "GLOBAL_ACTION_TAKE_SCREENSHOT" in SHOT
     assert "asIntBuffer()" not in DETECTOR and "asIntBuffer()" not in RGBA
-    assert "0xFFC86432" in (ROOT / "app/app/src/test/java/com/example/butler/gesture/GestureRgbaTest.kt").read_text(encoding="utf-8")
+    assert "0xFFC86432" in (TESTS / "GestureRgbaTest.kt").read_text(encoding="utf-8")

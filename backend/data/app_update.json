@@ -1,8 +1,8 @@
 {
-  "versionCode": 225,
-  "versionName": "0.5.04",
+  "versionCode": 226,
+  "versionName": "0.5.05",
   "asset": "haodong.apk",
-  "sha256": "3642a02d8744c59607b6309a2f8ce5b44f8030609f77fab2c279e60df24eea70",
+  "sha256": "d33f63cc709ec2add0d0077992988b6fe0a34e214d7ad6825b7616b4f7c28986",
   "size": 28396655,
-  "notes": "新增订单页顶部文本本机轨迹诊断，用于通用阶段2回填取证"
+  "notes": "按铁律：订单详情页命中订单态但无障碍树无商品名（只有状态/地址/推荐价）时降级离线OCR"
 }

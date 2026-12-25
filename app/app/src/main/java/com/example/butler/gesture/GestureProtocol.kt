@@ -69,14 +69,16 @@ object GestureRule {
 }
 
 /**
- * 两阶段姿态转换状态机（对齐 GrabDrop）：连续 2 帧 OPEN_PALM 就位后才允许 FIST 保持 150ms 触发 CAPTURE；
- * 触发后冷却 1.0s；NONE 容忍 220ms 丢手抖动；CAPTURE 后 ≥250ms 出现不同手势立即解锁（SEND 后仍锁满 1.0s 防连投）；
+ * 两阶段姿态转换状态机（对齐 GrabDrop）：单帧 OPEN_PALM 即就位，仅 armed && FIST 保持 150ms 触发 CAPTURE；
+ * CAPTURE 后冷却 1.0s 且清 armed 防重复截图；SEND 不阻塞后续 CAPTURE，仅抑制同一次张手连发 SEND；
+ * NONE 容忍 220ms 丢手抖动，armed 持续 NONE 600ms 过期；CAPTURE 后 ≥250ms 出现不同手势立即解锁；
  * 冷却到期即清 latched，持续同手势由 suppressGesture 抑制防重复触发。
  */
 class GestureStateMachine(
     private val holdMs: Long = 150L,
     private val cooldownMs: Long = 1000L,
-    private val noneToleranceMs: Long = 220L
+    private val noneToleranceMs: Long = 220L,
+    private val armedNoneTimeoutMs: Long = 600L
 ) {
     private var candidate = Gesture.NONE
     private var candidateSinceMs = 0L
@@ -92,16 +94,16 @@ class GestureStateMachine(
     private var armedNoneSinceMs = 0L
 
     fun onFrame(gesture: Gesture, nowMs: Long): GestureEvent {
-        // 姿态转换门控：连续 >=2 帧 OPEN_PALM 就位；持续 NONE 超时清就位，避免陈旧就位误触
+        // 姿态转换门控：单帧 OPEN_PALM 即就位（真机 76.7% 张手仅 1 帧）；持续 NONE 600ms 清就位，避免陈旧就位误触
         if (gesture == Gesture.OPEN_PALM) {
             openFrames++
-            if (openFrames >= 2) armed = true
+            if (openFrames >= 1) armed = true
             armedNoneSinceMs = 0L
         } else {
             openFrames = 0
             if (gesture == Gesture.NONE && armed) {
                 if (armedNoneSinceMs == 0L) armedNoneSinceMs = nowMs
-                else if (nowMs - armedNoneSinceMs >= noneToleranceMs) {
+                else if (nowMs - armedNoneSinceMs >= armedNoneTimeoutMs) {
                     armed = false
                     armedNoneSinceMs = 0L
                 }
@@ -117,7 +119,7 @@ class GestureStateMachine(
             lastEvent = GestureEvent.NONE
         }
         if (nowMs < cooldownUntilMs) {
-            // 冷却分层：CAPTURE 后 >=250ms 出现张手立即解锁；SEND 后不解锁，防连投/连截图
+            // 冷却分层：CAPTURE 后 >=250ms 出现张手立即解锁；SEND 冷却已清零，不会进此分支
             if (lastEvent == GestureEvent.CAPTURE && gesture != Gesture.NONE &&
                 gesture != latchedGesture && nowMs - lastCaptureAtMs >= 250L
             ) {
@@ -167,8 +169,14 @@ class GestureStateMachine(
             lastEvent = if (gesture == Gesture.FIST) GestureEvent.CAPTURE else GestureEvent.SEND
             if (lastEvent == GestureEvent.CAPTURE) {
                 lastCaptureAtMs = nowMs
+                cooldownUntilMs = nowMs + cooldownMs
                 armed = false
                 openFrames = 0
+            } else {
+                // v245：SEND 不阻塞后续 CAPTURE，仅抑制同一次张手连发 SEND
+                cooldownUntilMs = 0L
+                latched = false
+                suppressGesture = Gesture.OPEN_PALM
             }
             return lastEvent
         }

@@ -16,12 +16,16 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker.HandLandmarkerOptions
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 
 data class GestureDetection(val gesture: Gesture, val hasHand: Boolean, val ratios: List<Float>)
 
 /** MediaPipe HandLandmarker + 规则法手势判定；不依赖 Activity，由前台服务持有。 */
 class GestureHandDetector(context: Context) {
+    private val debugFile = File(context.applicationContext.getExternalFilesDir(null), "gesture_debug.jpg")
+    private var debugSaved = false
     private val landmarker: HandLandmarker = HandLandmarker.createFromOptions(
         context,
         HandLandmarkerOptions.builder()
@@ -62,6 +66,10 @@ class GestureHandDetector(context: Context) {
                 }
             }
         }
+        if (!debugSaved) {
+            debugSaved = true
+            saveDebug(rotated)
+        }
         val mpImage = BitmapImageBuilder(rotated).build()
         val result = landmarker.detectForVideo(mpImage, timestampMs)
         val hand = result.landmarks().firstOrNull()
@@ -79,20 +87,43 @@ class GestureHandDetector(context: Context) {
 
     fun close() = landmarker.close()
 
+    /** 首次检测落盘一帧旋转后图像，并打印中心区域平均 RGB，便于肉眼核对通道序。 */
+    private fun saveDebug(bmp: Bitmap) {
+        runCatching {
+            val x0 = bmp.width / 4
+            val x1 = bmp.width * 3 / 4
+            val y0 = bmp.height / 4
+            val y1 = bmp.height * 3 / 4
+            var r = 0
+            var g = 0
+            var b = 0
+            var n = 0
+            var y = y0
+            while (y < y1) {
+                var x = x0
+                while (x < x1) {
+                    val c = bmp.getPixel(x, y)
+                    r += (c shr 16) and 0xFF
+                    g += (c shr 8) and 0xFF
+                    b += c and 0xFF
+                    n++
+                    x += 8
+                }
+                y += 8
+            }
+            if (n > 0) Log.i(TAG, "debug avgRGB=[${r / n},${g / n},${b / n}]")
+            debugFile.parentFile?.mkdirs()
+            FileOutputStream(debugFile).use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            Log.i(TAG, "debug saved=${debugFile.absolutePath}")
+        }.onFailure { Log.w(TAG, "debug save failed: ${it.message}") }
+    }
+
     private fun imageToBitmap(image: ImageProxy): Bitmap {
         if (image.planes.size == 1 && image.planes[0].pixelStride == 4) {
             val plane = image.planes[0]
-            val pixels = IntArray(image.width * image.height)
-            val rowBytes = image.width * 4
-            val buf = plane.buffer.duplicate()
-            for (row in 0 until image.height) {
-                val start = row * plane.rowStride
-                if (start + rowBytes <= buf.limit()) {
-                    buf.position(start)
-                    buf.limit(start + rowBytes)
-                    buf.asIntBuffer().get(pixels, row * image.width, image.width)
-                }
-            }
+            val pixels = GestureRgba.rgbaToArgb(
+                image.width, image.height, plane.buffer.duplicate(), plane.rowStride
+            )
             return Bitmap.createBitmap(pixels, image.width, image.height, Bitmap.Config.ARGB_8888)
         }
         val y = image.planes[0]

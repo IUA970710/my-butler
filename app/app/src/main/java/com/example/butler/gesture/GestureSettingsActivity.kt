@@ -4,8 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -76,7 +74,6 @@ class GestureSettingsActivity : ComponentActivity() {
                     GestureSettingsScreen(
                         onBack = { finish() },
                         onRequestCamera = { cameraPerm.launch(Manifest.permission.CAMERA) },
-                        onOverlaySettings = { openSettings(this, Settings.ACTION_MANAGE_OVERLAY_PERMISSION) },
                         onA11ySettings = { openSettings(this, Settings.ACTION_ACCESSIBILITY_SETTINGS) },
                         tick = refreshTick
                     )
@@ -86,13 +83,7 @@ class GestureSettingsActivity : ComponentActivity() {
     }
 
     private fun openSettings(context: Context, action: String) {
-        runCatching {
-            val intent = Intent(action)
-            if (action == Settings.ACTION_MANAGE_OVERLAY_PERMISSION) {
-                intent.data = Uri.parse("package:$packageName")
-            }
-            context.startActivity(intent)
-        }
+        runCatching { context.startActivity(Intent(action)) }
     }
 }
 
@@ -100,14 +91,12 @@ class GestureSettingsActivity : ComponentActivity() {
 private fun GestureSettingsScreen(
     onBack: () -> Unit,
     onRequestCamera: () -> Unit,
-    onOverlaySettings: () -> Unit,
     onA11ySettings: () -> Unit,
     tick: Int
 ) {
     val context = LocalContext.current
     @Suppress("UNUSED_VARIABLE") val t = tick
     val cameraOk = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-    val overlayOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
     val a11yOk = AutoBookService.isEnabled(context)
     val running = GestureCaptureService.isActuallyRunning(context)
     val cs = MaterialTheme.colorScheme
@@ -128,7 +117,7 @@ private fun GestureSettingsScreen(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("手势监听中", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
-                Text("悬浮窗可一键停止", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Text("设置页开关可停止", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             }
             Switch(
                 checked = running,
@@ -140,24 +129,21 @@ private fun GestureSettingsScreen(
         HorizontalDivider(Modifier.padding(vertical = 14.dp))
 
         PermissionRow("相机权限", cameraOk, "前置摄像头识别手势", onRequestCamera)
-        PermissionRow("悬浮窗权限", overlayOk, "可见监听窗 + 后台相机豁免", onOverlaySettings)
-        PermissionRow("无障碍截图", a11yOk, "AutoBookService.takeScreenshot()", onA11ySettings)
+        PermissionRow("无障碍截图", a11yOk, "系统原生截屏动效 + PNG 取图", onA11ySettings)
         Spacer(Modifier.height(18.dp))
 
         Text("操作方式", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
         Spacer(Modifier.height(6.dp))
-        Text("握拳保持 400ms → 无障碍截图并发布 GrabDrop offer", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+        Text("握拳保持 400ms → 系统原生截屏动效并发布 GrabDrop offer", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
         Text("张手保持 400ms → 广播 SCREENSHOT_RELEASE，PC 取图落盘", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
         Text("触发后冷却 1.5s，松手才可再次触发", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
         Text("PC 协议：239.255.77.88:9877 / 255.255.255.255:9877，3s 心跳，TCP GET → 4 字节大端长度 + PNG",
             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
         Spacer(Modifier.height(18.dp))
-        if (!cameraOk || !overlayOk || !a11yOk) {
+        if (!cameraOk || !a11yOk) {
             Button(onClick = {
-                if (!cameraOk) onRequestCamera()
-                else if (!overlayOk) onOverlaySettings()
-                else onA11ySettings()
+                if (!cameraOk) onRequestCamera() else onA11ySettings()
             }, modifier = Modifier.fillMaxWidth()) { Text("依次授权缺失权限") }
         }
     }

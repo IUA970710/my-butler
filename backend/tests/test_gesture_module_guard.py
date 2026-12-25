@@ -4,9 +4,11 @@
 锁死用户已拍板约束：
   - 独立模块，不新建 APP，不重构既有 ForegroundPollService / AutoBookService / 自动记账
   - 亮屏使用、锁屏停相机、ACTION_SCREEN_ON/OFF 停启、不新增 WAKE_LOCK 用途
-  - AccessibilityService.takeScreenshot() + canTakeScreenshot=true + HardwareBuffer.close()
+  - 握拳触发系统原生截屏动效 GLOBAL_ACTION_TAKE_SCREENSHOT + 无障碍 takeScreenshot() 取 PNG + HardwareBuffer.close()
+  - 无可见悬浮窗，停止入口保留设置页开关
   - MediaPipe HandLandmarker + 规则法距离比，无 ONNX TCN / 无 MediaProjection
-  - 服务自建 LifecycleOwner（不依赖 Activity/ProcessLifecycleOwner）+ camera 前台服务 + 悬浮窗同进同出
+  - 服务自建 LifecycleOwner（不依赖 Activity/ProcessLifecycleOwner）+ camera 前台服务
+  - RGBA_8888 逐像素重排（禁止 asIntBuffer 直读导致红蓝互换）+ 首帧调试图落盘
   - GrabDrop v1.0 + SCREENSHOT_READY / SCREENSHOT_RELEASE / HEARTBEAT(3s) +
     TCP GET\\n → [4字节大端长度][PNG] + MulticastLock
 """
@@ -23,10 +25,11 @@ SERVICE = (GESTURE / "GestureCaptureService.kt").read_text(encoding="utf-8")
 SHOT = (GESTURE / "GestureScreenshot.kt").read_text(encoding="utf-8")
 DETECTOR = (GESTURE / "GestureHandDetector.kt").read_text(encoding="utf-8")
 YUV = (GESTURE / "GestureYuv.kt").read_text(encoding="utf-8")
-OVERLAY = (GESTURE / "GestureOverlay.kt").read_text(encoding="utf-8")
+RGBA = (GESTURE / "GestureRgba.kt").read_text(encoding="utf-8")
 
 
-def test_manifest_declares_camera_fgs_and_overlay_permission():
+def test_manifest_declares_camera_fgs_and_permissions():
+    # SYSTEM_ALERT_WINDOW 保留给既有自动记账悬浮回执通道；手势模块自身不得再显示悬浮窗
     for perm in ("CAMERA", "FOREGROUND_SERVICE_CAMERA", "CHANGE_WIFI_MULTICAST_STATE",
                  "SYSTEM_ALERT_WINDOW"):
         assert f'android.permission.{perm}"' in MANIFEST, perm
@@ -53,21 +56,29 @@ def test_camera_fgs_screen_cycle_and_lifecycle():
     assert "Intent.ACTION_SCREEN_OFF" in SERVICE and "Intent.ACTION_SCREEN_ON" in SERVICE
     assert "screenUsable()" in SERVICE and "isKeyguardLocked" in SERVICE
     assert "Intent.ACTION_USER_PRESENT" in SERVICE
-    assert "GestureOverlay(this)" in SERVICE and "overlay?.dismiss()" in SERVICE
+    assert "GestureOverlay" not in SERVICE
+    assert "TYPE_APPLICATION_OVERLAY" not in SERVICE
     assert "WAKE_LOCK" not in SERVICE
     assert "MediaProjection" not in SERVICE and "MediaProjection" not in SHOT
-    assert "TYPE_APPLICATION_OVERLAY" in OVERLAY
 
 
 def test_screenshot_bridge_and_hardware_buffer_close():
     assert "AutoBookService.activeScreenshotService" in SHOT
+    assert "performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)" in SHOT
     assert "takeScreenshot(" in SHOT
     assert "Bitmap.wrapHardwareBuffer(" in SHOT
     assert "buffer.close()" in SHOT
+    assert "requestNativeScreenshot" in SERVICE
     assert "activeScreenshotService = this" in (ROOT / "app/app/src/main/java/com/example/butler/autobook/AutoBookService.kt").read_text(encoding="utf-8")
 
 
-def test_detector_and_state_machine():
+def test_rgba_channel_order_debug_frame_and_state_machine():
+    """RGBA_8888 必须逐像素重排为 ARGB_8888，禁止 asIntBuffer 直读。"""
+    assert "fun rgbaToArgb(" in RGBA
+    assert "(a shl 24) or (r shl 16) or (g shl 8) or b" in RGBA
+    assert "GestureRgba.rgbaToArgb(" in DETECTOR
+    assert "asIntBuffer()" not in DETECTOR
+    assert "debug saved=" in DETECTOR and "debug avgRGB=" in DETECTOR
     assert "HandLandmarker.createFromOptions" in DETECTOR
     assert "GestureRule.classify(" in DETECTOR
     assert "FIST_MAX_RATIO" in PROTOCOL and "OPEN_MIN_RATIO" in PROTOCOL
@@ -136,3 +147,12 @@ def test_settings_switch_reads_actual_service_state():
     assert "getRunningServices" in SERVICE
     assert "GestureCaptureService.isRunning" not in SETTINGS
     assert "GestureCaptureService.isActuallyRunning(context)" in SETTINGS
+    assert "悬浮窗" not in SETTINGS and "ACTION_MANAGE_OVERLAY_PERMISSION" not in SETTINGS
+
+
+def test_fault_injection_silent_capture_or_swapped_channels_rejected():
+    """故障注入：退回静默截图或 asIntBuffer 直读必须红灯。"""
+    assert "requestNativeScreenshot" in SERVICE
+    assert "GLOBAL_ACTION_TAKE_SCREENSHOT" in SHOT
+    assert "asIntBuffer()" not in DETECTOR and "asIntBuffer()" not in RGBA
+    assert "0xFFC86432" in (ROOT / "app/app/src/test/java/com/example/butler/gesture/GestureRgbaTest.kt").read_text(encoding="utf-8")

@@ -49,7 +49,6 @@ class GestureCaptureService : Service(), LifecycleOwner {
     @Volatile private var running = false
     private var detector: GestureHandDetector? = null
     private var sender: GestureDropSender? = null
-    private var overlay: GestureOverlay? = null
     private var provider: ProcessCameraProvider? = null
     private var analysis: ImageAnalysis? = null
     @Volatile private var cameraAttached = false
@@ -60,14 +59,8 @@ class GestureCaptureService : Service(), LifecycleOwner {
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> main.post {
-                    detachCamera()
-                    overlay?.setStatus("息屏已暂停")
-                }
-                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> main.post {
-                    overlay?.setStatus("握拳截图 · 张手投送")
-                    attachCamera()
-                }
+                Intent.ACTION_SCREEN_OFF -> main.post { detachCamera() }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> main.post { attachCamera() }
             }
         }
     }
@@ -100,7 +93,6 @@ class GestureCaptureService : Service(), LifecycleOwner {
             return
         }
         sender = GestureDropSender(this).also { it.start() }
-        overlay = GestureOverlay(this) { stopSelf() }.also { it.show() }
         registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
@@ -132,8 +124,6 @@ class GestureCaptureService : Service(), LifecycleOwner {
         main.removeCallbacks(selfCheck)
         runCatching { unregisterReceiver(screenReceiver) }
         detachCamera()
-        overlay?.dismiss()
-        overlay = null
         sender?.stop()
         sender = null
         val d = detector
@@ -241,18 +231,20 @@ class GestureCaptureService : Service(), LifecycleOwner {
     private fun onCapture() {
         Log.i(TAG, "onCapture")
         if (!screenUsable()) return
-        overlay?.setStatus("握拳截图中…")
-        GestureScreenshot.capture(this) { ok ->
-            if (ok) {
-                scope.launch {
-                    val png = GestureScreenshot.latest(this@GestureCaptureService)
-                    if (png != null) {
-                        sender?.offer(png)
-                        overlay?.setStatus("已截图 · 等待张手投送")
+        main.post {
+            GestureScreenshot.requestNativeScreenshot { ok ->
+                if (!ok) Log.w(TAG, "native screenshot rejected")
+                GestureScreenshot.capture(this) { captured ->
+                    if (captured) {
+                        scope.launch {
+                            val png = GestureScreenshot.latest(this@GestureCaptureService)
+                            if (png != null) sender?.offer(png)
+                            else Log.w(TAG, "captured png missing")
+                        }
+                    } else {
+                        Log.w(TAG, "capture png failed")
                     }
                 }
-            } else {
-                overlay?.setStatus("截图失败，请重试")
             }
         }
     }
@@ -261,16 +253,11 @@ class GestureCaptureService : Service(), LifecycleOwner {
         Log.i(TAG, "onSend")
         val png = GestureScreenshot.latest(this)
         if (png == null) {
-            overlay?.setStatus("无缓存截图")
+            Log.w(TAG, "no cached screenshot")
             return
         }
-        scope.launch {
-            sender?.release()
-            overlay?.setStatus("已投送 · ${senderIdShort()}")
-        }
+        scope.launch { sender?.release() }
     }
-
-    private fun senderIdShort() = sender?.senderId ?: "------"
 
     companion object {
         private const val TAG = "GestureCapture"

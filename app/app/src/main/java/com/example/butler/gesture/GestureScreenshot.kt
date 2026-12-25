@@ -38,6 +38,21 @@ object GestureScreenshot {
         cacheFile(context).delete()
     }
 
+    /** 触发系统原生截屏动效（API 31+）；系统自行落盘，无额外权限弹窗。 */
+    fun requestNativeScreenshot(onResult: (Boolean) -> Unit) {
+        val service = AutoBookService.activeScreenshotService
+        if (service == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            Log.w(TAG, "native screenshot unavailable service=${service != null} sdk=${Build.VERSION.SDK_INT}")
+            onResult(false)
+            return
+        }
+        val ok = runCatching {
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
+        }.onFailure { Log.w(TAG, "performGlobalAction failed: ${it.message}") }.getOrDefault(false)
+        Log.i(TAG, "native screenshot action=$ok")
+        onResult(ok)
+    }
+
     fun capture(context: Context, onDone: (Boolean) -> Unit) {
         val service = AutoBookService.activeScreenshotService
         if (service == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

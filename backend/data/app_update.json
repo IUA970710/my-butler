@@ -1,8 +1,8 @@
 {
-  "versionCode": 223,
-  "versionName": "0.5.02",
+  "versionCode": 224,
+  "versionName": "0.5.03",
   "asset": "haodong.apk",
-  "sha256": "0360d9e93f33bf04122bf1c4f034117e0b242c28553b5020df0a1a735604dce4",
+  "sha256": "a431c0929b4813243876945e6d783bf619b154117f498b100b38f0599a1389e1",
   "size": 28396655,
-  "notes": "修复抖音支付壳包残留旧窗口盖住当前订单页，确保按铁律读当前焦点窗口并在树<3行时降级OCR"
+  "notes": "焦点同包窗口 root 为空时不回退残留旧页，直接让 OCR 兜底；加焦点窗口诊断轨迹"
 }

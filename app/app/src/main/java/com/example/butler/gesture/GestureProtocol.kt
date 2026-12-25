@@ -165,7 +165,6 @@ class GestureStateMachine(
             latched = true
             latchedGesture = gesture
             candidate = Gesture.NONE
-            cooldownUntilMs = nowMs + cooldownMs
             lastEvent = if (gesture == Gesture.FIST) GestureEvent.CAPTURE else GestureEvent.SEND
             if (lastEvent == GestureEvent.CAPTURE) {
                 lastCaptureAtMs = nowMs

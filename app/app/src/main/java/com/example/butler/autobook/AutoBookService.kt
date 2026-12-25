@@ -293,7 +293,11 @@ class AutoBookService : AccessibilityService() {
             type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             type != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
         val pkg = event.packageName?.toString().orEmpty()
-        foregroundPackage = pkg.ifBlank { null }
+        // 只读前台包名桥接：仅窗口状态切换且非噪声包才更新，避免 SystemUI/输入法事件覆盖真实前台
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg.isNotBlank() &&
+            !AutoBookWindowGate.isNoisePackage(pkg)) {
+            foregroundPackage = pkg
+        }
         val enabled = AutoBookStore.isEnabled(this)
         val cfg = AutoBookStore.config(this)
         // 入口留轨迹：即使总开关关 / 不在白名单 / 噪声包，也能一眼看出系统是否真的派发了事件。

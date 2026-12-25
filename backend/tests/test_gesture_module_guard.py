@@ -136,7 +136,9 @@ def test_privacy_gate_and_sensitive_foreground_pause():
     assert "sensitiveForegroundPackagesAreBlocked" in PRIVACY_TEST
     assert "ordinaryAndOwnPackagesAreAllowed" in PRIVACY_TEST
     assert "@Volatile var foregroundPackage: String? = null" in AUTOBOOK
-    assert "foregroundPackage = pkg.ifBlank { null }" in AUTOBOOK
+    assert "type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED" in AUTOBOOK
+    assert "!AutoBookWindowGate.isNoisePackage(pkg)" in AUTOBOOK
+    assert "foregroundPackage = pkg" in AUTOBOOK
     assert "foregroundPackage = null" in AUTOBOOK
     assert "GesturePrivacy.isSensitivePackage(pkg)" in SERVICE
     assert "gestureAllowed()" in SERVICE

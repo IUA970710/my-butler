@@ -1,8 +1,8 @@
 {
-  "versionCode": 220,
-  "versionName": "0.4.99",
+  "versionCode": 221,
+  "versionName": "0.5.00",
   "asset": "haodong.apk",
-  "sha256": "b114b309e35bba22cf0a0929f0339d12268a3b5c99404d6675c43f23881951cc",
+  "sha256": "391cb24df2e1fec605f1f45356f74b09b20d612202303c93ebbfe757ed147757",
   "size": 28380271,
-  "notes": "修复京东营销页 ¥24.15万抽¥888 误记收入、浏览商家页污染历史流水店名、美团骑手状态误当菜品"
+  "notes": "修复抖音月付支付成功页所在独立壳包 com.larus.nova 未进规则与OCR白名单导致不落账；既有用户一次性迁移补包"
 }

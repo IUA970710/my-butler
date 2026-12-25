@@ -1,8 +1,8 @@
 {
-  "versionCode": 232,
-  "versionName": "0.5.11",
+  "versionCode": 233,
+  "versionName": "0.5.12",
   "asset": "haodong.apk",
-  "sha256": "c59385dae791c8c78993c4bcf6ed4d63347bb0dc750f4659281d415862b68fa3",
+  "sha256": "48dccb2188ae0cdded89fe85b24938c8063cd370cb40a336f3624ab257049cf3",
   "size": 50696829,
-  "notes": "新增独立模块：握拳截图、张手投送本机PC，GrabDrop v1.0 协议"
+  "notes": "拦截导航地图卡片文案混入店名/菜品，树侧已确认ETA优先并纠正同单2分钟内OCR噪声"
 }

@@ -198,6 +198,7 @@ def test_settings_switch_reads_actual_service_state():
     assert "GestureCaptureService.isRunning" not in SETTINGS
     assert "GestureCaptureService.isActuallyRunning(context)" in SETTINGS
     assert "悬浮窗" not in SETTINGS and "ACTION_MANAGE_OVERLAY_PERMISSION" not in SETTINGS
+    assert "握拳保持 220ms" in SETTINGS and "张手保持 220ms" in SETTINGS
 
 
 def test_fault_injection_silent_capture_or_swapped_channels_rejected():

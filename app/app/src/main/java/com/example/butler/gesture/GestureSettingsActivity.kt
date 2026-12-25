@@ -134,8 +134,8 @@ private fun GestureSettingsScreen(
 
         Text("操作方式", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
         Spacer(Modifier.height(6.dp))
-        Text("握拳保持 300ms → 系统原生截屏动效并发布一次性 token offer", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-        Text("张手保持 300ms → 广播 SCREENSHOT_RELEASE，PC 凭 token 取图落盘", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+        Text("握拳保持 220ms → 系统原生截屏动效并发布一次性 token offer", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+        Text("张手保持 220ms → 广播 SCREENSHOT_RELEASE，PC 凭 token 取图落盘", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
         Text("触发后冷却 1.0s；支付/银行/聊天/密码/系统设置前台自动暂停；通知栏可一键停止监听", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
         Text("PC 协议：239.255.77.88:9877 / 255.255.255.255:9877，3s 心跳，TCP GET <token> → 4 字节大端长度 + JPEG",

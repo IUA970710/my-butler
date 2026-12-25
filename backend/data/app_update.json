@@ -1,8 +1,8 @@
 {
-  "versionCode": 222,
-  "versionName": "0.5.01",
+  "versionCode": 223,
+  "versionName": "0.5.02",
   "asset": "haodong.apk",
-  "sha256": "ba021f9748a831419eaa9ff035a1a4f093d3f79b56d0f4ad64f5583918d601bb",
-  "size": 28380271,
-  "notes": "新增通用购买成功结果信号，按无障碍树 content-desc 实付金额落账，不误抓推荐价；铁律：无障碍树优先，拿不到才 OCR"
+  "sha256": "0360d9e93f33bf04122bf1c4f034117e0b242c28553b5020df0a1a735604dce4",
+  "size": 28396655,
+  "notes": "修复抖音支付壳包残留旧窗口盖住当前订单页，确保按铁律读当前焦点窗口并在树<3行时降级OCR"
 }

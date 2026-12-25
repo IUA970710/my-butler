@@ -582,3 +582,10 @@ def test_accessibility_tree_first_ocr_only_fallback_is_iron_rule():
     assert ocr_at < tree_at, "OCR 必须在无障碍树解析之后才触发"
     assert 'captureLines.size < 3' in svc
     assert '仅当无障碍树读不到文本（<3 行）才走截图 OCR' in ocr
+
+
+def test_purchase_success_tree_signal_and_strong_pay_amount():
+    """电商「购买成功」结果页必须按无障碍树实付金额落账，不被推荐价碎片干扰。"""
+    rules = _s(AB / "AutoBookRules.kt")
+    assert '"购买成功"' in rules
+    assert 'CHANNEL_PAY_AMOUNT_RX' in rules

@@ -867,4 +867,23 @@ class AutoBookRulesTest {
         assertEquals("抖音月付", tx.fromAccount)
         assertEquals(listOf(BalanceDelta("抖音月付", -38.90)), tx.deltas)
     }
+
+    @Test
+    fun ecommercePurchaseSuccessTreeParsesExactPayAmountNotRecommendationPrices() {
+        // 真机无障碍树 content-desc 结构：顶部「确认收货后抖音月付付款¥18.81」+「购买成功」，
+        // 下方为商品推荐价碎片（¥6.9 / ¥0.5 / ¥9.8 / ¥16.8），绝不能误抓推荐价。
+        val lines = listOf(
+            "确认收货后抖音月付付款¥18.81", "购买成功",
+            "¥", "6", ".9", "大促价", "¥", "0", ".5", "券后价",
+            "¥", "9", ".8", "券后价", "¥", "16", ".8"
+        )
+        val refs = accounts + AccountRef("抖音月付", -300.0, "信用账户（负债）")
+        val r = AutoBookRules.analyze(lines, "com.larus.nova", refs)
+        assertTrue("reason=${r.reason}", r.ok)
+        val tx = r.txn!!
+        assertEquals(TxKind.EXPENSE, tx.kind)
+        assertEquals(18.81, tx.amount, 0.001)
+        assertEquals("抖音月付", tx.fromAccount)
+        assertEquals(listOf(BalanceDelta("抖音月付", -18.81)), tx.deltas)
+    }
 }

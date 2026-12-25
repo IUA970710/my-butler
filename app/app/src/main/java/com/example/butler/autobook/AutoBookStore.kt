@@ -31,6 +31,7 @@ object AutoBookStore {
     private const val KEY_SNAPSHOT_MIGRATED = "snapshot_migrated_v2"
     private const val KEY_SNAPSHOT_MIGRATED_V3 = "snapshot_migrated_v3"
     private const val KEY_SNAPSHOT_MIGRATED_V4 = "snapshot_migrated_v4"
+    private const val KEY_SNAPSHOT_MIGRATED_V5 = "snapshot_migrated_v5"
     private const val KEY_REVISION = "revision"
     private const val KEY_SERVICE_UP = "service_up"
     private const val KEY_TRACE = "trace"
@@ -60,13 +61,15 @@ object AutoBookStore {
         // 只做一次，用户仍可自行移除；v2 迁移标志已存在的用户也补一次，避免白名单被清窄后静默。
         val needV3 = !p.getBoolean(KEY_SNAPSHOT_MIGRATED_V3, false)
         val needV4 = !p.getBoolean(KEY_SNAPSHOT_MIGRATED_V4, false)
-        if (!p.getBoolean(KEY_SNAPSHOT_MIGRATED, false) || needV3 || needV4) {
-            pkgs = pkgs + AutoBookSnapshot.RULES.map { it.packageName } + "com.boc"
+        val needV5 = !p.getBoolean(KEY_SNAPSHOT_MIGRATED_V5, false)
+        if (!p.getBoolean(KEY_SNAPSHOT_MIGRATED, false) || needV3 || needV4 || needV5) {
+            pkgs = pkgs + AutoBookSnapshot.RULES.map { it.packageName } + "com.boc" + "com.larus.nova"
             prefs(ctx).edit()
                 .putString(KEY_PACKAGES, pkgs.joinToString(RS) { enc(it) })
                 .putBoolean(KEY_SNAPSHOT_MIGRATED, true)
                 .putBoolean(KEY_SNAPSHOT_MIGRATED_V3, true)
-                .putBoolean(KEY_SNAPSHOT_MIGRATED_V4, true).apply()
+                .putBoolean(KEY_SNAPSHOT_MIGRATED_V4, true)
+                .putBoolean(KEY_SNAPSHOT_MIGRATED_V5, true).apply()
         }
         return AutoBookConfig(
             enabled = p.getBoolean(KEY_ENABLED, false),

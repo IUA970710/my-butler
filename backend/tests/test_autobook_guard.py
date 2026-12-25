@@ -558,3 +558,13 @@ def test_merchant_backfill_requires_fresh_same_screen_evidence():
     assert 'val jdFood = hit != null || joined.contains("打包费")' in eta
     assert 'joined.contains("外卖")' not in eta
     assert '"骑手正赶往商家"' in eta and '"骑手", "赶往"' in eta
+
+
+def test_douyin_pay_real_package_in_rules_ocr_and_whitelist_migration():
+    """真机抖音月付支付壳包 com.larus.nova 必须进规则、OCR 白名单与既有用户迁移。"""
+    rules = _s(AB / "AutoBookRules.kt")
+    ocr = _s(AB / "AutoBookOcr.kt")
+    store = _s(AB / "AutoBookStore.kt")
+    assert 'AppProfile("com.larus.nova", "抖音"' in rules
+    assert '"com.larus.nova"' in ocr
+    assert '"com.larus.nova"' in store and 'KEY_SNAPSHOT_MIGRATED_V5' in store

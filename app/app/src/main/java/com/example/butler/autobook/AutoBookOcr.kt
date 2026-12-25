@@ -33,7 +33,7 @@ object AutoBookOcr {
         JD_PKG, "com.jd.jdtakeout",
         "com.sankuai.meituan.takeoutnew", "com.meituan.waimai", "com.sankuai.meituan",
         "me.ele", "com.ele.me",
-        "com.tencent.mm", "com.xunmeng.pinduoduo"
+        "com.tencent.mm", "com.xunmeng.pinduoduo", "com.larus.nova"
     )
 
     private const val MIN_GAP_MS = 2000L

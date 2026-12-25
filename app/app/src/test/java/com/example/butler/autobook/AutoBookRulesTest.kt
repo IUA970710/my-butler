@@ -852,4 +852,19 @@ class AutoBookRulesTest {
         val r = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts)
         assertFalse("reason=${r.reason}", r.ok)
     }
+
+    @Test
+    fun douyinPayRealPackageParsesAsExpenseWithMonthPayAccount() {
+        val lines = listOf(
+            "支付成功", "实付 ¥38.90", "抖音月付", "示例商品"
+        )
+        val refs = accounts + AccountRef("抖音月付", -300.0, "信用账户（负债）")
+        val r = AutoBookRules.analyze(lines, "com.larus.nova", refs)
+        assertTrue("reason=${r.reason}", r.ok)
+        val tx = r.txn!!
+        assertEquals(TxKind.EXPENSE, tx.kind)
+        assertEquals(38.90, tx.amount, 0.001)
+        assertEquals("抖音月付", tx.fromAccount)
+        assertEquals(listOf(BalanceDelta("抖音月付", -38.90)), tx.deltas)
+    }
 }

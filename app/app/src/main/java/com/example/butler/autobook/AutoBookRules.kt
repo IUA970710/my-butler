@@ -72,6 +72,8 @@ object AutoBookRules {
         // 真机拼多多包名是 com.xunmeng.pinduoduo；旧值 com.pinduoduo 会导致整条链路被 profileFor 拒绝。
         AppProfile("com.xunmeng.pinduoduo", "拼多多", listOf("支付成功", "订单支付成功", "交易成功")),
         AppProfile("com.ss.android.ugc.aweme", "抖音", listOf("支付成功", "订单支付成功", "交易成功", "退款成功")),
+        // 真机取证：抖音月付支付成功页在独立壳包 com.larus.nova（白名单外则整链不触发）。
+        AppProfile("com.larus.nova", "抖音", listOf("支付成功", "订单支付成功", "交易成功", "退款成功")),
         AppProfile("com.taobao.taobao", "淘宝", listOf("支付成功", "订单支付成功", "交易成功", "退款成功")),
         AppProfile("com.alibaba.wireless", "阿里", listOf("支付成功", "交易成功", "退款成功")),
         AppProfile("com.dianping.v1", "大众点评", listOf("支付成功", "订单已支付", "交易成功")),

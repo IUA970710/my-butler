@@ -68,14 +68,22 @@ object AutoBookOcrPost {
     fun dropImagePromo(lines: List<String>): List<String> =
         lines.filterNot { IMAGE_PROMO.containsMatchIn(it) || isPromoSlogan(it) }
 
-    /** 历史流水迁移：剥离「店名 · 菜品、宣传口号」里混入的图片口号，保留店名与真实菜品。 */
+    /** 店名尾部与菜品尾部粘连时的烹饪动词（仅折叠重复菜名尾段，不写死具体商家）。 */
+    private val COOK_TAIL = Regex("""(?:炒|煮|拌|蒸|煎|烤)(?:米粉|面|饭|菜|饼|粥|粉)$""")
+
+    /** 历史流水迁移：剥离「店名 · 菜品、宣传口号」里混入的图片口号、门店括号与粘连菜名，保留店名与真实菜品。 */
     fun stripImageSlogansFromMerchant(merchant: String): String {
         val sep = " · "
         val i = merchant.indexOf(sep)
         if (i < 0) return merchant
-        val shop = merchant.substring(0, i).replace(Regex("""[（(][^）)]*[）)]"""), "").trim()
+        var shop = merchant.substring(0, i).replace(Regex("""[（(][^）)]*[）)]?"""), "").trim()
         val keep = merchant.substring(i + sep.length).split("、")
             .filterNot { isPromoSlogan(it.trim()) || IMAGE_PROMO.containsMatchIn(it) }
+        // 页面把菜品尾段粘到店名后（如「XX炒米粉」+「麻辣香锅炒米粉」）：折叠掉重复的烹饪动词。
+        val tail = COOK_TAIL.find(shop)?.value
+        if (tail != null && keep.any { it.endsWith(tail) }) {
+            shop = shop.dropLast(tail.length) + tail.drop(1)
+        }
         return if (keep.isEmpty()) shop else shop + sep + keep.joinToString("、")
     }
 

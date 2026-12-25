@@ -660,7 +660,9 @@ def test_ocr_never_admits_text_baked_into_delivery_images():
     assert 'AutoBookOcrPost.isPromoSlogan(s)' in eta
     assert 'MAX_JD_DISH_LEN = 8' in eta, '菜品名超过 8 字一律拒绝，防止图片文案混入'
     assert '店铺名后括号内的门店地址/分店信息对记账无意义，一律剥离。' in eta
-    assert 'replace(Regex("""[（(][^）)]*[）)]"""), "").trim()' in post
+    assert 'replace(Regex("""[（(][^）)]*[）)]?"""), "").trim()' in post
+    assert 'replace(Regex("""[（(][^）)]*[）)]?"""), "").trim()' in eta
+    assert 'COOK_TAIL' in post, '店名尾部粘上菜品尾段时折叠烹饪动词，不写死具体商家'
     test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookOcrPostTest.kt")
     assert 'imageTextInsidePictureNeverEntersOcrEvidence' in test
     eta_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")

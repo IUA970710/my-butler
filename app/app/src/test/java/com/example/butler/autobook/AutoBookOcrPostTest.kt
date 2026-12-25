@@ -53,9 +53,16 @@ class AutoBookOcrPostTest {
             AutoBookOcrPost.dropImagePromo(listOf("支付成功", "白条付款¥16.08", "到手价¥244", "买贵双倍赔包邮"))
         )
         assertEquals(
-            "示例炒米粉 · 麻辣香锅炒米粉",
+            "示例米粉 · 麻辣香锅炒米粉",
             AutoBookOcrPost.stripImageSlogansFromMerchant(
                 "示例炒米粉(示例广场店) · 麻辣香锅炒米粉、鹽得香、鮮香庭辣"
+            )
+        )
+        // OCR 常把店名后括号截断为未闭合形式；店名尾部粘上菜名尾段时也要折叠回纯店名。
+        assertEquals(
+            "示例米粉 · 麻辣香锅炒米粉",
+            AutoBookOcrPost.stripImageSlogansFromMerchant(
+                "示例炒米粉(示例广场... · 麻辣香锅炒米粉、鹽得香、鮮香庭辣"
             )
         )
     }

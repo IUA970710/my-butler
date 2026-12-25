@@ -249,7 +249,7 @@ object AutoBookDeliveryEta {
         // OCR 偶发把店名左侧的「外卖」小标签并成首字（如读成「到」），去掉后再保留完整店名。
         if (s.length >= 5 && s.startsWith("到") && s.contains("店")) s = s.substring(1).trim()
         // 店铺名后括号内的门店地址/分店信息对记账无意义，一律剥离。
-        s = s.replace(Regex("""[（(][^）)]*[）)]"""), "").trim()
+        s = s.replace(Regex("""[（(][^）)]*[）)]?"""), "").trim()
         s = s.replace(Regex("""\s*·\s*"""), "·")
         return s
     }

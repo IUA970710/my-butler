@@ -1,8 +1,8 @@
 {
-  "versionCode": 247,
-  "versionName": "0.5.26",
+  "versionCode": 248,
+  "versionName": "0.5.27",
   "asset": "haodong.apk",
-  "sha256": "d84822e914f101b97cf5ea299a1f72f09ef3768c8e2042d659cc625475bae87d",
-  "size": 50730446,
-  "notes": "v247: 第一轮代码审查与安全加固——OCR卡死/AutoBook落账撤销幂等前滚/CloudTask互斥回滚/CloudSync空列表误判/Android15 FGS超时/精确闹钟重排；通知原子写不覆盖、禁备份与明文、签名口令移出源码；发布先资产后清单；backend 1506 + Kotlin 224 全绿"
+  "sha256": "d133f329da44d0902f1d0a39d43cf023cb3b9dcdbc21ca1f5812d99ae3b9965a",
+  "size": 45878029,
+  "notes": "v248: 安全加固——APK零内嵌凭据（公开匿名只读+本机PAT仅写操作）；网络轮换新签名密钥并转release正式分发（debuggable=false）；设置-本机新增云端写入凭据录入；OCR/自动记账/手势功能保持"
 }

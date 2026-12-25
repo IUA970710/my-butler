@@ -361,6 +361,17 @@ class AutoBookService : AccessibilityService() {
         active: AccessibilityNodeInfo? = null
     ): AccessibilityNodeInfo? {
         if (Build.VERSION.SDK_INT >= 33) clearCache()
+        // 同 App 可能同时保留多个 Activity 窗口（如抖音支付壳包：旧支付结果页 + 新订单页）。
+        // 当前焦点窗口才是用户正在看的页面；按「文本最多」选会被残留旧页盖住，导致订单页被误判为支付页。
+        val focusedRoot = try {
+            windows?.firstOrNull { w ->
+                try { w.isFocused && w.type == AccessibilityWindowInfo.TYPE_APPLICATION } catch (_: Exception) { false }
+            }?.root
+        } catch (_: Exception) { null }
+        if (focusedRoot != null) {
+            val fp = try { focusedRoot.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+            if (AutoBookWindowGate.sameApp(pkg, fp)) return focusedRoot
+        }
         val candidates = ArrayList<AccessibilityNodeInfo>(5)
         val ws = try { windows } catch (_: Exception) { null }
         if (!ws.isNullOrEmpty()) {

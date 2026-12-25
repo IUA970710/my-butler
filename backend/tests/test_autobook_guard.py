@@ -602,3 +602,10 @@ def test_no_ocr_bypass_path_anywhere_in_autobook():
     svc = files["AutoBookService.kt"]
     assert svc.count("AutoBookOcr.request(") == 1
     assert svc.index("val captureLines = try { collectLines(root) }") < svc.index("captureLines.size < 3")
+
+
+def test_focused_window_beats_stale_same_app_window():
+    """同 App 多窗口并存时（如抖音支付壳包），必须优先当前焦点窗口，不被残留旧页文本盖住。"""
+    svc = _s(AB / "AutoBookService.kt")
+    assert 'focusedRoot' in svc and 'w.isFocused' in svc
+    assert 'if (AutoBookWindowGate.sameApp(pkg, fp)) return focusedRoot' in svc

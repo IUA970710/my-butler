@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.butler"
         minSdk = 24
         targetSdk = 35
-        versionCode = 224
-        versionName = "0.5.03"
+        versionCode = 225
+        versionName = "0.5.04"
         // 离线中文 OCR 原生库按 ABI 打包；本项目真机为 arm64，只保留 arm64-v8a，避免 APK 多出 28MB 无用 ABI。
         ndk { abiFilters += "arm64-v8a" }
         // GitHub 只读 token 与仓库，构建时由 CI 从 Secret 注入；默认空，APP 内可手动配置

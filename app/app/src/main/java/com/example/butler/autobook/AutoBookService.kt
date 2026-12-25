@@ -436,6 +436,10 @@ class AutoBookService : AccessibilityService() {
                 return@execute
             }
             val lines = captureLines.map { it.text }
+            // 订单详情页顶部有效区诊断（不上传，仅本机轨迹）：用于通用阶段2回填取证。
+            if (lines.any { it.contains("待发货") || it.contains("订单详情") || it.contains("查看订单") }) {
+                trace("订单页树", lines.take(16).joinToString(" | ").take(120))
+            }
             val signature = AutoBookRules.evidenceOf(lines).hashCode().toString()
             // 防重复落账按「是否仍停在同一结果页」判定，不按金额/当日一刀切：
             // 同一支付页长时间停留，签名不变就不再重复解析；离开页面后清空记忆，

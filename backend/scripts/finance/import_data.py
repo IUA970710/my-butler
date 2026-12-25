@@ -134,10 +134,11 @@ def read_2026(path):
         # 再在 main() 里叠加 2025 末锚点，拼成连续的投资以来总收益曲线。
         'series_profit_this_year': [round(v - initial, 2) for v in total],
         'accounts': accounts,
-        'profit_this_year': _num(ws.cell(8, 5).value),      # -13720.84
-        'profit_lifetime': _num(ws.cell(6, 1).value),       # 48215.63
-        'initial_capital': initial,                          # 287654.31
-        'expense_2026_plan': _num(ws.cell(17, 5).value),    # 70500
+        # 公开仓库内不写真实财务数值注释，避免把用户账本带入源码。
+        'profit_this_year': _num(ws.cell(8, 5).value),
+        'profit_lifetime': _num(ws.cell(6, 1).value),
+        'initial_capital': initial,
+        'expense_2026_plan': _num(ws.cell(17, 5).value),
     }
 
 

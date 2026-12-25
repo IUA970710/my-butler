@@ -23,11 +23,9 @@ object GestureRule {
     const val OPEN_MIN_RATIO = 1.30f
     const val OPEN_HARD_MIN_RATIO = 1.22f
     private const val MIN_PALM = 0.02f
-    private const val TOO_CLOSE_PALM = 0.62f
-    private const val TOO_CLOSE_MIN_EDGE = 0.02f
 
-    /** 近距尺度门控：手掌过大或关键点贴边时 BlazePalm 224×224 ROI 外推不可信。 */
-    data class HandScale(val palm: Float, val minEdge: Float, val tooClose: Boolean)
+    /** 近距尺度诊断：仅回报 palm/minEdge，不再阻塞清晰手势（对齐 GrabDrop）。 */
+    data class HandScale(val palm: Float, val minEdge: Float, val tooClose: Boolean = false)
 
     fun handScale(points: List<Pair<Float, Float>>): HandScale {
         if (points.size < 21) return HandScale(0f, 1f, false)
@@ -36,7 +34,7 @@ object GestureRule {
         for (p in points) {
             minEdge = minOf(minEdge, p.first, 1f - p.first, p.second, 1f - p.second)
         }
-        return HandScale(palm, minEdge, palm > TOO_CLOSE_PALM || minEdge < TOO_CLOSE_MIN_EDGE)
+        return HandScale(palm, minEdge, false)
     }
 
     /** 四指「指尖到腕 / 掌指到腕」距离比；供判定与真机诊断日志共用。 */
@@ -53,7 +51,7 @@ object GestureRule {
         if (points.size < 21) return Gesture.NONE
         val wrist = points[WRIST]
         val palm = dist(wrist, points[9])
-        if (palm < MIN_PALM || handScale(points).tooClose) return Gesture.NONE
+        if (palm < MIN_PALM) return Gesture.NONE
         val rs = ratios(points)
         if (rs.size != 4 || rs.any { it.isNaN() }) return Gesture.NONE
         // 3/4 多数决 + 滞回：容忍单指过渡态，但任一指越过硬边界即不判，避免半张手误触

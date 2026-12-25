@@ -57,7 +57,6 @@ class GestureCaptureService : Service(), LifecycleOwner {
     @Volatile private var cameraAttached = false
     @Volatile private var lastFrameMs = 0L
     private var handSeenMs = 0L
-    private var tooCloseSinceMs = 0L
     private var lastStateLogMs = 0L
 
     private val screenReceiver = object : BroadcastReceiver() {
@@ -210,7 +209,6 @@ class GestureCaptureService : Service(), LifecycleOwner {
         state.reset()
         lastFrameMs = 0L
         handSeenMs = 0L
-        tooCloseSinceMs = 0L
         Log.d(TAG, "camera detached")
     }
 
@@ -241,16 +239,8 @@ class GestureCaptureService : Service(), LifecycleOwner {
             if (now - lastFrameMs < interval) return
             lastFrameMs = now
             val detection = d.detectDetailed(image, SystemClock.uptimeMillis())
-            val event = if (detection.tooClose) {
-                // 近距尺度门控：120ms 容忍窗口内不清空 candidate，超时才按 NONE 重置
-                if (tooCloseSinceMs == 0L) tooCloseSinceMs = now
-                if (now - tooCloseSinceMs >= TOO_CLOSE_TOLERANCE_MS) state.onFrame(Gesture.NONE, now)
-                else GestureEvent.NONE
-            } else {
-                tooCloseSinceMs = 0L
-                if (detection.hasHand) handSeenMs = now
-                state.onFrame(detection.gesture, now)
-            }
+            if (detection.hasHand) handSeenMs = now
+            val event = state.onFrame(detection.gesture, now)
             if (now - lastStateLogMs >= 500L) {
                 lastStateLogMs = now
                 Log.d(TAG, state.debugState(now))
@@ -311,7 +301,6 @@ class GestureCaptureService : Service(), LifecycleOwner {
         private const val NOTIFICATION_ID = 2002
         private const val SELF_CHECK_INTERVAL_MS = 5_000L
         private const val FRAME_STALE_MS = 3_000L
-        private const val TOO_CLOSE_TOLERANCE_MS = 120L
         private const val PREFS = "hengxu_gesture"
         private const val KEY_ENABLED = "listener_enabled"
         const val ACTION_STOP = "com.example.butler.gesture.STOP"

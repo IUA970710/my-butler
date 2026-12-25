@@ -183,26 +183,30 @@ class GestureProtocolTest {
     }
 
     @Test
-    fun nearDistanceScaleGateBlocksExtrapolatedLandmarks() {
-        val normal = GestureRule.handScale(landmarksByRatios(listOf(1.35f, 1.40f, 1.38f, 1.42f)))
-        assertFalse(normal.tooClose)
-        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(landmarksByRatios(listOf(1.35f, 1.40f, 1.38f, 1.42f))))
+    fun nearDistanceDoesNotBlockClearGestures() {
+        // v243：真机 21:31:35 握拳 minEdge=-0.032、21:31:38 张手 minEdge=-0.034；
+        // 门控曾吞掉 25/25 清晰手势帧（首抓延迟 1.04s + 投放失败），对齐 GrabDrop 不再阻塞
+        val fist = landmarksByRatios(listOf(1.020f, 0.995f, 0.955f, 0.947f)).toMutableList()
+        fist[1] = -0.032f to 0.30f // 非特征点出画，minEdge=-0.032，四指 ratios 保持真机值
+        assertEquals(-0.032f, GestureRule.handScale(fist).minEdge, 1e-6f)
+        assertFalse(GestureRule.handScale(fist).tooClose)
+        assertEquals(Gesture.FIST, GestureRule.classify(fist))
 
-        val tooBig = MutableList(21) { 0.5f to 0.5f }
-        tooBig[0] = 0.5f to 0.99f
-        tooBig[9] = 0.5f to 0.30f // palm = 0.69 > 0.62（极端近距兜底）
+        val open = landmarksByRatios(listOf(1.855f, 1.900f, 1.907f, 1.868f)).toMutableList()
+        open[1] = -0.034f to 0.30f
+        assertFalse(GestureRule.handScale(open).tooClose)
+        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(open))
+
+        val extreme = MutableList(21) { 0.5f to 0.5f }
+        extreme[0] = 0.5f to 0.99f
+        extreme[9] = 0.5f to 0.30f // palm = 0.69
         for (i in 0..3) {
-            tooBig[intArrayOf(5, 9, 13, 17)[i]] = 0.5f to 0.30f
-            tooBig[intArrayOf(8, 12, 16, 20)[i]] = 0.5f to 0.10f
+            extreme[intArrayOf(5, 9, 13, 17)[i]] = 0.5f to 0.30f
+            extreme[intArrayOf(8, 12, 16, 20)[i]] = 0.5f to (0.99f - 0.69f * 1.95f)
         }
-        val bigScale = GestureRule.handScale(tooBig)
-        assertTrue(bigScale.tooClose)
-        assertEquals(Gesture.NONE, GestureRule.classify(tooBig))
-
-        val clipped = landmarksByRatios(listOf(1.35f, 1.40f, 1.38f, 1.42f)).toMutableList()
-        clipped[8] = 0.01f to 0.30f // minEdge = 0.01 < 0.02
-        assertTrue(GestureRule.handScale(clipped).tooClose)
-        assertEquals(Gesture.NONE, GestureRule.classify(clipped))
+        extreme[1] = -0.20f to 0.30f // minEdge=-0.20 且 palm 极大，清晰张手仍须判出
+        assertFalse(GestureRule.handScale(extreme).tooClose)
+        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(extreme))
     }
 
     @Test

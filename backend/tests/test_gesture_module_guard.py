@@ -10,7 +10,7 @@
   - 服务自建 LifecycleOwner（不依赖 Activity/ProcessLifecycleOwner）+ camera 前台服务
   - RGBA_8888 逐像素重排（禁止 asIntBuffer 直读导致红蓝互换）+ 仅打印 avgRGB，前摄不落盘
   - 3/4 多数决 + 滞回、NONE 容忍 220ms、150ms 保持、1.0s 冷却分层（CAPTURE 后 >=250ms 张手立即解锁）、防重复触发与 latched 死锁自愈
-  - 640×480 输入 + 21 点低延迟 One Euro（4.0/0.15）+ 近距尺度门控（palm>0.62 / minEdge<0.02，120ms 容忍不清 candidate）
+  - 640×480 输入 + 21 点低延迟 One Euro（4.0/0.15）+ 近距仅诊断不阻塞（对齐 GrabDrop，v243 移除 palm/minEdge 门控）
   - 隐私红线：一次性 32B token 认证 GET、敏感前台暂停、投送后清缓存
   - GrabDrop v1.0 + SCREENSHOT_READY / SCREENSHOT_RELEASE / HEARTBEAT(3s) +
     TCP GET <token>\\n → [4字节大端长度][JPEG/PNG] + MulticastLock + offer/release 0/250/500ms 连发 3 次
@@ -212,33 +212,29 @@ def test_fault_injection_silent_capture_or_swapped_channels_rejected():
 def test_v239_resolution_scale_gate_filter_and_cooldown_layering():
     """A341：640×480 + 21 点 One Euro + 近距尺度门控 + 冷却分层 + UDP 3 连发。"""
     assert "Size(640, 480)" in SERVICE and "Size(320, 240)" not in SERVICE
-    assert "TOO_CLOSE_TOLERANCE_MS = 120L" in SERVICE
-    assert "detectDetailed(" in SERVICE and "detection.tooClose" in SERVICE
-    assert "state.onFrame(Gesture.NONE, now)" in SERVICE
+    assert "detectDetailed(" in SERVICE
     assert "class OneEuroFilter(" in ONE_EURO and "class GestureLandmarkFilter(" in ONE_EURO
     assert "minCutoff: Float = 4.0f" in ONE_EURO and "beta: Float = 0.15f" in ONE_EURO
     assert "dCutoff: Float = 1.0f" in ONE_EURO
     assert "GestureLandmarkFilter()" in DETECTOR and "landmarkFilter.reset()" in DETECTOR
     assert "landmarkFilter.filter(it, timestampMs)" in DETECTOR
-    assert "TOO_CLOSE_PALM = 0.62f" in PROTOCOL and "TOO_CLOSE_MIN_EDGE = 0.02f" in PROTOCOL
-    assert "fun handScale(" in PROTOCOL and "handScale(points).tooClose" in PROTOCOL
+    assert "fun handScale(" in PROTOCOL
     assert "palm=%.3f minEdge=%.3f tooClose=%s" in DETECTOR
     assert "sinceCaptureMs=" in PROTOCOL
     assert "lastEvent == GestureEvent.CAPTURE" in PROTOCOL
     assert "nowMs - lastCaptureAtMs >= 250L" in PROTOCOL
     assert "broadcastRepeated(json)" in SENDER
     assert "longArrayOf(250L, 500L)" in SENDER
-    assert "nearDistanceScaleGateBlocksExtrapolatedLandmarks" in PROTOCOL_TEST
+    assert "nearDistanceDoesNotBlockClearGestures" in PROTOCOL_TEST
     assert "captureCooldownUnlocksForImmediateOpenPalmButNotRepeatCapture" in PROTOCOL_TEST
     assert "stateMachineTolerates220MsNoneJitterWith150MsHold" in PROTOCOL_TEST
     assert "openThresholdMatchesGrabDropRange" in PROTOCOL_TEST
     assert "staticSignalConvergesWithoutOscillation" in ONE_EURO_TEST
     assert "fastMotionHasLowerLagThanStaticSmoothing" in ONE_EURO_TEST
-    # 故障注入：退回 320×240、单发 UDP、无尺度门控或无冷却分层必须红灯
+    # 故障注入：退回 320×240、单发 UDP 或无冷却分层必须红灯
     for bad, token in (
         (SERVICE.replace("Size(640, 480)", "Size(320, 240)"), "Size(640, 480)"),
         (SENDER.replace("broadcastRepeated(json)", "broadcast(json)"), "broadcastRepeated(json)"),
-        (PROTOCOL.replace("handScale(points).tooClose", "false"), "handScale(points).tooClose"),
         (PROTOCOL.replace("nowMs - lastCaptureAtMs >= 250L", "false"), "nowMs - lastCaptureAtMs >= 250L"),
     ):
         assert token not in bad, f"故障注入未生效: {token}"
@@ -246,11 +242,10 @@ def test_v239_resolution_scale_gate_filter_and_cooldown_layering():
 
 def test_v241_recognition_rate_latched_deadlock_and_latency_contract():
     """A341d/v241：真机 93 帧定量定位的三项精确修复 + 故障注入。"""
-    # 1) 近距门控放宽：真实 30cm 张手 palm 0.43–0.50 不再被误杀，仅留极端兜底与出画保护
-    assert "TOO_CLOSE_PALM = 0.62f" in PROTOCOL
-    assert "TOO_CLOSE_MIN_EDGE = 0.02f" in PROTOCOL
-    assert "TOO_CLOSE_TOLERANCE_MS = 120L" in SERVICE
-    assert "normalDistanceOpenPalmIsNotKilledByScaleGate" in PROTOCOL_TEST
+    # 1) v243 起近距门控彻底移除阻塞，仅保留 palm/minEdge 诊断输出（见 test_v243_*）
+    assert "TOO_CLOSE_PALM" not in PROTOCOL and "TOO_CLOSE_MIN_EDGE" not in PROTOCOL
+    assert "TOO_CLOSE_TOLERANCE_MS" not in SERVICE
+    assert "nearDistanceDoesNotBlockClearGestures" in PROTOCOL_TEST
     # 2) latched 死锁自愈：冷却到期即清锁 + NONE 早退兜底，持续同手势由 suppressGesture 防重复
     assert "if (cooldownUntilMs > 0L && nowMs >= cooldownUntilMs)" in PROTOCOL
     assert "suppressGesture = latchedGesture" in PROTOCOL
@@ -263,9 +258,8 @@ def test_v241_recognition_rate_latched_deadlock_and_latency_contract():
     assert "defaultFilterTracksFastGestureWithLowLag" in ONE_EURO_TEST
     assert "holdMs: Long = 150L" in PROTOCOL and "noneToleranceMs: Long = 220L" in PROTOCOL
     assert "握拳保持 150ms" in SETTINGS and "张手保持 150ms" in SETTINGS
-    # 故障注入：回退 0.38 门控 / latched 死锁 / 100ms 慢档 / 旧 220ms 保持必须红灯
+    # 故障注入：latched 死锁 / 100ms 慢档 / 旧 220ms 保持必须红灯
     for bad, token in (
-        (PROTOCOL.replace("TOO_CLOSE_PALM = 0.62f", "TOO_CLOSE_PALM = 0.38f"), "TOO_CLOSE_PALM = 0.62f"),
         (PROTOCOL.replace("suppressGesture = latchedGesture", "suppressGesture = Gesture.NONE"), "suppressGesture = latchedGesture"),
         (SERVICE.replace("if (detection.hasHand) handSeenMs = now", "if (detection.gesture != Gesture.NONE) handSeenMs = now"),
          "if (detection.hasHand) handSeenMs = now"),
@@ -299,5 +293,38 @@ def test_v242_listener_preference_restore_contract():
          "ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED"),
         (main.replace("GestureCaptureService.restoreIfEnabled(this@MainActivity)", ""),
          "GestureCaptureService.restoreIfEnabled(this@MainActivity)"),
+    ):
+        assert token not in bad, f"故障注入未生效: {token}"
+
+
+def test_v243_no_too_close_gate_and_bitmap_recycle_fix():
+    """A341f/v243：移除 tooClose 阻塞（对齐 GrabDrop）+ 去显式 bmp.recycle 消除 native SIGSEGV。"""
+    # 1) Protocol：handScale 仅回报 palm/minEdge，tooClose 恒 false；classify 不因 tooClose 返回 NONE
+    assert "TOO_CLOSE_PALM" not in PROTOCOL and "TOO_CLOSE_MIN_EDGE" not in PROTOCOL
+    assert "return HandScale(palm, minEdge, false)" in PROTOCOL
+    assert "if (palm < MIN_PALM) return Gesture.NONE" in PROTOCOL
+    assert "handScale(points).tooClose" not in PROTOCOL
+    # 2) Detector：不做 scale.tooClose 短路；去显式 recycle；BitmapImageBuilder 前查 isRecycled
+    assert "bmp.recycle()" not in DETECTOR
+    assert "if (rotated.isRecycled)" in DETECTOR
+    assert "val mpImage = BitmapImageBuilder(rotated).build()" in DETECTOR
+    assert "if (points == null) Gesture.NONE else GestureRule.classify(points)" in DETECTOR
+    assert "palm=%.3f minEdge=%.3f tooClose=%s" in DETECTOR
+    # 3) Service：analyze 不再吞帧，统一 hasHand + state.onFrame
+    assert "TOO_CLOSE_TOLERANCE_MS" not in SERVICE and "tooCloseSinceMs" not in SERVICE
+    assert "if (detection.tooClose)" not in SERVICE
+    assert "if (detection.hasHand) handSeenMs = now" in SERVICE
+    assert "val event = state.onFrame(detection.gesture, now)" in SERVICE
+    # 4) JUnit 行为断言：真机 minEdge=-0.032/-0.034 清晰手势必须判出
+    assert "nearDistanceDoesNotBlockClearGestures" in PROTOCOL_TEST
+    assert "-0.032f" in PROTOCOL_TEST and "-0.034f" in PROTOCOL_TEST
+    # 故障注入：恢复门控吞帧 / 恢复显式 recycle / 去 isRecycled 前置判断必须红灯
+    for bad, token in (
+        (PROTOCOL.replace("return HandScale(palm, minEdge, false)", "return HandScale(palm, minEdge, palm > 0.62f)"),
+         "return HandScale(palm, minEdge, false)"),
+        (SERVICE.replace("val event = state.onFrame(detection.gesture, now)",
+                         "val event = if (detection.tooClose) GestureEvent.NONE else state.onFrame(detection.gesture, now)"),
+         "val event = state.onFrame(detection.gesture, now)"),
+        (DETECTOR.replace("if (rotated.isRecycled)", "if (false)"), "if (rotated.isRecycled)"),
     ):
         assert token not in bad, f"故障注入未生效: {token}"

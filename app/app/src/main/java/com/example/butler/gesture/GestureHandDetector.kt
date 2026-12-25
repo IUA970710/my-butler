@@ -27,7 +27,7 @@ data class GestureDetection(
     val minEdge: Float = 1f
 )
 
-/** MediaPipe HandLandmarker + One Euro 滤波 + 近距尺度门控 + 规则法手势判定；由前台服务持有。 */
+/** MediaPipe HandLandmarker + One Euro 滤波 + 规则法手势判定；由前台服务持有。 */
 class GestureHandDetector(context: Context) {
     private val landmarkFilter = GestureLandmarkFilter()
     private var loggedCenterRgb = false
@@ -66,10 +66,11 @@ class GestureHandDetector(context: Context) {
         val rotated = image.imageInfo.rotationDegrees.let { deg ->
             if (deg == 0) bmp else {
                 val m = Matrix().apply { postRotate(deg.toFloat()) }
-                Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true).also {
-                    if (it != bmp) bmp.recycle()
-                }
+                Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
             }
+        }
+        if (rotated.isRecycled) {
+            return GestureDetection(Gesture.NONE, false, emptyList())
         }
         if (!loggedCenterRgb) {
             loggedCenterRgb = true
@@ -83,7 +84,7 @@ class GestureHandDetector(context: Context) {
         val points = rawPoints?.let { landmarkFilter.filter(it, timestampMs) }
         val ratios = points?.let { GestureRule.ratios(it) } ?: emptyList()
         val scale = points?.let { GestureRule.handScale(it) } ?: GestureRule.HandScale(0f, 1f, false)
-        val gesture = if (points == null || scale.tooClose) Gesture.NONE else GestureRule.classify(points)
+        val gesture = if (points == null) Gesture.NONE else GestureRule.classify(points)
         val now = SystemClock.elapsedRealtime()
         if (now - lastDiagMs >= 500L) {
             lastDiagMs = now

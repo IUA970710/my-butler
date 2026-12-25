@@ -1,8 +1,8 @@
 {
-  "versionCode": 231,
-  "versionName": "0.5.10",
+  "versionCode": 232,
+  "versionName": "0.5.11",
   "asset": "haodong.apk",
-  "sha256": "08fe48d41babc4ebd4aa10b697bec7f0f3d0dc0450c8a2f06de264b9a8847d40",
-  "size": 28396655,
-  "notes": "修复OCR截断的未闭合门店括号，历史迁移自动剥离门店信息并折叠店名尾部粘连的菜名，口号与图片文字剔除"
+  "sha256": "c59385dae791c8c78993c4bcf6ed4d63347bb0dc750f4659281d415862b68fa3",
+  "size": 50696829,
+  "notes": "新增独立模块：握拳截图、张手投送本机PC，GrabDrop v1.0 协议"
 }

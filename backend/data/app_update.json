@@ -1,8 +1,8 @@
 {
-  "versionCode": 244,
-  "versionName": "0.5.23",
+  "versionCode": 245,
+  "versionName": "0.5.24",
   "asset": "haodong.apk",
-  "sha256": "91fec371727d502d75481c1ce4e55a99a6edafe0f8006326e5f6301b08a444ed",
+  "sha256": "b88da60ea733fe40dcf8884841397741f351b19cf9ce28fb4c6631aea8da6bea",
   "size": 50712985,
-  "notes": "v244: 连续2帧OPEN_PALM才就位armed；仅armed+FIST保持150ms触发CAPTURE；CAPTURE/reset/持续NONE清armed；SEND兼作下一次就位；debugState补armed；守卫18项含3故障注入"
+  "notes": "v245: SEND冷却清零仅抑制同手势；armed单帧OPEN_PALM就位+NONE600ms过期；CAPTURE仍清armed保零误触；JUnit35/守卫19项含4故障注入"
 }

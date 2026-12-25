@@ -55,6 +55,7 @@ class GestureCaptureService : Service(), LifecycleOwner {
     @Volatile private var cameraAttached = false
     @Volatile private var lastFrameMs = 0L
     private var handSeenMs = 0L
+    private var tooCloseSinceMs = 0L
     private var lastStateLogMs = 0L
 
     private val screenReceiver = object : BroadcastReceiver() {
@@ -183,7 +184,7 @@ class GestureCaptureService : Service(), LifecycleOwner {
                 val p = ProcessCameraProvider.getInstance(this).get()
                 provider = p
                 val a = ImageAnalysis.Builder()
-                    .setTargetResolution(android.util.Size(320, 240))
+                    .setTargetResolution(android.util.Size(640, 480))
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
@@ -206,6 +207,7 @@ class GestureCaptureService : Service(), LifecycleOwner {
         state.reset()
         lastFrameMs = 0L
         handSeenMs = 0L
+        tooCloseSinceMs = 0L
         Log.d(TAG, "camera detached")
     }
 
@@ -235,9 +237,17 @@ class GestureCaptureService : Service(), LifecycleOwner {
             val interval = if (now - handSeenMs < 1500L) 33L else 100L
             if (now - lastFrameMs < interval) return
             lastFrameMs = now
-            val gesture = d.detect(image, SystemClock.uptimeMillis())
-            if (gesture != Gesture.NONE) handSeenMs = now
-            val event = state.onFrame(gesture, SystemClock.elapsedRealtime())
+            val detection = d.detectDetailed(image, SystemClock.uptimeMillis())
+            val event = if (detection.tooClose) {
+                // 近距尺度门控：350ms 容忍窗口内不清空 candidate，超时才按 NONE 重置
+                if (tooCloseSinceMs == 0L) tooCloseSinceMs = now
+                if (now - tooCloseSinceMs >= TOO_CLOSE_TOLERANCE_MS) state.onFrame(Gesture.NONE, now)
+                else GestureEvent.NONE
+            } else {
+                tooCloseSinceMs = 0L
+                if (detection.gesture != Gesture.NONE) handSeenMs = now
+                state.onFrame(detection.gesture, now)
+            }
             if (now - lastStateLogMs >= 500L) {
                 lastStateLogMs = now
                 Log.d(TAG, state.debugState(now))
@@ -298,6 +308,7 @@ class GestureCaptureService : Service(), LifecycleOwner {
         private const val NOTIFICATION_ID = 2002
         private const val SELF_CHECK_INTERVAL_MS = 5_000L
         private const val FRAME_STALE_MS = 3_000L
+        private const val TOO_CLOSE_TOLERANCE_MS = 350L
         const val ACTION_STOP = "com.example.butler.gesture.STOP"
 
         @Volatile var isRunning = false

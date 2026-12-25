@@ -20,9 +20,24 @@ object GestureRule {
     private val MCPS = intArrayOf(5, 9, 13, 17)
     const val FIST_MAX_RATIO = 1.15f
     const val FIST_HARD_MAX_RATIO = 1.30f
-    const val OPEN_MIN_RATIO = 1.45f
-    const val OPEN_HARD_MIN_RATIO = 1.30f
+    const val OPEN_MIN_RATIO = 1.30f
+    const val OPEN_HARD_MIN_RATIO = 1.22f
     private const val MIN_PALM = 0.02f
+    private const val TOO_CLOSE_PALM = 0.38f
+    private const val TOO_CLOSE_MIN_EDGE = 0.02f
+
+    /** 近距尺度门控：手掌过大或关键点贴边时 BlazePalm 224×224 ROI 外推不可信。 */
+    data class HandScale(val palm: Float, val minEdge: Float, val tooClose: Boolean)
+
+    fun handScale(points: List<Pair<Float, Float>>): HandScale {
+        if (points.size < 21) return HandScale(0f, 1f, false)
+        val palm = dist(points[0], points[9])
+        var minEdge = 1f
+        for (p in points) {
+            minEdge = minOf(minEdge, p.first, 1f - p.first, p.second, 1f - p.second)
+        }
+        return HandScale(palm, minEdge, palm > TOO_CLOSE_PALM || minEdge < TOO_CLOSE_MIN_EDGE)
+    }
 
     /** 四指「指尖到腕 / 掌指到腕」距离比；供判定与真机诊断日志共用。 */
     fun ratios(points: List<Pair<Float, Float>>): List<Float> {
@@ -38,7 +53,7 @@ object GestureRule {
         if (points.size < 21) return Gesture.NONE
         val wrist = points[WRIST]
         val palm = dist(wrist, points[9])
-        if (palm < MIN_PALM) return Gesture.NONE
+        if (palm < MIN_PALM || handScale(points).tooClose) return Gesture.NONE
         val rs = ratios(points)
         if (rs.size != 4 || rs.any { it.isNaN() }) return Gesture.NONE
         // 3/4 多数决 + 滞回：容忍单指过渡态，但任一指越过硬边界即不判，避免半张手误触
@@ -56,13 +71,13 @@ object GestureRule {
 }
 
 /**
- * 纯时间驱动状态机：握拳/张手各保持 300ms 触发，触发后冷却 1.0s；
- * NONE 容忍 180ms 单帧抖动；冷却到期后换手势自动解锁，同一手势仍保持锁定防连续截图。
+ * 纯时间驱动状态机：握拳/张手各保持 220ms 触发，触发后冷却 1.0s；
+ * NONE 容忍 350ms 丢手抖动；CAPTURE 后 ≥250ms 出现不同手势立即解锁（SEND 后仍锁满 1.0s 防连投）。
  */
 class GestureStateMachine(
-    private val holdMs: Long = 300L,
+    private val holdMs: Long = 220L,
     private val cooldownMs: Long = 1000L,
-    private val noneToleranceMs: Long = 180L
+    private val noneToleranceMs: Long = 350L
 ) {
     private var candidate = Gesture.NONE
     private var candidateSinceMs = 0L
@@ -70,15 +85,29 @@ class GestureStateMachine(
     private var cooldownUntilMs = 0L
     private var latched = false
     private var latchedGesture = Gesture.NONE
+    private var lastCaptureAtMs = -1L
+    private var lastEvent = GestureEvent.NONE
 
     fun onFrame(gesture: Gesture, nowMs: Long): GestureEvent {
         if (nowMs < cooldownUntilMs) {
-            if (gesture == Gesture.NONE) {
-                candidate = Gesture.NONE
-                noneSinceMs = 0L
+            // 冷却分层：CAPTURE 后 >=250ms 出现张手立即解锁；SEND 后不解锁，防连投/连截图
+            if (lastEvent == GestureEvent.CAPTURE && gesture != Gesture.NONE &&
+                gesture != latchedGesture && nowMs - lastCaptureAtMs >= 250L
+            ) {
+                cooldownUntilMs = 0L
                 latched = false
+                lastEvent = GestureEvent.NONE
+                candidate = gesture
+                candidateSinceMs = nowMs
+                noneSinceMs = 0L
+            } else {
+                if (gesture == Gesture.NONE) {
+                    candidate = Gesture.NONE
+                    noneSinceMs = 0L
+                    latched = false
+                }
+                return GestureEvent.NONE
             }
-            return GestureEvent.NONE
         }
         // 冷却到期自动解锁：不同手势无需等长 NONE 即可触发；同一手势继续锁定防重复截图
         if (latched && gesture != Gesture.NONE && gesture != latchedGesture) latched = false
@@ -104,7 +133,9 @@ class GestureStateMachine(
             latchedGesture = gesture
             candidate = Gesture.NONE
             cooldownUntilMs = nowMs + cooldownMs
-            return if (gesture == Gesture.FIST) GestureEvent.CAPTURE else GestureEvent.SEND
+            lastEvent = if (gesture == Gesture.FIST) GestureEvent.CAPTURE else GestureEvent.SEND
+            if (lastEvent == GestureEvent.CAPTURE) lastCaptureAtMs = nowMs
+            return lastEvent
         }
         return GestureEvent.NONE
     }
@@ -116,12 +147,15 @@ class GestureStateMachine(
         cooldownUntilMs = 0L
         latched = false
         latchedGesture = Gesture.NONE
+        lastCaptureAtMs = -1L
+        lastEvent = GestureEvent.NONE
     }
 
-    /** 真机诊断日志：candidate / holdMs / latched / cooldownMs。 */
+    /** 真机诊断日志：candidate / holdMs / latched / cooldownMs / sinceCaptureMs。 */
     fun debugState(nowMs: Long): String =
         "state candidate=$candidate holdMs=${if (candidate == Gesture.NONE) 0L else nowMs - candidateSinceMs} " +
-            "latched=$latched cooldownMs=${(cooldownUntilMs - nowMs).coerceAtLeast(0L)}"
+            "latched=$latched cooldownMs=${(cooldownUntilMs - nowMs).coerceAtLeast(0L)} " +
+            "sinceCaptureMs=${if (lastCaptureAtMs < 0L) -1L else nowMs - lastCaptureAtMs}"
 }
 
 /** GrabDrop v1.0 手机端消息与 TCP 帧协议。 */

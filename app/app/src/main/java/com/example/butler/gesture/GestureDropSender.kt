@@ -91,15 +91,26 @@ class GestureDropSender(context: Context) {
             }
         }
         val json = GrabDropProtocol.screenshotReadyJson(senderId, senderName, tcpPort, bytes.size, newToken, format)
-        broadcast(json)
+        broadcastRepeated(json)
         Log.i(TAG, "offer port=$tcpPort size=${bytes.size} token=${newToken.take(8)}…")
         return tcpPort
     }
 
     /** 张手投送：广播 SCREENSHOT_RELEASE，PC 凭 token 连接最近未过期 offer。 */
     fun release() {
-        broadcast(GrabDropProtocol.screenshotReleaseJson(senderId))
+        broadcastRepeated(GrabDropProtocol.screenshotReleaseJson(senderId))
         Log.i(TAG, "release sender=$senderId")
+    }
+
+    /** 同一 payload 0/250/500ms 连发 3 次抗 UDP 丢包；PC 端 0.5s 去重 + RELEASE 1.0s 幂等。 */
+    private fun broadcastRepeated(json: String) {
+        broadcast(json)
+        for (delayMs in longArrayOf(250L, 500L)) {
+            heartbeat.schedule({
+                runCatching { broadcast(json) }
+                    .onFailure { Log.w(TAG, "repeat broadcast failed: ${it.message}") }
+            }, delayMs, TimeUnit.MILLISECONDS)
+        }
     }
 
     fun stop() {

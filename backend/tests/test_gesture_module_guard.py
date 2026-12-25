@@ -9,10 +9,11 @@
   - MediaPipe HandLandmarker + 规则法距离比，无 ONNX TCN / 无 MediaProjection
   - 服务自建 LifecycleOwner（不依赖 Activity/ProcessLifecycleOwner）+ camera 前台服务
   - RGBA_8888 逐像素重排（禁止 asIntBuffer 直读导致红蓝互换）+ 仅打印 avgRGB，前摄不落盘
-  - 3/4 多数决 + 滞回、NONE 容忍 180ms、300ms 保持、1.0s 冷却、防重复触发
+  - 3/4 多数决 + 滞回、NONE 容忍 350ms、220ms 保持、1.0s 冷却分层（CAPTURE 后 >=250ms 张手立即解锁）、防重复触发
+  - 640×480 输入 + 21 点 One Euro 滤波 + 近距尺度门控（palm>0.38 / minEdge<0.02，350ms 容忍不清 candidate）
   - 隐私红线：一次性 32B token 认证 GET、敏感前台暂停、投送后清缓存
   - GrabDrop v1.0 + SCREENSHOT_READY / SCREENSHOT_RELEASE / HEARTBEAT(3s) +
-    TCP GET <token>\\n → [4字节大端长度][JPEG/PNG] + MulticastLock
+    TCP GET <token>\\n → [4字节大端长度][JPEG/PNG] + MulticastLock + offer/release 0/250/500ms 连发 3 次
 """
 from pathlib import Path
 
@@ -31,8 +32,10 @@ DETECTOR = (GESTURE / "GestureHandDetector.kt").read_text(encoding="utf-8")
 YUV = (GESTURE / "GestureYuv.kt").read_text(encoding="utf-8")
 RGBA = (GESTURE / "GestureRgba.kt").read_text(encoding="utf-8")
 PRIVACY = (GESTURE / "GesturePrivacy.kt").read_text(encoding="utf-8")
+ONE_EURO = (GESTURE / "GestureOneEuro.kt").read_text(encoding="utf-8")
 PROTOCOL_TEST = (TESTS / "GestureProtocolTest.kt").read_text(encoding="utf-8")
 PRIVACY_TEST = (TESTS / "GesturePrivacyTest.kt").read_text(encoding="utf-8")
+ONE_EURO_TEST = (TESTS / "GestureOneEuroTest.kt").read_text(encoding="utf-8")
 
 
 def test_manifest_declares_camera_fgs_and_permissions():
@@ -92,15 +95,15 @@ def test_rgba_channel_order_debug_frame_and_state_machine():
     assert "debug avgRGB=" in DETECTOR
     assert "gesture_debug.jpg" not in DETECTOR and "FileOutputStream" not in DETECTOR
     assert "HandLandmarker.createFromOptions" in DETECTOR
-    assert "setMinHandDetectionConfidence(0.45f)" in DETECTOR
-    assert "setMinHandPresenceConfidence(0.45f)" in DETECTOR
-    assert "setMinTrackingConfidence(0.40f)" in DETECTOR
+    assert "setMinHandDetectionConfidence(0.35f)" in DETECTOR
+    assert "setMinHandPresenceConfidence(0.35f)" in DETECTOR
+    assert "setMinTrackingConfidence(0.35f)" in DETECTOR
     assert "GestureRule.classify(" in DETECTOR
-    assert "FIST_MAX_RATIO = 1.15f" in PROTOCOL and "OPEN_MIN_RATIO = 1.45f" in PROTOCOL
-    assert "FIST_HARD_MAX_RATIO = 1.30f" in PROTOCOL and "OPEN_HARD_MIN_RATIO = 1.30f" in PROTOCOL
+    assert "FIST_MAX_RATIO = 1.15f" in PROTOCOL and "OPEN_MIN_RATIO = 1.30f" in PROTOCOL
+    assert "FIST_HARD_MAX_RATIO = 1.30f" in PROTOCOL and "OPEN_HARD_MIN_RATIO = 1.22f" in PROTOCOL
     assert "fist >= 3" in PROTOCOL and "open >= 3" in PROTOCOL
-    assert "holdMs: Long = 300L" in PROTOCOL and "cooldownMs: Long = 1000L" in PROTOCOL
-    assert "noneToleranceMs: Long = 180L" in PROTOCOL
+    assert "holdMs: Long = 220L" in PROTOCOL and "cooldownMs: Long = 1000L" in PROTOCOL
+    assert "noneToleranceMs: Long = 350L" in PROTOCOL
     assert "latchedGesture" in PROTOCOL
     assert "now - handSeenMs < 1500L) 33L else 100L" in SERVICE
     assert "classifyThreeQuarterMajorityWithHysteresis" in PROTOCOL_TEST
@@ -203,3 +206,38 @@ def test_fault_injection_silent_capture_or_swapped_channels_rejected():
     assert "GLOBAL_ACTION_TAKE_SCREENSHOT" in SHOT
     assert "asIntBuffer()" not in DETECTOR and "asIntBuffer()" not in RGBA
     assert "0xFFC86432" in (TESTS / "GestureRgbaTest.kt").read_text(encoding="utf-8")
+
+
+def test_v239_resolution_scale_gate_filter_and_cooldown_layering():
+    """A341：640×480 + 21 点 One Euro + 近距尺度门控 + 冷却分层 + UDP 3 连发。"""
+    assert "Size(640, 480)" in SERVICE and "Size(320, 240)" not in SERVICE
+    assert "TOO_CLOSE_TOLERANCE_MS = 350L" in SERVICE
+    assert "detectDetailed(" in SERVICE and "detection.tooClose" in SERVICE
+    assert "state.onFrame(Gesture.NONE, now)" in SERVICE
+    assert "class OneEuroFilter(" in ONE_EURO and "class GestureLandmarkFilter(" in ONE_EURO
+    assert "minCutoff: Float = 1.0f" in ONE_EURO and "beta: Float = 0.05f" in ONE_EURO
+    assert "dCutoff: Float = 1.0f" in ONE_EURO
+    assert "GestureLandmarkFilter()" in DETECTOR and "landmarkFilter.reset()" in DETECTOR
+    assert "landmarkFilter.filter(it, timestampMs)" in DETECTOR
+    assert "TOO_CLOSE_PALM = 0.38f" in PROTOCOL and "TOO_CLOSE_MIN_EDGE = 0.02f" in PROTOCOL
+    assert "fun handScale(" in PROTOCOL and "handScale(points).tooClose" in PROTOCOL
+    assert "palm=%.3f minEdge=%.3f tooClose=%s" in DETECTOR
+    assert "sinceCaptureMs=" in PROTOCOL
+    assert "lastEvent == GestureEvent.CAPTURE" in PROTOCOL
+    assert "nowMs - lastCaptureAtMs >= 250L" in PROTOCOL
+    assert "broadcastRepeated(json)" in SENDER
+    assert "longArrayOf(250L, 500L)" in SENDER
+    assert "nearDistanceScaleGateBlocksExtrapolatedLandmarks" in PROTOCOL_TEST
+    assert "captureCooldownUnlocksForImmediateOpenPalmButNotRepeatCapture" in PROTOCOL_TEST
+    assert "stateMachineTolerates350MsNoneJitterWith220MsHold" in PROTOCOL_TEST
+    assert "openThresholdMatchesGrabDropRange" in PROTOCOL_TEST
+    assert "staticSignalConvergesWithoutOscillation" in ONE_EURO_TEST
+    assert "fastMotionHasLowerLagThanStaticSmoothing" in ONE_EURO_TEST
+    # 故障注入：退回 320×240、单发 UDP、无尺度门控或无冷却分层必须红灯
+    for bad, token in (
+        (SERVICE.replace("Size(640, 480)", "Size(320, 240)"), "Size(640, 480)"),
+        (SENDER.replace("broadcastRepeated(json)", "broadcast(json)"), "broadcastRepeated(json)"),
+        (PROTOCOL.replace("handScale(points).tooClose", "false"), "handScale(points).tooClose"),
+        (PROTOCOL.replace("nowMs - lastCaptureAtMs >= 250L", "false"), "nowMs - lastCaptureAtMs >= 250L"),
+    ):
+        assert token not in bad, f"故障注入未生效: {token}"

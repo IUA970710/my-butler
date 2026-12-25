@@ -18,10 +18,18 @@ import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker.HandLandm
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 
-data class GestureDetection(val gesture: Gesture, val hasHand: Boolean, val ratios: List<Float>)
+data class GestureDetection(
+    val gesture: Gesture,
+    val hasHand: Boolean,
+    val ratios: List<Float>,
+    val tooClose: Boolean = false,
+    val palm: Float = 0f,
+    val minEdge: Float = 1f
+)
 
-/** MediaPipe HandLandmarker + 规则法手势判定；不依赖 Activity，由前台服务持有。 */
+/** MediaPipe HandLandmarker + One Euro 滤波 + 近距尺度门控 + 规则法手势判定；由前台服务持有。 */
 class GestureHandDetector(context: Context) {
+    private val landmarkFilter = GestureLandmarkFilter()
     private var loggedCenterRgb = false
     private val landmarker: HandLandmarker = HandLandmarker.createFromOptions(
         context,
@@ -33,9 +41,9 @@ class GestureHandDetector(context: Context) {
             )
             .setRunningMode(RunningMode.VIDEO)
             .setNumHands(1)
-            .setMinHandDetectionConfidence(0.45f)
-            .setMinHandPresenceConfidence(0.45f)
-            .setMinTrackingConfidence(0.40f)
+            .setMinHandDetectionConfidence(0.35f)
+            .setMinHandPresenceConfidence(0.35f)
+            .setMinTrackingConfidence(0.35f)
             .build()
     )
     private var loggedFormat = false
@@ -70,16 +78,20 @@ class GestureHandDetector(context: Context) {
         val mpImage = BitmapImageBuilder(rotated).build()
         val result = landmarker.detectForVideo(mpImage, timestampMs)
         val hand = result.landmarks().firstOrNull()
-        val points = hand?.map { it.x() to it.y() }
+        val rawPoints = hand?.map { it.x() to it.y() }
+        if (rawPoints == null) landmarkFilter.reset()
+        val points = rawPoints?.let { landmarkFilter.filter(it, timestampMs) }
         val ratios = points?.let { GestureRule.ratios(it) } ?: emptyList()
-        val gesture = points?.let { GestureRule.classify(it) } ?: Gesture.NONE
+        val scale = points?.let { GestureRule.handScale(it) } ?: GestureRule.HandScale(0f, 1f, false)
+        val gesture = if (points == null || scale.tooClose) Gesture.NONE else GestureRule.classify(points)
         val now = SystemClock.elapsedRealtime()
         if (now - lastDiagMs >= 500L) {
             lastDiagMs = now
             val rs = ratios.joinToString(",") { "%.3f".format(Locale.ROOT, it) }
-            Log.d(TAG, "detect landmarks=${hand?.size ?: 0} ratios=[$rs] classify=$gesture")
+            Log.d(TAG, "detect landmarks=${hand?.size ?: 0} ratios=[$rs] classify=$gesture " +
+                "palm=%.3f minEdge=%.3f tooClose=%s".format(Locale.ROOT, scale.palm, scale.minEdge, scale.tooClose))
         }
-        return GestureDetection(gesture, hand != null, ratios)
+        return GestureDetection(gesture, hand != null, ratios, scale.tooClose, scale.palm, scale.minEdge)
     }
 
     fun close() = landmarker.close()

@@ -108,11 +108,11 @@ class GestureProtocolTest {
     }
 
     private fun landmarksByRatios(rs: List<Float>): List<Pair<Float, Float>> {
-        val pts = MutableList(21) { 0.5f to 0.6f }
-        pts[0] = 0.0f to 0.0f // wrist
+        val pts = MutableList(21) { 0.4f to 0.6f }
+        pts[0] = 0.4f to 0.8f // wrist，掌长 0.15 归一化坐标（近距门控内）
         for (i in 0..3) {
-            pts[intArrayOf(5, 9, 13, 17)[i]] = 0.0f to 1.0f
-            pts[intArrayOf(8, 12, 16, 20)[i]] = 0.0f to rs[i]
+            pts[intArrayOf(5, 9, 13, 17)[i]] = 0.4f to 0.65f
+            pts[intArrayOf(8, 12, 16, 20)[i]] = 0.4f to (0.8f - 0.15f * rs[i])
         }
         return pts
     }
@@ -170,5 +170,70 @@ class GestureProtocolTest {
         assertTrue(ready.contains("\"token\":\"$token\""))
         assertTrue(ready.contains("\"format\":\"jpeg\""))
         assertEquals(30_000L, GrabDropProtocol.OFFER_TTL_MS)
+    }
+
+    @Test
+    fun openThresholdMatchesGrabDropRange() {
+        // 真机 OPEN 下限 1.33，对齐 GrabDrop >1.3 且硬边界 1.22
+        assertEquals(1.30f, GestureRule.OPEN_MIN_RATIO)
+        assertEquals(1.22f, GestureRule.OPEN_HARD_MIN_RATIO)
+        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(landmarksByRatios(listOf(1.33f, 1.35f, 1.31f, 1.40f))))
+        assertEquals(Gesture.NONE, GestureRule.classify(landmarksByRatios(listOf(1.25f, 1.30f, 1.35f, 1.28f))))
+        assertEquals(Gesture.NONE, GestureRule.classify(landmarksByRatios(listOf(1.23f, 1.21f, 1.40f, 1.42f))))
+    }
+
+    @Test
+    fun nearDistanceScaleGateBlocksExtrapolatedLandmarks() {
+        val normal = GestureRule.handScale(landmarksByRatios(listOf(1.35f, 1.40f, 1.38f, 1.42f)))
+        assertFalse(normal.tooClose)
+        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(landmarksByRatios(listOf(1.35f, 1.40f, 1.38f, 1.42f))))
+
+        val tooBig = MutableList(21) { 0.5f to 0.5f }
+        tooBig[0] = 0.5f to 0.9f
+        tooBig[9] = 0.5f to 0.45f // palm = 0.45 > 0.38
+        for (i in 0..3) {
+            tooBig[intArrayOf(5, 9, 13, 17)[i]] = 0.5f to 0.45f
+            tooBig[intArrayOf(8, 12, 16, 20)[i]] = 0.5f to 0.10f
+        }
+        val bigScale = GestureRule.handScale(tooBig)
+        assertTrue(bigScale.tooClose)
+        assertEquals(Gesture.NONE, GestureRule.classify(tooBig))
+
+        val clipped = landmarksByRatios(listOf(1.35f, 1.40f, 1.38f, 1.42f)).toMutableList()
+        clipped[8] = 0.01f to 0.30f // minEdge = 0.01 < 0.02
+        assertTrue(GestureRule.handScale(clipped).tooClose)
+        assertEquals(Gesture.NONE, GestureRule.classify(clipped))
+    }
+
+    @Test
+    fun captureCooldownUnlocksForImmediateOpenPalmButNotRepeatCapture() {
+        val sm = GestureStateMachine()
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 0L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 100L))
+        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 220L))
+        assertTrue(sm.debugState(1000L).contains("sinceCaptureMs=780"))
+        // CAPTURE 后 <250ms 的张手仍被冷却吞掉
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 300L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 400L))
+        // 距上次 CAPTURE >=250ms 出现张手，立即解锁无需等满 1000ms
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 470L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 580L))
+        assertEquals(GestureEvent.SEND, sm.onFrame(Gesture.OPEN_PALM, 690L))
+        // SEND 后仍保留 1000ms 防连投/防连截图
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 1000L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 1689L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 1690L))
+        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 1910L))
+    }
+
+    @Test
+    fun stateMachineTolerates350MsNoneJitterWith220MsHold() {
+        val sm = GestureStateMachine()
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 0L))
+        // 连续 3 帧 landmarks=0（<350ms）不清零 candidate
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 100L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 200L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 300L))
+        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 350L))
     }
 }

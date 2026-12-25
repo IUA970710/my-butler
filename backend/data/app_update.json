@@ -1,8 +1,8 @@
 {
-  "versionCode": 228,
-  "versionName": "0.5.07",
+  "versionCode": 229,
+  "versionName": "0.5.08",
   "asset": "haodong.apk",
-  "sha256": "59e40398fb34f995262736be7c523ab89a845a43a309d356555775d4727ca65e",
+  "sha256": "9c4cadbe6238934fb0e53d49bd7c6314747d6bcb71ed4bce1fef1d220372b94d",
   "size": 28396655,
-  "notes": "真机OCR把商品标题与实付价合并为一行，补尾部金额剥离并清理省略号"
+  "notes": "支付页落账提速（首帧校验60ms、并行看门狗、过期重试终止、单次树遍历）；电商购买成功归购物消费；OCR剔除外卖图片内嵌文字与宣传口号，菜品名限8字"
 }

@@ -244,6 +244,21 @@ class AutoBookDeliveryEtaTest {
     }
 
     @Test
+    fun imagePromoSlogansNeverBecomeJdDishNames() {
+        // 商品宣传图内的味觉口号（「鹽得香」「鮮香庭辣」）不得进菜品/商户字段。
+        val lines = listOf(
+            "今天12:30预计送达", "示例炒米粉(示例店)", "进店 >",
+            "麻辣香锅炒米粉", "鹽得香", "鮮香庭辣", "新鲜现炒秘制招牌香辣炒米粉",
+            "商品总价", "¥16.08", "打包费", "¥1.00"
+        )
+        val p = AutoBookDeliveryEta.parseOrder(lines, beijingNow(12, 19), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("示例炒米粉(示例店)", p.shop)
+        assertEquals("麻辣香锅炒米粉", p.dish)
+        assertFalse(p.dish.contains("得香"))
+        assertFalse(p.dish.contains("庭辣"))
+    }
+
+    @Test
     fun evidenceSignatureStableForSamePage() {
         val a = listOf("支付成功", "交易成功", "¥10.50", "美团月付")
         assertEquals(AutoBookRules.evidenceOf(a), AutoBookRules.evidenceOf(a + "支付成功"))

@@ -34,4 +34,29 @@ class AutoBookOcrPostTest {
         assertEquals(listOf("支付成功"), AutoBookOcrPost.dropUiBands(lines, 2400))
         assertFalse(AutoBookOcrPost.dropUiBands(lines, 2400).contains("790"))
     }
+
+    @Test
+    fun imageTextInsidePictureNeverEntersOcrEvidence() {
+        val img = AutoBookOcrPost.Rect(100, 500, 900, 1200)
+        val lines = listOf(
+            AutoBookOcrPost.BoxedLine("支付成功", 60, 120, 40, 300),
+            AutoBookOcrPost.BoxedLine("白条付款¥16.08", 200, 260, 40, 420),
+            // 落在菜品/商品宣传图内的文字，必须整行剔除
+            AutoBookOcrPost.BoxedLine("新鲜现炒 到手价¥244", 620, 700, 140, 700),
+            AutoBookOcrPost.BoxedLine("买贵双倍赔 包邮", 760, 820, 140, 620)
+        )
+        val kept = AutoBookOcrPost.dropInsideImages(lines, listOf(img))
+        assertEquals(listOf("支付成功", "白条付款¥16.08"), kept.map { it.text })
+        // 树未暴露 ImageView 时，营销图内嵌文案仍有通用兜底
+        assertEquals(
+            listOf("支付成功", "白条付款¥16.08"),
+            AutoBookOcrPost.dropImagePromo(listOf("支付成功", "白条付款¥16.08", "到手价¥244", "买贵双倍赔包邮"))
+        )
+        assertEquals(
+            "示例炒米粉(示例广场店) · 麻辣香锅炒米粉",
+            AutoBookOcrPost.stripImageSlogansFromMerchant(
+                "示例炒米粉(示例广场店) · 麻辣香锅炒米粉、鹽得香、鮮香庭辣"
+            )
+        )
+    }
 }

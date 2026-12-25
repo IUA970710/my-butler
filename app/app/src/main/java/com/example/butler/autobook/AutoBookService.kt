@@ -47,6 +47,13 @@ class AutoBookService : AccessibilityService() {
         val createdAt: Long = System.currentTimeMillis()
     )
 
+    /** 一次树遍历同时产出文本行与图片节点矩形，避免重复 IPC 与 OCR 误读图片内嵌文字。 */
+    private data class RootCapture(
+        val root: AccessibilityNodeInfo?,
+        val lines: List<CaptureLine>,
+        val imageRects: List<AutoBookOcrPost.Rect>
+    )
+
     private val rates = ConcurrentHashMap<String, RateState>()
     private val skippedLimiter = ConcurrentHashMap<String, Long>()
     private val traceLimiter = ConcurrentHashMap<String, Long>()
@@ -61,7 +68,8 @@ class AutoBookService : AccessibilityService() {
         0, 4, 30L, TimeUnit.SECONDS, SynchronousQueue(),
         ThreadFactory { r -> Thread(r, "butler-a11y").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
     )
-    private val guard = Executors.newSingleThreadExecutor { r ->
+    // 看门狗只负责等待 IPC future 超时，不执行 IPC；并行等待避免单个 1.5s 超时堵住后续事件。
+    private val guard = Executors.newFixedThreadPool(4) { r ->
         Thread(r, "butler-guard").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
     }
     private var overlay: AutoBookOverlay? = null
@@ -117,10 +125,10 @@ class AutoBookService : AccessibilityService() {
         private const val ACCEPT_GAP_MS = 150L
         private const val MAX_PER_MINUTE = 12
         private const val SKIP_GAP_MS = 45_000L
-        private const val WINDOW_RETRY_MS = 250L
+        private const val WINDOW_RETRY_MS = 60L
         private const val WINDOW_MAX_ATTEMPTS = 16
         private const val POLL_INTERVAL_MS = 800L
-        private const val POLL_RECHECK_MS = 4_000L
+        private const val POLL_RECHECK_MS = 1_200L
         private const val WECHAT_PENDING_MS = 180_000L
         private const val IPC_TIMEOUT_MS = 1_500L
         private const val STALE_CAPTURE_MS = 10_000L
@@ -229,9 +237,11 @@ class AutoBookService : AccessibilityService() {
     }
 
     private fun scheduleVerify(probe: WindowProbe, delayMs: Long) {
+        if (System.currentTimeMillis() - probe.createdAt > STALE_CAPTURE_MS) return
         captureHandler.postDelayed({
             runIpcGuarded(IPC_TIMEOUT_MS, task = { verifyAndCapture(probe) }, onFailure = {
-                if (probe.attempt + 1 < WINDOW_MAX_ATTEMPTS) {
+                if (System.currentTimeMillis() - probe.createdAt <= STALE_CAPTURE_MS &&
+                    probe.attempt + 1 < WINDOW_MAX_ATTEMPTS) {
                     if (probe.attempt == 0) trace("窗口校验超时", "${probe.pkg} ev=${probe.windowId}")
                     scheduleVerify(probe.copy(attempt = probe.attempt + 1), WINDOW_RETRY_MS)
                 }
@@ -317,7 +327,7 @@ class AutoBookService : AccessibilityService() {
             // HyperOS 窗口切换瞬间 rootInActiveWindow 会短暂停在衡序自身，目标窗口要数百毫秒
             // 才进入系统 windows 列表。每次重试都按严格包名主动找目标窗口，命中即采集。
             val richer = pickRicherRoot(probe.pkg, null)
-            if (richer != null && collectLines(richer).isNotEmpty()) {
+            if (richer.lines.isNotEmpty()) {
                 trace("窗口列表兜底", "${probe.pkg} ev=${probe.windowId} root=$rootPkg attempt=${probe.attempt}")
                 handleCapture(richer, probe, probe.pkg)
                 return
@@ -359,8 +369,13 @@ class AutoBookService : AccessibilityService() {
         pkg: String,
         source: AccessibilityNodeInfo?,
         active: AccessibilityNodeInfo? = null
-    ): AccessibilityNodeInfo? {
+    ): RootCapture {
         if (Build.VERSION.SDK_INT >= 33) clearCache()
+        // 东方财富：交易日连续竞价期间总资产实时波动，必须在节点遍历之前直接返回，避免无谓 IPC。
+        if (pkg == AutoBookMarketHours.EAST_MONEY_PKG && AutoBookMarketHours.isTradingHours()) {
+            trace("交易时段暂停校准", "东方财富 09:30-11:30/13:00-15:00 仅在非交易时段抓取")
+            return RootCapture(null, emptyList(), emptyList())
+        }
         // 同 App 可能同时保留多个 Activity 窗口（如抖音支付壳包：旧支付结果页 + 新订单页）。
         // 当前焦点窗口才是用户正在看的页面；按「文本最多」选会被残留旧页盖住，导致订单页被误判为支付页。
         val focusedWin = try {
@@ -371,10 +386,10 @@ class AutoBookService : AccessibilityService() {
         val focusedRoot = try { focusedWin?.root } catch (_: Exception) { null }
         val fp = try { focusedRoot?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
         if (focusedWin != null && AutoBookWindowGate.sameApp(pkg, fp)) {
-            val n = focusedRoot?.let { collectLines(it).size } ?: -1
-            trace("焦点窗口优先", "$pkg lines=$n")
+            val (lines, images) = collectLines(focusedRoot)
+            trace("焦点窗口优先", "$pkg lines=${lines.size}")
             // root 为空时不回退同 App 残留旧页：宁可让树<3行的 OCR 兜底，也不读旧窗口文本。
-            return focusedRoot
+            return RootCapture(focusedRoot, lines, images)
         }
         val candidates = ArrayList<AccessibilityNodeInfo>(5)
         val ws = try { windows } catch (_: Exception) { null }
@@ -390,13 +405,21 @@ class AutoBookService : AccessibilityService() {
         // rootInActiveWindow 已通过严格包名校验时也必须入候选：部分 App（如微信）不从 windows 列表暴露根。
         if (active != null) candidates.add(active)
         windowRoot(source)?.let { candidates.add(it) }
-        return candidates.maxByOrNull { collectLines(it).size } ?: active ?: windowRoot(source)
+        // 一次遍历同时得到文本行与图片矩形，handleCapture 直接复用，杜绝二次全树 IPC。
+        return candidates.map { it to collectLines(it) }.maxByOrNull { it.second.first.size }
+            ?.let { RootCapture(it.first, it.second.first, it.second.second) }
+            ?: run {
+                val fallback = active ?: windowRoot(source)
+                val (lines, images) = collectLines(fallback)
+                RootCapture(fallback, lines, images)
+            }
     }
 
     private fun foregroundPkg(): String? =
         try { rootInActiveWindow?.packageName?.toString() } catch (_: Exception) { null }
 
-    private fun handleCapture(root: AccessibilityNodeInfo?, probe: WindowProbe, rootPkg: String) {
+    private fun handleCapture(capture: RootCapture, probe: WindowProbe, rootPkg: String) {
+        val root = capture.root
         // 桌面/系统 UI 不是任何目标 App：滞后事件切到桌面后绝不能继续解析或触发 OCR。
         if (AutoBookWindowGate.isNoisePackage(rootPkg)) {
             trace("桌面噪声窗口丢弃", "$rootPkg ev=${probe.pkg}")
@@ -416,7 +439,7 @@ class AutoBookService : AccessibilityService() {
             return
         }
         // 节点遍历在调用方的受看门狗保护 IPC 线程完成；解析/落账走串行 worker，主线程始终空闲可收事件。
-        val captureLines = try { collectLines(root) } catch (_: Exception) { emptyList() }
+        val captureLines = capture.lines
         worker.execute {
             if (System.currentTimeMillis() - probe.createdAt > STALE_CAPTURE_MS) {
                 trace("过期抓取丢弃", "${probe.pkg} parse")
@@ -427,7 +450,7 @@ class AutoBookService : AccessibilityService() {
             if (AutoBookOcr.isSupported(probe.pkg) &&
                 (captureLines.size < 3 || AutoBookOrderDetail.needsOcr(captureLines.map { it.text }))
             ) {
-                requestOcrFallback(probe.pkg, probe.windowId)
+                requestOcrFallback(probe.pkg, probe.windowId, capture.imageRects)
             }
             if (captureLines.isEmpty()) {
                 val diag = try { " cls=${root?.className} kids=${root?.childCount}" } catch (_: Exception) { "" }
@@ -518,14 +541,16 @@ class AutoBookService : AccessibilityService() {
     }
 
     /** 自绘页面无无障碍文本时的离线 OCR 兜底：通用规则落账 + 外卖订单信息，截图与文字均不落盘。 */
-    private fun requestOcrFallback(pkg: String, windowId: Int) {
+    private fun requestOcrFallback(
+        pkg: String, windowId: Int, imageRects: List<AutoBookOcrPost.Rect> = emptyList()
+    ) {
         val fg = foregroundPkg()
         if (fg != pkg) {
             trace("OCR前台不一致丢弃", "$pkg fg=$fg")
             return
         }
         trace("OCR请求", "$pkg w=$windowId")
-        AutoBookOcr.request(this, pkg, windowId, onResult = { lines ->
+        AutoBookOcr.request(this, pkg, windowId, excludeRects = imageRects, onResult = { lines ->
             if (lines.isEmpty()) return@request
             if (foregroundPkg() != pkg) {
                 trace("OCR前台已切换丢弃", pkg)
@@ -726,10 +751,11 @@ class AutoBookService : AccessibilityService() {
         }
     }
 
-    /** 只读遍历节点文本（带屏幕坐标，用于锚点与金额同行/同列配对）；不修改、不点击任何控件。 */
-    private fun collectLines(root: AccessibilityNodeInfo?): List<CaptureLine> {
-        if (root == null) return emptyList()
+    /** 只读遍历节点文本（带屏幕坐标，用于锚点与金额同行/同列配对），同时收集图片节点矩形供 OCR 剔除图内文字。 */
+    private fun collectLines(root: AccessibilityNodeInfo?): Pair<List<CaptureLine>, List<AutoBookOcrPost.Rect>> {
+        if (root == null) return emptyList<CaptureLine>() to emptyList()
         val out = ArrayList<CaptureLine>(64)
+        val images = ArrayList<AutoBookOcrPost.Rect>(16)
         val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
         stack.add(root to 0)
         var visited = 0
@@ -738,12 +764,17 @@ class AutoBookService : AccessibilityService() {
             visited++
             try {
                 if (node.isPassword) continue
+                val rect = android.graphics.Rect()
+                try { node.getBoundsInScreen(rect) } catch (_: Exception) { }
+                val cls = try { node.className?.toString().orEmpty() } catch (_: Exception) { "" }
+                if ((cls.contains("Image", true) || cls.contains("SurfaceView", true)) &&
+                    rect.width() >= 60 && rect.height() >= 60) {
+                    images.add(AutoBookOcrPost.Rect(rect.left, rect.top, rect.right, rect.bottom))
+                }
                 val text = node.text?.toString()?.trim().orEmpty()
                 val desc = node.contentDescription?.toString()?.trim().orEmpty()
                 val line = text.ifBlank { desc }
                 if (line.isNotEmpty() && line.length <= 200) {
-                    val rect = android.graphics.Rect()
-                    try { node.getBoundsInScreen(rect) } catch (_: Exception) { }
                     out.add(CaptureLine(line, rect.left, rect.top))
                 }
                 if (depth < MAX_DEPTH && node.childCount > 0) {
@@ -757,6 +788,6 @@ class AutoBookService : AccessibilityService() {
             }
         }
         // 节点树 DFS 出栈顺序与屏幕阅读顺序相反；按屏幕行/列归一化，保证锚点与金额配对稳定。
-        return out.sortedWith(compareBy<CaptureLine> { it.y / 45 }.thenBy { it.x })
+        return out.sortedWith(compareBy<CaptureLine> { it.y / 45 }.thenBy { it.x }) to images
     }
 }

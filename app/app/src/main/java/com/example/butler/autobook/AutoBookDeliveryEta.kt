@@ -236,7 +236,7 @@ object AutoBookDeliveryEta {
             }
             if (isJdDishName(raw)) dishes.add(raw)
         }
-        return shop to dishes.distinct().take(8).joinToString("、")
+        return shop to dishes.distinct().take(3).joinToString("、")
     }
 
     /** 去掉 OCR 在行首/行尾读出的边框、标签竖线等噪声，并统一店名中「·」两侧空格。 */
@@ -259,10 +259,15 @@ object AutoBookDeliveryEta {
         return s.contains('店') || s.contains('·') || s.contains('（') || s.contains('(')
     }
 
+    /** 菜品名通常不超过 7~8 个汉字；过长行多为宣传图内嵌文案或价格/规格拼接，直接拒绝。 */
+    private const val MAX_JD_DISH_LEN = 8
+
     private fun isJdDishName(s: String): Boolean {
-        if (s.length !in 2..24) return false
+        if (s.length !in 2..MAX_JD_DISH_LEN) return false
         if (s == "外卖" || s.contains("进店")) return false
         if (JD_DISH_NOISE.any { s.contains(it) }) return false
+        // 商品宣传图上的味觉口号（「得香」「鲜香…」）不是菜品名。
+        if (AutoBookOcrPost.isPromoSlogan(s)) return false
         if (s.any { it.isDigit() || it == '×' || it == 'x' || it == 'X' }) return false
         return true
     }

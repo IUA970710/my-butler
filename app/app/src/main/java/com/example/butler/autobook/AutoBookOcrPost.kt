@@ -7,7 +7,8 @@ package com.example.butler.autobook
  * + 数值域形近字归一（只在金额上下文做 O→0 / S→5 / l→1）。不联网、不落盘、不绑定单个订单。
  */
 object AutoBookOcrPost {
-    data class BoxedLine(val text: String, val top: Int, val bottom: Int)
+    data class Rect(val left: Int, val top: Int, val right: Int, val bottom: Int)
+    data class BoxedLine(val text: String, val top: Int, val bottom: Int, val left: Int = 0, val right: Int = 0)
 
     /** 常见形近字系统性错误 → 业务词典正确写法；只替换有上下文锚点的片段，避免全局误伤。 */
     private val CONTEXT_FIXES = listOf(
@@ -31,6 +32,51 @@ object AutoBookOcrPost {
         val bottomBand = height * 0.955f
         return lines.filter { it.bottom > topBand && it.top < bottomBand }
             .map { it.text.trim() }.filter { it.isNotEmpty() }
+    }
+
+    /**
+     * 剔除落在图片节点矩形内的 OCR 行：外卖菜品图 / 商品宣传图上的 baked-in 文字
+     * （如「到手价」「买贵双倍赔」「包邮」）不是 UI 控件文本，绝不能进入记账证据。
+     * 行框 ≥55% 面积落在任一图片矩形内即判为图片内嵌文字。
+     */
+    fun dropInsideImages(lines: List<BoxedLine>, images: List<Rect>): List<BoxedLine> {
+        if (images.isEmpty()) return lines
+        return lines.filterNot { ln ->
+            val area = (ln.right - ln.left).coerceAtLeast(1) * (ln.bottom - ln.top).coerceAtLeast(1)
+            images.any { img ->
+                val ox = maxOf(0, minOf(ln.right, img.right) - maxOf(ln.left, img.left))
+                val oy = maxOf(0, minOf(ln.bottom, img.bottom) - maxOf(ln.top, img.top))
+                ox * oy * 100 >= area * 55
+            }
+        }
+    }
+
+    /** 图片内嵌营销文案的通用兜底（树未暴露 ImageView 时仍生效），不绑定具体商家/商品/金额。 */
+    private val IMAGE_PROMO = Regex(
+        "到手价|买[贵责]双倍赔|包邮|已售[0-9]|人已被店铺圈粉|限时抢|立即抢购|大促价|券后价|扫码[领购]|点击领取"
+    )
+
+    /** 菜品/商品宣传图上的味觉口号（如「得香」「鲜香…」），不含餐品字时不是真实菜品名。 */
+    private val PROMO_SLOGAN = Regex(
+        "得香|[鲜鮮]香|[咸鹹]香|香辣|飘[香飄]|回味|美味|好吃|地道|正宗|秘[制製]|现炒|現炒|招牌|入口|唇[齿齒]"
+    )
+    private val DISH_WORD = Regex("[粉面米饭粥饼汤菜肉锅煲串包饺卷条盒杯份蛋鱼鸡牛猪虾豆腐馄饨披萨汉堡]")
+
+    fun isPromoSlogan(s: String): Boolean =
+        s.length <= 10 && PROMO_SLOGAN.containsMatchIn(s) && !DISH_WORD.containsMatchIn(s)
+
+    fun dropImagePromo(lines: List<String>): List<String> =
+        lines.filterNot { IMAGE_PROMO.containsMatchIn(it) || isPromoSlogan(it) }
+
+    /** 历史流水迁移：剥离「店名 · 菜品、宣传口号」里混入的图片口号，保留店名与真实菜品。 */
+    fun stripImageSlogansFromMerchant(merchant: String): String {
+        val sep = " · "
+        val i = merchant.indexOf(sep)
+        if (i < 0) return merchant
+        val shop = merchant.substring(0, i)
+        val keep = merchant.substring(i + sep.length).split("、")
+            .filterNot { isPromoSlogan(it.trim()) || IMAGE_PROMO.containsMatchIn(it) }
+        return if (keep.isEmpty()) shop else shop + sep + keep.joinToString("、")
     }
 
     /** 数值域形近字归一：只改货币金额片段内的字符，绝不全局替换商户/按钮文字。 */

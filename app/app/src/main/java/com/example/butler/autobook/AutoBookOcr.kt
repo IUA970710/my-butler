@@ -68,7 +68,8 @@ object AutoBookOcr {
         windowId: Int,
         onResult: (List<String>) -> Unit,
         onError: (String) -> Unit = {},
-        isForeground: () -> Boolean = { true }
+        isForeground: () -> Boolean = { true },
+        excludeRects: List<AutoBookOcrPost.Rect> = emptyList()
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isSupported(pkg)) {
             skipLog(service, "OCR跳过", "$pkg 不支持")
@@ -79,7 +80,7 @@ object AutoBookOcr {
             skipLog(service, "OCR前台不一致", pkg)
             return
         }
-        val req = Request(pkg, windowId, onResult, onError, isForeground)
+        val req = Request(pkg, windowId, onResult, onError, isForeground, excludeRects)
         synchronized(this) {
             if (active != null) {
                 skipLog(service, "OCR跳过", "$pkg 忙")
@@ -110,7 +111,8 @@ object AutoBookOcr {
         val windowId: Int,
         val onResult: (List<String>) -> Unit,
         val onError: (String) -> Unit,
-        val isForeground: () -> Boolean
+        val isForeground: () -> Boolean,
+        val excludeRects: List<AutoBookOcrPost.Rect>
     ) {
         val done = AtomicBoolean(false)
         lateinit var timeout: Runnable
@@ -150,7 +152,7 @@ object AutoBookOcr {
                         if (t.isSuccessful) {
                             lastHash = hash
                             lastKey = key
-                            req.onResult(linesOf(t.result, bmp.height))
+                            req.onResult(linesOf(t.result, bmp.height, req.excludeRects))
                         } else {
                             req.onError("识别失败")
                         }
@@ -222,7 +224,11 @@ object AutoBookOcr {
         }
     }
 
-    private fun linesOf(text: com.google.mlkit.vision.text.Text, height: Int): List<String> {
+    private fun linesOf(
+        text: com.google.mlkit.vision.text.Text,
+        height: Int,
+        excludeRects: List<AutoBookOcrPost.Rect>
+    ): List<String> {
         // ML Kit 的 block 输出不保证屏幕阅读顺序；按边界框 top→left 排序，还原自上而下、同行从左到右。
         val rows = ArrayList<Triple<Int, Int, AutoBookOcrPost.BoxedLine>>(32)
         for (block in text.textBlocks) {
@@ -232,12 +238,16 @@ object AutoBookOcr {
                 val box = line.boundingBox
                 rows.add(Triple(
                     box?.top ?: Int.MAX_VALUE, box?.left ?: Int.MAX_VALUE,
-                    AutoBookOcrPost.BoxedLine(s, box?.top ?: 0, box?.bottom ?: height)
+                    AutoBookOcrPost.BoxedLine(
+                        s, box?.top ?: 0, box?.bottom ?: height,
+                        box?.left ?: 0, box?.right ?: 0
+                    )
                 ))
             }
         }
         rows.sortWith(compareBy<Triple<Int, Int, AutoBookOcrPost.BoxedLine>> { it.first }.thenBy { it.second })
-        return AutoBookOcrPost.fix(AutoBookOcrPost.dropUiBands(rows.map { it.third }, height))
+        val kept = AutoBookOcrPost.dropInsideImages(rows.map { it.third }, excludeRects)
+        return AutoBookOcrPost.fix(AutoBookOcrPost.dropImagePromo(AutoBookOcrPost.dropUiBands(kept, height)))
     }
 
     /** 画面指纹（16×24 网格采样）：同帧不重复 OCR；仅用于跳过无变化画面，不保存任何像素。 */

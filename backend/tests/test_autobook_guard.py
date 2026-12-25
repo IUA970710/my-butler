@@ -314,7 +314,9 @@ def test_receipt_3000ms_and_eastmoney_non_trading_hours_only():
     svc = _s(AB / "AutoBookService.kt")
     assert "AutoBookMarketHours.EAST_MONEY_PKG && AutoBookMarketHours.isTradingHours()" in svc
     cap = svc.find("private fun handleCapture(")
-    assert cap < svc.find("AutoBookMarketHours.isTradingHours()") < svc.find("collectLines(root)", cap), \
+    assert cap < svc.find("AutoBookMarketHours.isTradingHours()", cap), \
+        "handleCapture 入口仍需交易时段判断"
+    assert svc.find("AutoBookMarketHours.isTradingHours()") < svc.find("collectLines(focusedRoot)"), \
         "交易时段判断必须在读屏遍历之前"
     assert "交易时段暂停校准" in svc
 
@@ -602,7 +604,7 @@ def test_no_ocr_bypass_path_anywhere_in_autobook():
                     f"{name} 出现绕过无障碍树的 OCR/截图旁路: {token}"
     svc = files["AutoBookService.kt"]
     assert svc.count("AutoBookOcr.request(") == 1
-    assert svc.index("val captureLines = try { collectLines(root) }") < svc.index("captureLines.size < 3")
+    assert svc.index("val captureLines = capture.lines") < svc.index("captureLines.size < 3")
 
 
 def test_focused_window_beats_stale_same_app_window():
@@ -610,7 +612,7 @@ def test_focused_window_beats_stale_same_app_window():
     svc = _s(AB / "AutoBookService.kt")
     assert 'focusedRoot' in svc and 'w.isFocused' in svc
     assert 'if (focusedWin != null && AutoBookWindowGate.sameApp(pkg, fp))' in svc
-    assert 'return focusedRoot' in svc and '焦点窗口优先' in svc
+    assert 'RootCapture(focusedRoot, lines, images)' in svc and '焦点窗口优先' in svc
 
 
 def test_two_stage_order_detail_backfill_never_changes_amount_or_category():
@@ -621,3 +623,43 @@ def test_two_stage_order_detail_backfill_never_changes_amount_or_category():
     assert 't.copy(merchant = clean)' in store
     assert 'observeOrderDetail(' in svc and 'AutoBookOrderDetail.parse(' in svc
     assert 'fromDeliveryOrder = true' not in store.split('fun attachOrderDetailToRecentTxn(')[1]
+
+
+def test_payment_capture_latency_is_minimized_without_stale_retry_storm():
+    """支付成功页落账延迟最小化：首帧快校验 + 并行看门狗 + 过期重试立即终止 + 单次树遍历。
+
+    真机 12:20:59~12:21:11 轨迹出现 17 条「过期抓取丢弃 age=20~24s」与「窗口校验超时」，
+    根因 = 250ms 固定延迟 + 单线程 guard 串行等待 1.5s 超时 + 过期 probe 仍重试 16 次。
+    """
+    svc = _s(AB / "AutoBookService.kt")
+    assert 'WINDOW_RETRY_MS = 60L' in svc, '首帧窗口校验延迟必须压到 60ms'
+    assert 'POLL_RECHECK_MS = 1_200L' in svc, '前台轮询复查间隔必须压到 1.2s'
+    assert 'Executors.newFixedThreadPool(4)' in svc, '看门狗必须并行等待，禁止单个 1.5s 超时堵住整条队列'
+    sv = svc[svc.find('private fun scheduleVerify('):svc.find('private fun probeForeground(')]
+    assert 'probe.createdAt > STALE_CAPTURE_MS' in sv, '过期 probe 必须立刻终止重试，禁止堆积过期抓取'
+    # 树只遍历一次：pickRicherRoot 连同 lines 一起交给 handleCapture，避免二次全树 IPC
+    assert 'private data class RootCapture(' in svc
+    assert 'RootCapture(focusedRoot, lines, images)' in svc
+    assert 'val captureLines = capture.lines' in svc
+    assert 'collectLines(root)' not in svc[svc.find('private fun handleCapture('):]
+
+
+def test_ocr_never_admits_text_baked_into_delivery_images():
+    """OCR 不得把外卖图片/商品宣传图上的文字识别进记账证据。"""
+    post = _s(AB / "AutoBookOcrPost.kt")
+    ocr = _s(AB / "AutoBookOcr.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    assert 'fun dropInsideImages(' in post and 'fun dropImagePromo(' in post
+    assert 'fun isPromoSlogan(' in post and 'fun stripImageSlogansFromMerchant(' in post
+    assert 'AutoBookOcrPost.stripImageSlogansFromMerchant(t.merchant)' in _s(AB / "AutoBookStore.kt")
+    assert 'AutoBookOcrPost.dropInsideImages(' in ocr
+    assert 'AutoBookOcrPost.dropImagePromo(' in ocr
+    assert 'excludeRects' in ocr and 'excludeRects' in svc
+    assert 'cls.contains("Image", true)' in svc
+    eta = _s(AB / "AutoBookDeliveryEta.kt")
+    assert 'AutoBookOcrPost.isPromoSlogan(s)' in eta
+    assert 'MAX_JD_DISH_LEN = 8' in eta, '菜品名超过 8 字一律拒绝，防止图片文案混入'
+    test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookOcrPostTest.kt")
+    assert 'imageTextInsidePictureNeverEntersOcrEvidence' in test
+    eta_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
+    assert 'imagePromoSlogansNeverBecomeJdDishNames' in eta_test

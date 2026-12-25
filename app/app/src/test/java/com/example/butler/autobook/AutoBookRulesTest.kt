@@ -885,5 +885,7 @@ class AutoBookRulesTest {
         assertEquals(18.81, tx.amount, 0.001)
         assertEquals("抖音月付", tx.fromAccount)
         assertEquals(listOf(BalanceDelta("抖音月付", -18.81)), tx.deltas)
+        assertEquals("购物消费", tx.category)
+        assertEquals("购物消费", AutoBookRules.reclassifyWithMerchant(tx, "巴西固体棕榈蜡漆面美容上光"))
     }
 }

@@ -187,8 +187,9 @@ object AutoBookStore {
         // 历史流水迁移：OCR 补回商户后才暴露餐饮属性时，一次性纠正分类（幂等，仅写入变化的账本）。
         val fixed = txns.map { t ->
             if (t.kind == TxKind.EXPENSE && !t.revoked) {
-                val cat = AutoBookRules.reclassifyWithMerchant(t, t.merchant)
-                if (cat != t.category) t.copy(category = cat) else t
+                val merchant = AutoBookOcrPost.stripImageSlogansFromMerchant(t.merchant)
+                val cat = AutoBookRules.reclassifyWithMerchant(t, merchant)
+                if (cat != t.category || merchant != t.merchant) t.copy(merchant = merchant, category = cat) else t
             } else t
         }
         if (fixed != txns) {

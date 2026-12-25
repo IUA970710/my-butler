@@ -53,6 +53,7 @@ class GestureSettingsActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        GestureCaptureService.restoreIfEnabled(this)
         refreshTick++
     }
 

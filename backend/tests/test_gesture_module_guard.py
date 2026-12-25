@@ -273,3 +273,31 @@ def test_v241_recognition_rate_latched_deadlock_and_latency_contract():
         (PROTOCOL.replace("holdMs: Long = 150L", "holdMs: Long = 220L"), "holdMs: Long = 150L"),
     ):
         assert token not in bad, f"故障注入未生效: {token}"
+
+
+def test_v242_listener_preference_restore_contract():
+    """A341e/v242：覆盖安装后手势开关持久化自动恢复（仅在权限齐备时），不碰自动记账/保活。"""
+    main = (ROOT / "app/app/src/main/java/com/example/butler/MainActivity.kt").read_text(encoding="utf-8")
+    # 独立 Preferences 命名空间，不污染共享 Preferences.kt
+    assert 'KEY_ENABLED = "listener_enabled"' in SERVICE
+    assert "fun isEnabled(context: Context): Boolean" in SERVICE
+    assert "fun restoreIfEnabled(context: Context)" in SERVICE
+    assert "ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA)" in SERVICE
+    assert "AutoBookService.isEnabled(context)" in SERVICE
+    # 三个停止/开启入口都必须同步偏好，避免通知栏或设置页停止后又被自动恢复
+    assert "fun start(context: Context) {" in SERVICE
+    assert "setEnabled(context, true)" in SERVICE
+    assert "setEnabled(context, false)" in SERVICE
+    assert "if (intent?.action == ACTION_STOP)" in SERVICE
+    # 冷启动与设置页回前台各自触发恢复
+    assert "GestureCaptureService.restoreIfEnabled(this@MainActivity)" in main
+    assert "GestureCaptureService.restoreIfEnabled(this)" in SETTINGS
+    # 故障注入：去掉偏好写入 / 权限门禁 / 冷启动恢复必须红灯
+    for bad, token in (
+        (SERVICE.replace("setEnabled(context, true)", ""), "setEnabled(context, true)"),
+        (SERVICE.replace("ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED", "false"),
+         "ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED"),
+        (main.replace("GestureCaptureService.restoreIfEnabled(this@MainActivity)", ""),
+         "GestureCaptureService.restoreIfEnabled(this@MainActivity)"),
+    ):
+        assert token not in bad, f"故障注入未生效: {token}"

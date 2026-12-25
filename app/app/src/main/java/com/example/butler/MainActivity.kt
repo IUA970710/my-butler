@@ -140,7 +140,7 @@ class MainActivity : ComponentActivity() {
                 startupFlowDone.value = true
             }
             // 前台服务常驻：国产 ROM 不再冻结轮询，保证早上准时收到通知。
-            try { ForegroundPollService.start(this@MainActivity) } catch (_: Exception) { }
+            try { ForegroundPollService.start(this@MainActivity); com.example.butler.gesture.GestureCaptureService.restoreIfEnabled(this@MainActivity) } catch (_: Exception) { }
         }
         lifecycleScope.launch {
             // 启动期的排程失败只影响"到点提醒"，绝不能让冷启动闪退。

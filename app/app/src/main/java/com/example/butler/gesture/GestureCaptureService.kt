@@ -1,5 +1,6 @@
 package com.example.butler.gesture
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
@@ -112,6 +114,7 @@ class GestureCaptureService : Service(), LifecycleOwner {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            setEnabled(applicationContext, false)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -309,10 +312,31 @@ class GestureCaptureService : Service(), LifecycleOwner {
         private const val SELF_CHECK_INTERVAL_MS = 5_000L
         private const val FRAME_STALE_MS = 3_000L
         private const val TOO_CLOSE_TOLERANCE_MS = 120L
+        private const val PREFS = "hengxu_gesture"
+        private const val KEY_ENABLED = "listener_enabled"
         const val ACTION_STOP = "com.example.butler.gesture.STOP"
 
         @Volatile var isRunning = false
             private set
+
+        /** 用户显式开启过且权限齐备时，覆盖安装后随冷启动自动恢复监听。 */
+        fun isEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
+
+        private fun setEnabled(context: Context, enabled: Boolean) {
+            runCatching {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putBoolean(KEY_ENABLED, enabled).apply()
+            }
+        }
+
+        fun restoreIfEnabled(context: Context) {
+            if (!isEnabled(context) || isActuallyRunning(context)) return
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) !=
+                PackageManager.PERMISSION_GRANTED) return
+            if (!AutoBookService.isEnabled(context)) return
+            runCatching { start(context) }
+        }
 
         fun isActuallyRunning(context: Context): Boolean {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
@@ -324,6 +348,7 @@ class GestureCaptureService : Service(), LifecycleOwner {
         }
 
         fun start(context: Context) {
+            setEnabled(context, true)
             val intent = Intent(context, GestureCaptureService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -333,6 +358,7 @@ class GestureCaptureService : Service(), LifecycleOwner {
         }
 
         fun stop(context: Context) {
+            setEnabled(context, false)
             runCatching {
                 context.startService(Intent(context, GestureCaptureService::class.java).setAction(ACTION_STOP))
             }

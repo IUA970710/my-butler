@@ -454,6 +454,7 @@ class AutoBookService : AccessibilityService() {
             if (lastCommittedSig != null) AutoBookStore.setLastCommitSig(this, null)
             // 送达时间灵动岛 + 菜品回填：在节流之前观察，避免首次进入订单页被配额吞掉。
             observeDeliveryEta(probe.pkg, lines)
+            observeOrderDetail(probe.pkg, lines)
             // 真机取证：手动进目标页时，加载期高频事件会耗尽 fineAllow 的 12次/分钟配额，
             // 等「账户总览」完整节点已读到却仍被节流吞掉（trace: 节流跳过 节点=31），用户永远等不到落账。
             // 命中六类快照锚点即已到目标页：绕过分钟配额与同签名 5s 节流，仅保留 150ms 硬间隔；
@@ -536,7 +537,10 @@ class AutoBookService : AccessibilityService() {
                     return@execute
                 }
                 trace("OCR文本", lines.joinToString(" | ").take(120))
-                if (!commitOcrPayment(lines, pkg)) observeDeliveryEta(pkg, lines)
+                if (!commitOcrPayment(lines, pkg)) {
+                    observeDeliveryEta(pkg, lines)
+                    observeOrderDetail(pkg, lines)
+                }
             }
         }, onError = { err ->
             trace("OCR未完成", "$pkg $err")
@@ -628,6 +632,14 @@ class AutoBookService : AccessibilityService() {
             AutoBookStore.saveEta(this, eta)
             etaIsland?.show(eta)
             trace("送达时间已识别", pkg)
+        }
+    }
+
+    /** 购物阶段2：订单详情页顶部商品名回填到刚落账的同包消费，只改 merchant。 */
+    private fun observeOrderDetail(pkg: String, lines: List<String>) {
+        val item = AutoBookOrderDetail.parse(lines) ?: return
+        if (AutoBookStore.attachOrderDetailToRecentTxn(this, pkg, item)) {
+            trace("订单明细回填", "$pkg $item".take(110))
         }
     }
 

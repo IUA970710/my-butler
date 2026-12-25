@@ -611,3 +611,13 @@ def test_focused_window_beats_stale_same_app_window():
     assert 'focusedRoot' in svc and 'w.isFocused' in svc
     assert 'if (focusedWin != null && AutoBookWindowGate.sameApp(pkg, fp))' in svc
     assert 'return focusedRoot' in svc and '焦点窗口优先' in svc
+
+
+def test_two_stage_order_detail_backfill_never_changes_amount_or_category():
+    """购物阶段2：订单页商品名只回填 merchant，金额/账户/类目/去重键不动，且不强制餐饮外卖。"""
+    store = _s(AB / "AutoBookStore.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    assert 'fun attachOrderDetailToRecentTxn(' in store
+    assert 't.copy(merchant = clean)' in store
+    assert 'observeOrderDetail(' in svc and 'AutoBookOrderDetail.parse(' in svc
+    assert 'fromDeliveryOrder = true' not in store.split('fun attachOrderDetailToRecentTxn(')[1]

@@ -291,6 +291,28 @@ object AutoBookStore {
         true
     }
 
+    /**
+     * 购物阶段2回填：把「查看订单」页读到的具体商品名补到刚落账的同包消费上。
+     * 只改 merchant，金额/账户/类目/证据/去重键不动；限支付后 10 分钟内，不污染历史流水。
+     */
+    fun attachOrderDetailToRecentTxn(
+        ctx: Context, pkg: String, item: String,
+        now: Long = System.currentTimeMillis()
+    ): Boolean = synchronized(LOCK) {
+        val clean = item.trim().take(60)
+        if (clean.length < 4) return@synchronized false
+        val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
+        val idx = txns.indexOfFirst { !it.revoked && it.packageName == pkg && it.kind == TxKind.EXPENSE }
+        if (idx < 0) return@synchronized false
+        val target = txns[idx]
+        if (now - target.ts > 600_000L || target.ts > now + 5_000L) return@synchronized false
+        if (target.merchant == clean || target.merchant.contains(" · ")) return@synchronized false
+        val next = txns.mapIndexed { i, t -> if (i == idx) t.copy(merchant = clean) else t }
+        prefs(ctx).edit().putString(KEY_TXNS, serializeTxns(next)).apply()
+        bumpRevision(ctx)
+        true
+    }
+
     /** 仅清自动流水记录，不动 AssetStore 余额（调试用）。 */
     fun clearLedger(ctx: Context) {
         synchronized(LOCK) { prefs(ctx).edit().remove(KEY_TXNS).apply(); bumpRevision(ctx) }

@@ -589,3 +589,16 @@ def test_purchase_success_tree_signal_and_strong_pay_amount():
     rules = _s(AB / "AutoBookRules.kt")
     assert '"购买成功"' in rules
     assert 'CHANNEL_PAY_AMOUNT_RX' in rules
+
+
+def test_no_ocr_bypass_path_anywhere_in_autobook():
+    """全链路审计：任何场景都不得绕过无障碍树直接 OCR；截图与识别器仅存在于唯一兜底模块。"""
+    files = {p.name: _s(p) for p in AB.glob("*.kt")}
+    for name, src in files.items():
+        for token in ("AutoBookOcr.request(", "takeScreenshot(", "takeScreenshotOfWindow(", "TextRecognition.getClient("):
+            if token in src:
+                assert name == ("AutoBookService.kt" if token == "AutoBookOcr.request(" else "AutoBookOcr.kt"), \
+                    f"{name} 出现绕过无障碍树的 OCR/截图旁路: {token}"
+    svc = files["AutoBookService.kt"]
+    assert svc.count("AutoBookOcr.request(") == 1
+    assert svc.index("val captureLines = try { collectLines(root) }") < svc.index("captureLines.size < 3")

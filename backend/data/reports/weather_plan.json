@@ -1,7 +1,7 @@
 {
- "date": "2026-12-24",
- "created_at": "2026-12-24T20:01:14+08:00",
- "aqi": 134,
+ "date": "2026-12-25",
+ "created_at": "2026-12-25T08:36:02+08:00",
+ "aqi": 127,
  "ride": {
   "ok": true,
   "best": {
@@ -9,24 +9,24 @@
    "end": 17.5,
    "risk": "low",
    "pop": 0.0,
-   "feel": 24.3,
-   "temp": 22.7,
-   "wind": 7.0
+   "feel": 8.4,
+   "temp": 13.0,
+   "wind": 24.6
   },
   "second": {
-   "start": 13.0,
-   "end": 14.5,
+   "start": 21.5,
+   "end": 23.0,
    "risk": "low",
    "pop": 0.0,
-   "feel": 24.6,
-   "temp": 23.4,
-   "wind": 6.9
+   "feel": 5.6,
+   "temp": 10.3,
+   "wind": 24.1
   },
   "thermal": {
-   "effective": 22.7,
-   "level": 2,
-   "cool_tip": false,
-   "wind_chill": 23.2
+   "effective": 8.4,
+   "level": 1,
+   "cool_tip": true,
+   "wind_chill": 9.8
   },
   "reason": ""
  },
@@ -38,29 +38,18 @@
     "end": 16
    }
   ],
-  "day_rh": 68.5,
+  "day_rh": 65.4,
   "reason": ""
  },
  "dry": {
-  "ok": true,
-  "windows": [
-   {
-    "start": 12,
-    "end": 15
-   }
-  ],
-  "sunny": true,
+  "ok": false,
+  "windows": [],
+  "sunny": false,
   "overcast": false,
-  "uv_max": 5.5,
-  "reason": ""
+  "uv_max": 3.0,
+  "reason": "全天阴天或湿度高"
  },
  "outlook": [
-  {
-   "date": "2026-12-25",
-   "ride_ok": true,
-   "vent_ok": true,
-   "dry_ok": false
-  },
   {
    "date": "2026-12-26",
    "ride_ok": false,
@@ -69,6 +58,12 @@
   },
   {
    "date": "2026-12-27",
+   "ride_ok": true,
+   "vent_ok": true,
+   "dry_ok": true
+  },
+  {
+   "date": "2026-12-28",
    "ride_ok": true,
    "vent_ok": true,
    "dry_ok": true

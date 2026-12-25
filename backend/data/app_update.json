@@ -1,8 +1,8 @@
 {
-  "versionCode": 221,
-  "versionName": "0.5.00",
+  "versionCode": 222,
+  "versionName": "0.5.01",
   "asset": "haodong.apk",
-  "sha256": "391cb24df2e1fec605f1f45356f74b09b20d612202303c93ebbfe757ed147757",
+  "sha256": "ba021f9748a831419eaa9ff035a1a4f093d3f79b56d0f4ad64f5583918d601bb",
   "size": 28380271,
-  "notes": "修复抖音月付支付成功页所在独立壳包 com.larus.nova 未进规则与OCR白名单导致不落账；既有用户一次性迁移补包"
+  "notes": "新增通用购买成功结果信号，按无障碍树 content-desc 实付金额落账，不误抓推荐价；铁律：无障碍树优先，拿不到才 OCR"
 }

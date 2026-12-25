@@ -136,17 +136,21 @@ object UpdateRepository {
             ?: if (apks.size == 1) apks[0] else null
             ?: return null
 
-        DownloadUrl(
-            url = "$base/$releaseId/attach_files/${att.id}/download",
-            segmented = false,
-            source = "Gitee"
-        )
+        // 匿名实测：/attach_files/{id}/download API 端点需登录(401)；
+        // 公开仓库的 browser_download_url 走浏览器下载链 302→foruda CDN 200，无需任何令牌。
+        val url = att.browserDownloadUrl.takeIf { it.startsWith("https://gitee.com/") }
+            ?: "$base/$releaseId/attach_files/${att.id}/download"
+        DownloadUrl(url = url, segmented = false, source = "Gitee")
       } catch (e: Exception) {
         null
       }
     }
 
-    private data class Attachment(val id: Long = 0, val name: String = "")
+    private data class Attachment(
+        val id: Long = 0,
+        val name: String = "",
+        @SerializedName("browser_download_url") val browserDownloadUrl: String = ""
+    )
 
     /**
      * A343：GitHub 回退源匿名直链（不调用 api.github.com，避开共享出口匿名配额；

@@ -1,8 +1,8 @@
 {
-  "versionCode": 243,
-  "versionName": "0.5.22",
+  "versionCode": 244,
+  "versionName": "0.5.23",
   "asset": "haodong.apk",
-  "sha256": "e5d9c23db6c800e7073b4f93dd9364ece3aff348cf57574299ee1eaaa7022825",
+  "sha256": "91fec371727d502d75481c1ce4e55a99a6edafe0f8006326e5f6301b08a444ed",
   "size": 50712985,
-  "notes": "v243: handScale仅诊断不阻塞；analyze统一state.onFrame；去显式bmp.recycle+isRecycled前置；守卫17项含3故障注入"
+  "notes": "v244: 连续2帧OPEN_PALM才就位armed；仅armed+FIST保持150ms触发CAPTURE；CAPTURE/reset/持续NONE清armed；SEND兼作下一次就位；debugState补armed；守卫18项含3故障注入"
 }

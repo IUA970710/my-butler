@@ -1,8 +1,8 @@
 {
-  "versionCode": 246,
-  "versionName": "0.5.25",
+  "versionCode": 247,
+  "versionName": "0.5.26",
   "asset": "haodong.apk",
-  "sha256": "86a02e00ace98866d3e92d3b9c783c6c6f569ba53074f34416809f726c49189b",
-  "size": 50712985,
-  "notes": "v246: 支付宝确认页/付款前信号一律拒绝落账；真实结果页实付金额优先；木桶饭/土豆饭等主食词纠正外卖分类；守卫全绿"
+  "sha256": "d84822e914f101b97cf5ea299a1f72f09ef3768c8e2042d659cc625475bae87d",
+  "size": 50730446,
+  "notes": "v247: 第一轮代码审查与安全加固——OCR卡死/AutoBook落账撤销幂等前滚/CloudTask互斥回滚/CloudSync空列表误判/Android15 FGS超时/精确闹钟重排；通知原子写不覆盖、禁备份与明文、签名口令移出源码；发布先资产后清单；backend 1506 + Kotlin 224 全绿"
 }

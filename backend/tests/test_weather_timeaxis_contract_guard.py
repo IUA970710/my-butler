@@ -286,7 +286,7 @@ def test_artifact_no_overcast_uv_conflict():
     assert not _artifact_conflict(html, plan), \
         "产物出现「全天阴天」与 UV>=2 冲突——云端未按 A314 重算（A314 复发）"
     # 故障注入：把真实 HTML 的晾晒副文案改成事故文案，保留 UV 柱，守卫必须红灯
-    broken = re.sub(r'有日照、湿度[^<]*|云量偏多，日照不足|湿度偏高，不易晾干',
+    broken = re.sub(r'有日照、湿度[^<]*|云量偏多，日照不足|湿度偏高，不易晾干|白天有降水，容易返潮',
                     '全天阴天，无直射日照', html, count=1)
     assert "全天阴天，无直射日照" in broken and _artifact_conflict(broken), \
         "产物守卫无法拦住 A314 事故样本（假绿）"

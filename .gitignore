@@ -33,6 +33,8 @@ app/local.properties
 app/.idea/
 app/app/signing.properties
 app/app/haodong-signing.p12
+app/app/haodong-release.p12
+app/app/*.p12
 *.apk
 
 # 敏感：机票 API token（config.json 含 token，绝不入库）

@@ -59,12 +59,10 @@ object CloudSync {
 
     /** 从云端恢复任务配置（与本地按 id 合并，云端为准）。失败返回空列表。 */
     suspend fun pull(ctx: Context): List<LocalTask> {
-        val token = Preferences.getToken(ctx)
         val repo = Preferences.getRepo(ctx)
-        if (token.isBlank()) return emptyList()
         return try {
-            val content = GitHubApi.readContent(token, repo, PATH)
-            val raw = String(Base64.decode(content.content.replace("\n", ""), Base64.DEFAULT))
+            // A343：拉回只读走公开仓库匿名 raw；上传仍需本机 PAT。
+            val raw = GitHubApi.readPublicTextBlocking(repo, PATH)
             gson.fromJson<List<LocalTask>>(raw, listType) ?: emptyList()
         } catch (e: Exception) {
             emptyList()

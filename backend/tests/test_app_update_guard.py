@@ -46,7 +46,8 @@ def test_version_manifest_matches_current_build():
 
 def test_repository_checks_version_without_breaking_startup():
     assert 'MANIFEST_PATH = "backend/data/app_update.json"' in REPO
-    assert "GitHubApi.readContentBlocking" in REPO, "版本清单必须走现有 token/仓库"
+    assert "GitHubApi.readPublicTextBlocking" in REPO, "A343：版本清单必须走公开仓库匿名 raw 只读"
+    assert "Preferences.getToken" not in REPO, "A343：更新检查/下载路径不得再读取任何 token"
     assert "BuildConfig.VERSION_CODE" in REPO, "必须按 versionCode 比较，不许按字符串比版本"
     # 2026-11-28 事故闭环：哈希未回填前 fail-closed，不许弹更新让用户装到旧包。
     assert 'info.sha256.matches(Regex("[0-9a-fA-F]{64}"))' in REPO, \
@@ -62,27 +63,27 @@ def test_repository_checks_version_without_breaking_startup():
 
 
 def test_signed_blob_never_carries_authorization():
-    """复刻 fetch_apk.py 的 401 事故：签名 blob 带 Authorization 会下载失败。"""
+    """A343：匿名直链解析且任何请求都不带 Authorization（签名 blob 带凭据会 401 且零凭据是硬约束）。"""
     assert "instanceFollowRedirects = false" in REPO, "必须手动解析 302 Location"
-    assert 'assetConn.setRequestProperty("Authorization"' in REPO, "API 那一步必须带 token"
+    assert 'setRequestProperty("Authorization"' not in REPO, "更新仓库任何请求都不得带 Authorization"
+    assert "Bearer " not in REPO, "更新仓库不得拼 Bearer 凭据"
     assert 'conn.setRequestProperty("Range"' in DOWNLOAD, "下载必须分段"
     assert 'setRequestProperty("Authorization"' not in DOWNLOAD, \
         "分段请求绝不能带 Authorization（签名 blob 会 401）"
-    assert "签名 blob" in REPO, "必须在代码里写明根因，防止后人补回 token"
+    assert "不带 Authorization" in REPO, "必须写明签名 blob 不带 Authorization 的根因"
 
 
 def test_gitee_priority_and_fallback():
     """A19/B10：Gitee 国内源优先，失败回退 GitHub；Gitee 附件不支持 Range。"""
     assert "resolveGitee(info)?.let { return it }" in REPO, "Gitee 必须是首选源"
     assert "resolveGitHub(ctx, info)?.let { return it }" in REPO, "Gitee 失败必须回退 GitHub"
-    assert "BuildConfig.GITEE_TOKEN" in REPO and "BuildConfig.GITEE_REPO" in REPO, \
-        "Gitee token/仓库必须走构建注入，不许硬编码"
-    assert "access_token=$token" in REPO, "Gitee 私有仓库 API 必须带 access_token 查询参数"
+    assert "BuildConfig.GITEE_REPO" in REPO, "Gitee 公开只读仓库名走 BuildConfig 常量"
+    assert "GITEE_TOKEN" not in REPO and "access_token" not in REPO, "A343：Gitee 公开只读匿名调用，不得携带 token"
     assert "segmented = false" in REPO, "Gitee 附件不支持 Range，必须标记不分段"
     assert "segmented = true" in REPO, "GitHub 签名 blob 支持 Range，走 8 段并发"
-    assert "foruda.gitee.com" in REPO, "必须写明 Gitee 302 CDN 换临时 token 的安全点"
-    assert 'buildConfigField("String", "GITEE_TOKEN"' in GRADLE, "gradle 必须注入 Gitee token"
-    assert "giteeToken" in GRADLE, "gradle 必须从 -PgiteeToken 读取"
+    assert 'buildConfigField("String", "GITEE_TOKEN"' not in GRADLE, "gradle 不得再注入 Gitee token"
+    assert 'buildConfigField("String", "GITHUB_TOKEN"' not in GRADLE, "gradle 不得再注入 GitHub token"
+    assert "giteeToken" not in GRADLE and "githubToken" not in GRADLE, "gradle 不得读取任何 token 属性"
 
 
 def test_gitee_single_connection_realtime_progress():
@@ -102,8 +103,9 @@ def test_ci_injects_token_but_skips_domestic_gitee_upload():
     wf = (ROOT / ".github" / "workflows" / "build-apk.yml").read_text(encoding="utf-8")
     assert "Publish APK to Gitee" not in wf, "CI 不得保留境外 Gitee 上传步骤（白耗约 190s）"
     assert "python tools/push_gitee.py" not in wf, "CI 不得执行境外补推命令（注释提及脚本名允许）"
-    assert "secrets.GITEE_TOKEN" in wf, "Gitee token 必须走 GitHub Secret 注入构建"
-    assert "-PgiteeToken=" in wf, "构建必须注入 Gitee token 到 APK（APP 下载私有仓库必需）"
+    assert "secrets.GITEE_TOKEN" not in wf, "A343：CI 不得再把 Gitee token 注入构建"
+    assert "secrets.APP_GITHUB_TOKEN" not in wf and "-PgithubToken=" not in wf and "-PgiteeToken=" not in wf, \
+        "A343：CI 不得向 Gradle/APK 注入任何 token"
     assert "境内补推" in wf, "CI 必须注释说明 Gitee 源改境内补推，防未来误加回境外步骤"
     push_script = (ROOT / "tools" / "push_gitee.py").read_text(encoding="utf-8")
     assert "haodong-apk" in push_script and "attach_files" in push_script

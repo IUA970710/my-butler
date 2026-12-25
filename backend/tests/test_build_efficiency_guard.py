@@ -88,10 +88,11 @@ def test_regression_workflow_has_playwright_cache_and_timeout():
 
 
 def test_efficiency_changes_do_not_break_release_gate():
-    """效率优化不得破坏既有门禁：编译前置 → 守卫 → 打包 → 发布，token 全程注入。"""
-    assert WF.index("Kotlin compile gate") < WF.index("Preflight guards") < WF.index("Build debug APK"), \
+    """效率优化不得破坏既有门禁：编译前置 → 守卫 → release 打包 → 发布；A343 起零 token 注入。"""
+    assert WF.index("Kotlin compile gate") < WF.index("Preflight guards") < WF.index("Build release APK"), \
         "顺序必须是 编译前置 → 守卫 → 打包：编译红要在浏览器/守卫之前早停，守卫红要在打包前拦住"
-    assert "-PgiteeToken=" in WF and "-PgithubToken=" in WF, "token 注入被破坏"
+    assert "-PgiteeToken=" not in WF and "-PgithubToken=" not in WF, "A343：CI 不得再向构建注入 token"
+    assert "secrets.APP_GITHUB_TOKEN" not in WF and "secrets.GITEE_TOKEN" not in WF, "A343：CI 不再引用嵌入凭据 Secret"
     assert "Publish APK to GitHub Release" in WF, "Release 发布步骤丢失"
 
 

@@ -1,68 +1,89 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""A244 出包提速守卫：构建期已探活 Gitee token 必须经 env 复用到 publish/verify 子进程，
-禁止二者各自重复解包 dex+探活（v116 探活 3 次，Gitee 段 17.1s 为最大单项）。
+"""A343 去内嵌凭据守卫：APK 内零 token，出包/发布/验证绝不从 APK dex 提取或向构建注入凭据。
 
-安全边界：token 只在进程树内存、不落盘、不进命令行（F15/A197 防假 token 机制不削弱）。
-本守卫含故障注入，证明非假绿。
+背景：v247 及更早公开 APK 的 dex 含有效 GitHub（repo/workflow）与 Gitee（写）token。
+拍板方案 B：Gitee 公开只读镜像 + GitHub 公开只读；读全匿名，写操作仅用用户本机录入的 fine-grained PAT。
+本守卫锁死：release_local/publish_gitee/verify_release/cleanup 不得再有 token_from_apk / tokens_from_last_apk；
+Gradle 不得再声明 GITHUB_TOKEN/GITEE_TOKEN BuildConfig；发布写入 token 只来自本机进程环境。
+含故障注入证明非假绿。
 """
-import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 REL = (ROOT / "tools" / "release_local.py").read_text(encoding="utf-8")
 PUB = (ROOT / "tools" / "publish_gitee.py").read_text(encoding="utf-8")
 VER = (ROOT / "tools" / "verify_release.py").read_text(encoding="utf-8")
+CLEAN = (ROOT / "tools" / "cleanup_gitee_releases.py").read_text(encoding="utf-8")
 COMMON = (ROOT / "tools" / "_common.py").read_text(encoding="utf-8")
+GRADLE = (ROOT / "app" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
 
 
-def test_build_tokens_not_discarded():
-    """main 必须把 build_apk 返回的 tokens 传入 publish_and_deliver，不能丢弃。"""
-    m = re.search(r"apk,\s*(\w+)\s*=\s*build_apk\(timer\)", REL)
-    assert m, "build_apk 返回的 tokens 未被接收（无法复用）"
-    var = m.group(1)
-    assert var != "_", "main 把 tokens 丢弃成 _——子进程只能重新解密 dex 探活（v116 根因）"
-    call = re.search(r"publish_and_deliver\([^)]*\)", REL)
-    assert call and var in call.group(0), \
-        "tokens 未传入 publish_and_deliver——复用链断裂"
+def _violations(gradle, rel, pub, ver, clean):
+    bad = []
+    for name, src in (("release_local", rel), ("publish_gitee", pub), ("verify_release", ver), ("cleanup", clean)):
+        for needle in ("token_from_apk", "tokens_from_last_apk", "dex 提取"):
+            if needle in src:
+                bad.append("%s still has %s" % (name, needle))
+    for name, needle in (("GRADLE", 'buildConfigField("String", "GITHUB_TOKEN"'),
+                         ("GRADLE", 'buildConfigField("String", "GITEE_TOKEN"'),
+                         ("GRADLE", 'project.findProperty("githubToken")'),
+                         ("GRADLE", 'project.findProperty("giteeToken")'),
+                         ("release_local", "-PgithubToken="),
+                         ("release_local", "-PgiteeToken="),
+                         ("release_local", "props=tokens")):
+        if needle in (gradle if name == "GRADLE" else rel):
+            bad.append("%s has %s" % (name, needle))
+    return bad
 
 
-def test_helper_passes_token_via_env_not_cmdline():
-    """_gitee_env 必须走环境变量键 GITEE_TOKEN，且不得把 token 拼进命令/日志。"""
-    assert "def _gitee_env(" in REL, "缺 _gitee_env 辅助函数"
+def test_no_apk_token_extraction_anywhere():
+    assert _violations(GRADLE, REL, PUB, VER, CLEAN) == [], _violations(GRADLE, REL, PUB, VER, CLEAN)
+
+
+def test_build_gradle_injects_zero_tokens():
+    # 仓库名是公开常量可以保留；token 字段一律不得存在
+    assert 'buildConfigField("String", "GITHUB_REPO"' in GRADLE
+    assert 'buildConfigField("String", "GITEE_REPO"' in GRADLE
+    assert 'buildConfigField("String", "GITEE_TOKEN"' not in GRADLE
+    assert 'buildConfigField("String", "GITHUB_TOKEN"' not in GRADLE
+    assert 'findProperty("giteeToken")' not in GRADLE and 'findProperty("githubToken")' not in GRADLE
+
+
+def test_release_local_gradle_cmdline_has_no_token_props():
+    assert "def gradlew(*targets: str) -> list[str]:" in REL
+    assert "-PgithubRepo=IUA970710/my-butler" in REL and "-PgiteeRepo=iua970710/haodong-apk" in REL
+    assert "github_tok =" not in REL and "gitee_tok =" not in REL
+    assert "props=tokens" not in REL and 'props={}' not in REL
+
+
+def test_publish_and_verify_use_env_only():
+    assert "def _gitee_env() -> dict | None:" in REL
     fn = REL[REL.index("def _gitee_env("):REL.index("def publish_and_deliver(")]
-    assert '"GITEE_TOKEN"' in fn, "_gitee_env 未用 GITEE_TOKEN 环境变量键"
-    assert "giteeToken" in fn, "_gitee_env 未从已验证 tokens 取 giteeToken"
-    # 安全：token 不在命令行打印（Timer.run 只打印 cmd，env 不打印）
-    assert "print" not in fn, "_gitee_env 内禁止 print token（F15 不打印）"
+    assert 'os.environ.get("GITEE_TOKEN"' in fn and '"GITEE_TOKEN"' in fn
+    assert "print" not in fn, "_gitee_env 内禁止 print token"
+    assert 'if not os.environ.get("GITEE_TOKEN", "").strip():' in REL, "发布前必须检查环境凭据"
+    assert "token_from_apk" not in PUB and "tok = gitee_token()" in PUB
+    assert 'raise RuntimeError("GITEE_TOKEN 为空' in PUB
+    assert "token_from_apk" not in VER and "gt = gitee_token()" in VER
+    assert 'os.environ.get("GITEE_TOKEN"' in COMMON, "_common.gitee_token 只读环境变量"
 
 
-def test_both_subprocesses_get_env():
-    """补推 Gitee 与双源核验两个子进程都必须 env=_gitee_env(tokens)。"""
-    body = REL[REL.index("def publish_and_deliver("):REL.index("def main(")]
-    # 用固定锚点切出每个 timer.run 调用块（下一个 timer.run 或 report/return 为边界）
-    i_pub = body.index('"补推 Gitee"')
-    i_ver = body.index('"双源核验"')
-    pub_block = body[i_pub:i_ver]
-    ver_block = body[i_ver:body.index("APK 校验", i_ver)]
-    assert "env=_gitee_env(tokens)" in pub_block, "补推 Gitee 子进程未复用 token"
-    assert "env=_gitee_env(tokens)" in ver_block, "双源核验子进程未复用 token"
+def test_app_runtime_never_reads_build_time_tokens():
+    app = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
+    hits = []
+    for p in app.rglob("*.kt"):
+        s = p.read_text(encoding="utf-8")
+        for needle in ("BuildConfig.GITEE_TOKEN", "BuildConfig.GITHUB_TOKEN", "access_token=$token", "access_token="):
+            if needle in s:
+                hits.append("%s: %s" % (p.name, needle))
+    assert hits == [], "App 仍在读取/拼接内嵌 token: %s" % hits
 
 
-def test_children_prefer_env_over_dex_probe():
-    """子进程必须 env 优先（gitee_token() 先读环境变量，为空才 token_from_apk）。"""
-    for name, src in (("publish_gitee", PUB), ("verify_release", VER)):
-        assert "gitee_token()" in src, "%s 未走 gitee_token()（无法复用 env token）" % name
-        g = src.index("gitee_token()")
-        assert "token_from_apk" in src[g:], \
-            "%s gitee_token 后无 dex 兜底——GITEE_TOKEN 为空时会断链" % name
-    assert 'os.environ.get("GITEE_TOKEN"' in COMMON, \
-        "_common.gitee_token 必须只读环境变量（不落盘）"
-
-
-def test_fault_injection_breaking_reuse_turns_red():
-    """故障注入：把 tokens 丢弃回 _，守卫断言必须红——证明非假绿。"""
-    bad = REL.replace("apk, tokens = build_apk(timer)", "apk, _ = build_apk(timer)")
-    assert bad != REL, "故障注入未生效（样本串不匹配）"
-    m = re.search(r"apk,\s*(\w+)\s*=\s*build_apk\(timer\)", bad)
-    assert m and m.group(1) == "_", "故障注入后守卫仍判绿——断言失效"
+def test_fault_injection_reintroducing_token_turns_red():
+    bad_g = GRADLE + '\n        buildConfigField("String", "GITEE_TOKEN", "\\"x\\"")\n'
+    assert _violations(bad_g, REL, PUB, VER, CLEAN), "回灌 Gradle token 未被守卫抓到"
+    bad_p = PUB + "\ndef token_from_apk(p): return 'x'\n"
+    assert _violations(GRADLE, REL, bad_p, VER, CLEAN), "回灌 APK 提取未被守卫抓到"
+    bad_r = REL.replace("def gradlew(*targets: str) -> list[str]:", "def gradlew(*targets: str) -> list[str]:\n    x = '-PgithubToken='", 1)
+    assert _violations(GRADLE, bad_r, PUB, VER, CLEAN), "回灌命令行 token 属性未被守卫抓到"

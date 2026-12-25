@@ -21,30 +21,41 @@ android {
         applicationId = "com.example.butler"
         minSdk = 24
         targetSdk = 35
-        versionCode = 247
-        versionName = "0.5.26"
+        versionCode = 248
+        versionName = "0.5.27"
         // 离线中文 OCR 原生库按 ABI 打包；本项目真机为 arm64，只保留 arm64-v8a，避免 APK 多出 28MB 无用 ABI。
         ndk { abiFilters += "arm64-v8a" }
-        // GitHub 只读 token 与仓库，构建时由 CI 从 Secret 注入；默认空，APP 内可手动配置
-        buildConfigField("String", "GITHUB_TOKEN", "\"${project.findProperty("githubToken") ?: ""}\"")
+        // A343：APK 内零凭据。仓库名是公开信息；任何 GITHUB_TOKEN/GITEE_TOKEN 都不得再注入 BuildConfig。
+        // 写操作所需 PAT 由用户在 App 本机设置中录入并仅存设备私有偏好。
         buildConfigField("String", "GITHUB_REPO", "\"${project.findProperty("githubRepo") ?: "IUA970710/my-butler"}\"")
-        // Gitee 国内下载源（A19/B10）：私有仓库仅存 APK，token 走 Secret 构建注入，绝不硬编码。
-        // 实测单连接 1.4MB/s（11MB 包 7.8 秒），远快于 GitHub 8 段并发 43 秒；失败自动回退 GitHub。
-        buildConfigField("String", "GITEE_TOKEN", "\"${project.findProperty("giteeToken") ?: ""}\"")
+        // Gitee 为公开只读国内镜像（匿名 API，不带 access_token）；失败自动回退 GitHub。
         buildConfigField("String", "GITEE_REPO", "\"${project.findProperty("giteeRepo") ?: "iua970710/haodong-apk"}\"")
     }
-    // 固定签名：CI 每次全新 runner 默认 debug.keystore 随机生成，导致 v2→v3 覆盖安装报
-    // "与已安装应用签名不同"（2026-11-27 自更新事故）。用仓库内固定 keystore 签所有 debug 包，
-    // 从此每次构建签名一致，APP 内更新可无缝覆盖。密码仅用于本地私有仓库的 debug 签名。
+    // A343：旧 debug 密钥/口令已随公开历史暴露，轮换为全新 PKCS12（4096 位 RSA，仅本机未跟踪文件与 GitHub Secrets）。
+    // debug 变体只作新签名迁移桥接/测试；正式交付走 release 变体（debuggable=false，同新密钥覆盖升级）。
     signingConfigs {
         getByName("debug") {
-            // keystore 本身也不再入库：CI 由 HAODONG_KEYSTORE_B64 还原；本地保留原文件避免换签名。
             storeFile = file(System.getenv("HAODONG_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
-                ?: "haodong-signing.p12")
+                ?: "haodong-release.p12")
             storePassword = signingValue("HAODONG_STORE_PASSWORD", "storePassword")
             keyAlias = "haodong"
             keyPassword = signingValue("HAODONG_KEY_PASSWORD", "keyPassword")
             storeType = "PKCS12"
+        }
+        create("release") {
+            storeFile = file(System.getenv("HAODONG_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+                ?: "haodong-release.p12")
+            storePassword = signingValue("HAODONG_STORE_PASSWORD", "storePassword")
+            keyAlias = "haodong"
+            keyPassword = signingValue("HAODONG_KEY_PASSWORD", "keyPassword")
+            storeType = "PKCS12"
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+            isDebuggable = false
         }
     }
 

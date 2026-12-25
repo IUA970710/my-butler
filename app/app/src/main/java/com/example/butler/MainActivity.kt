@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); StartupRecovery.onCreated(this)
-        Preferences.seedFromBuildConfig(this, BuildConfig.GITHUB_TOKEN, BuildConfig.GITHUB_REPO)
+        Preferences.seedFromBuildConfig(this, BuildConfig.GITHUB_REPO)
         Notifier.ensureChannel(this)
         incomingNotice.value = noticeFrom(intent)
         // 权限请求延后到首帧渲染后，避免冷启动第一眼是系统弹窗/设置页（观感卡顿）。

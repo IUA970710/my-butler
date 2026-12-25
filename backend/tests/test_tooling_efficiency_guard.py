@@ -42,7 +42,8 @@ def test_publish_gitee_keeps_past_pitfalls():
     s = _src("publish_gitee.py")
     assert '"target_commitish": "master"' in s, "Gitee 建 release 必须带 target_commitish（缺了报 400）"
     assert "per_page=100" in s, "列 releases 必须拉全量，防 tag 靠后误判不存在"
-    assert "token_from_apk" in s, "必须能从 APK dex 提取 token（GITEE_TOKEN 为空时）"
+    assert "token_from_apk" not in s, "A343：禁止再从 APK dex 提取 token；写入令牌只读本机 GITEE_TOKEN 环境变量"
+    assert "tok = gitee_token()" in s, "必须只从本机环境变量取写入令牌"
     assert "upload_asset" in s, "必须复用 push_gitee.upload_asset（附件名强制 haodong.apk）"
     assert "DELETE" in s, "同 tag 旧 release 必须先删后建，保证 latest 指向本次包"
 

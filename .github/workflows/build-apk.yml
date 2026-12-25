@@ -31,7 +31,7 @@ jobs:
       - name: Restore signing keystore from encrypted secret
         env:
           HAODONG_KEYSTORE_B64: ${{ secrets.HAODONG_KEYSTORE_B64 }}
-        run: echo "$HAODONG_KEYSTORE_B64" | base64 -d > app/app/haodong-signing.p12
+        run: echo "$HAODONG_KEYSTORE_B64" | base64 -d > app/app/haodong-release.p12
 
       - name: Set up Python for guards
         uses: actions/setup-python@v5
@@ -81,16 +81,12 @@ jobs:
       - name: Kotlin compile gate (fail fast before browser/guards)
         working-directory: app
         env:
-          GH_TOKEN_INPUT: ${{ secrets.APP_GITHUB_TOKEN }}
           GH_REPO_INPUT: 'IUA970710/my-butler'
-          GITEE_TOKEN_INPUT: ${{ secrets.GITEE_TOKEN }}
           GITEE_REPO_INPUT: 'iua970710/haodong-apk'
         run: |
           chmod +x ./gradlew
           ./gradlew :app:compileDebugKotlin --no-daemon --build-cache \
-            -PgithubToken="$GH_TOKEN_INPUT" \
             -PgithubRepo="$GH_REPO_INPUT" \
-            -PgiteeToken="$GITEE_TOKEN_INPUT" \
             -PgiteeRepo="$GITEE_REPO_INPUT"
 
       # A152 截图门禁：预览由真实 Compose 代码渲染（Roborazzi），基线 PNG 入库。
@@ -99,17 +95,13 @@ jobs:
       - name: UI snapshot gate (code-rendered preview vs committed baseline)
         working-directory: app
         env:
-          GH_TOKEN_INPUT: ${{ secrets.APP_GITHUB_TOKEN }}
           GH_REPO_INPUT: 'IUA970710/my-butler'
-          GITEE_TOKEN_INPUT: ${{ secrets.GITEE_TOKEN }}
           GITEE_REPO_INPUT: 'iua970710/haodong-apk'
         run: |
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest --tests "com.example.butler.ui.HomeCardSnapshotTest" \
             --no-daemon --build-cache -Proborazzi.test.record=false -Proborazzi.test.verify=true \
-            -PgithubToken="$GH_TOKEN_INPUT" \
             -PgithubRepo="$GH_REPO_INPUT" \
-            -PgiteeToken="$GITEE_TOKEN_INPUT" \
             -PgiteeRepo="$GITEE_REPO_INPUT"
 
       # Playwright chromium 二进制约 150MB，每次重下约 30s；缓存命中时 install 秒过。
@@ -133,26 +125,23 @@ jobs:
           # GH_TOKEN 注入——cloud_watchdog 守卫非 local 路径需读 GitHub，CI 无 token 会 RuntimeError。
           cd backend && PYTHONPATH="$GITHUB_WORKSPACE/backend/src" GH_TOKEN="${{ secrets.GITHUB_TOKEN }}" python -m pytest tests/ -q -m ""
 
-      - name: Build debug APK (with embedded token)
+      # A343：APK 内零凭据；只接收公开仓库名，正式交付为 release 变体（debuggable=false，新轮换密钥签名）。
+      - name: Build release APK (zero embedded credentials)
         working-directory: app
         env:
-          GH_TOKEN_INPUT: ${{ secrets.APP_GITHUB_TOKEN }}
           GH_REPO_INPUT: 'IUA970710/my-butler'
-          GITEE_TOKEN_INPUT: ${{ secrets.GITEE_TOKEN }}
           GITEE_REPO_INPUT: 'iua970710/haodong-apk'
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon --build-cache \
-            -PgithubToken="$GH_TOKEN_INPUT" \
+          ./gradlew :app:assembleRelease --no-daemon --build-cache \
             -PgithubRepo="$GH_REPO_INPUT" \
-            -PgiteeToken="$GITEE_TOKEN_INPUT" \
             -PgiteeRepo="$GITEE_REPO_INPUT"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: haodong-apk
-          path: app/app/build/outputs/apk/debug/app-debug.apk
+          path: app/app/build/outputs/apk/release/app-release.apk
           # A249：APK 权威副本在 Release/Gitee asset，artifact 只供 fetch_apk.py
           # 取最近成功构建；30 天 retention 累积 127 份/1.3GB 触发 GitHub 配额告警。
           retention-days: 3
@@ -162,7 +151,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/app/build/outputs/apk/debug/app-debug.apk haodong.apk
+          cp app/app/build/outputs/apk/release/app-release.apk haodong.apk
           SHA=$(sha256sum haodong.apk | cut -d' ' -f1)
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest haodong.apk --clobber
@@ -206,4 +195,4 @@ jobs:
             || { echo "ERROR: manifest sha256 not backfilled"; exit 1; }
 
       # A19/B10：Gitee 同步不在 CI 做，改境内补推 tools/push_gitee.py（境外 runner 每次超时）。
-      # 构建步骤仍注入 -PgiteeToken，因为 APP 下载 Gitee 私有仓库需要该 token。
+      # A343：已移除全部 APP_GITHUB_TOKEN/GITEE_TOKEN 构建注入；APK 匿名更新，Gitee 公开只读。

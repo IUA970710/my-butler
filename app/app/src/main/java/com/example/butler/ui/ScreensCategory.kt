@@ -90,6 +90,9 @@ fun CategoryHubScreen(
         else -> listOf(
             HubGroup("本机真值与版本", "数据只写入本机，不进入云端同步。", listOf(
                 HubItem("导", "数据导入与配置", "天气坐标 · 财务真数据", onClick = onOpenLocalConfig),
+                HubItem("钥", "云端写入凭据", "本机 PAT · 仅写操作需要，不内嵌安装包", onClick = {
+                    ctx.startActivity(android.content.Intent(ctx, com.example.butler.ui.CloudCredentialActivity::class.java))
+                }),
                 HubItem("更", "检查更新", "版本号与更新说明", onClick = onCheckUpdate),
                 HubItem("新", "发现新版本 ${updateInfo?.versionName ?: ""}", "点此查看更新说明", onClick = onOpenUpdate)
                     .takeIf { updateInfo != null }

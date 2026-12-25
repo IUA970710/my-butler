@@ -103,18 +103,16 @@ object CloudData {
     }
 
     private fun readRaw(ctx: Context, path: String): String? {
-        val token = Preferences.getToken(ctx)
+        // A343：公开仓库只读数据匿名获取，不需要也不携带任何 token。
         val p = repoParts(ctx) ?: return null
-        if (token.isBlank()) return null
-        val c = GitHubApi.readContentBlocking(token, "${p.first}/${p.second}", path)
-        return String(Base64.decode(c.content.replace("\n", ""), Base64.DEFAULT))
+        return GitHubApi.readPublicTextBlocking("${p.first}/${p.second}", path)
     }
 
     /** 拉取通知：失败返回 Failure，调用方据此保留本地缓存而非写空。 */
     fun loadNotices(ctx: Context): CloudResult<List<NoticeRow>> {
         return try {
             val raw = readRaw(ctx, "backend/data/notifications/notices.json")
-                ?: return CloudResult.Failure(Exception("仓库或 token 未配置"))
+                ?: return CloudResult.Failure(Exception("仓库未配置"))
             val list: List<NoticeRow> = gson.fromJson(raw, noticeType) ?: emptyList()
             CloudResult.Success(list.sortedByDescending { it.created_at }.take(30))
         } catch (e: Exception) {

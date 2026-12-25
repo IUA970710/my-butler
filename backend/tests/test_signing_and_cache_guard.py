@@ -14,13 +14,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app" / "app" / "src" / "main"
 GRADLE = (ROOT / "app" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
-KEYSTORE = ROOT / "app" / "app" / "haodong-signing.p12"
+# A343：旧 haodong-signing.p12 已随公开历史暴露并轮换；新 release 密钥仅本机未跟踪 + GitHub Secrets。
+KEYSTORE = ROOT / "app" / "app" / "haodong-release.p12"
 CLOUD = (APP / "java" / "com" / "example" / "butler" / "data" / "CloudData.kt").read_text(encoding="utf-8")
 PREFS = (APP / "java" / "com" / "example" / "butler" / "data" / "Preferences.kt").read_text(encoding="utf-8")
 BUNDLED = (APP / "assets" / "reports" / "weather.html").read_text(encoding="utf-8")
 
-# 本次固定签名的证书指纹（CI 每次构建必须复现此指纹）
-EXPECTED_FP = "C1:02:0B:39:BB:73:80:08:EE:8B:9C:2F:DE:F6:4D:60:26:78:54:74:A0:28:8F:1B:18:F2:D3:64:57:08:22:53"
+# 轮换后新证书指纹（2026-12-26 A343；CI 每次构建必须复现此指纹，旧指纹作废）
+EXPECTED_FP = "CA:79:CB:36:46:9E:D3:65:66:C4:86:2C:EF:C4:CE:96:CD:34:DA:A3:F8:B9:80:86:5C:B7:94:DB:ED:B8:06:F6"
 
 
 def _signing_password():
@@ -62,14 +63,15 @@ def test_keystore_fingerprint_is_locked():
 
 def test_gradle_signs_debug_with_fixed_keystore():
     assert "signingConfigs" in GRADLE, "build.gradle 未配置 signingConfigs"
-    assert 'haodong-signing.p12' in GRADLE, "debug 签名未指向仓库内固定 keystore"
+    assert 'haodong-release.p12' in GRADLE, "签名的 debug 桥接与 release 必须指向轮换后的新 keystore"
+    assert 'haodong-signing.p12' not in GRADLE, "旧已泄露 keystore 不得再被任何构建引用"
     assert 'storeType = "PKCS12"' in GRADLE, "PKCS12 keystore 必须声明 storeType"
     assert 'keyAlias = "haodong"' in GRADLE
     assert 'signingValue("HAODONG_STORE_PASSWORD"' in GRADLE, "签名口令必须从 Secret/本地未跟踪配置读取"
     assert 'storePassword = "' not in GRADLE and 'keyPassword = "' not in GRADLE, "签名口令不得硬编码入库"
-    # 必须真的应用到 debug buildType（AGP 默认 debug 用 signingConfigs.debug，这里显式锁定）
-    assert 'signingConfig = signingConfigs.getByName("debug")' in GRADLE or \
-        'getByName("debug")' in GRADLE, "debug 构建未应用固定签名配置"
+    assert 'signingConfig = signingConfigs.getByName("release")' in GRADLE, "正式 release 变体必须使用新密钥签名"
+    assert 'isDebuggable = false' in GRADLE, "release 必须关闭 debuggable"
+    assert 'isMinifyEnabled = false' in GRADLE, "首版 release 保守关闭混淆以确保 OCR/MLKit/无障碍不回归"
 
 
 def test_no_random_keystore_regression():

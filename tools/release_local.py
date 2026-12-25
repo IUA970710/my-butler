@@ -9,7 +9,7 @@
 设计（不削弱任何门禁，A33 编排固化工具）：
   ① 门禁全部本地真跑：Kotlin split + 关键守卫 + 编译(主+测试) + Roborazzi 快照 verify
      + 产物 manifest + 本地云端同步 + 版本号递增 + 云端配置完整 + 云端实读；
-  ② 本地 assembleDebug，token 从上次 CI 包 dex 提取同源注入（APP 更新功能不失效）；
+  ② 本地 assembleRelease（零内嵌凭据；旧包 token 提取/注入已彻底废除 A343）；
   ③ 本地 APK 为权威：回填清单 sha/size/version → 原子推云端 → GitHub Release asset → Gitee；
   ④ 双源核验（verify_release，云端实读已并发）+ APK 校验 + 交付复制；
   ⑤ 云端 CI 仅异步审计：dispatch 后不 poll（后台跑同一套 workflow，结果落 Actions 供查）。
@@ -43,17 +43,17 @@ APP = ROOT / "app"
 PY = sys.executable
 DELIVER_DIR = Path.home() / "WorkBuddy" / "2026-12-01-23-31-34"
 APK_REL = "apk/hengxu/衡序.apk"
-ASSEMBLED = APP / "app/build/outputs/apk/debug/app-debug.apk"
+# A343：正式交付改为 release 变体（debuggable=false，新签名密钥）；debug 产物仅供新签名迁移桥接/测试，不再交付。
+BUILD_VARIANT = "Release"
+ASSEMBLED = APP / "app/build/outputs/apk/release/app-release.apk"
 TOOLCHAIN = Path.home() / ".workbuddy" / "toolchain"
 JDK = TOOLCHAIN / "jdk-17.0.21.1+2"
 SDK = TOOLCHAIN / "android" / "sdk"
 
 sys.path.insert(0, str(TOOLS))
 from _common import GITHUB_API, DEFAULT_REPO, github_token, gh_headers, APK_ASSET_NAME  # noqa: E402
-# F15/A197：Gitee token 必须逐个 dex 候选探活后才能注入。
-# 旧 tokens_from_last_apk() 只取第一个 32-hex（往往是东财 ut=fa5fd194…，401 假 token），
-# 导致编出的 APK 里 BuildConfig.GITEE_TOKEN 是假的 → APP 跳过 Gitee 直奔 GitHub → 更新断链（F12 第三次复发）。
-from publish_gitee import token_from_apk as _probe_gitee_token_from_apk  # noqa: E402
+# A343：APK 内零凭据。出包绝不再从旧 APK 解析凭据，也不向 Gradle 注入任何 *Token 属性。
+# Gitee 发布写入所需的 GITEE_TOKEN 只从当前进程环境读取（用户本机/Secret），不进构建命令行、不进日志。
 
 
 class Timer:
@@ -98,19 +98,17 @@ def py(name: str) -> list[str]:
     return [PY, str(TOOLS / name)]
 
 
-def gradle_env(extra_token: dict | None = None) -> dict:
+def gradle_env() -> dict:
     env = {
         "JAVA_HOME": str(JDK),
         "ANDROID_HOME": str(SDK),
         "ANDROID_SDK_ROOT": str(SDK),
         "PATH": str(JDK / "bin") + os.pathsep + os.environ.get("PATH", ""),
     }
-    if extra_token:
-        env.update(extra_token)
     return env
 
 
-def gradlew(*targets: str, props: dict | None = None) -> list[str]:
+def gradlew(*targets: str) -> list[str]:
     # 收工提速（2026-12-21）：本地出包连续跑编译/快照/assemble 三次 gradlew。
     # 用常驻 daemon（Gradle 8.7 默认即开）复用 JVM + 已 JIT 的 Kotlin 编译器，
     # 后两次免冷启（官方性能文档 + 项目 quick_preview.py 已验证；quick_preview
@@ -118,11 +116,7 @@ def gradlew(*targets: str, props: dict | None = None) -> list[str]:
     # agent 仍按官方建议在 build-apk.yml 保留 --no-daemon，不动。
     base = [str(APP / ("gradlew.bat" if os.name == "nt" else "gradlew")),
             *targets, "--daemon", "--build-cache"]
-    p = props or {}
-    github_tok = p.get("githubToken", "")
-    gitee_tok = p.get("giteeToken", "")
-    base += ["-PgithubToken=" + github_tok, "-PgithubRepo=IUA970710/my-butler",
-             "-PgiteeToken=" + gitee_tok, "-PgiteeRepo=iua970710/haodong-apk"]
+    base += ["-PgithubRepo=IUA970710/my-butler", "-PgiteeRepo=iua970710/haodong-apk"]
     return base
 
 
@@ -145,32 +139,6 @@ def read_version() -> tuple[int, str]:
 
 def read_manifest() -> dict:
     return json.loads((ROOT / "backend/data/app_update.json").read_text(encoding="utf-8"))
-
-
-def tokens_from_last_apk() -> dict:
-    """从上次 CI 包 dex 提取同源 token（内存操作，只注入不改文件）。"""
-    apk = ROOT / APK_REL
-    if not apk.is_file():
-        print("[local-release] WARN 无上次 APK，用环境变量/凭据 token")
-        return {"githubToken": github_token(), "giteeToken": os.environ.get("GITEE_TOKEN", "")}
-    gh, gitee = "", ""
-    with zipfile.ZipFile(apk) as z:
-        for n in z.namelist():
-            if not n.endswith(".dex"):
-                continue
-            b = z.read(n)
-            if not gh:
-                m = re.search(rb"gh[o p]_[A-Za-z0-9]{36,60}", b)
-                if m:
-                    gh = m.group().decode("ascii", "replace")
-    gh = gh or github_token()
-    # F15/A197：Gitee token 必须逐个 dex 候选探活，禁止取第一个 32-hex。
-    # 旧实现取第一个候选（东财 ut=fa5fd194…）→ 401 假 token 注入 → v93 APP 更新断链（F12 第三次复发）。
-    gitee = os.environ.get("GITEE_TOKEN", "") or _probe_gitee_token_from_apk(apk)
-    if not gh or not gitee:
-        raise RuntimeError("dex 未提取到经探活验证的 GitHub/Gitee token，禁止构建会导致 APP 更新失效的假 token 包")
-    print("[local-release] 同源 token 已提取并验证（GH %d 位 / GITEE %d 位，均已探活）" % (len(gh), len(gitee)))
-    return {"githubToken": gh, "giteeToken": gitee}
 
 
 def verify_apk(apk: Path, manifest: dict) -> None:
@@ -303,44 +271,38 @@ def run_gates(timer: Timer, dry: bool = False) -> None:
 
     # 7) Roborazzi 快照 verify（代码渲染 vs 入库基线）
     if timer.run("快照 verify",
-                 gradlew(":app:testDebugUnitTest",
-                         props={} ) + [
+                 gradlew(":app:testDebugUnitTest") + [
                      "--tests", "com.example.butler.ui.HomeCardSnapshotTest",
                      "-Proborazzi.test.record=false", "-Proborazzi.test.verify=true"],
                  cwd=APP, env=gradle_env()):
         raise RuntimeError("快照 verify 失败")
 
 
-def build_apk(timer: Timer) -> tuple[Path, dict]:
-    tokens = tokens_from_last_apk()
-    if timer.run("本地 assembleDebug",
-                 gradlew(":app:assembleDebug", props=tokens),
-                 cwd=APP, env=gradle_env(tokens)):
+def build_apk(timer: Timer) -> Path:
+    """A343：构建不接收任何 token 属性，产物内零凭据。"""
+    if timer.run("本地打包",
+                 gradlew(":app:assemble" + BUILD_VARIANT),
+                 cwd=APP, env=gradle_env()):
         raise RuntimeError("本地打包失败")
     if not ASSEMBLED.is_file():
         raise RuntimeError("本地 APK 未生成：%s" % ASSEMBLED)
-    return ASSEMBLED, tokens
+    return ASSEMBLED
 
 
-def _gitee_env(tokens: dict | None) -> dict | None:
-    """把构建期已探活验证的 Gitee token 经进程环境传给子进程，避免重复解包 dex+探活。
-
-    A244 出包提速：tokens_from_last_apk() 已逐个 dex 候选探活验证过 gitee token；
-    publish_gitee.py / verify_release.py 都是 gitee_token() 优先读环境变量，
-    传入后二者不再各自 token_from_apk()（v116 日志探活 3 次）。token 只在进程树
-    内存、不落盘、不进命令行（cmd 不含 token，Timer.run 只打印 cmd）——符合 F15/A197。
-    """
-    tok = (tokens or {}).get("giteeToken", "")
+def _gitee_env() -> dict | None:
+    """Gitee 发布写入 token 只从当前进程环境读，经子进程 env 传递，不进 APK/命令行/日志。"""
+    tok = os.environ.get("GITEE_TOKEN", "").strip()
     return {"GITEE_TOKEN": tok} if tok else None
 
 
-def publish_and_deliver(timer: Timer, apk: Path, notes: str, dry: bool, files: list[str],
-                        tokens: dict | None = None) -> int:
+def publish_and_deliver(timer: Timer, apk: Path, notes: str, dry: bool, files: list[str]) -> int:
     vc, vn = read_version()
 
     if dry:
         print("[dry-run] 跳过：回填清单/推送/双源发布/核验/交付", flush=True)
         return 0
+    if not os.environ.get("GITEE_TOKEN", "").strip():
+        raise RuntimeError("GITEE_TOKEN 未设置：发布写入只读本机环境变量，APK 内不再带 token")
 
     # 1) 清单回填（本地 APK 为权威）。新清单只在 GitHub/Gitee 资产都就绪后才推云，
     #    否则任一下载源失败时，云端清单会指向不存在/未就绪的 APK。
@@ -375,7 +337,7 @@ def publish_and_deliver(timer: Timer, apk: Path, notes: str, dry: bool, files: l
     if timer.run("补推 Gitee", py("publish_gitee.py") + ["--apk", str(apk),
                                                           "--version-code", str(vc),
                                                           "--version-name", vn, "--notes", notes],
-                 env=_gitee_env(tokens)):
+                 env=_gitee_env()):
         _restore_local_manifest_on_abort()
         return 1
 
@@ -393,7 +355,7 @@ def publish_and_deliver(timer: Timer, apk: Path, notes: str, dry: bool, files: l
                                                         "--sha256", m2["sha256"],
                                                         "--size", str(m2["size"]),
                                                         "--apk", str(apk)],
-                 env=_gitee_env(tokens), retries=1):
+                 env=_gitee_env(), retries=1):
         return 1
 
     # 6) APK 校验 + 交付
@@ -421,8 +383,8 @@ def main(argv=None) -> int:
     timer = Timer()
     try:
         run_gates(timer, a.dry_run)
-        apk, tokens = build_apk(timer)
-        return publish_and_deliver(timer, apk, notes, a.dry_run, a.files, tokens)
+        apk = build_apk(timer)
+        return publish_and_deliver(timer, apk, notes, a.dry_run, a.files)
     except Exception as e:
         print("[local-release] FAIL: %s" % e, flush=True)
         return 1

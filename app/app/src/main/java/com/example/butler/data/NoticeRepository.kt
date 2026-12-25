@@ -38,12 +38,8 @@ class NoticeRepository(private val ctx: Context) {
     }
 
     private suspend fun readAll(): List<Notice> {
-        val token = Preferences.getToken(ctx)
-        require(token.isNotBlank()) { "未配置 GitHub token" }
-        val parts = Preferences.getRepo(ctx).split("/")
-        require(parts.size == 2) { "仓库格式应为 owner/repo" }
-        val content = API.getContent("Bearer $token", ACCEPT, VERSION, parts[0], parts[1], PATH)
-        val raw = String(Base64.decode(content.content.replace("\n", ""), Base64.DEFAULT))
+        // A343：通知只读，走公开仓库匿名 raw，不再需要本机或内嵌 token。
+        val raw = GitHubApi.readPublicTextBlocking(Preferences.getRepo(ctx), PATH)
         return GSON.fromJson<List<Notice>>(raw, NOTICE_LIST_TYPE) ?: emptyList()
     }
 

@@ -129,29 +129,16 @@ def test_daemon_reuse_is_local_only_ci_keeps_no_daemon():
 
 # ============ F15 / A197 Gitee token 假 token 注入根治守卫（2026-12-11 第三次复发）============
 
-def test_f15_token_extraction_must_probe_not_take_first_hex():
-    """F15：release_local 提取 Gitee token 必须逐个 dex 候选探活，禁止取第一个 32-hex。
-
-    F12 已写『本地 assembleDebug 必须注入有效 token』，但 tokens_from_last_apk 取第一个
-    32-hex（东财 ut=fa5fd194…，401）当 token 注入 → v93 APP 跳过 Gitee 直奔 GitHub → 更新断链。
-    """
-    assert "from publish_gitee import token_from_apk as _probe_gitee_token_from_apk" in RELEASE, \
-        "未复用探活版 token_from_apk——F12 假 token 第三次复发"
-    seg = RELEASE[RELEASE.index("def tokens_from_last_apk"):]
-    seg = seg[:seg.index("\ndef ")] if "\ndef " in seg else seg
-    # 必须走探活函数，且不能用「取第一个 m.group() 当 gitee」的旧写法
-    assert "_probe_gitee_token_from_apk(apk)" in seg, "token 提取未调用探活函数"
-    # 债务：seg 里若还留着 `if not gitee: m = re.search(...32hex...)` 就是旧逻辑复活
-    assert "if not gitee:" not in seg, "旧『取第一个 32-hex 当 token』逻辑仍在，会注入假 token"
-    assert "禁止构建会导致 APP 更新失效的假 token 包" in seg, \
-        "探活全失败时未硬失败——会静默构建 token 空的包"
+def test_a343_release_local_never_extracts_tokens_from_apk():
+    """A343：旧内嵌 token 已公开暴露；release_local 禁止再从 APK dex 提取/注入任何 token。"""
+    assert "token_from_apk" not in RELEASE, "release_local 仍引用 APK token 提取"
+    assert "tokens_from_last_apk" not in RELEASE, "旧 APK token 提取函数不得复活"
+    assert "def _gitee_env() -> dict | None:" in RELEASE
 
 
-def test_f15_publish_gitee_token_from_apk_probes_login():
-    """F15：publish_gitee.token_from_apk 必须逐个候选探活并确认 login 非空。"""
+def test_a343_publish_gitee_requires_env_token_not_dex():
+    """A343：Gitee 发布写入 token 只读本机环境变量；APK 提取函数禁止存在。"""
     pub = (ROOT / "tools/publish_gitee.py").read_text(encoding="utf-8")
-    seg = pub[pub.index("def token_from_apk"):]
-    seg = seg[:seg.index("\ndef ")]
-    assert "access_token=%s" in seg and "urlopen" in seg, "未对每个候选真发探活请求"
-    assert 'd.get("login")' in seg, "探活未校验 login——401/空响应会被误判为有效 token"
-    assert "for c in cands" in seg, "未遍历所有候选（只试一个会漏掉真 token）"
+    assert "def token_from_apk" not in pub, "publish_gitee 仍能从 APK 提取 token"
+    assert "tok = gitee_token()" in pub, "未只从环境变量取 GITEE_TOKEN"
+    assert 'raise RuntimeError("GITEE_TOKEN 为空' in pub, "缺 env 凭据时必须硬失败"

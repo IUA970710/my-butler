@@ -121,15 +121,14 @@ object CloudTaskStore {
      * UI 显示具体原因，不再一律「请检查网络后刷新」。
      */
     fun load(ctx: Context): List<CloudTask> {
-        val token = Preferences.getToken(ctx)
         val parts = Preferences.getRepo(ctx).split("/")
-        if (token.isBlank() || parts.size != 2) {
-            Preferences.setLastCloudReadError(ctx, "未配置 token 或仓库")
+        if (parts.size != 2) {
+            Preferences.setLastCloudReadError(ctx, "仓库格式应为 owner/repo")
             return emptyList()
         }
         return try {
-            val c = GitHubApi.readContentBlocking(token, "${parts[0]}/${parts[1]}", PATH)
-            val raw = String(Base64.decode(c.content.replace("\n", ""), Base64.DEFAULT))
+            // A343：任务列表只读走公开仓库匿名 raw；保存/删除仍用本机 PAT。
+            val raw = GitHubApi.readPublicTextBlocking("${parts[0]}/${parts[1]}", PATH)
             val root = JsonParser.parseString(raw).asJsonObject
             val arr = root.getAsJsonArray("tasks")
             if (arr == null) {

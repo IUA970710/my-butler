@@ -2,6 +2,7 @@ package com.example.butler.data
 
 import com.google.gson.JsonObject
 import kotlinx.coroutines.runBlocking
+import okhttp3.Request
 import okhttp3.OkHttpClient
 import retrofit2.Response
 import retrofit2.Retrofit
@@ -87,8 +88,8 @@ interface GitHubApi {
          *  2026-11-28 P0 事故：用户反馈报告页"点着点着卡住、中间一直转圈"。根因是
          *  Retrofit 用默认 OkHttp 配置，无超时——跨境 GitHub 请求一旦挂起，await 永不返回，
          *  loading 全屏遮罩就永不消失。这里显式设三层超时，保证任何请求最多 call 20s 收尾。 */
-        private val instance: GitHubApi by lazy {
-            val client = OkHttpClient.Builder()
+        private val client: OkHttpClient by lazy {
+            OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
@@ -104,6 +105,9 @@ interface GitHubApi {
                     chain.proceed(req)
                 }
                 .build()
+        }
+
+        private val instance: GitHubApi by lazy {
             Retrofit.Builder()
                 .baseUrl("https://api.github.com/")
                 .client(client)
@@ -125,5 +129,23 @@ interface GitHubApi {
         /** 阻塞式读取，供已在 IO 线程执行的调用方使用。 */
         fun readContentBlocking(token: String, repo: String, path: String): GithubContent =
             runBlocking { readContent(token, repo, path) }
+
+        /**
+         * 公开仓库匿名只读（A343）：走 raw.githubusercontent.com，不带任何 token/Authorization。
+         * 通知/云端任务/报告等只读数据不再依赖内嵌凭据；写入仍由用户本机录入的最小权限 PAT 负责。
+         */
+        fun readPublicTextBlocking(repo: String, path: String): String {
+            val parts = repo.split("/")
+            require(parts.size == 2) { "仓库格式应为 owner/repo" }
+            val url = "https://raw.githubusercontent.com/${parts[0]}/${parts[1]}/master/$path"
+            val req = Request.Builder().url(url).header("Cache-Control", "no-cache")
+                .header("Accept", "text/plain").build()
+            val http: okhttp3.Response = client.newCall(req).execute()
+            http.use { resp ->
+                if (!resp.isSuccessful) throw java.io.IOException("公开只读失败 HTTP ${resp.code()}")
+                val body = resp.body()
+                return body?.string() ?: ""
+            }
+        }
     }
 }

@@ -13,7 +13,7 @@
     可能滞后（v20），不能当权威；
   - Gitee 只读 API 不返回 sha/size（历史踩坑），核验 tag + asset 存在 + name 正确；
   - GitHub asset 的 digest 字段兼容 sha256:/原始 hex 两种格式；
-  - token：GitHub 走 git credential；Gitee 优先环境变量，否则从 APK dex 提取。
+  - token：GitHub 走本机 gh/环境变量；Gitee 只用本机环境变量 GITEE_TOKEN（A343：绝不再从交付 APK 解析）。
 """
 import argparse
 import base64
@@ -25,7 +25,6 @@ import urllib.request
 from _common import (GITHUB_API, DEFAULT_REPO, APK_ASSET_NAME,
                      github_token, gh_headers, gitee_token, make_logger)
 from push_gitee import api
-from publish_gitee import token_from_apk
 
 log = make_logger("verify_release")
 
@@ -80,11 +79,10 @@ def main(argv=None):
     ok = ok and gh_ok
 
     # 2. Gitee
+    # A343：验证只从本机环境变量取 token，绝不从交付 APK 提取；APK 内零凭据。
     gt = gitee_token()
-    if not gt and os.path.isfile(a.apk):
-        gt = token_from_apk(a.apk)
     if not gt:
-        raise RuntimeError("Gitee token 不可用")
+        raise RuntimeError("Gitee token 不可用：请在发布/验证进程设置 GITEE_TOKEN")
     # A278（v126）：Gitee /releases 按 tag 升序返回，per_page=100 只到 v125，
     # 从此版本起 v126 落在第 101 条被截断 → 双源核验假 FAIL。
     # 优先按 tag 精确查（单 release 端点，不受分页影响），失败再翻页兜底。

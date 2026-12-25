@@ -118,6 +118,12 @@
             android:label="自动记账"
             android:theme="@style/Theme.Butler" />
 
+        <activity
+            android:name=".ui.CloudCredentialActivity"
+            android:exported="false"
+            android:label="云端写入凭据"
+            android:theme="@style/Theme.Butler" />
+
         <!-- 手势投送独立模块：camera 前台服务不依赖 Activity，生命周期与可见悬浮窗同进同出 -->
         <service
             android:name=".gesture.GestureCaptureService"

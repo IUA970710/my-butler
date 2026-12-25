@@ -133,9 +133,11 @@ object Preferences {
 
     fun isConfigured(ctx: Context): Boolean = getToken(ctx).isNotBlank()
 
-    /** 首次启动时把构建期注入的 token 落到本地，之后以本地配置为准。 */
-    fun seedFromBuildConfig(ctx: Context, buildToken: String, buildRepo: String) {
-        if (getToken(ctx).isBlank() && buildToken.isNotBlank()) setToken(ctx, buildToken)
+    /**
+     * A343：只从构建期同步公开仓库名；绝不再把任何 token 从 BuildConfig 落入本地。
+     * 写操作凭据只能由用户本机录入最小权限 fine-grained PAT（setToken），APK 内零凭据。
+     */
+    fun seedFromBuildConfig(ctx: Context, buildRepo: String) {
         if (buildRepo.isNotBlank()) setRepo(ctx, buildRepo)
     }
 }

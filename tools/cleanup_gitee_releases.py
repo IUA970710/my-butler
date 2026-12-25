@@ -12,7 +12,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import gitee_token, make_logger
-from publish_gitee import token_from_apk
 from push_gitee import api, list_releases
 
 log = make_logger("cleanup_gitee")
@@ -30,9 +29,9 @@ def main(argv=None):
     ap.add_argument("--apk", default="app/app/build/outputs/apk/debug/app-debug.apk")
     ap.add_argument("--apply", action="store_true", help="真正删除；默认仅打印计划")
     a = ap.parse_args(argv)
-    tok = gitee_token() or token_from_apk(a.apk)
+    tok = gitee_token()
     if not tok:
-        raise RuntimeError("GITEE_TOKEN 为空且 dex 未提取到有效 token")
+        raise RuntimeError("GITEE_TOKEN 为空：清理写入只从本机环境读取")
     rels = sorted(list_releases(tok), key=tag_num)
     stale = rels[:-a.keep] if a.keep > 0 else rels
     log("releases=%d keep=%d 待清理=%d" % (len(rels), min(a.keep, len(rels)), len(stale)))

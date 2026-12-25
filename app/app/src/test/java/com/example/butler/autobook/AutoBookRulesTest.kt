@@ -888,4 +888,44 @@ class AutoBookRulesTest {
         assertEquals("购物消费", tx.category)
         assertEquals("购物消费", AutoBookRules.reclassifyWithMerchant(tx, "巴西固体棕榈蜡漆面美容上光"))
     }
+
+    @Test
+    fun alipayCashierConfirmPageNeverBooksBeforePayment() {
+        // 真机 22:53 支付确认页（图1）：有「付款」按钮与「支付成功得2积分」营销文案，尚未扣款。
+        val lines = listOf(
+            "关闭", "使用密码", "烧烤", "支付金额9.92元", "支付成功得2积分",
+            "订单金额,¥ 10.50", "订单金额", "¥ 10.50", "花呗立减,-¥ 0.58", "花呗立减", "-¥ 0.58",
+            "已选中,花呗,支付渠道说明内容: 信贷 | 由蚂蚁消金等机构提供渠道", "花呗", "立减0.58元",
+            "信贷", "由蚂蚁消金等机构提供", "求助反馈", "反馈与投诉",
+            "未选中,中国银行储蓄卡,尾号(4780)", "花呗分期", "¥ 3.58×3期", "信贷分期付款", "付款"
+        )
+        val r = AutoBookRules.analyze(lines, "com.eg.android.AlipayGphone", accounts)
+        assertFalse("付款前收银台绝不能落账，reason=${r.reason}", r.ok)
+    }
+
+    @Test
+    fun alipayRealPaymentSuccessPageStillBooksExactPayAmount() {
+        // 真机 22:53 支付成功页（图2）：独立「支付成功」行 +「完成」按钮 +「交易方式」。
+        val lines = listOf(
+            "支付成功", "回首页", "¥9.92", "烧烤", "¥10.50", "花呗立减", "-¥0.58",
+            "交易方式", "花呗", "完成"
+        )
+        val r = AutoBookRules.analyze(lines, "com.eg.android.AlipayGphone", accounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        assertEquals(9.92, r.txn!!.amount, 0.001)
+        assertEquals("花呗", r.txn!!.fromAccount)
+    }
+
+    @Test
+    fun deliveryMerchantOverridesChannelNameInCategory() {
+        // 京东外卖回填店名/菜品后，渠道名「京东」不得压过餐饮属性。
+        val txn = AutoTxn(
+            id = "ab_test", ts = 0L, packageName = "com.jingdong.app.mall", appName = "京东",
+            screen = "支付成功", kind = TxKind.EXPENSE, amount = 18.43,
+            merchant = "示例木桶饭 · 牛腩土豆饭", category = "购物消费",
+            fromAccount = "京东白条", toAccount = "", deltas = emptyList(),
+            confidence = 90, dedupKey = "k", evidence = "支付成功 | 京东白条 | 18.43"
+        )
+        assertEquals("餐饮外卖", AutoBookRules.reclassifyWithMerchant(txn, "示例木桶饭 · 牛腩土豆饭"))
+    }
 }

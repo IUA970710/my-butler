@@ -40,6 +40,24 @@ object AutoBookRules {
         "万抽", "抽¥", "今日必领", "PLUS会员", "钻石会员"
     )
 
+    /** 付款前收银台/确认页强信号：出现这些文案时还没有实际扣款，绝不能落账。 */
+    private val PRE_PAYMENT_SIGNALS = listOf(
+        "付款", "立即付款", "确认付款", "使用密码", "支付渠道说明", "信贷分期付款", "花呗分期"
+    )
+
+    /** 「支付成功得2积分 / 支付成功可领红包」是积分营销文案，不是支付结果态。 */
+    private val PROMISE_RESULT_RX = Regex("""(?:支付|付款|交易|购买)(?:成功|完成)(?:得|可得|再得|享|送|领|赢)""")
+
+    /** 独立结果态标题行（可同行带实付金额），如「支付成功」「支付成功￥9.92」。 */
+    private val RESULT_HEADING_RX = Regex(
+        """^(支付成功|交易成功|付款成功|支付完成|已支付|购买成功|还款成功|转账成功|收款成功|退款成功|订单支付成功)(?:\s*[¥￥]?\s*[\d,]+(?:\.\d{1,2})?)?$"""
+    )
+
+    private fun isResultHeading(line: String): Boolean =
+        RESULT_HEADING_RX.matches(line.trim()) && !PROMISE_RESULT_RX.containsMatchIn(line)
+
+    private fun isPromisedResult(line: String): Boolean = PROMISE_RESULT_RX.containsMatchIn(line)
+
     /** 最高优先级：实际支付口径（主流记账工具共识：实付优先于订单金额）。 */
     private val ACTUAL_PAY_LABELS = listOf(
         "实付", "实付款", "实付金额", "实际支付", "实际付款", "支付金额", "付款金额",
@@ -137,7 +155,9 @@ object AutoBookRules {
             "面馆", "粉面", "拉面", "烩面", "汤粉", "米粉", "米线", "螺蛳粉", "炒饭", "盖饭", "饺子", "馄饨",
             "包子", "烧烤", "火锅", "麻辣烫", "冒菜", "汉堡", "炸鸡", "披萨", "寿司", "粥铺", "奶茶", "咖啡",
             "茶饮", "烘焙", "甜品", "肯德基", "麦当劳", "星巴克",
-            "牛肉饭", "烤肉饭", "拌饭", "盖浇", "便当", "爆炒", "小炒", "黄焖鸡", "麻辣香锅", "麻辣拌", "炒粉", "炒面"
+            "牛肉饭", "烤肉饭", "拌饭", "盖浇", "便当", "爆炒", "小炒", "黄焖鸡", "麻辣香锅", "麻辣拌", "炒粉", "炒面",
+            // 主食类店名/菜品：外卖回填后须压过渠道名「京东」，避免归入购物消费。
+            "木桶饭", "土豆饭", "牛腩饭", "排骨饭", "卤肉饭", "鸡腿饭", "烧腊饭", "肥牛饭", "盖浇饭", "汤饭", "饭馆"
         ),
         "交通出行" to listOf("打车", "滴滴", "地铁", "公交", "高铁", "机票", "火车", "加油", "停车", "共享单车"),
         "购物消费" to listOf("京东", "淘宝", "天猫", "拼多多", "超市", "商城", "便利店", "服饰", "数码", "DeepSeek", "深度求索",
@@ -180,9 +200,18 @@ object AutoBookRules {
         val neg = NEGATIVE_SCREEN.firstOrNull { joined.contains(it) }
         if (neg != null) return ParseResult(false, "负向界面信号: $neg")
 
-        // 2. 正向结果页信号（App 专属或通用）。
+        // 1b. 付款前收银台/确认页：按钮「付款」、密码/支付渠道选择等出现且无独立结果态标题时拒绝。
+        // 支付宝确认页把「支付成功得2积分」当积分宣传，不能用它判定已付款。
+        val hasResultHeading = clean.any { isResultHeading(it) }
+        if (!hasResultHeading && (
+                clean.any { it.trim() in PRE_PAYMENT_SIGNALS } ||
+                listOf("支付渠道说明", "使用密码", "信贷分期付款").any { joined.contains(it) }
+            )
+        ) return ParseResult(false, "付款前收银台/确认页")
+
+        // 2. 正向结果页信号（App 专属或通用）；积分营销文案不算结果态。
         val hints = profile.screenHints + POSITIVE_SCREEN
-        val hitHint = hints.firstOrNull { joined.contains(it) }
+        val hitHint = hints.firstOrNull { hint -> clean.any { line -> line.contains(hint) && !isPromisedResult(line) } }
         if (hitHint == null) return ParseResult(false, "非结果页（未命中场景信号）")
 
         // 3. 金额提取（分层，歧义即拒绝）。
@@ -258,15 +287,40 @@ object AutoBookRules {
     /** 判断行是否只是优惠/减免标签（用于跨行金额归组）。 */
     private fun isNoiseLine(line: String): Boolean = NOISE_AMOUNT_LABELS.any { line.contains(it) }
 
+    private fun headingAmount(line: String): Double? {
+        if (!isResultHeading(line)) return null
+        val m = Regex("""[¥￥]\s*([\d,]+(?:\.\d{1,2})?)$""").find(line.trim()) ?: return null
+        return m.groupValues[1].replace(",", "").toDoubleOrNull()
+    }
+
+    /** 真实支付结果页：标题同行金额或紧随其后的首个货币金额即实付额，优先于订单总额明细。 */
+    private fun resultPayAmount(lines: List<String>): Double? {
+        val idx = lines.indexOfFirst { isResultHeading(it) }
+        if (idx < 0) return null
+        headingAmount(lines[idx])?.let { return it }
+        for (j in idx + 1 until minOf(idx + 4, lines.size)) {
+            val l = lines[j]
+            if (isNoiseLine(l) || NEGATIVE_AMOUNT_RX.containsMatchIn(l)) continue
+            if (ORDER_AMOUNT_LABELS.any { l.contains(it) }) break
+            if (l.contains("¥") || l.contains("￥")) {
+                firstAmount(l)?.takeIf { it > 0.0 }?.let { return it }
+            }
+        }
+        return null
+    }
+
     /** @return Pair(金额, 分层 4=实付标签 3=订单总额 2=¥符号 1=弱金额标签) */
     private fun extractAmount(lines: List<String>): Pair<Double, Int>? {
         val candidates = mutableListOf<Triple<Double, Int, String>>()
         val discountCandidates = mutableListOf<Triple<Double, Int, String>>()
+        val resultPay = resultPayAmount(lines)
         var lastDiscountLine = -1
         for (i in lines.indices) {
             val line = lines[i].take(160)
             val noise = isNoiseLine(line)
             if (noise) lastDiscountLine = i
+            val value = firstAmount(line) ?: continue
+            if (value <= 0.0 || value > 10_000_000.0) continue
             val actual = ACTUAL_PAY_LABELS.any { line.contains(it) }
             val order = ORDER_AMOUNT_LABELS.any { line.contains(it) }
             val currency = line.contains("¥") || line.contains("￥") || line.contains("CNY", true) || line.contains("RMB", true)
@@ -275,13 +329,12 @@ object AutoBookRules {
             val tier = when {
                 actual && !noise -> 4
                 channelPay && !noise -> 4
+                resultPay != null && value == resultPay && !noise -> 4
                 order && !noise -> 3
                 currency && !noise -> 2
                 weak && !noise && line.contains('.') -> 1
                 else -> continue
             }
-            val value = firstAmount(line) ?: continue
-            if (value <= 0.0 || value > 10_000_000.0) continue
             // 优惠/减免在支付页常被拆成独立节点，且中间可能夹图标文本：
             // 「支付优惠 | arrow-black | -¥0.01」或「支付优惠 | ¥0.01」。
             // 负号金额、或紧跟优惠标签后 2 行内的弱/货币金额归入优惠候选，

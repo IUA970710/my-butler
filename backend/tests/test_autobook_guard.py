@@ -692,3 +692,16 @@ def test_eta_island_and_receipt_overlay_never_cover_top_bar_buttons():
     assert 'private fun shortEta(' in island, '收起态只保留 HH:mm 送达，避免撑宽胶囊'
     overlay = _s(AB / "AutoBookOverlay.kt")
     assert 'y = statusBarTop() + px(56)' in overlay, '记账回执卡下移到顶栏按键区之下'
+
+
+def test_prepayment_cashier_never_books_and_delivery_merchant_wins_category():
+    """付款前收银台/积分营销文案不得落账；真实结果页金额与餐饮商户归类须准确。"""
+    rules = _s(AB / "AutoBookRules.kt")
+    assert 'PRE_PAYMENT_SIGNALS' in rules and '"使用密码"' in rules
+    assert 'PROMISE_RESULT_RX' in rules, '「支付成功得2积分」类积分营销文案不是结果态'
+    assert 'isResultHeading(' in rules and 'resultPayAmount' in rules, '真实结果页标题金额须优先于订单总额'
+    assert '木桶饭' in rules and '土豆饭' in rules, '常见主食词须能覆盖渠道名，避免外卖归入购物消费'
+    test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookRulesTest.kt")
+    assert 'alipayCashierConfirmPageNeverBooksBeforePayment' in test
+    assert 'alipayRealPaymentSuccessPageStillBooksExactPayAmount' in test
+    assert 'deliveryMerchantOverridesChannelNameInCategory' in test

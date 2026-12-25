@@ -608,4 +608,5 @@ def test_focused_window_beats_stale_same_app_window():
     """同 App 多窗口并存时（如抖音支付壳包），必须优先当前焦点窗口，不被残留旧页文本盖住。"""
     svc = _s(AB / "AutoBookService.kt")
     assert 'focusedRoot' in svc and 'w.isFocused' in svc
-    assert 'if (AutoBookWindowGate.sameApp(pkg, fp)) return focusedRoot' in svc
+    assert 'if (focusedWin != null && AutoBookWindowGate.sameApp(pkg, fp))' in svc
+    assert 'return focusedRoot' in svc and '焦点窗口优先' in svc

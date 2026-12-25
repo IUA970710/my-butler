@@ -69,8 +69,8 @@ object GestureRule {
 }
 
 /**
- * 纯时间驱动状态机：握拳/张手各保持 150ms 触发，触发后冷却 1.0s；
- * NONE 容忍 220ms 丢手抖动；CAPTURE 后 ≥250ms 出现不同手势立即解锁（SEND 后仍锁满 1.0s 防连投）；
+ * 两阶段姿态转换状态机（对齐 GrabDrop）：连续 2 帧 OPEN_PALM 就位后才允许 FIST 保持 150ms 触发 CAPTURE；
+ * 触发后冷却 1.0s；NONE 容忍 220ms 丢手抖动；CAPTURE 后 ≥250ms 出现不同手势立即解锁（SEND 后仍锁满 1.0s 防连投）；
  * 冷却到期即清 latched，持续同手势由 suppressGesture 抑制防重复触发。
  */
 class GestureStateMachine(
@@ -87,8 +87,28 @@ class GestureStateMachine(
     private var suppressGesture = Gesture.NONE
     private var lastCaptureAtMs = -1L
     private var lastEvent = GestureEvent.NONE
+    private var armed = false
+    private var openFrames = 0
+    private var armedNoneSinceMs = 0L
 
     fun onFrame(gesture: Gesture, nowMs: Long): GestureEvent {
+        // 姿态转换门控：连续 >=2 帧 OPEN_PALM 就位；持续 NONE 超时清就位，避免陈旧就位误触
+        if (gesture == Gesture.OPEN_PALM) {
+            openFrames++
+            if (openFrames >= 2) armed = true
+            armedNoneSinceMs = 0L
+        } else {
+            openFrames = 0
+            if (gesture == Gesture.NONE && armed) {
+                if (armedNoneSinceMs == 0L) armedNoneSinceMs = nowMs
+                else if (nowMs - armedNoneSinceMs >= noneToleranceMs) {
+                    armed = false
+                    armedNoneSinceMs = 0L
+                }
+            } else {
+                armedNoneSinceMs = 0L
+            }
+        }
         // 冷却到期自动清 latched：不再依赖必须出现另一个手势，避免 candidate=NONE 时永久死锁
         if (cooldownUntilMs > 0L && nowMs >= cooldownUntilMs) {
             cooldownUntilMs = 0L
@@ -138,12 +158,18 @@ class GestureStateMachine(
             return GestureEvent.NONE
         }
         if (nowMs - candidateSinceMs >= holdMs) {
+            // 未先张手就位的握拳（自然蜷手/手持遮挡）一律不截图
+            if (gesture == Gesture.FIST && !armed) return GestureEvent.NONE
             latched = true
             latchedGesture = gesture
             candidate = Gesture.NONE
             cooldownUntilMs = nowMs + cooldownMs
             lastEvent = if (gesture == Gesture.FIST) GestureEvent.CAPTURE else GestureEvent.SEND
-            if (lastEvent == GestureEvent.CAPTURE) lastCaptureAtMs = nowMs
+            if (lastEvent == GestureEvent.CAPTURE) {
+                lastCaptureAtMs = nowMs
+                armed = false
+                openFrames = 0
+            }
             return lastEvent
         }
         return GestureEvent.NONE
@@ -159,12 +185,15 @@ class GestureStateMachine(
         suppressGesture = Gesture.NONE
         lastCaptureAtMs = -1L
         lastEvent = GestureEvent.NONE
+        openFrames = 0
+        armedNoneSinceMs = 0L
+        armed = false
     }
 
-    /** 真机诊断日志：candidate / holdMs / latched / cooldownMs / sinceCaptureMs。 */
+    /** 真机诊断日志：candidate / holdMs / latched / armed / cooldownMs / sinceCaptureMs。 */
     fun debugState(nowMs: Long): String =
         "state candidate=$candidate holdMs=${if (candidate == Gesture.NONE) 0L else nowMs - candidateSinceMs} " +
-            "latched=$latched cooldownMs=${(cooldownUntilMs - nowMs).coerceAtLeast(0L)} " +
+            "latched=$latched armed=$armed cooldownMs=${(cooldownUntilMs - nowMs).coerceAtLeast(0L)} " +
             "sinceCaptureMs=${if (lastCaptureAtMs < 0L) -1L else nowMs - lastCaptureAtMs}"
 }
 

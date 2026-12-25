@@ -10,6 +10,7 @@
   - 服务自建 LifecycleOwner（不依赖 Activity/ProcessLifecycleOwner）+ camera 前台服务
   - RGBA_8888 逐像素重排（禁止 asIntBuffer 直读导致红蓝互换）+ 仅打印 avgRGB，前摄不落盘
   - 3/4 多数决 + 滞回、NONE 容忍 220ms、150ms 保持、1.0s 冷却分层（CAPTURE 后 >=250ms 张手立即解锁）、防重复触发与 latched 死锁自愈
+  - v244 两阶段姿态转换门控：连续 2 帧 OPEN_PALM 就位（armed=true）后才允许 FIST 触发 CAPTURE，CAPTURE/reset/持续 NONE 清 armed，SEND 的 OPEN_PALM 兼作下一次就位
   - 640×480 输入 + 21 点低延迟 One Euro（4.0/0.15）+ 近距仅诊断不阻塞（对齐 GrabDrop，v243 移除 palm/minEdge 门控）
   - 隐私红线：一次性 32B token 认证 GET、敏感前台暂停、投送后清缓存
   - GrabDrop v1.0 + SCREENSHOT_READY / SCREENSHOT_RELEASE / HEARTBEAT(3s) +
@@ -326,5 +327,36 @@ def test_v243_no_too_close_gate_and_bitmap_recycle_fix():
                          "val event = if (detection.tooClose) GestureEvent.NONE else state.onFrame(detection.gesture, now)"),
          "val event = state.onFrame(detection.gesture, now)"),
         (DETECTOR.replace("if (rotated.isRecycled)", "if (false)"), "if (rotated.isRecycled)"),
+    ):
+        assert token not in bad, f"故障注入未生效: {token}"
+
+
+def test_v244_open_palm_arming_gate_contract():
+    """A341g/v244：姿态转换门控根治静止自然握拳误触（对齐 GrabDrop 两阶段）。"""
+    assert "private var armed = false" in PROTOCOL
+    assert "openFrames >= 2" in PROTOCOL
+    assert "if (gesture == Gesture.FIST && !armed) return GestureEvent.NONE" in PROTOCOL
+    assert "if (lastEvent == GestureEvent.CAPTURE) {\n                lastCaptureAtMs = nowMs\n                armed = false" in PROTOCOL
+    assert "armed = false" in PROTOCOL.split("fun reset()")[1]
+    assert "armed=$armed" in PROTOCOL
+    assert "armedNoneSinceMs" in PROTOCOL
+    # 设置页明示新交互
+    assert "先张手就位" in SETTINGS and "握拳保持 150ms" in SETTINGS
+    for name in (
+        "staticFistAndLandmarksZeroJumpNeverCaptureWithoutArming",
+        "twoOpenPalmFramesArmBeforeFistCanCapture",
+        "sendOpenPalmRearmsNextCaptureWithoutExtraGesture",
+        "resetClearsArmedStateForPrivacyAndScreenOff",
+        "sustainedNoneDisarmsStaleOpenPalm",
+    ):
+        assert name in PROTOCOL_TEST, name
+    # 故障注入：移除 armed 前置 / CAPTURE 后不清 armed / reset 不清 armed 必须红灯
+    for bad, token in (
+        (PROTOCOL.replace("if (gesture == Gesture.FIST && !armed) return GestureEvent.NONE", ""),
+         "if (gesture == Gesture.FIST && !armed) return GestureEvent.NONE"),
+        (PROTOCOL.replace("lastCaptureAtMs = nowMs\n                armed = false", "lastCaptureAtMs = nowMs"),
+         "lastCaptureAtMs = nowMs\n                armed = false"),
+        (PROTOCOL.replace("armed = false\n    }\n\n    /** 真机诊断日志", "}\n\n    /** 真机诊断日志"),
+         "armed = false\n    }\n\n    /** 真机诊断日志"),
     ):
         assert token not in bad, f"故障注入未生效: {token}"

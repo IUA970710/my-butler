@@ -28,9 +28,15 @@ class GestureProtocolTest {
         assertEquals(Gesture.NONE, GestureRule.classify(emptyList()))
     }
 
+    private fun arm(sm: GestureStateMachine, startMs: Long = -200L) {
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, startMs))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, startMs + 100L))
+    }
+
     @Test
     fun holdCooldownAndLatch() {
         val sm = GestureStateMachine()
+        arm(sm)
         for (t in 0L..100L step 100L) assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, t))
         assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 200L))
         // 持续握拳 + 冷却期内不得重复触发
@@ -44,6 +50,7 @@ class GestureProtocolTest {
     @Test
     fun twentyConsecutiveCyclesProduceExactlyTwentyEvents() {
         val sm = GestureStateMachine()
+        arm(sm)
         var t = 0L
         var captures = 0
         var sends = 0
@@ -82,6 +89,7 @@ class GestureProtocolTest {
         assertTrue(s.contains("candidate=FIST"))
         assertTrue(s.contains("holdMs=300"))
         assertTrue(s.contains("latched=false"))
+        assertTrue(s.contains("armed=false"))
     }
 
     @Test
@@ -133,6 +141,7 @@ class GestureProtocolTest {
     @Test
     fun stateMachineToleratesJitterAndUnlatchesOnGestureChange() {
         val sm = GestureStateMachine()
+        arm(sm)
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 0L))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 100L))
         // 单帧 NONE 抖动 <220ms：不清零保持计时
@@ -144,6 +153,7 @@ class GestureProtocolTest {
         assertEquals(GestureEvent.SEND, sm.onFrame(Gesture.OPEN_PALM, 1600L))
         // 持续握拳只触发一次（防重复截图）
         val sm2 = GestureStateMachine()
+        arm(sm2)
         assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 0L))
         assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 100L))
         assertEquals(GestureEvent.CAPTURE, sm2.onFrame(Gesture.FIST, 150L))
@@ -212,6 +222,7 @@ class GestureProtocolTest {
     @Test
     fun captureCooldownUnlocksForImmediateOpenPalmButNotRepeatCapture() {
         val sm = GestureStateMachine()
+        arm(sm)
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 0L))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 100L))
         assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 220L))
@@ -233,6 +244,7 @@ class GestureProtocolTest {
     @Test
     fun stateMachineTolerates220MsNoneJitterWith150MsHold() {
         val sm = GestureStateMachine()
+        arm(sm)
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 0L))
         // 连续 3 帧 landmarks=0（200ms < 220ms）不清零 candidate
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 100L))
@@ -259,6 +271,7 @@ class GestureProtocolTest {
     @Test
     fun latchedDeadlockClearsOnCooldownExpiryAndNoneTimeout() {
         val sm = GestureStateMachine()
+        arm(sm)
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 0L))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 100L))
         assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 150L))
@@ -271,5 +284,83 @@ class GestureProtocolTest {
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 67000L))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 67100L))
         assertEquals(GestureEvent.SEND, sm.onFrame(Gesture.OPEN_PALM, 67200L))
+    }
+
+    @Test
+    fun staticFistAndLandmarksZeroJumpNeverCaptureWithoutArming() {
+        // 真机 22:32 四起误触：landmarks=0 直接跳 FIST，静止自然蜷手不得截图
+        val sm = GestureStateMachine()
+        var t = 0L
+        repeat(50) {
+            assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, t))
+            t += 33L
+        }
+        assertFalse(sm.debugState(t).contains("armed=true"))
+        // landmarks=0 抖动后直接 FIST 连续保持同样不触发
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, t))
+        t += 33L
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, t))
+        t += 33L
+        repeat(10) {
+            assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, t))
+            t += 33L
+        }
+    }
+
+    @Test
+    fun twoOpenPalmFramesArmBeforeFistCanCapture() {
+        val sm = GestureStateMachine()
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 0L))
+        assertFalse(sm.debugState(0L).contains("armed=true"))
+        // 单帧 OPEN_PALM 后就位不足，FIST 不得触发
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 100L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 300L))
+        assertFalse(sm.debugState(300L).contains("armed=true"))
+        // 连续 2 帧 OPEN_PALM 就位 → FIST 保持 150ms 触发 CAPTURE，立即解除就位
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 1000L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 1033L))
+        assertTrue(sm.debugState(1033L).contains("armed=true"))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 1100L))
+        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 1250L))
+        assertFalse(sm.debugState(1250L).contains("armed=true"))
+    }
+
+    @Test
+    fun sendOpenPalmRearmsNextCaptureWithoutExtraGesture() {
+        val sm = GestureStateMachine()
+        arm(sm)
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 0L))
+        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 200L))
+        // CAPTURE 后 >=250ms OPEN_PALM 触发 SEND，同时重新就位
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 500L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 600L))
+        assertEquals(GestureEvent.SEND, sm.onFrame(Gesture.OPEN_PALM, 700L))
+        assertTrue(sm.debugState(700L).contains("armed=true"))
+        // SEND 冷却 1s 后，下一次握拳无需额外张手即可截图
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 1800L))
+        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 2000L))
+        assertFalse(sm.debugState(2000L).contains("armed=true"))
+    }
+
+    @Test
+    fun resetClearsArmedStateForPrivacyAndScreenOff() {
+        val sm = GestureStateMachine()
+        arm(sm)
+        assertTrue(sm.debugState(0L).contains("armed=true"))
+        sm.reset()
+        assertFalse(sm.debugState(0L).contains("armed=true"))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 100L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 300L))
+    }
+
+    @Test
+    fun sustainedNoneDisarmsStaleOpenPalm() {
+        val sm = GestureStateMachine()
+        arm(sm)
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 100L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 350L))
+        assertFalse(sm.debugState(350L).contains("armed=true"))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 400L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 600L))
     }
 }

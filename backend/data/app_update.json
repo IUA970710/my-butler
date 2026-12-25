@@ -1,8 +1,8 @@
 {
-  "versionCode": 240,
-  "versionName": "0.5.19",
+  "versionCode": 241,
+  "versionName": "0.5.20",
   "asset": "haodong.apk",
-  "sha256": "dbdce487c7353a3d42371f98a8891a67608b414dcb88016b75544a50775c2c14",
+  "sha256": "c329b33e59ee8eb4350d1422fa2912cf239a943835c7c457b0e334965e6d9615",
   "size": 50712985,
-  "notes": "A341b 设置页操作说明同步 220ms 保持时长，守卫锁定"
+  "notes": "v241: TOO_CLOSE_PALM 0.62+容忍120ms；状态机冷却到期清latched+防重复抑制；One Euro 4.0/0.15；hasHand高频档；hold150/none220；守卫15项"
 }

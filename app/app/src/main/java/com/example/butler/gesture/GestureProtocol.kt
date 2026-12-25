@@ -22,20 +22,25 @@ object GestureRule {
     const val OPEN_MIN_RATIO = 1.28f
     private const val MIN_PALM = 0.02f
 
+    /** 四指「指尖到腕 / 掌指到腕」距离比；供判定与真机诊断日志共用。 */
+    fun ratios(points: List<Pair<Float, Float>>): List<Float> {
+        if (points.size < 21) return emptyList()
+        val wrist = points[WRIST]
+        return TIPS.indices.map { i ->
+            val mcp = dist(wrist, points[MCPS[i]])
+            if (mcp < 1e-4f) Float.NaN else dist(wrist, points[TIPS[i]]) / mcp
+        }
+    }
+
     fun classify(points: List<Pair<Float, Float>>): Gesture {
         if (points.size < 21) return Gesture.NONE
         val wrist = points[WRIST]
         val palm = dist(wrist, points[9])
         if (palm < MIN_PALM) return Gesture.NONE
-        var fist = 0
-        var open = 0
-        for (i in TIPS.indices) {
-            val mcp = dist(wrist, points[MCPS[i]])
-            if (mcp < 1e-4f) return Gesture.NONE
-            val ratio = dist(wrist, points[TIPS[i]]) / mcp
-            if (ratio <= FIST_MAX_RATIO) fist++
-            if (ratio >= OPEN_MIN_RATIO) open++
-        }
+        val rs = ratios(points)
+        if (rs.size != 4 || rs.any { it.isNaN() }) return Gesture.NONE
+        val fist = rs.count { it <= FIST_MAX_RATIO }
+        val open = rs.count { it >= OPEN_MIN_RATIO }
         return when {
             fist == 4 -> Gesture.FIST
             open == 4 -> Gesture.OPEN_PALM
@@ -88,6 +93,11 @@ class GestureStateMachine(
         cooldownUntilMs = 0L
         latched = false
     }
+
+    /** 真机诊断日志：candidate / holdMs / latched / cooldownMs。 */
+    fun debugState(nowMs: Long): String =
+        "state candidate=$candidate holdMs=${if (candidate == Gesture.NONE) 0L else nowMs - candidateSinceMs} " +
+            "latched=$latched cooldownMs=${(cooldownUntilMs - nowMs).coerceAtLeast(0L)}"
 }
 
 /** GrabDrop v1.0 手机端消息与 TCP 帧协议。 */

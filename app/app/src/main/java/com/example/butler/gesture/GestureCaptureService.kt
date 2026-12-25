@@ -3,7 +3,6 @@ package com.example.butler.gesture
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
@@ -24,7 +23,9 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import com.example.butler.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,8 +34,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 
-/** 手势投送独立前台服务（camera 类型）；不依赖 Activity，不触碰既有保活/记账服务。 */
-class GestureCaptureService : Service() {
+/** 手势投送独立前台服务（camera 类型）；自建 LifecycleOwner，退后台不解绑相机。 */
+class GestureCaptureService : Service(), LifecycleOwner {
+    private val lifecycleRegistry = LifecycleRegistry(this).also {
+        it.currentState = Lifecycle.State.RESUMED
+    }
+    override val lifecycle: Lifecycle get() = lifecycleRegistry
+
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val analyzerExecutor = Executors.newSingleThreadExecutor()
@@ -46,9 +52,10 @@ class GestureCaptureService : Service() {
     private var overlay: GestureOverlay? = null
     private var provider: ProcessCameraProvider? = null
     private var analysis: ImageAnalysis? = null
-    private var cameraAttached = false
-    private var lastFrameMs = 0L
+    @Volatile private var cameraAttached = false
+    @Volatile private var lastFrameMs = 0L
     private var handSeenMs = 0L
+    private var lastStateLogMs = 0L
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -62,6 +69,23 @@ class GestureCaptureService : Service() {
                     attachCamera()
                 }
             }
+        }
+    }
+
+    /** CameraX 被系统相机 EVICT 后不会自行重连；低频自检 + 帧超时触发幂等重绑。 */
+    private val selfCheck = object : Runnable {
+        override fun run() {
+            if (!running) return
+            if (screenUsable() && detector != null) {
+                val stale = cameraAttached && lastFrameMs > 0L &&
+                    SystemClock.elapsedRealtime() - lastFrameMs > FRAME_STALE_MS
+                if (!cameraAttached || stale) {
+                    Log.w(TAG, "selfCheck reconnect attached=$cameraAttached stale=$stale")
+                    detachCamera()
+                    attachCamera()
+                }
+            }
+            main.postDelayed(this, SELF_CHECK_INTERVAL_MS)
         }
     }
 
@@ -81,6 +105,7 @@ class GestureCaptureService : Service() {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
         })
+        main.postDelayed(selfCheck, SELF_CHECK_INTERVAL_MS)
         scope.launch {
             val d = runCatching { GestureHandDetector(this@GestureCaptureService) }
                 .onFailure { Log.w(TAG, "detector init failed: ${it.message}") }
@@ -104,6 +129,7 @@ class GestureCaptureService : Service() {
     override fun onDestroy() {
         running = false
         isRunning = false
+        main.removeCallbacks(selfCheck)
         runCatching { unregisterReceiver(screenReceiver) }
         detachCamera()
         overlay?.dismiss()
@@ -115,6 +141,7 @@ class GestureCaptureService : Service() {
         scope.launch { runCatching { d?.close() } }
         scope.cancel()
         analyzerExecutor.shutdownNow()
+        lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
@@ -148,7 +175,7 @@ class GestureCaptureService : Service() {
 
     private fun screenUsable(): Boolean {
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
-        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
         return power.isInteractive && !keyguard.isKeyguardLocked
     }
 
@@ -164,10 +191,10 @@ class GestureCaptureService : Service() {
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                 a.setAnalyzer(analyzerExecutor) { image -> analyze(image) }
-                p.bindToLifecycle(ProcessLifecycleOwner.get(), CameraSelector.DEFAULT_FRONT_CAMERA, a)
+                p.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, a)
                 analysis = a
                 cameraAttached = true
-                Log.i(TAG, "front camera attached")
+                Log.i(TAG, "front camera attached (service lifecycle)")
             } catch (e: Exception) {
                 Log.w(TAG, "attachCamera failed: ${e.message}")
                 cameraAttached = false
@@ -194,7 +221,12 @@ class GestureCaptureService : Service() {
             lastFrameMs = now
             val gesture = d.detect(image, SystemClock.uptimeMillis())
             if (gesture != Gesture.NONE) handSeenMs = now
-            when (state.onFrame(gesture, SystemClock.elapsedRealtime())) {
+            val event = state.onFrame(gesture, SystemClock.elapsedRealtime())
+            if (now - lastStateLogMs >= 500L) {
+                lastStateLogMs = now
+                Log.d(TAG, state.debugState(now))
+            }
+            when (event) {
                 GestureEvent.CAPTURE -> onCapture()
                 GestureEvent.SEND -> onSend()
                 GestureEvent.NONE -> Unit
@@ -207,6 +239,7 @@ class GestureCaptureService : Service() {
     }
 
     private fun onCapture() {
+        Log.i(TAG, "onCapture")
         if (!screenUsable()) return
         overlay?.setStatus("握拳截图中…")
         GestureScreenshot.capture(this) { ok ->
@@ -225,6 +258,7 @@ class GestureCaptureService : Service() {
     }
 
     private fun onSend() {
+        Log.i(TAG, "onSend")
         val png = GestureScreenshot.latest(this)
         if (png == null) {
             overlay?.setStatus("无缓存截图")
@@ -242,10 +276,21 @@ class GestureCaptureService : Service() {
         private const val TAG = "GestureCapture"
         private const val CHANNEL = "hengxu_gesture_channel"
         private const val NOTIFICATION_ID = 2002
+        private const val SELF_CHECK_INTERVAL_MS = 5_000L
+        private const val FRAME_STALE_MS = 3_000L
         const val ACTION_STOP = "com.example.butler.gesture.STOP"
 
         @Volatile var isRunning = false
             private set
+
+        fun isActuallyRunning(context: Context): Boolean {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                ?: return isRunning
+            return runCatching {
+                am.getRunningServices(Int.MAX_VALUE)
+                    .any { it.service.className == GestureCaptureService::class.java.name }
+            }.getOrDefault(isRunning)
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, GestureCaptureService::class.java)

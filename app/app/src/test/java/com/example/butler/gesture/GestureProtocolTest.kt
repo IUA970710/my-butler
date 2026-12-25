@@ -72,6 +72,19 @@ class GestureProtocolTest {
     }
 
     @Test
+    fun ratiosAndDebugStateExposeDiagnostics() {
+        val rs = GestureRule.ratios(landmarks(0.20f))
+        assertEquals(4, rs.size)
+        assertTrue(rs.all { it > GestureRule.OPEN_MIN_RATIO })
+        val sm = GestureStateMachine()
+        sm.onFrame(Gesture.FIST, 1000L)
+        val s = sm.debugState(1300L)
+        assertTrue(s.contains("candidate=FIST"))
+        assertTrue(s.contains("holdMs=300"))
+        assertTrue(s.contains("latched=false"))
+    }
+
+    @Test
     fun frameIsBigEndianLengthPrefixPlusPng() {
         val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x01, 0x02)
         val frame = GrabDropProtocol.frame(png)

@@ -6,7 +6,7 @@
   - 亮屏使用、锁屏停相机、ACTION_SCREEN_ON/OFF 停启、不新增 WAKE_LOCK 用途
   - AccessibilityService.takeScreenshot() + canTakeScreenshot=true + HardwareBuffer.close()
   - MediaPipe HandLandmarker + 规则法距离比，无 ONNX TCN / 无 MediaProjection
-  - ProcessLifecycleOwner（不依赖 Activity）+ camera 前台服务 + 悬浮窗同进同出
+  - 服务自建 LifecycleOwner（不依赖 Activity/ProcessLifecycleOwner）+ camera 前台服务 + 悬浮窗同进同出
   - GrabDrop v1.0 + SCREENSHOT_READY / SCREENSHOT_RELEASE / HEARTBEAT(3s) +
     TCP GET\\n → [4字节大端长度][PNG] + MulticastLock
 """
@@ -22,6 +22,7 @@ SENDER = (GESTURE / "GestureDropSender.kt").read_text(encoding="utf-8")
 SERVICE = (GESTURE / "GestureCaptureService.kt").read_text(encoding="utf-8")
 SHOT = (GESTURE / "GestureScreenshot.kt").read_text(encoding="utf-8")
 DETECTOR = (GESTURE / "GestureHandDetector.kt").read_text(encoding="utf-8")
+YUV = (GESTURE / "GestureYuv.kt").read_text(encoding="utf-8")
 OVERLAY = (GESTURE / "GestureOverlay.kt").read_text(encoding="utf-8")
 
 
@@ -47,7 +48,7 @@ def test_module_dependencies():
 
 def test_camera_fgs_screen_cycle_and_lifecycle():
     assert "FOREGROUND_SERVICE_TYPE_CAMERA" in SERVICE
-    assert "ProcessLifecycleOwner.get()" in SERVICE
+    assert "ProcessLifecycleOwner" not in SERVICE, "ProcessLifecycleOwner 会在后台 ON_STOP 解绑相机"
     assert "CameraSelector.DEFAULT_FRONT_CAMERA" in SERVICE
     assert "Intent.ACTION_SCREEN_OFF" in SERVICE and "Intent.ACTION_SCREEN_ON" in SERVICE
     assert "screenUsable()" in SERVICE and "isKeyguardLocked" in SERVICE
@@ -94,3 +95,44 @@ def test_fault_injection_old_discovery_only_protocol_rejected():
     bad = SENDER.replace("srv.accept()", "// srv.accept()")
     assert "srv.accept()" in bad  # 验证注入确实破坏接收
     assert 'broadcast(json: String)' in SENDER
+
+
+SETTINGS = (GESTURE / "GestureSettingsActivity.kt").read_text(encoding="utf-8")
+
+
+def test_service_owned_lifecycle_survives_background():
+    """后台相机的生命周期必须绑定 Service 而非 ProcessLifecycleOwner。"""
+    assert "class GestureCaptureService : Service(), LifecycleOwner" in SERVICE
+    assert "LifecycleRegistry(this)" in SERVICE
+    assert "override val lifecycle: Lifecycle" in SERVICE
+    assert "p.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, a)" in SERVICE
+    assert "lifecycleRegistry.currentState = Lifecycle.State.DESTROYED" in SERVICE
+    # 故障注入：回到 ProcessLifecycleOwner 必须红灯
+    assert "ProcessLifecycleOwner" not in SERVICE
+
+
+def test_yuv_conversion_respects_row_and_pixel_stride():
+    """YUV_420_888 必须按 rowStride/pixelStride 取样，不能假设平面连续交错。"""
+    assert "fun yuv420ToNv21(" in YUV
+    assert "yRowStride" in YUV and "uRowStride" in YUV and "vRowStride" in YUV
+    assert "uPixelStride" in YUV and "vPixelStride" in YUV
+    assert "简化按连续平面交错" not in DETECTOR and "简化按连续平面交错" not in YUV
+    assert "GestureYuv.yuv420ToNv21" in DETECTOR
+
+
+def test_diagnostic_logging_and_evict_recovery():
+    """前台不触发必须可凭 logcat 定位；相机被 EVICT 后必须低频自愈。"""
+    assert "format=" in DETECTOR and "pixelStride=" in DETECTOR
+    assert "landmarks=" in DETECTOR and "ratios=" in DETECTOR
+    assert "state.debugState(now)" in SERVICE
+    assert "candidate=" in PROTOCOL and "holdMs=" in PROTOCOL and "latched=" in PROTOCOL
+    assert "Log.i(TAG, \"onCapture\")" in SERVICE and "Log.i(TAG, \"onSend\")" in SERVICE
+    assert "SELF_CHECK_INTERVAL_MS" in SERVICE and "FRAME_STALE_MS" in SERVICE
+    assert "detachCamera()" in SERVICE and "attachCamera()" in SERVICE
+
+
+def test_settings_switch_reads_actual_service_state():
+    """进程重启/服务重建后开关必须反映真实服务状态，而非静态内存变量。"""
+    assert "getRunningServices" in SERVICE
+    assert "GestureCaptureService.isRunning" not in SETTINGS
+    assert "GestureCaptureService.isActuallyRunning(context)" in SETTINGS

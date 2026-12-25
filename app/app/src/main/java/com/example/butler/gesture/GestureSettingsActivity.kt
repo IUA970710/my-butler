@@ -109,7 +109,7 @@ private fun GestureSettingsScreen(
     val cameraOk = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     val overlayOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
     val a11yOk = AutoBookService.isEnabled(context)
-    val running = GestureCaptureService.isRunning
+    val running = GestureCaptureService.isActuallyRunning(context)
     val cs = MaterialTheme.colorScheme
 
     Column(

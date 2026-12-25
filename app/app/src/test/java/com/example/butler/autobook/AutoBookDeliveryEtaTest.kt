@@ -259,6 +259,27 @@ class AutoBookDeliveryEtaTest {
     }
 
     @Test
+    fun navigationCardTextNeverBecomesJdShopOrDish() {
+        // 系统导航/地图卡片的文字（-新店、高速、腾讯地图、去使用）不是订单店名或菜品。
+        val noise = listOf(
+            "今天18:55预计送达", "-新店", "惠深沿海高速", "腾讯地图", "去使用",
+            "商品总价", "¥18.43"
+        )
+        val p = AutoBookDeliveryEta.parseOrder(noise, beijingNow(18, 20), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("", p.shop)
+        assertEquals("", p.dish)
+        assertTrue(AutoBookDeliveryEta.isOcrNoiseMerchant("-新店 · 惠深沿海高速、腾讯地图、去使用"))
+        assertFalse(AutoBookDeliveryEta.isOcrNoiseMerchant("黄大妈超级木桶饭 · 牛腩土豆饭"))
+        val real = listOf(
+            "今天18:55预计送达", "黄大妈超级木桶饭", "进店 >", "牛腩土豆饭",
+            "商品总价", "¥18.43", "打包费", "¥1.00"
+        )
+        val q = AutoBookDeliveryEta.parseOrder(real, beijingNow(18, 20), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("黄大妈超级木桶饭", q.shop)
+        assertEquals("牛腩土豆饭", q.dish)
+    }
+
+    @Test
     fun evidenceSignatureStableForSamePage() {
         val a = listOf("支付成功", "交易成功", "¥10.50", "美团月付")
         assertEquals(AutoBookRules.evidenceOf(a), AutoBookRules.evidenceOf(a + "支付成功"))

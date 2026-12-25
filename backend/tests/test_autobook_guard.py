@@ -555,8 +555,9 @@ def test_merchant_backfill_requires_fresh_same_screen_evidence():
     svc = _s(AB / "AutoBookService.kt")
     store = _s(AB / "AutoBookStore.kt")
     rules = _s(AB / "AutoBookRules.kt")
-    assert 'attachMerchantToRecentTxn(this, pkg, partial.shop, partial.dish, now)' in svc
+    assert 'attachMerchantToRecentTxn(this, pkg, eta.shop, eta.dish, now)' in svc
     assert 'now - target.ts > 120_000L' in store
+    assert 'isOcrNoiseMerchant(target.merchant)' in store
     assert '"万抽"' in rules and '"抽¥"' in rules
     eta = _s(AB / "AutoBookDeliveryEta.kt")
     assert 'val jdFood = hit != null || joined.contains("打包费")' in eta
@@ -667,3 +668,14 @@ def test_ocr_never_admits_text_baked_into_delivery_images():
     assert 'imageTextInsidePictureNeverEntersOcrEvidence' in test
     eta_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
     assert 'imagePromoSlogansNeverBecomeJdDishNames' in eta_test
+
+
+def test_ocr_navigation_noise_never_becomes_shop_or_dish():
+    """导航/地图卡片文案不得进店名或菜品，且可信树结果可纠正同单 OCR 污染。"""
+    eta = _s(AB / "AutoBookDeliveryEta.kt")
+    assert 'NON_ORDER_LEXICON' in eta and '"高速"' in eta and '"地图"' in eta
+    assert 'fun isOcrNoiseMerchant(' in eta
+    assert '!s.first().isLetterOrDigit()' in eta
+    assert 'if (partial.etaAtMs > 0L) {' in eta and 'shop = partial.shop.ifBlank { saved.shop }' in eta
+    eta_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
+    assert 'navigationCardTextNeverBecomesJdShopOrDish' in eta_test

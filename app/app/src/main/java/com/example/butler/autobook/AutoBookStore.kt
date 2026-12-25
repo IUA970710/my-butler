@@ -283,7 +283,9 @@ object AutoBookStore {
         val target = txns[idx]
         // 只回填支付成功后 2 分钟内的同单；浏览别家商家页/残留 ETA 不得污染历史流水店名。
         if (now - target.ts > 120_000L || target.ts > now + 5_000L) return@synchronized false
-        if (target.merchant.contains(" · ") || target.merchant == merged) return@synchronized false
+        // 同单 2 分钟内若先前被 OCR 噪声污染（如导航卡片文字），允许可信树结果纠正一次。
+        val polluted = AutoBookDeliveryEta.isOcrNoiseMerchant(target.merchant)
+        if ((target.merchant.contains(" · ") && !polluted) || target.merchant == merged) return@synchronized false
         val next = txns.mapIndexed { i, t ->
             if (i == idx) t.copy(merchant = merged, category = AutoBookRules.reclassifyWithMerchant(t, merged, fromDeliveryOrder = true)) else t
         }

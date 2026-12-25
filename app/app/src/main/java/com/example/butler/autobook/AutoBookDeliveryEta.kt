@@ -40,6 +40,18 @@ object AutoBookDeliveryEta {
         "到手", "¥", "￥", "元", "第", "名", "支付", "餐盒", "餐具", "红包", "立减", "共减",
         "订单", "完成", "送达", "评价", "晒单", "再次", "购买", "咨询", "问题", "快速", "准时保"
     )
+    /** 导航/地图/系统卡片文案：常与外卖订单页同屏被 OCR 一并读入，不是店名或菜品。 */
+    private val NON_ORDER_LEXICON = listOf(
+        "高速", "地图", "导航", "路况", "收费站", "服务区", "出口", "公里", "路线",
+        "去使用", "去开启", "开始导航", "查看路线", "打开", "前往", "附近"
+    )
+
+    /** 判断既有 merchant 是否被 OCR 噪声污染；仅用于同单 2 分钟内由可信树结果纠正。 */
+    fun isOcrNoiseMerchant(merchant: String): Boolean {
+        val parts = merchant.split(" · ")
+        return parts.any { s -> s.isNotBlank() && !s.first().isLetterOrDigit() } ||
+            NON_ORDER_LEXICON.any { merchant.contains(it) }
+    }
     private val ORDER_STATE = listOf(
         "骑手正在送货", "骑手配送中", "骑手正赶往商家", "备餐", "收餐", "取餐中", "配送地址", "联系骑手", "申请退款",
         "骑手已接单", "已送达"
@@ -172,7 +184,18 @@ object AutoBookDeliveryEta {
 
     /** 下滑后只读到店名/菜品时，与仍在有效期内的已保存送达信息合并；已读到的字段优先，缺失才回填。 */
     fun mergePartial(saved: DeliveryEta?, pkg: String, partial: DeliveryEta, now: Long): DeliveryEta {
-        if (partial.etaAtMs > 0L) return partial
+        if (partial.etaAtMs > 0L) {
+            // OCR 噪声过滤后本屏可能只剩送达时间：保留同单已确认的店名/菜品，不让灵动岛丢信息。
+            if (saved == null || saved.pkg != pkg || !isVisible(saved, now)) return partial
+            return saved.copy(
+                shop = partial.shop.ifBlank { saved.shop },
+                dish = partial.dish.ifBlank { saved.dish },
+                etaAtMs = partial.etaAtMs,
+                etaText = partial.etaText,
+                riderInfo = partial.riderInfo.ifBlank { saved.riderInfo },
+                capturedAtMs = now
+            )
+        }
         if (saved == null || saved.pkg != pkg || saved.etaAtMs <= 0L || !isVisible(saved, now)) return partial
         return saved.copy(
             shop = partial.shop.ifBlank { saved.shop },
@@ -256,8 +279,9 @@ object AutoBookDeliveryEta {
 
     private fun isJdShopName(s: String): Boolean {
         if (s.length !in 2..32) return false
-        if (s.any { it.isDigit() } || s.contains('¥') || s.contains('￥')) return false
-        if (s == "外卖" || s.contains("进店") || s.contains("外卖") || s.contains("周边")) return false
+        if (!s.first().isLetterOrDigit() || s.any { it.isDigit() } || s.contains('¥') || s.contains('￥')) return false
+        if (s == "外卖" || s == "新店" || s.contains("进店") || s.contains("外卖") || s.contains("周边")) return false
+        if (NON_ORDER_LEXICON.any { s.contains(it) }) return false
         if (listOf("商品总价", "打包费", "合计", "实付", "预计", "骑手", "配送", "联系", "退款", "送达", "更多", "查看")
                 .any { s.contains(it) }) return false
         return true
@@ -268,8 +292,8 @@ object AutoBookDeliveryEta {
 
     private fun isJdDishName(s: String): Boolean {
         if (s.length !in 2..MAX_JD_DISH_LEN) return false
-        if (s == "外卖" || s.contains("进店")) return false
-        if (JD_DISH_NOISE.any { s.contains(it) }) return false
+        if (!s.first().isLetterOrDigit() || s == "外卖" || s.contains("进店")) return false
+        if (JD_DISH_NOISE.any { s.contains(it) } || NON_ORDER_LEXICON.any { s.contains(it) }) return false
         // 商品宣传图上的味觉口号（「得香」「鲜香…」）不是菜品名。
         if (AutoBookOcrPost.isPromoSlogan(s)) return false
         if (s.any { it.isDigit() || it == '×' || it == 'x' || it == 'X' }) return false

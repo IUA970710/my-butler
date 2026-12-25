@@ -124,7 +124,7 @@ class AutoBookDeliveryEtaTest {
         )
         val e = AutoBookDeliveryEta.parse(lines, beijingNow(19, 25), AutoBookDeliveryEta.JD_PKG)!!
         assertEquals("预计送达 今天 19:40", e.etaText)
-        assertEquals("兰州拉面（示例店）", e.shop)
+        assertEquals("兰州拉面", e.shop)
         assertEquals("牛肉拉面", e.dish)
     }
 
@@ -252,7 +252,7 @@ class AutoBookDeliveryEtaTest {
             "商品总价", "¥16.08", "打包费", "¥1.00"
         )
         val p = AutoBookDeliveryEta.parseOrder(lines, beijingNow(12, 19), AutoBookDeliveryEta.JD_PKG)!!
-        assertEquals("示例炒米粉(示例店)", p.shop)
+        assertEquals("示例炒米粉", p.shop)
         assertEquals("麻辣香锅炒米粉", p.dish)
         assertFalse(p.dish.contains("得香"))
         assertFalse(p.dish.contains("庭辣"))

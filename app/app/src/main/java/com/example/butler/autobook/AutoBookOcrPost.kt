@@ -73,7 +73,7 @@ object AutoBookOcrPost {
         val sep = " · "
         val i = merchant.indexOf(sep)
         if (i < 0) return merchant
-        val shop = merchant.substring(0, i)
+        val shop = merchant.substring(0, i).replace(Regex("""[（(][^）)]*[）)]"""), "").trim()
         val keep = merchant.substring(i + sep.length).split("、")
             .filterNot { isPromoSlogan(it.trim()) || IMAGE_PROMO.containsMatchIn(it) }
         return if (keep.isEmpty()) shop else shop + sep + keep.joinToString("、")

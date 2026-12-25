@@ -53,7 +53,7 @@ class AutoBookOcrPostTest {
             AutoBookOcrPost.dropImagePromo(listOf("支付成功", "白条付款¥16.08", "到手价¥244", "买贵双倍赔包邮"))
         )
         assertEquals(
-            "示例炒米粉(示例广场店) · 麻辣香锅炒米粉",
+            "示例炒米粉 · 麻辣香锅炒米粉",
             AutoBookOcrPost.stripImageSlogansFromMerchant(
                 "示例炒米粉(示例广场店) · 麻辣香锅炒米粉、鹽得香、鮮香庭辣"
             )

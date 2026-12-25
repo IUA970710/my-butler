@@ -248,6 +248,8 @@ object AutoBookDeliveryEta {
         s = s.replace(Regex("""^外卖\s*"""), "").trim()
         // OCR 偶发把店名左侧的「外卖」小标签并成首字（如读成「到」），去掉后再保留完整店名。
         if (s.length >= 5 && s.startsWith("到") && s.contains("店")) s = s.substring(1).trim()
+        // 店铺名后括号内的门店地址/分店信息对记账无意义，一律剥离。
+        s = s.replace(Regex("""[（(][^）)]*[）)]"""), "").trim()
         s = s.replace(Regex("""\s*·\s*"""), "·")
         return s
     }
@@ -256,7 +258,9 @@ object AutoBookDeliveryEta {
         if (s.length !in 2..32) return false
         if (s.any { it.isDigit() } || s.contains('¥') || s.contains('￥')) return false
         if (s == "外卖" || s.contains("进店") || s.contains("外卖") || s.contains("周边")) return false
-        return s.contains('店') || s.contains('·') || s.contains('（') || s.contains('(')
+        if (listOf("商品总价", "打包费", "合计", "实付", "预计", "骑手", "配送", "联系", "退款", "送达", "更多", "查看")
+                .any { s.contains(it) }) return false
+        return true
     }
 
     /** 菜品名通常不超过 7~8 个汉字；过长行多为宣传图内嵌文案或价格/规格拼接，直接拒绝。 */

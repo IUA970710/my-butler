@@ -1,8 +1,8 @@
 {
-  "versionCode": 245,
-  "versionName": "0.5.24",
+  "versionCode": 246,
+  "versionName": "0.5.25",
   "asset": "haodong.apk",
-  "sha256": "b88da60ea733fe40dcf8884841397741f351b19cf9ce28fb4c6631aea8da6bea",
+  "sha256": "86a02e00ace98866d3e92d3b9c783c6c6f569ba53074f34416809f726c49189b",
   "size": 50712985,
-  "notes": "v245: SEND冷却清零仅抑制同手势；armed单帧OPEN_PALM就位+NONE600ms过期；CAPTURE仍清armed保零误触；JUnit35/守卫19项含4故障注入"
+  "notes": "v246: 支付宝确认页/付款前信号一律拒绝落账；真实结果页实付金额优先；木桶饭/土豆饭等主食词纠正外卖分类；守卫全绿"
 }

@@ -433,7 +433,8 @@ def test_self_drawn_page_ocr_fallback_is_on_device_and_memory_only():
                    "HttpURLConnection", "OkHttpClient", "Retrofit", "Socket("):
         assert banned not in ocr, f"OCR 兜底不应包含 {banned}"
     svc = _s(AB / "AutoBookService.kt")
-    assert 'AutoBookOcr.isSupported(probe.pkg)' in svc and 'requestOcrFallback(probe.pkg' in svc
+    assert 'AutoBookOcr.isSupported(probe.pkg) && captureLines.size < 3' in svc
+    assert 'requestOcrFallback(probe.pkg' in svc
     assert 'AutoBookOcr.request(' in svc
     assert 'commitOcrPayment(lines, pkg)' in svc and 'AutoBookRules.analyze(lines, pkg, refs, cfg.minConfidence)' in svc
     assert '"com.tencent.mm"' in ocr, "微信自绘支付页未纳入 OCR 兜底"
@@ -568,3 +569,16 @@ def test_douyin_pay_real_package_in_rules_ocr_and_whitelist_migration():
     assert 'AppProfile("com.larus.nova", "抖音"' in rules
     assert '"com.larus.nova"' in ocr
     assert '"com.larus.nova"' in store and 'KEY_SNAPSHOT_MIGRATED_V5' in store
+
+
+def test_accessibility_tree_first_ocr_only_fallback_is_iron_rule():
+    """铁律（用户 2026-12-25 拍板）：自动记账永远优先读无障碍树，拿不到文本才降级离线 OCR。"""
+    svc = _s(AB / "AutoBookService.kt")
+    ocr = _s(AB / "AutoBookOcr.kt")
+    # OCR 入口唯一，且位于无障碍树解析之后、触发条件为树文本不足 3 行
+    assert svc.count('requestOcrFallback(') == 2  # 定义 + 唯一调用点
+    tree_at = svc.index('val lines = captureLines.map { it.text }')
+    ocr_at = svc.index('if (AutoBookOcr.isSupported(probe.pkg) && captureLines.size < 3)')
+    assert ocr_at < tree_at, "OCR 必须在无障碍树解析之后才触发"
+    assert 'captureLines.size < 3' in svc
+    assert '仅当无障碍树读不到文本（<3 行）才走截图 OCR' in ocr

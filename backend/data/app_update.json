@@ -1,8 +1,8 @@
 {
-  "versionCode": 241,
-  "versionName": "0.5.20",
+  "versionCode": 242,
+  "versionName": "0.5.21",
   "asset": "haodong.apk",
-  "sha256": "c329b33e59ee8eb4350d1422fa2912cf239a943835c7c457b0e334965e6d9615",
+  "sha256": "6cd90c675e0fcade8b97d0862a00922b3cd73e51e334a47c25533d51b38c6ffd",
   "size": 50712985,
-  "notes": "v241: TOO_CLOSE_PALM 0.62+容忍120ms；状态机冷却到期清latched+防重复抑制；One Euro 4.0/0.15；hasHand高频档；hold150/none220；守卫15项"
+  "notes": "v242: 独立 hengxu_gesture/listener_enabled 偏好；start/stop/通知栏停止三入口同步；restoreIfEnabled 仅权限齐备时恢复；守卫16项含3故障注入"
 }

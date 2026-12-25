@@ -1,8 +1,8 @@
 {
-  "versionCode": 234,
-  "versionName": "0.5.13",
+  "versionCode": 235,
+  "versionName": "0.5.14",
   "asset": "haodong.apk",
-  "sha256": "9305c3e7e1bbee91cb0b4f240e9098ef05d574241a87018b9160730531f7bbdf",
-  "size": 50696829,
-  "notes": "灵动岛收起态压入状态栏带内(<=26dp高/188dp宽)，展开态同宽避让左右按键；记账回执卡下移到顶栏按键区之下，根治返回键遮挡"
+  "sha256": "bbcf49836dd7c5327319b2ebfe34155125ba7276a6832a7380a85b2cf902f309",
+  "size": 50713213,
+  "notes": "修复后台相机解绑、RGBA行距花屏、EVICT自愈、诊断日志与开关真实状态"
 }

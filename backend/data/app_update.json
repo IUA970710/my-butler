@@ -1,8 +1,8 @@
 {
-  "versionCode": 239,
-  "versionName": "0.5.18",
+  "versionCode": 240,
+  "versionName": "0.5.19",
   "asset": "haodong.apk",
-  "sha256": "291928847837ce543419c50757e8f2a7ba92229f752bcaa16518e1cd94fc5a93",
+  "sha256": "dbdce487c7353a3d42371f98a8891a67608b414dcb88016b75544a50775c2c14",
   "size": 50712985,
-  "notes": "A341 手机端投放成功率与延迟优化：640x480、21点One Euro滤波、近距尺度门控350ms容忍、置信度0.35、OPEN1.30/1.22、hold220/none350/冷却分层、offer/release 3连发"
+  "notes": "A341b 设置页操作说明同步 220ms 保持时长，守卫锁定"
 }

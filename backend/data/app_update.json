@@ -1,8 +1,8 @@
 {
-  "versionCode": 227,
-  "versionName": "0.5.06",
+  "versionCode": 228,
+  "versionName": "0.5.07",
   "asset": "haodong.apk",
-  "sha256": "7a10b1d3b0a14c46778ede45e6a52bc7fe82d20bb14a38c8d9f59c011422e9e6",
+  "sha256": "59e40398fb34f995262736be7c523ab89a845a43a309d356555775d4727ca65e",
   "size": 28396655,
-  "notes": "订单详情页只取顶部有效区、遇同类推荐立即截断，商品名回填到刚落账流水的merchant，金额账户类目不变"
+  "notes": "真机OCR把商品标题与实付价合并为一行，补尾部金额剥离并清理省略号"
 }

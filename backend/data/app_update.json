@@ -1,8 +1,8 @@
 {
-  "versionCode": 237,
-  "versionName": "0.5.16",
+  "versionCode": 238,
+  "versionName": "0.5.17",
   "asset": "haodong.apk",
-  "sha256": "7bff976d23b4ed9e6396f2e70b112e51bcfebba4d481b50796110b96c161c3f1",
+  "sha256": "45171334dc9c6ec20ec95c9beeb9a854c250da2f3a4b6cc7645ce0c5103838f1",
   "size": 50712993,
-  "notes": "A340 手势识别3/4多数决+300ms/1.0s、JPEG92直传降延迟、一次性token认证、敏感前台暂停、通知栏停止监听、清除前摄调试图"
+  "notes": "A340b 修复 SystemUI 事件覆盖真实前台导致隐私门禁误拦"
 }

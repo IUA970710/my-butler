@@ -1,8 +1,8 @@
 {
-  "versionCode": 230,
-  "versionName": "0.5.09",
+  "versionCode": 231,
+  "versionName": "0.5.10",
   "asset": "haodong.apk",
-  "sha256": "7b1191ca73be6b2e3f967a739731793f48e669aa1867316d07e2cc619203ba45",
+  "sha256": "08fe48d41babc4ebd4aa10b697bec7f0f3d0dc0450c8a2f06de264b9a8847d40",
   "size": 28396655,
-  "notes": "支付页落账提速（首帧60ms/并行看门狗/过期重试终止/单次树遍历）；电商购买成功归购物消费；OCR剔除外卖图片内嵌文字与宣传口号；菜品限8字、店铺名剥离括号内文字"
+  "notes": "修复OCR截断的未闭合门店括号，历史迁移自动剥离门店信息并折叠店名尾部粘连的菜名，口号与图片文字剔除"
 }

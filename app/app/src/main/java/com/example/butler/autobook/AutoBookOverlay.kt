@@ -89,7 +89,7 @@ class AutoBookOverlay(private val service: AccessibilityService) {
         ).apply {
             gravity = Gravity.TOP or Gravity.END
             x = px(12)
-            y = statusBarTop() + px(12)
+            y = statusBarTop() + px(56)
         }
         try {
             wm.addView(root, lp)

@@ -679,3 +679,16 @@ def test_ocr_navigation_noise_never_becomes_shop_or_dish():
     assert 'if (partial.etaAtMs > 0L) {' in eta and 'shop = partial.shop.ifBlank { saved.shop }' in eta
     eta_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
     assert 'navigationCardTextNeverBecomesJdShopOrDish' in eta_test
+
+
+def test_eta_island_and_receipt_overlay_never_cover_top_bar_buttons():
+    """灵动岛收起态必须完整落在状态栏安全区内，宽度避开左右按键；记账回执卡不压顶栏。"""
+    island = _s(AB / "AutoBookEtaIsland.kt")
+    assert 'MAX_ISLAND_WIDTH_DP = 188' in island, '居中宽度须小于两侧按键间的安全区'
+    assert 'COLLAPSED_HEIGHT_DP = 26' in island, '收起态高度须小于状态栏高度'
+    assert '(statusBarTop() - px(COLLAPSED_HEIGHT_DP)) / 2' in island, '灵动岛垂直居中于状态栏内，不压应用顶栏'
+    assert 'LinearLayout.LayoutParams(px(MAX_ISLAND_WIDTH_DP)' in island, '展开态同样受安全宽度约束'
+    assert 'maxWidth = px(64)' in island and 'maxWidth = px(56)' in island
+    assert 'private fun shortEta(' in island, '收起态只保留 HH:mm 送达，避免撑宽胶囊'
+    overlay = _s(AB / "AutoBookOverlay.kt")
+    assert 'y = statusBarTop() + px(56)' in overlay, '记账回执卡下移到顶栏按键区之下'

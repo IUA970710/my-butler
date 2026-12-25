@@ -62,6 +62,12 @@ class AutoBookEtaIsland(
     private var current: DeliveryEta? = null
     private var tick: Runnable? = null
 
+    // 收起态完整落在状态栏安全区内、宽度避开应用顶栏左右按键（返回键 / 更多 / 客服）。
+    companion object {
+        private const val MAX_ISLAND_WIDTH_DP = 188
+        private const val COLLAPSED_HEIGHT_DP = 26
+    }
+
     private data class Brand(val label: String, val short: String, val bg: String, val fg: String)
 
     private fun brand(pkg: String): Brand = when (pkg) {
@@ -182,7 +188,7 @@ class AutoBookEtaIsland(
     ).apply {
         gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
         x = 0
-        y = (statusBarTop() - px(20)).coerceAtLeast(px(8))
+        y = ((statusBarTop() - px(COLLAPSED_HEIGHT_DP)) / 2).coerceAtLeast(0)
     }
 
     private fun attach(view: View): Boolean {
@@ -224,6 +230,12 @@ class AutoBookEtaIsland(
         expanded = false
     }
 
+    /** 收起态只保留 HH:mm 送达，避免长文案把胶囊撑宽到应用顶栏按键上。 */
+    private fun shortEta(eta: DeliveryEta): String {
+        val hhmm = Regex("""(\d{1,2}:\d{2})""").find(eta.etaText)?.groupValues?.get(1)
+        return if (hhmm != null) "$hhmm 送达" else eta.etaText.take(5)
+    }
+
     @SuppressLint("SetTextI18n")
     private fun render(eta: DeliveryEta) {
         val now = System.currentTimeMillis()
@@ -231,9 +243,9 @@ class AutoBookEtaIsland(
         val mins = ((eta.etaAtMs - now) / 60_000L).coerceAtLeast(0L)
         val b = brand(eta.pkg)
         val headline = if (arrived) "预计时间已到 · 记得取餐" else "${eta.etaText} · 还剩 ${mins} 分钟"
-        pillA?.text = headline
-        pillB?.text = eta.shop.take(8).ifBlank { b.label }
-        val smallIcon = circularAppIcon(eta.pkg, 22) ?: letterIcon(eta.pkg, 22)
+        pillA?.text = if (arrived) "已到 · 取餐" else shortEta(eta)
+        pillB?.text = eta.shop.take(6).ifBlank { b.label }
+        val smallIcon = circularAppIcon(eta.pkg, 16) ?: letterIcon(eta.pkg, 16)
         dot?.background = smallIcon ?: roundBg(b.bg, 7)
         if (dot is TextView) (dot as TextView).text = ""
         cardTitle?.text = headline
@@ -283,20 +295,21 @@ class AutoBookEtaIsland(
                 val a = LinearLayout(service).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(px(11), px(11), px(10), px(11))
+                    setPadding(px(8), px(4), px(6), px(4))
                 }
-                val d = View(service).apply { layoutParams = LinearLayout.LayoutParams(px(22), px(22)) }
-                val ta = text("", 14, "#FFFFFFFF", true).apply {
-                    setPadding(px(8), 0, 0, 0)
+                val d = View(service).apply { layoutParams = LinearLayout.LayoutParams(px(16), px(16)) }
+                val ta = text("", 12, "#FFFFFFFF", true).apply {
+                    setPadding(px(5), 0, 0, 0)
+                    maxWidth = px(64)
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
                 }
                 a.addView(d)
                 a.addView(ta)
-                val tb = text("", 12, "#FFBCC4C9").apply {
-                    setPadding(px(11), px(11), px(13), px(11))
+                val tb = text("", 11, "#FFBCC4C9").apply {
+                    setPadding(px(8), px(4), px(9), px(4))
                     background = roundBg("#FF1B1F23", 22, rightOnly = true)
-                    maxWidth = px(100)
+                    maxWidth = px(56)
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
                 }
@@ -304,9 +317,10 @@ class AutoBookEtaIsland(
                 pill.addView(tb)
                 shell.addView(pill)
 
-                // 展开态：深色大卡 + 圆形平台图标 + 品牌色进度条
+                // 展开态：深色大卡 + 圆形平台图标 + 品牌色进度条（同样限制在安全宽度内）
                 val cardView = LinearLayout(service).apply {
                     orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(px(MAX_ISLAND_WIDTH_DP), LinearLayout.LayoutParams.WRAP_CONTENT)
                     background = roundBg("#F4181B1E", 16)
                     setPadding(px(12), px(14), px(12), px(10))
                     visibility = View.GONE

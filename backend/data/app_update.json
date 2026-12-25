@@ -1,8 +1,8 @@
 {
-  "versionCode": 235,
-  "versionName": "0.5.14",
+  "versionCode": 236,
+  "versionName": "0.5.15",
   "asset": "haodong.apk",
-  "sha256": "bbcf49836dd7c5327319b2ebfe34155125ba7276a6832a7380a85b2cf902f309",
-  "size": 50713213,
-  "notes": "修复后台相机解绑、RGBA行距花屏、EVICT自愈、诊断日志与开关真实状态"
+  "sha256": "2fe5074542ec6f660b2335dd07047f6d35154958d7b26c072b3cb44e1ca01c1f",
+  "size": 50713209,
+  "notes": "A339 手势识别修复：RGBA→ARGB通道序、首帧调试图、系统原生截屏动效、取消可见悬浮窗"
 }

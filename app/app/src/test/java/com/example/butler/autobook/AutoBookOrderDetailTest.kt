@@ -42,6 +42,15 @@ class AutoBookOrderDetailTest {
     }
 
     @Test
+    fun mergedTitleAndPriceLineStillExtractsItem() {
+        val lines = listOf(
+            "く", "待发货", "暴不塾还", "巴西固体棕榈蜡漆面美容上光...¥1881",
+            "巴西棕桐植物蜡", "你可能还会喜欢", "全新车漆镀膜剂"
+        )
+        assertEquals("巴西固体棕榈蜡漆面美容上光", AutoBookOrderDetail.parse(lines))
+    }
+
+    @Test
     fun recommendationOnlyPageNeverBackfills() {
         val lines = listOf(
             "你可能还会喜欢", "双面加厚", "鹿皮珊瑚绒", "全新车漆镀膜剂", "汽车镀膜剂"

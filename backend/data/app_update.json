@@ -1,8 +1,8 @@
 {
-  "versionCode": 248,
-  "versionName": "0.5.27",
+  "versionCode": 249,
+  "versionName": "0.5.28",
   "asset": "haodong.apk",
-  "sha256": "d133f329da44d0902f1d0a39d43cf023cb3b9dcdbc21ca1f5812d99ae3b9965a",
+  "sha256": "ced3009ec40102148de51279197322055f9ac0b252924b55b4ae5e3a5b2805c0",
   "size": 45878029,
-  "notes": "v248: 安全加固——APK零内嵌凭据（公开匿名只读+本机PAT仅写操作）；网络轮换新签名密钥并转release正式分发（debuggable=false）；设置-本机新增云端写入凭据录入；OCR/自动记账/手势功能保持"
+  "notes": "v249: 修正Gitee公开镜像匿名下载地址（browser_download_url），国内更新恢复可用；APK零内嵌凭据、本机PAT写入、新轮换签名、release正式分发均保持"
 }

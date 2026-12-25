@@ -1,8 +1,8 @@
 {
-  "versionCode": 236,
-  "versionName": "0.5.15",
+  "versionCode": 237,
+  "versionName": "0.5.16",
   "asset": "haodong.apk",
-  "sha256": "2fe5074542ec6f660b2335dd07047f6d35154958d7b26c072b3cb44e1ca01c1f",
-  "size": 50713209,
-  "notes": "A339 手势识别修复：RGBA→ARGB通道序、首帧调试图、系统原生截屏动效、取消可见悬浮窗"
+  "sha256": "7bff976d23b4ed9e6396f2e70b112e51bcfebba4d481b50796110b96c161c3f1",
+  "size": 50712993,
+  "notes": "A340 手势识别3/4多数决+300ms/1.0s、JPEG92直传降延迟、一次性token认证、敏感前台暂停、通知栏停止监听、清除前摄调试图"
 }

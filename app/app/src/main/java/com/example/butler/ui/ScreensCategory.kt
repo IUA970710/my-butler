@@ -59,6 +59,7 @@ fun CategoryHubScreen(
     onOpenUpdate: () -> Unit,
     updateInfo: UpdateInfo? = null
 ) {
+    val ctx = LocalContext.current
     val groups = when (category) {
         "财务" -> listOf(
             HubGroup("和钱有关的一切", "账户、余额、行情与自动记账流水，均仅存本机。", listOf(
@@ -92,7 +93,12 @@ fun CategoryHubScreen(
                 HubItem("更", "检查更新", "版本号与更新说明", onClick = onCheckUpdate),
                 HubItem("新", "发现新版本 ${updateInfo?.versionName ?: ""}", "点此查看更新说明", onClick = onOpenUpdate)
                     .takeIf { updateInfo != null }
-            ).filterNotNull())
+            ).filterNotNull()),
+            HubGroup("独立模块 · 手势投送", "前置摄像头手势截图，投送本机 PC；不与其他功能共用状态。", listOf(
+                HubItem("手", "手势投送设置", "握拳截图 · 张手投送 · 权限引导", onClick = {
+                    ctx.startActivity(android.content.Intent(ctx, com.example.butler.gesture.GestureSettingsActivity::class.java))
+                })
+            ))
         )
     }
     val title = when (category) {

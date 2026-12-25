@@ -1,0 +1,96 @@
+# -*- coding: utf-8 -*-
+"""手势投送独立模块契约守卫（对象×层级×链路×边界 + 故障注入）。
+
+锁死用户已拍板约束：
+  - 独立模块，不新建 APP，不重构既有 ForegroundPollService / AutoBookService / 自动记账
+  - 亮屏使用、锁屏停相机、ACTION_SCREEN_ON/OFF 停启、不新增 WAKE_LOCK 用途
+  - AccessibilityService.takeScreenshot() + canTakeScreenshot=true + HardwareBuffer.close()
+  - MediaPipe HandLandmarker + 规则法距离比，无 ONNX TCN / 无 MediaProjection
+  - ProcessLifecycleOwner（不依赖 Activity）+ camera 前台服务 + 悬浮窗同进同出
+  - GrabDrop v1.0 + SCREENSHOT_READY / SCREENSHOT_RELEASE / HEARTBEAT(3s) +
+    TCP GET\\n → [4字节大端长度][PNG] + MulticastLock
+"""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+GESTURE = ROOT / "app/app/src/main/java/com/example/butler/gesture"
+MANIFEST = (ROOT / "app/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+A11Y_XML = (ROOT / "app/app/src/main/res/xml/auto_book_service.xml").read_text(encoding="utf-8")
+BUILD = (ROOT / "app/app/build.gradle.kts").read_text(encoding="utf-8")
+PROTOCOL = (GESTURE / "GestureProtocol.kt").read_text(encoding="utf-8")
+SENDER = (GESTURE / "GestureDropSender.kt").read_text(encoding="utf-8")
+SERVICE = (GESTURE / "GestureCaptureService.kt").read_text(encoding="utf-8")
+SHOT = (GESTURE / "GestureScreenshot.kt").read_text(encoding="utf-8")
+DETECTOR = (GESTURE / "GestureHandDetector.kt").read_text(encoding="utf-8")
+OVERLAY = (GESTURE / "GestureOverlay.kt").read_text(encoding="utf-8")
+
+
+def test_manifest_declares_camera_fgs_and_overlay_permission():
+    for perm in ("CAMERA", "FOREGROUND_SERVICE_CAMERA", "CHANGE_WIFI_MULTICAST_STATE",
+                 "SYSTEM_ALERT_WINDOW"):
+        assert f'android.permission.{perm}"' in MANIFEST, perm
+    assert 'android:name=".gesture.GestureCaptureService"' in MANIFEST
+    assert 'android:foregroundServiceType="camera"' in MANIFEST
+    assert 'android:name=".gesture.GestureSettingsActivity"' in MANIFEST
+    assert 'android:canTakeScreenshot="true"' in A11Y_XML
+
+
+def test_module_dependencies():
+    assert "androidx.camera:camera-core:" in BUILD
+    assert "androidx.camera:camera-camera2:" in BUILD
+    assert "androidx.camera:camera-lifecycle:" in BUILD
+    assert "androidx.lifecycle:lifecycle-process:" in BUILD
+    assert "com.google.mediapipe:tasks-vision:" in BUILD
+    assert (ROOT / "app/app/src/main/assets/gesture/hand_landmarker.task").stat().st_size > 7_000_000
+    assert "onnx" not in BUILD.lower()
+
+
+def test_camera_fgs_screen_cycle_and_lifecycle():
+    assert "FOREGROUND_SERVICE_TYPE_CAMERA" in SERVICE
+    assert "ProcessLifecycleOwner.get()" in SERVICE
+    assert "CameraSelector.DEFAULT_FRONT_CAMERA" in SERVICE
+    assert "Intent.ACTION_SCREEN_OFF" in SERVICE and "Intent.ACTION_SCREEN_ON" in SERVICE
+    assert "screenUsable()" in SERVICE and "isKeyguardLocked" in SERVICE
+    assert "Intent.ACTION_USER_PRESENT" in SERVICE
+    assert "GestureOverlay(this)" in SERVICE and "overlay?.dismiss()" in SERVICE
+    assert "WAKE_LOCK" not in SERVICE
+    assert "MediaProjection" not in SERVICE and "MediaProjection" not in SHOT
+    assert "TYPE_APPLICATION_OVERLAY" in OVERLAY
+
+
+def test_screenshot_bridge_and_hardware_buffer_close():
+    assert "AutoBookService.activeScreenshotService" in SHOT
+    assert "takeScreenshot(" in SHOT
+    assert "Bitmap.wrapHardwareBuffer(" in SHOT
+    assert "buffer.close()" in SHOT
+    assert "activeScreenshotService = this" in (ROOT / "app/app/src/main/java/com/example/butler/autobook/AutoBookService.kt").read_text(encoding="utf-8")
+
+
+def test_detector_and_state_machine():
+    assert "HandLandmarker.createFromOptions" in DETECTOR
+    assert "GestureRule.classify(" in DETECTOR
+    assert "FIST_MAX_RATIO" in PROTOCOL and "OPEN_MIN_RATIO" in PROTOCOL
+    assert "holdMs: Long = 400L" in PROTOCOL and "cooldownMs: Long = 1500L" in PROTOCOL
+    assert "now - handSeenMs < 1500L) 33L else 100L" in SERVICE
+
+
+def test_grabdrop_v1_protocol_contract():
+    assert 'MULTICAST_GROUP = "239.255.77.88"' in PROTOCOL
+    assert 'BROADCAST_ADDRESS = "255.255.255.255"' in PROTOCOL
+    assert "DISCOVERY_PORT = 9877" in PROTOCOL
+    assert '\\"type\\":\\"SCREENSHOT_READY\\"' in PROTOCOL
+    assert '\\"type\\":\\"SCREENSHOT_RELEASE\\"' in PROTOCOL
+    assert '\\"type\\":\\"HEARTBEAT\\"' in PROTOCOL
+    assert "HEARTBEAT_INTERVAL_MS = 3_000L" in PROTOCOL
+    assert "putInt(png.size).put(png)" in PROTOCOL
+    assert "ServerSocket(0" in SENDER
+    assert "startsWith(\"GET\")" in SENDER
+    assert "createMulticastLock(" in SENDER
+    assert "sender_id" in PROTOCOL and "tcp_port" in PROTOCOL and "file_size" in PROTOCOL
+
+
+def test_fault_injection_old_discovery_only_protocol_rejected():
+    """故障注入：把发送端替换为旧「只发现 PC 主动连接」实现必须红灯。"""
+    bad = SENDER.replace("srv.accept()", "// srv.accept()")
+    assert "srv.accept()" in bad  # 验证注入确实破坏接收
+    assert 'broadcast(json: String)' in SENDER

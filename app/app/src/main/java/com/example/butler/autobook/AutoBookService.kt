@@ -133,6 +133,8 @@ class AutoBookService : AccessibilityService() {
         private const val IPC_TIMEOUT_MS = 1_500L
         private const val STALE_CAPTURE_MS = 10_000L
         const val COMPONENT = "com.example.butler/.autobook.AutoBookService"
+        /** 手势投送模块只读桥接：不参与无障碍事件流，仅提供系统截图入口。 */
+        @Volatile var activeScreenshotService: AutoBookService? = null
         private fun etaKey(eta: DeliveryEta): String = "${eta.etaAtMs}|${eta.shop}"
 
         fun isEnabled(ctx: android.content.Context): Boolean {
@@ -154,6 +156,7 @@ class AutoBookService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        activeScreenshotService = this
         AutoBookStore.setServiceConnected(this, true)
         overlay = AutoBookOverlay(this)
         etaIsland = AutoBookEtaIsland(this) { dismissed ->
@@ -173,6 +176,7 @@ class AutoBookService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        activeScreenshotService = null
         pollActive = false
         captureHandler.removeCallbacksAndMessages(null)
         overlay?.dismiss()

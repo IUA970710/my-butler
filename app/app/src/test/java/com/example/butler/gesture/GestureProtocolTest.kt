@@ -31,14 +31,14 @@ class GestureProtocolTest {
     @Test
     fun holdCooldownAndLatch() {
         val sm = GestureStateMachine()
-        for (t in 0L..200L step 100L) assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, t))
-        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 300L))
+        for (t in 0L..100L step 100L) assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, t))
+        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 200L))
         // 持续握拳 + 冷却期内不得重复触发
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 1300L))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 1400L))
-        // 张手 300ms 触发投送
-        for (t in 1500L..1700L step 100L) sm.onFrame(Gesture.OPEN_PALM, t)
-        assertEquals(GestureEvent.SEND, sm.onFrame(Gesture.OPEN_PALM, 1800L))
+        // 张手 200ms 触发投送
+        for (t in 1500L..1600L step 100L) sm.onFrame(Gesture.OPEN_PALM, t)
+        assertEquals(GestureEvent.SEND, sm.onFrame(Gesture.OPEN_PALM, 1700L))
     }
 
     @Test
@@ -48,19 +48,19 @@ class GestureProtocolTest {
         var captures = 0
         var sends = 0
         repeat(20) {
-            for (k in 0..2) {
-                assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, t))
-                t += 100L
-            }
+            assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, t))
+            t += 100L
+            assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, t))
+            t += 100L
             assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, t))
             captures++
             t += 1000L
             sm.onFrame(Gesture.NONE, t) // 松手解锁
             t += 100L
-            for (k in 0..2) {
-                assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, t))
-                t += 100L
-            }
+            assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, t))
+            t += 100L
+            assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, t))
+            t += 100L
             assertEquals(GestureEvent.SEND, sm.onFrame(Gesture.OPEN_PALM, t))
             sends++
             t += 1000L
@@ -135,7 +135,7 @@ class GestureProtocolTest {
         val sm = GestureStateMachine()
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 0L))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 100L))
-        // 单帧 NONE 抖动 <180ms：不清零保持计时
+        // 单帧 NONE 抖动 <220ms：不清零保持计时
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 150L))
         assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 300L))
         // 冷却期内张手被吞，但冷却到期后不同手势无需等长 NONE 即可触发
@@ -145,9 +145,9 @@ class GestureProtocolTest {
         // 持续握拳只触发一次（防重复截图）
         val sm2 = GestureStateMachine()
         assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 0L))
-        assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 150L))
-        assertEquals(GestureEvent.CAPTURE, sm2.onFrame(Gesture.FIST, 300L))
-        assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 1300L))
+        assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 100L))
+        assertEquals(GestureEvent.CAPTURE, sm2.onFrame(Gesture.FIST, 150L))
+        assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 1150L))
         assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 2000L))
     }
 
@@ -189,10 +189,10 @@ class GestureProtocolTest {
         assertEquals(Gesture.OPEN_PALM, GestureRule.classify(landmarksByRatios(listOf(1.35f, 1.40f, 1.38f, 1.42f))))
 
         val tooBig = MutableList(21) { 0.5f to 0.5f }
-        tooBig[0] = 0.5f to 0.9f
-        tooBig[9] = 0.5f to 0.45f // palm = 0.45 > 0.38
+        tooBig[0] = 0.5f to 0.99f
+        tooBig[9] = 0.5f to 0.30f // palm = 0.69 > 0.62（极端近距兜底）
         for (i in 0..3) {
-            tooBig[intArrayOf(5, 9, 13, 17)[i]] = 0.5f to 0.45f
+            tooBig[intArrayOf(5, 9, 13, 17)[i]] = 0.5f to 0.30f
             tooBig[intArrayOf(8, 12, 16, 20)[i]] = 0.5f to 0.10f
         }
         val bigScale = GestureRule.handScale(tooBig)
@@ -227,13 +227,45 @@ class GestureProtocolTest {
     }
 
     @Test
-    fun stateMachineTolerates350MsNoneJitterWith220MsHold() {
+    fun stateMachineTolerates220MsNoneJitterWith150MsHold() {
         val sm = GestureStateMachine()
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 0L))
-        // 连续 3 帧 landmarks=0（<350ms）不清零 candidate
+        // 连续 3 帧 landmarks=0（200ms < 220ms）不清零 candidate
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 100L))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 200L))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 300L))
         assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 350L))
+    }
+
+    @Test
+    fun normalDistanceOpenPalmIsNotKilledByScaleGate() {
+        // 真机正常 30cm 张手：palm=0.43–0.50，ratios=1.80–2.07
+        val pts = MutableList(21) { 0.5f to 0.5f }
+        pts[0] = 0.5f to 0.97f
+        pts[9] = 0.5f to 0.50f // palm = 0.47
+        for (i in 0..3) {
+            pts[intArrayOf(5, 9, 13, 17)[i]] = 0.5f to 0.50f
+            pts[intArrayOf(8, 12, 16, 20)[i]] = 0.5f to (0.97f - 0.47f * 1.95f)
+        }
+        val scale = GestureRule.handScale(pts)
+        assertFalse(scale.tooClose)
+        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(pts))
+    }
+
+    @Test
+    fun latchedDeadlockClearsOnCooldownExpiryAndNoneTimeout() {
+        val sm = GestureStateMachine()
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 0L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 100L))
+        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 150L))
+        // 复现真机 66s latched 死锁：CAPTURE 后只有 NONE（张手被 tooClose 吞掉）
+        for (t in 1000L..66000L step 500L) {
+            assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, t))
+        }
+        assertFalse(sm.debugState(66000L).contains("latched=true"))
+        // 死锁解除后张手可正常触发 SEND，且持续握拳不会重复截图
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 67000L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 67100L))
+        assertEquals(GestureEvent.SEND, sm.onFrame(Gesture.OPEN_PALM, 67200L))
     }
 }

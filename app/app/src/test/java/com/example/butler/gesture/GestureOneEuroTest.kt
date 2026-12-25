@@ -48,4 +48,15 @@ class GestureOneEuroTest {
         assertEquals(0.8f, fresh[0].first, 1e-6f)
         assertEquals(0.2f, fresh[0].second, 1e-6f)
     }
+
+    @Test
+    fun defaultFilterTracksFastGestureWithLowLag() {
+        // v241 默认 minCutoff=4.0 beta=0.15（tau≈40ms），单帧 33ms 即可跟上快速动作
+        val lf = GestureLandmarkFilter()
+        val start = List(21) { 0.4f to 0.6f }
+        val end = List(21) { 0.4f to 0.2f }
+        lf.filter(start, 1000L)
+        val out = lf.filter(end, 1033L)
+        assertTrue("fast response y=${out[0].second}", out[0].second < 0.45f)
+    }
 }

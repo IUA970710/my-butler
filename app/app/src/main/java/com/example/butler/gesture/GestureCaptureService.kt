@@ -239,13 +239,13 @@ class GestureCaptureService : Service(), LifecycleOwner {
             lastFrameMs = now
             val detection = d.detectDetailed(image, SystemClock.uptimeMillis())
             val event = if (detection.tooClose) {
-                // 近距尺度门控：350ms 容忍窗口内不清空 candidate，超时才按 NONE 重置
+                // 近距尺度门控：120ms 容忍窗口内不清空 candidate，超时才按 NONE 重置
                 if (tooCloseSinceMs == 0L) tooCloseSinceMs = now
                 if (now - tooCloseSinceMs >= TOO_CLOSE_TOLERANCE_MS) state.onFrame(Gesture.NONE, now)
                 else GestureEvent.NONE
             } else {
                 tooCloseSinceMs = 0L
-                if (detection.gesture != Gesture.NONE) handSeenMs = now
+                if (detection.hasHand) handSeenMs = now
                 state.onFrame(detection.gesture, now)
             }
             if (now - lastStateLogMs >= 500L) {
@@ -308,7 +308,7 @@ class GestureCaptureService : Service(), LifecycleOwner {
         private const val NOTIFICATION_ID = 2002
         private const val SELF_CHECK_INTERVAL_MS = 5_000L
         private const val FRAME_STALE_MS = 3_000L
-        private const val TOO_CLOSE_TOLERANCE_MS = 350L
+        private const val TOO_CLOSE_TOLERANCE_MS = 120L
         const val ACTION_STOP = "com.example.butler.gesture.STOP"
 
         @Volatile var isRunning = false

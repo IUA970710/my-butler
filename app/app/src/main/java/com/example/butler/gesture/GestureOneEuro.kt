@@ -8,8 +8,8 @@ import kotlin.math.min
  * 关键点级滤波，用于 21 点 x/y 在算 ratios 前降噪，减少运动模糊导致的误判。
  */
 class OneEuroFilter(
-    private val minCutoff: Float = 1.0f,
-    private val beta: Float = 0.05f,
+    private val minCutoff: Float = 4.0f,
+    private val beta: Float = 0.15f,
     private val dCutoff: Float = 1.0f
 ) {
     private var initialized = false
@@ -47,8 +47,8 @@ class OneEuroFilter(
 
 /** 21 点关键点滤波；landmarks=0 的帧由调用方 reset()，不污染滤波器状态。 */
 class GestureLandmarkFilter(
-    private val minCutoff: Float = 1.0f,
-    private val beta: Float = 0.05f,
+    private val minCutoff: Float = 4.0f,
+    private val beta: Float = 0.15f,
     private val dCutoff: Float = 1.0f
 ) {
     private val filters = Array(21) { OneEuroFilter(minCutoff, beta, dCutoff) to OneEuroFilter(minCutoff, beta, dCutoff) }

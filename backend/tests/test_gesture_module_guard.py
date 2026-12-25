@@ -9,8 +9,8 @@
   - MediaPipe HandLandmarker + 规则法距离比，无 ONNX TCN / 无 MediaProjection
   - 服务自建 LifecycleOwner（不依赖 Activity/ProcessLifecycleOwner）+ camera 前台服务
   - RGBA_8888 逐像素重排（禁止 asIntBuffer 直读导致红蓝互换）+ 仅打印 avgRGB，前摄不落盘
-  - 3/4 多数决 + 滞回、NONE 容忍 350ms、220ms 保持、1.0s 冷却分层（CAPTURE 后 >=250ms 张手立即解锁）、防重复触发
-  - 640×480 输入 + 21 点 One Euro 滤波 + 近距尺度门控（palm>0.38 / minEdge<0.02，350ms 容忍不清 candidate）
+  - 3/4 多数决 + 滞回、NONE 容忍 220ms、150ms 保持、1.0s 冷却分层（CAPTURE 后 >=250ms 张手立即解锁）、防重复触发与 latched 死锁自愈
+  - 640×480 输入 + 21 点低延迟 One Euro（4.0/0.15）+ 近距尺度门控（palm>0.62 / minEdge<0.02，120ms 容忍不清 candidate）
   - 隐私红线：一次性 32B token 认证 GET、敏感前台暂停、投送后清缓存
   - GrabDrop v1.0 + SCREENSHOT_READY / SCREENSHOT_RELEASE / HEARTBEAT(3s) +
     TCP GET <token>\\n → [4字节大端长度][JPEG/PNG] + MulticastLock + offer/release 0/250/500ms 连发 3 次
@@ -102,8 +102,8 @@ def test_rgba_channel_order_debug_frame_and_state_machine():
     assert "FIST_MAX_RATIO = 1.15f" in PROTOCOL and "OPEN_MIN_RATIO = 1.30f" in PROTOCOL
     assert "FIST_HARD_MAX_RATIO = 1.30f" in PROTOCOL and "OPEN_HARD_MIN_RATIO = 1.22f" in PROTOCOL
     assert "fist >= 3" in PROTOCOL and "open >= 3" in PROTOCOL
-    assert "holdMs: Long = 220L" in PROTOCOL and "cooldownMs: Long = 1000L" in PROTOCOL
-    assert "noneToleranceMs: Long = 350L" in PROTOCOL
+    assert "holdMs: Long = 150L" in PROTOCOL and "cooldownMs: Long = 1000L" in PROTOCOL
+    assert "noneToleranceMs: Long = 220L" in PROTOCOL
     assert "latchedGesture" in PROTOCOL
     assert "now - handSeenMs < 1500L) 33L else 100L" in SERVICE
     assert "classifyThreeQuarterMajorityWithHysteresis" in PROTOCOL_TEST
@@ -198,7 +198,7 @@ def test_settings_switch_reads_actual_service_state():
     assert "GestureCaptureService.isRunning" not in SETTINGS
     assert "GestureCaptureService.isActuallyRunning(context)" in SETTINGS
     assert "悬浮窗" not in SETTINGS and "ACTION_MANAGE_OVERLAY_PERMISSION" not in SETTINGS
-    assert "握拳保持 220ms" in SETTINGS and "张手保持 220ms" in SETTINGS
+    assert "握拳保持 150ms" in SETTINGS and "张手保持 150ms" in SETTINGS
 
 
 def test_fault_injection_silent_capture_or_swapped_channels_rejected():
@@ -212,15 +212,15 @@ def test_fault_injection_silent_capture_or_swapped_channels_rejected():
 def test_v239_resolution_scale_gate_filter_and_cooldown_layering():
     """A341：640×480 + 21 点 One Euro + 近距尺度门控 + 冷却分层 + UDP 3 连发。"""
     assert "Size(640, 480)" in SERVICE and "Size(320, 240)" not in SERVICE
-    assert "TOO_CLOSE_TOLERANCE_MS = 350L" in SERVICE
+    assert "TOO_CLOSE_TOLERANCE_MS = 120L" in SERVICE
     assert "detectDetailed(" in SERVICE and "detection.tooClose" in SERVICE
     assert "state.onFrame(Gesture.NONE, now)" in SERVICE
     assert "class OneEuroFilter(" in ONE_EURO and "class GestureLandmarkFilter(" in ONE_EURO
-    assert "minCutoff: Float = 1.0f" in ONE_EURO and "beta: Float = 0.05f" in ONE_EURO
+    assert "minCutoff: Float = 4.0f" in ONE_EURO and "beta: Float = 0.15f" in ONE_EURO
     assert "dCutoff: Float = 1.0f" in ONE_EURO
     assert "GestureLandmarkFilter()" in DETECTOR and "landmarkFilter.reset()" in DETECTOR
     assert "landmarkFilter.filter(it, timestampMs)" in DETECTOR
-    assert "TOO_CLOSE_PALM = 0.38f" in PROTOCOL and "TOO_CLOSE_MIN_EDGE = 0.02f" in PROTOCOL
+    assert "TOO_CLOSE_PALM = 0.62f" in PROTOCOL and "TOO_CLOSE_MIN_EDGE = 0.02f" in PROTOCOL
     assert "fun handScale(" in PROTOCOL and "handScale(points).tooClose" in PROTOCOL
     assert "palm=%.3f minEdge=%.3f tooClose=%s" in DETECTOR
     assert "sinceCaptureMs=" in PROTOCOL
@@ -230,7 +230,7 @@ def test_v239_resolution_scale_gate_filter_and_cooldown_layering():
     assert "longArrayOf(250L, 500L)" in SENDER
     assert "nearDistanceScaleGateBlocksExtrapolatedLandmarks" in PROTOCOL_TEST
     assert "captureCooldownUnlocksForImmediateOpenPalmButNotRepeatCapture" in PROTOCOL_TEST
-    assert "stateMachineTolerates350MsNoneJitterWith220MsHold" in PROTOCOL_TEST
+    assert "stateMachineTolerates220MsNoneJitterWith150MsHold" in PROTOCOL_TEST
     assert "openThresholdMatchesGrabDropRange" in PROTOCOL_TEST
     assert "staticSignalConvergesWithoutOscillation" in ONE_EURO_TEST
     assert "fastMotionHasLowerLagThanStaticSmoothing" in ONE_EURO_TEST
@@ -240,5 +240,36 @@ def test_v239_resolution_scale_gate_filter_and_cooldown_layering():
         (SENDER.replace("broadcastRepeated(json)", "broadcast(json)"), "broadcastRepeated(json)"),
         (PROTOCOL.replace("handScale(points).tooClose", "false"), "handScale(points).tooClose"),
         (PROTOCOL.replace("nowMs - lastCaptureAtMs >= 250L", "false"), "nowMs - lastCaptureAtMs >= 250L"),
+    ):
+        assert token not in bad, f"故障注入未生效: {token}"
+
+
+def test_v241_recognition_rate_latched_deadlock_and_latency_contract():
+    """A341d/v241：真机 93 帧定量定位的三项精确修复 + 故障注入。"""
+    # 1) 近距门控放宽：真实 30cm 张手 palm 0.43–0.50 不再被误杀，仅留极端兜底与出画保护
+    assert "TOO_CLOSE_PALM = 0.62f" in PROTOCOL
+    assert "TOO_CLOSE_MIN_EDGE = 0.02f" in PROTOCOL
+    assert "TOO_CLOSE_TOLERANCE_MS = 120L" in SERVICE
+    assert "normalDistanceOpenPalmIsNotKilledByScaleGate" in PROTOCOL_TEST
+    # 2) latched 死锁自愈：冷却到期即清锁 + NONE 早退兜底，持续同手势由 suppressGesture 防重复
+    assert "if (cooldownUntilMs > 0L && nowMs >= cooldownUntilMs)" in PROTOCOL
+    assert "suppressGesture = latchedGesture" in PROTOCOL
+    assert "if (latched && nowMs - candidateSinceMs > 500L) latched = false" in PROTOCOL
+    assert "if (latched || gesture == suppressGesture) return GestureEvent.NONE" in PROTOCOL
+    assert "latchedDeadlockClearsOnCooldownExpiryAndNoneTimeout" in PROTOCOL_TEST
+    # 3) 延迟：低延迟 One Euro + 手入画即高频档 + 保持 150ms / NONE 容忍 220ms
+    assert "minCutoff: Float = 4.0f" in ONE_EURO and "beta: Float = 0.15f" in ONE_EURO
+    assert "if (detection.hasHand) handSeenMs = now" in SERVICE
+    assert "defaultFilterTracksFastGestureWithLowLag" in ONE_EURO_TEST
+    assert "holdMs: Long = 150L" in PROTOCOL and "noneToleranceMs: Long = 220L" in PROTOCOL
+    assert "握拳保持 150ms" in SETTINGS and "张手保持 150ms" in SETTINGS
+    # 故障注入：回退 0.38 门控 / latched 死锁 / 100ms 慢档 / 旧 220ms 保持必须红灯
+    for bad, token in (
+        (PROTOCOL.replace("TOO_CLOSE_PALM = 0.62f", "TOO_CLOSE_PALM = 0.38f"), "TOO_CLOSE_PALM = 0.62f"),
+        (PROTOCOL.replace("suppressGesture = latchedGesture", "suppressGesture = Gesture.NONE"), "suppressGesture = latchedGesture"),
+        (SERVICE.replace("if (detection.hasHand) handSeenMs = now", "if (detection.gesture != Gesture.NONE) handSeenMs = now"),
+         "if (detection.hasHand) handSeenMs = now"),
+        (ONE_EURO.replace("minCutoff: Float = 4.0f", "minCutoff: Float = 1.0f"), "minCutoff: Float = 4.0f"),
+        (PROTOCOL.replace("holdMs: Long = 150L", "holdMs: Long = 220L"), "holdMs: Long = 150L"),
     ):
         assert token not in bad, f"故障注入未生效: {token}"

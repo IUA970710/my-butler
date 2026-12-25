@@ -287,16 +287,15 @@ def save(path, data):
 
 
 def mark_run(st, dry=False):
-    """写入运行时间；演练只打标记，绝不推进 last_run。
+    """写入运行时间；演练(--dry)对心跳完全只读，绝不推进或清空 last_run。
 
-    上层巡检据此区分真实运行与 --dry 演练，避免把演练误判为"任务已跑"。
+    A345：旧实现在 dry 时 pop('last_run') 并写 last_run_dry=True，
+    APP 下拉重算会把真实心跳抹掉，导致 watchdog 误判 UNKNOWN、下一次真实运行漏判补跑。
     """
     if dry:
-        st.pop('last_run', None)
-        st['last_run_dry'] = True
-    else:
-        st.pop('last_run_dry', None)
-        st['last_run'] = datetime.datetime.now().isoformat(timespec='seconds')
+        return
+    st.pop('last_run_dry', None)
+    st['last_run'] = datetime.datetime.now().isoformat(timespec='seconds')
 
 
 def _naive_utc(dt):

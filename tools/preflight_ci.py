@@ -128,8 +128,10 @@ def check_guards() -> bool:
         "tests/test_button_routing_guard.py",
         "tests/test_a332_first_jump_guard.py",
         "tests/test_flight_catchup_notice_guard.py",
+        "tests/test_flight_dry_heartbeat_guard.py",
         "tests/test_gesture_module_guard.py",
         "tests/test_artifact_freshness.py",
+        "tests/test_ci_quality_gates_guard.py",
     ]
     rc = _run([sys.executable, "-m", "pytest", "-q", "-m", "", *key_files],
               cwd=BACKEND, env=env, timeout=420)
@@ -166,6 +168,9 @@ def main(argv=None) -> int:
         return 0
 
     failed = []
+    import lint_typecheck_gate
+    if lint_typecheck_gate.main([]) != 0:
+        failed.append("Python lint/typecheck")
     if not check_kotlin_static():
         failed.append("Kotlin 静态门禁")
     if not check_artifact_manifest():

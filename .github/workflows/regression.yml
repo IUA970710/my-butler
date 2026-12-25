@@ -30,7 +30,8 @@ jobs:
       - name: Restore signing keystore for fixed-signature guard
         env:
           HAODONG_KEYSTORE_B64: ${{ secrets.HAODONG_KEYSTORE_B64 }}
-        run: echo "$HAODONG_KEYSTORE_B64" | base64 -d > app/app/haodong-signing.p12
+        # A343/A345：签名已轮换，须还原到新路径 haodong-release.p12 供 test_signing_and_cache_guard 校验指纹
+        run: echo "$HAODONG_KEYSTORE_B64" | base64 -d > app/app/haodong-release.p12
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -49,6 +50,9 @@ jobs:
           bash tools/ci_ensure_deps.sh
           # test_kotlin_split_gate_guard 用 yaml.safe_load 读 workflow，requirements 未含 pyyaml。
           pip install -q pyyaml
+      # A345：lint/typecheck 门禁（ruff 致命错误集 + compileall），与本地 preflight 共用脚本。
+      - name: Lint & typecheck
+        run: python tools/lint_typecheck_gate.py
       - name: Run tests
         working-directory: backend
         env:
@@ -58,7 +62,8 @@ jobs:
           # 没注入 token，必然 78 秒空转失败（今天 26 run 里 6 个 0 秒 + 多个此类失败）。
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python -m pytest tests/ -q -m "" --cov=butler --cov-report=term-missing
+        # A345：覆盖率门禁（本地实测 72%，留 2 点余量防平台波动）
+        run: python -m pytest tests/ -q -m "" --cov=butler --cov-report=term-missing --cov-fail-under=70
       - name: Validate task registry
         working-directory: backend
         env:

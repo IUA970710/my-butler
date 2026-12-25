@@ -74,6 +74,13 @@ def test_gradle_signs_debug_with_fixed_keystore():
     assert 'isMinifyEnabled = false' in GRADLE, "首版 release 保守关闭混淆以确保 OCR/MLKit/无障碍不回归"
 
 
+def test_regression_workflow_restores_rotated_keystore():
+    """A345：CI 回归须还原轮换后的新密钥路径，否则签名指纹守卫必红。"""
+    wf = (ROOT / ".github" / "workflows" / "regression.yml").read_text(encoding="utf-8")
+    assert "app/app/haodong-release.p12" in wf, "regression.yml 未还原 haodong-release.p12"
+    assert "haodong-signing.p12" not in wf, "regression.yml 仍引用已轮换的旧密钥路径"
+
+
 def test_no_random_keystore_regression():
     # 构建脚本里不许出现"运行时生成 keystore"这类会再次导致签名漂移的逻辑
     wf = (ROOT / ".github" / "workflows" / "build-apk.yml").read_text(encoding="utf-8")

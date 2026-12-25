@@ -21,7 +21,42 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 THEME = ROOT / "app/app/src/main/java/com/example/butler/ui/ReportTheme.kt"
-EDGE = Path(r"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe")
+
+
+def _browser() -> str:
+    """A345：行为级渲染浏览器的跨平台解析。
+
+    CI(ubuntu-latest) 无 Windows Edge；两条 CI 写链已通过 ci_ensure_deps.sh 装好
+    Playwright chromium，优先复用；本机再兜底 Edge/Chrome。绝不降级为静态断言。
+    """
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            exe = Path(pw.chromium.executable_path)
+            if exe.is_file():
+                return str(exe)
+    except Exception:
+        pass
+    for p in (
+        Path(r"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"),
+        Path(r"C:/Program Files/Microsoft/Edge/Application/msedge.exe"),
+        Path("/usr/bin/chromium"), Path("/usr/bin/google-chrome"),
+    ):
+        if p.is_file():
+            return str(p)
+    for p in sorted(Path.home().glob(".cache/ms-playwright/chromium*/chrome-linux*/chrome"), reverse=True):
+        if p.is_file():
+            return str(p)
+    raise RuntimeError("未找到可用于行为级渲染的 Chromium/Edge 浏览器")
+
+
+def _dump_dom(p: Path) -> str:
+    r = subprocess.run(
+        [_browser(), "--headless", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
+         "--virtual-time-budget=2500", "--dump-dom", p.resolve().as_uri()],
+        capture_output=True, text=True, timeout=60,
+    )
+    return r.stdout
 
 # 模拟 ink2 报告：深色卡片(#242C32) + 内部浅灰柱条(#e2e8f0) + 绿头图渐变 + 深绿语义块
 FIXTURE = """<div class="card" style="background:#242C32;border-radius:12px;padding:10px">
@@ -64,12 +99,8 @@ document.title='R='+JSON.stringify(RESULT);
 </script></body></html>"""
     p = Path(tempfile.gettempdir()) / "hd_card_visibility.html"
     p.write_text(html, encoding="utf-8")
-    r = subprocess.run(
-        [str(EDGE), "--headless", "--disable-gpu", "--no-sandbox",
-         "--virtual-time-budget=2500", "--dump-dom", p.resolve().as_uri()],
-        capture_output=True, text=True, timeout=60,
-    )
-    m = re.search(r"<title>R=([^<]*)</title>", r.stdout)
+    dom = _dump_dom(p)
+    m = re.search(r"<title>R=([^<]*)</title>", dom)
     assert m, f"探针未产出结果: {r.stdout[-500:]}"
     return json.loads(m.group(1))
 
@@ -149,12 +180,8 @@ function applyTheme(DARK){{\n{j}\n}}
 </script></body></html>"""
     p = Path(tempfile.gettempdir()) / "hd_card_roundtrip.html"
     p.write_text(html, encoding="utf-8")
-    r = subprocess.run(
-        [str(EDGE), "--headless", "--disable-gpu", "--no-sandbox",
-         "--virtual-time-budget=2500", "--dump-dom", p.resolve().as_uri()],
-        capture_output=True, text=True, timeout=60,
-    )
-    m = re.search(r"<title>R=([^<]*)</title>", r.stdout)
+    dom = _dump_dom(p)
+    m = re.search(r"<title>R=([^<]*)</title>", dom)
     assert m, f"往返探针失败: {r.stdout[-500:]}"
     v = json.loads(m.group(1))
     assert v["l1"] == v["l2"], f"浅→深→浅后浅色样式未还原: {v}"

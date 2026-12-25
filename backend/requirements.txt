@@ -19,3 +19,4 @@ akshare==1.20.81
 # Test
 pytest==9.2.0
 pytest-cov==7.1.0
+ruff==0.14.14

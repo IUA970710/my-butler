@@ -36,7 +36,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.normpath(os.path.join(HERE, '..'))
 sys.path.insert(0, HERE)
 from _common import (GITHUB_API, DEFAULT_REPO, github_token, gh_headers)  # noqa: E402
-from pii_enforce import enforce_files, PIIBlocked  # noqa: E402  A263 PII 门禁
+# A263 PII 门禁
+from pii_enforce import enforce_files, PIIBlocked  # noqa: E402
 
 REPO = os.environ.get('GITHUB_REPO', DEFAULT_REPO)
 BRANCH = os.environ.get('GITHUB_BRANCH', 'master')

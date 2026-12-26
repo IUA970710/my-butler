@@ -219,7 +219,9 @@ def test_create_pacing_avoids_rate_limit():
     sc = _load_tool()
     calls, sleeps = [], []
     real_api, real_sleep = sc._api, sc.time.sleep
+    real_validate = sc.validate_dispatch_credential
     sc._api = lambda method, path, api_key, body=None: (calls.append((method, path)) or {"jobs": []})
+    sc.validate_dispatch_credential = lambda pat: {"id": 1, "path": ".github/workflows/scheduled.yml"}
     sc.time.sleep = lambda s: sleeps.append(s)
     __import__("os").environ["CRONJOB_API_KEY"] = "fake"
     __import__("os").environ["DISPATCH_PAT"] = "fake"
@@ -232,6 +234,7 @@ def test_create_pacing_avoids_rate_limit():
         assert sleeps == [1.2] * (want_puts - 1), "连续新建未拉开 1.2 秒，仍会撞限流"
     finally:
         sc._api = real_api
+        sc.validate_dispatch_credential = real_validate
         sc.time.sleep = _REAL_SLEEP
 
 

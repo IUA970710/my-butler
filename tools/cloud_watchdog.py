@@ -177,19 +177,63 @@ def _stale_reports(now: datetime, tasks: list[dict], local: bool = False) -> lis
     return out
 
 
+def _cronjob_title_slot(task: dict) -> tuple[str, int, int] | None:
+    """启用且固定日频的 APP 任务 → (cron-job 标题, CST 小时, 分钟)。"""
+    if not task.get("enabled", True):
+        return None
+    cron = str(task.get("cron") or "").split()
+    if len(cron) != 5 or any(p != "*" for p in cron[2:]):
+        return None
+    if not cron[0].isdigit() or not cron[1].isdigit():
+        return None
+    hour, minute = int(cron[1]), int(cron[0])
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return "butler-%02d%02d" % (hour, minute), hour, minute
+
+
 def expected_cronjob_titles(tasks: list[dict]) -> list[str]:
     """从 tasks.json 启发式推导应有的 notify job 标题（与 sync_cronjobs 同口径）。"""
-    out = set()
+    return sorted({info[0] for t in tasks if (info := _cronjob_title_slot(t)) is not None})
+
+
+def cronjob_recovery_plan(tasks: list[dict], problems: list[dict],
+                          last_success: dict[str, datetime], now: datetime) -> list[dict]:
+    """cron-job 报异常时，只补最近一个已错过且尚无成功记录的槽。
+
+    2026-12-26 事故：12:30 准点槽因坏鉴权未触发，watchdog 13:15 已确认
+    last_failed，但旧逻辑只告警、due/stale 都为空 → Dispatch recovery runs
+    被跳过，直到 13:29 原生兜底才补上。这里仅把“已到点 + 上次成功在该槽
+    之前”的受影响任务交给既有手动补跑入口。
+
+    幂等：补跑成功会写 runs/{tid}.jsonl，last_success 晚于该槽后返回空；
+    cron-job 的 lastStatus 即使仍停在旧失败值，也不会每两小时重复补跑。
+    """
+    failed_titles = {str(p.get("title") or "") for p in problems if p.get("title")}
+    if not failed_titles:
+        return []
+    now_cst = now.astimezone(CST)
+    out = []
     for t in tasks:
-        if not t.get("enabled", True):
+        info = _cronjob_title_slot(t)
+        if info is None:
             continue
-        cron = str(t.get("cron") or "").split()
-        if len(cron) != 5 or any(p != "*" for p in cron[2:]):
+        title, hour, minute = info
+        tid = str(t.get("id") or "")
+        last = last_success.get(tid)
+        if title not in failed_titles or last is None:
             continue
-        if not cron[0].isdigit() or not cron[1].isdigit():
-            continue
-        out.add("butler-%02d%02d" % (int(cron[1]), int(cron[0])))
-    return sorted(out)
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=now_cst.tzinfo)
+        # 最近一次应触发的 CST 日频槽；今天尚未到点则回看昨天。
+        slot = now_cst.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if slot > now_cst:
+            slot -= timedelta(days=1)
+        if last.astimezone(CST) < slot:
+            out.append({"task_id": tid, "title": title, "reason": "missed_cronjob_slot",
+                        "missed_slot": slot.isoformat(),
+                        "last_success": last.astimezone(CST).isoformat()})
+    return out
 
 
 def read_cronjobs(api_key: str, opener=None) -> list[dict]:
@@ -240,6 +284,7 @@ def check(now: datetime | None = None, local: bool = False,
     now = now or datetime.now().astimezone()
     tasks = _load_tasks(local)
     due, healthy, unknown = [], [], []
+    last_ok: dict[str, datetime] = {}
     for t in tasks:
         if not t.get("enabled", True):
             continue
@@ -254,6 +299,7 @@ def check(now: datetime | None = None, local: bool = False,
             continue
         if last.tzinfo is None:
             last = last.replace(tzinfo=now.tzinfo)
+        last_ok[tid] = last
         elapsed_h = (now - last).total_seconds() / 3600.0
         limit_h = _max_age_hours(t.get("cron", "0 0 * * *"), now)
         item = {
@@ -272,12 +318,14 @@ def check(now: datetime | None = None, local: bool = False,
     cj = None
     if cronjob_checked:
         cj = check_cronjob_health(cronjobs or [], tasks)
+    recovery = cronjob_recovery_plan(tasks, (cj or {}).get("problems") or [], last_ok, now) if cj else []
     return {
         "checked_at": now.isoformat(),
         "mode": "local" if local else "api",
         "due": due, "healthy": healthy, "unknown": unknown,
         "stale_reports": stale,
         "cronjob_health": cj,
+        "cronjob_recovery": recovery,
         # A115：告警与补跑是两个独立动作，不能互相吞——同时有超期任务和
         # cron-job 异常时，两个 workflow 步骤都要执行。
         "needs_alert": bool(cj and cj["problems"]),

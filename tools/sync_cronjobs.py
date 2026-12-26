@@ -92,6 +92,49 @@ def _job_headers(pat: str) -> dict:
     }
 
 
+def validate_dispatch_credential(pat: str, opener=None) -> dict:
+    """在改写 cron-job.org 前，用只读 GitHub API 验证 dispatch 凭据。
+
+    事故（2026-12-26）：DISPATCH_PAT 在 GitHub secret 中已失效，但 sync
+    仍显示成功；每次 PATCH 都把坏 Bearer 写进全部 job。下一次准点触发
+    butler-1230 返回 JobStatus=4，直到 watchdog 才暴露。
+
+    这里只 GET scheduled.yml 的 workflow 元数据（需要 Actions read），
+    不创建任何 run；任何非 200/非 workflow 响应都 fail-closed，调用方必须
+    在触碰 cron-job.org 前中止，保留远端上一份已知可用的请求头。
+    """
+    if not pat:
+        raise RuntimeError("DISPATCH_PAT 为空，拒绝改写 cron-job.org")
+    url = "%s/repos/%s/actions/workflows/%s" % (GITHUB_API, DEFAULT_REPO, WORKFLOW)
+    req = urllib.request.Request(url, headers=_job_headers(pat), method="GET")
+    fn = opener.open if opener is not None else urllib.request.urlopen
+    try:
+        with fn(req, timeout=25) as resp:
+            status = getattr(resp, "status", None)
+            if status is None:
+                try:
+                    status = resp.getcode()
+                except (AttributeError, TypeError):
+                    status = None
+            if status not in (None, 200):
+                raise RuntimeError("HTTP %s" % status)
+            data = json.loads(resp.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        # 只报状态码，不回显可能带有凭据的上游正文。
+        hint = "（凭据无效/已撤销/权限不足，或无权访问该仓库）" if exc.code in (401, 403, 404) else ""
+        raise RuntimeError("DISPATCH_PAT 预检失败：GitHub Actions 返回 HTTP %d%s；"
+                           "拒绝改写 cron-job.org，远端旧配置保持不变" % (exc.code, hint)) from exc
+    except RuntimeError as exc:
+        raise RuntimeError("DISPATCH_PAT 预检失败：%s；拒绝改写 cron-job.org，远端旧配置保持不变"
+                           % str(exc)) from exc
+    except Exception as exc:
+        raise RuntimeError("DISPATCH_PAT 预检失败：%s；拒绝改写 cron-job.org，远端旧配置保持不变"
+                           % type(exc).__name__) from exc
+    if not isinstance(data, dict) or not data.get("id"):
+        raise RuntimeError("DISPATCH_PAT 预检失败：GitHub 未返回 workflow 元数据；拒绝改写 cron-job.org")
+    return data
+
+
 def _refresh_body(kind: str, slot: tuple[int, int]) -> dict:
     """与 refresh-report.yml 的 workflow_dispatch 输入严格对应。
 
@@ -424,12 +467,20 @@ def main(argv: list[str] | None = None) -> int:
     api_key = os.environ.get("CRONJOB_API_KEY", "").strip()
     pat = os.environ.get("DISPATCH_PAT", "").strip() or (github_token() if github_token else "")
     if not pat:
-        print("ERROR: 缺 DISPATCH_PAT（fine-grained PAT 需本仓库 Actions 读写）", file=sys.stderr)
+        print("ERROR: 缺 DISPATCH_PAT（支持 fine-grained PAT 或带 repo/workflow 权限的 GitHub OAuth 会话；需本仓库 Actions 访问）", file=sys.stderr)
         return 2
     tasks = _load_tasks(Path(a.tasks_path), a.cloud_tasks)
     if a.apply and not api_key:
         print("ERROR: --apply 需要 CRONJOB_API_KEY", file=sys.stderr)
         return 2
+
+    if a.apply:
+        # 写前预检：无效凭据绝不能 PATCH 到全部 job，把原本可用的旧请求头覆盖坏。
+        try:
+            validate_dispatch_credential(pat)
+        except RuntimeError as exc:
+            print("ERROR: %s" % exc, file=sys.stderr)
+            return 3
 
     existing = _api("GET", "/jobs", api_key).get("jobs", []) if a.apply else []
     plan = build_all_plan(tasks, existing, pat)

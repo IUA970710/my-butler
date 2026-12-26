@@ -50,10 +50,12 @@ jobs:
           ACTION=$(python -c "import json; print(json.load(open('watchdog.json'))['action'])")
           STALE=$(python -c "import json; d=json.load(open('watchdog.json')); print(' '.join(x['kind'] for x in d.get('stale_reports') or []))")
           ALERT=$(python -c "import json; print('true' if json.load(open('watchdog.json')).get('needs_alert') else 'false')")
-          echo "due=$due" >> $GITHUB_OUTPUT
+          RECOVER=$(python -c "import json; d=json.load(open('watchdog.json')); print(' '.join(x['task_id'] for x in d.get('cronjob_recovery') or []))")
+          echo "due=$DUE" >> $GITHUB_OUTPUT
           echo "stale=$STALE" >> $GITHUB_OUTPUT
           echo "action=$ACTION" >> $GITHUB_OUTPUT
           echo "alert=$ALERT" >> $GITHUB_OUTPUT
+          echo "recover=$RECOVER" >> $GITHUB_OUTPUT
 
       - name: Dispatch recovery runs
         if: steps.check.outputs.action == 'dispatch'
@@ -114,6 +116,18 @@ jobs:
           # A248：本步骤只写 notices，不写 flight state；默认收集会把 checkout 的
           # 旧 state 写回并发 HEAD，故显式 opt-out。
           python tools/ci_commit_results.py --message "chore: watchdog cronjob alert" --no-state
+
+      # 2026-12-26：cron-job 失败不能只告警等 */30 兜底。只对已到点且上次
+      # 成功早于该槽的任务补跑；成功记录写入后，后续巡检不再重复派发。
+      - name: Recover missed slots behind failed cron-job triggers
+        if: steps.check.outputs.recover != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for tid in ${{ steps.check.outputs.recover }}; do
+            echo "[watchdog] cron-job trigger failed -> recovery for $tid"
+            gh workflow run scheduled.yml -f task_id="$tid"
+          done
 
       - name: Fail on read error (no false green)
         if: steps.check.outputs.action == 'error'

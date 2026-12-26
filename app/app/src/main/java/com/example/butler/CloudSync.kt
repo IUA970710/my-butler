@@ -52,12 +52,14 @@ internal class CloudSync(private val ctx: Context, private val scope: CoroutineS
         } else {
             // A316：用户勾选取消的 5 类噪音不在执行动态/首页卡展示（云端记录保留审计）。
             cloudVisible = all.filter {
-                it.created_at > baseline && it.id !in hidden &&
+                !it.consumed && it.created_at > baseline && it.id !in hidden &&
                     !com.example.butler.notify.NoticeFilter.shouldHide(it.title, it.body)
             }
         }
+        // 云端已消费（或后续删除）的通知，其 PollWorker 本地镜像同步隐藏，防「已恢复仍显示异常」。
+        val consumedIds = all.filter { it.consumed }.map { it.id }.toSet()
         val local = com.example.butler.data.LocalNoticeStore.all(ctx)
-            .filterNot { it.id in hidden }
+            .filterNot { it.id in hidden || it.id in consumedIds }
             .filterNot { com.example.butler.notify.NoticeFilter.shouldHide(it.title, it.body) }
         return (cloudVisible + local).distinctBy { it.id }.sortedByDescending { it.created_at }
     }

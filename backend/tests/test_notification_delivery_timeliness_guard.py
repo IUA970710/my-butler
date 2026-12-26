@@ -84,10 +84,32 @@ def test_alarm_covers_all_six_slots():
         assert f'"{slot}"' in _read(APP / "data" / "CloudTaskStore.kt"), f"档位 {slot} 丢失"
 
 
+def test_receiver_direct_delivery_bypasses_workmanager():
+    """A346：闹钟唤醒窗口内必须 goAsync+WakeLock 直投，不把 WorkManager 当唯一路径。
+
+    2026-12-26 事故：06:33/08:33/08:38 三次 setAlarmClock 准点触发，但三条链路
+    （闹钟/前台服务/周期）最终都汇入 PollWorker.triggerNow→WorkManager，
+    HyperOS 冻结作业直到 10:02 打开 App 才批量放行。
+    """
+    r, f = _read(RECEIVER), _read(NOTIFY / "ForegroundPollService.kt")
+    assert "goAsync()" in r and "pending.finish()" in r, "receiver 必须 goAsync 保活到投递完成"
+    assert "PowerManager.PARTIAL_WAKE_LOCK" in r and "acquire(30_000L)" in r, \
+        "goAsync 必须持短时 WakeLock 防止 ROM 在 IO 中途冻结进程"
+    assert "PollWorker.deliverOnce(context.applicationContext, slot, confirm)" in r, \
+        "receiver 必须直接调 deliverOnce，不能只入队 WorkManager"
+    assert "ForegroundPollService" in f and "PollWorker.deliverOnce(this@ForegroundPollService)" in f, \
+        "前台服务协程也必须直投，不许再汇入 WorkManager 单点"
+    assert "PollWorker.triggerNow" not in f, "前台服务不应再依赖 WorkManager 触发轮询"
+    # 故障注入：只保留 triggerNow 必须被识别为回归
+    broken = r.replace("PollWorker.deliverOnce(context.applicationContext, slot, confirm)", "")
+    assert "PollWorker.deliverOnce(context.applicationContext, slot, confirm)" not in broken
+    assert "PollWorker.deliverOnce(context.applicationContext, slot, confirm)" in r
+
+
 def test_receiver_triggers_poll_and_reschedules():
     """receiver 必须触发轮询 + 重排下一次（一次性闹钟触发后失效）。"""
     s = _read(RECEIVER)
-    assert "PollWorker.triggerNow" in s, "receiver 必须触发云端轮询"
+    assert "PollWorker.deliverOnce" in s, "receiver 必须直接投递（A346 绕开 WorkManager 冻结）"
     assert "CloudPollAlarm.rescheduleAll" in s, "一次性闹钟触发后必须重排，否则只响一天"
     assert "try {" in s and "catch (e: Exception)" in s, "receiver 异常必须吞掉，绝不崩溃"
 

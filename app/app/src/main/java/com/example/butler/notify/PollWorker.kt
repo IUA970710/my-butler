@@ -27,18 +27,34 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
         // 不会意外展开二次确认链。
         val slot = inputData.getString(CloudPollReceiver.EXTRA_SLOT).orEmpty()
         val confirm = inputData.getBoolean(CloudPollReceiver.EXTRA_CONFIRM, false)
-        // 云端执行结果通知（本地任务提醒由 AlarmManager 独立负责）
         try {
-            val repo = NoticeRepository(applicationContext)
+            deliverOnce(applicationContext, slot, confirm)
+            Result.success()
+        } catch (e: Exception) {
+            // 401/403/404 是永久失败（token 失效/仓库错），重试只会空耗电。
+            if (e is HttpException && e.code() in setOf(401, 403, 404)) Result.failure() else Result.retry()
+        }
+    }
+
+    companion object {
+        private const val WORK_NAME = "butler_poll"
+        private const val WORK_NOW = "butler_poll_now"
+
+        /** A346：云端通知直接投递核心。闹钟接收器(goAsync+WakeLock)、前台服务协程与
+         *  WorkManager 三条链路共用，彻底消除「所有冗余最终都汇入 WorkManager」的单点瓶颈。
+         *  HyperOS/Greeze 会在 App 后台冻结 WorkManager 作业到用户打开 App 才放行，
+         *  导致 06:33/08:33/08:38 精确闹钟按时响却 10:02 才批量弹三条通知。 */
+        suspend fun deliverOnce(appContext: Context, slot: String = "", confirm: Boolean = false) {
+            val repo = NoticeRepository(appContext)
             val fresh = repo.fetchNew()
             if (fresh.isEmpty()) {
                 // 主闹钟拉空：2 分钟后确认一次；确认阶段仍空则到此为止（不无限续排）。
                 if (slot.isNotBlank() && !confirm) {
-                    runCatching { CloudPollAlarm.scheduleConfirmPoll(applicationContext, slot) }
+                    runCatching { CloudPollAlarm.scheduleConfirmPoll(appContext, slot) }
                 }
             } else if (slot.isNotBlank()) {
                 // 其它路径已投递成功，撤掉可能残留的确认闹钟，避免无意义二次拉取。
-                runCatching { CloudPollAlarm.cancelConfirmPoll(applicationContext, slot) }
+                runCatching { CloudPollAlarm.cancelConfirmPoll(appContext, slot) }
             }
             for (n in fresh) {
                 // A316：用户勾选取消的 5 类噪音（执行回执/回执详情/窗口复核/巡检告警/
@@ -61,13 +77,13 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
                             val m = Regex("机会分\\s*(\\d+)").find(n.title)
                             m != null && m.groupValues[1].toInt() >= 75
                         }.getOrDefault(false)
-                        Notifier.show(applicationContext, n.id.hashCode(), n.title, n.body,
+                        Notifier.show(appContext, n.id.hashCode(), n.title, n.body,
                             createdAt = n.created_at, target = target, strong = strong)
                         // A105：弹窗成功即落一条本地执行记录，保证「每个弹窗在执行动态里都有对应一条」。
                         // 用云端 n.id 作记录 id（与云端条目同源，合并时按 id 去重只剩一条）；
                         // created_at 用云端原始时间，与通知详情口径一致。写失败静默不影响投递台账。
                         com.example.butler.data.LocalNoticeStore.add(
-                            applicationContext, n.id, n.title, n.body, n.level, n.created_at,
+                            appContext, n.id, n.title, n.body, n.level, n.created_at,
                             taskId = n.task_id)
                         // A107：投递成功后发信号，让执行动态页立即重算、对应报告戳立即刷新。
                         // 不依赖用户 onResume / 下一轮云同步——解决「弹窗了但动态空、戳还是旧」。
@@ -79,16 +95,7 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
                     android.util.Log.w("PollWorker", "notify failed for ${n.id}: ${e.message}")
                 }
             }
-            Result.success()
-        } catch (e: Exception) {
-            // 401/403/404 是永久失败（token 失效/仓库错），重试只会空耗电。
-            if (e is HttpException && e.code() in setOf(401, 403, 404)) Result.failure() else Result.retry()
         }
-    }
-
-    companion object {
-        private const val WORK_NAME = "butler_poll"
-        private const val WORK_NOW = "butler_poll_now"
 
         fun schedule(context: Context) {
             // 本 worker 只做云端拉取（本地提醒由 AlarmManager 独立负责），加网络约束避免无网空转。

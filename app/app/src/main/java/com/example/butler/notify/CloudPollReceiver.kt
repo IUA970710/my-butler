@@ -1,16 +1,23 @@
 package com.example.butler.notify
 
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * A106 精确闹钟接收器：到点主动拉一次云端通知，并排下一次闹钟。
  *
- * 不直接在这里做网络 IO（BroadcastReceiver 有 10s 限制且主线程），而是复用
- * PollWorker.triggerNow —— 推送到 WorkManager 由后台线程执行，10s 内返回。
- * A275：主闹钟拉空后由 worker 另排 2 分钟确认闹钟（带 EXTRA_CONFIRM），
- * 确认阶段仍空则终止；主链重排只管次日，不会被确认链带偏。
+ * A346 根治（2026-12-26 三订阅全 delay 1.5~3.5h）：旧实现把网络拉取交给
+ * PollWorker.triggerNow（WorkManager OneTimeWorkRequest），而 HyperOS/Greeze
+ * 在 App 后台冻结 WorkManager 作业，直到用户 10:02 打开 App 才一次性放行：
+ * 06:33/08:33/08:38 三次 setAlarmClock 都准点响，通知却 10:02 才全部弹出。
+ * 修法：用 goAsync() + PARTIAL_WAKE_LOCK 在闹钟唤醒窗口内直接执行
+ * PollWorker.deliverOnce（无 WorkManager 依赖），仅异常时退回 triggerNow 保底。
  * 排下一次放在最后：即使本次拉取失败，闹钟链也不会断（次日仍会触发）。
  */
 class CloudPollReceiver : BroadcastReceiver() {
@@ -23,10 +30,29 @@ class CloudPollReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val slot = intent.getStringExtra(EXTRA_SLOT).orEmpty()
         val confirm = intent.getBooleanExtra(EXTRA_CONFIRM, false)
+        val pending = goAsync()
+        val wakeLock = runCatching {
+            (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "butler:cloud-poll")
+                .apply { acquire(30_000L) }
+        }.getOrNull()
         // 启动期任何异常都吞掉：闹钟是兜底通道，绝不能因它抛异常影响系统。
         try {
-            PollWorker.triggerNow(context.applicationContext, slot, confirm)
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    PollWorker.deliverOnce(context.applicationContext, slot, confirm)
+                } catch (e: Exception) {
+                    android.util.Log.w("CloudPoll", "direct poll failed for $slot: ${e.message}")
+                    // 直接投递异常才退回 WorkManager 保底，避免单点丢通知。
+                    runCatching { PollWorker.triggerNow(context.applicationContext, slot, confirm) }
+                } finally {
+                    runCatching { wakeLock?.release() }
+                    pending.finish()
+                }
+            }
         } catch (e: Exception) {
+            runCatching { wakeLock?.release() }
+            pending.finish()
             android.util.Log.w("CloudPoll", "trigger poll failed for $slot: ${e.message}")
         }
         // 闹钟是一次性的，触发后必须重排下一次（对齐 A61 LocalAlarmReceiver 的模式）。

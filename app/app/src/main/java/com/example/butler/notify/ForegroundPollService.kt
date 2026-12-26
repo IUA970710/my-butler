@@ -54,12 +54,12 @@ class ForegroundPollService : Service() {
             }
             scope.launch {
                 // 启动即拉一次，随后每 5 分钟轮询（A76，与 PollWorker 周期一致）。
-                try { PollWorker.triggerNow(this@ForegroundPollService) }
+                try { PollWorker.deliverOnce(this@ForegroundPollService) }
                 catch (e: Exception) { Log.w("ForegroundPoll", "initial poll failed: ${e.message}") }
                 while (true) {
                     delay(5 * 60 * 1000L)
                     try {
-                        PollWorker.triggerNow(this@ForegroundPollService)
+                        PollWorker.deliverOnce(this@ForegroundPollService)
                     } catch (e: Exception) {
                         Log.w("ForegroundPoll", "poll trigger failed: ${e.message}")
                     }

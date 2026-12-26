@@ -167,7 +167,7 @@ class AutoBookService : AccessibilityService() {
         // 服务重启/开机后恢复仍在有效期内的送达胶囊，不依赖美团前台。
         val savedEta = AutoBookStore.loadEta(this)
         if (AutoBookStore.etaIslandEnabled(this) && savedEta != null &&
-            AutoBookDeliveryEta.isVisible(savedEta)) {
+            AutoBookDeliveryEta.isVisible(savedEta) && !AutoBookDeliveryEta.isPollutedEta(savedEta)) {
             etaIsland?.show(savedEta)
         } else if (savedEta != null) {
             AutoBookStore.clearEta(this)
@@ -648,6 +648,11 @@ class AutoBookService : AccessibilityService() {
             return
         }
         val eta = AutoBookDeliveryEta.mergePartial(AutoBookStore.loadEta(this), pkg, partial, now)
+        // 推荐流商户/「月售」元信息/复制店名作菜品都是脏数据：不写库、不展示、不回填流水。
+        if (AutoBookDeliveryEta.isPollutedEta(eta)) {
+            trace("订单信息噪声拒绝", "$pkg ${eta.shop} · ${eta.dish}".take(100))
+            return
+        }
         if (eta.shop.isNotBlank() || eta.dish.isNotBlank()) {
             if (eta.etaAtMs > 0L) HealthHooks.onMealDetected(eta.shop, eta.dish, eta.etaAtMs, pkg)
             // 合并后的同单有效 ETA 可纠正此前被 OCR 噪声污染的 merchant；

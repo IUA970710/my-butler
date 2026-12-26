@@ -706,3 +706,22 @@ def test_prepayment_cashier_never_books_and_delivery_merchant_wins_category():
     assert 'alipayCashierConfirmPageNeverBooksBeforePayment' in test
     assert 'alipayRealPaymentSuccessPageStillBooksExactPayAmount' in test
     assert 'deliveryMerchantOverridesChannelNameInCategory' in test
+
+
+def test_meituan_order_anchor_and_recommendation_cards_never_pollute_eta_or_merchant():
+    """订单页真实店名无（分店）后缀时须从「商品费用」锚点取；推荐流/月售/旧单 ETA 绝不污染灵动岛或流水。"""
+    eta = _s(AB / "AutoBookDeliveryEta.kt")
+    store = _s(AB / "AutoBookStore.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    assert 'GOODS_ANCHORS' in eta and 'shopAfterGoodsAnchor(' in eta, '店名须以订单页商品区标题为锚点，不强制（分店）后缀'
+    assert 'RECOMMEND_START' in eta and '"更多推荐"' in eta and 'recIdx' in eta, '解析窗口必须在推荐流起点截断'
+    assert 'parsePaidItems(' in eta and 'isPaidItemName(' in eta, '菜品须按已付价格成对提取，¥0 赠品/规格/月售不算菜品'
+    assert 'PROMO_NOISE' in eta and 'fun isPollutedEta(' in eta
+    assert 'saved.etaAtMs != partial.etaAtMs' in eta, '预计送达时刻变化视为新订单，不继承上一单店名菜品'
+    assert 'AutoBookDeliveryEta.isOcrNoiseMerchant(merged)' in store and 'dish.trim() == shop.trim()' in store
+    assert 'isPollutedEta(savedEta)' in svc and 'isPollutedEta(eta)' in svc, '启动恢复与观察入口都要拒绝/清除污染 ETA'
+    test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
+    assert 'meituanBareShopNameAfterGoodsHeadingAndPaidDishesOnly' in test
+    assert 'meituanRecommendationCardsAfterMoreRecommendNeverBecomeShopOrDish' in test
+    assert 'changedEtaIsANewOrderAndNeverInheritsOldShopOrDish' in test
+    assert 'promoCompositeMerchantIsRecognizedAsNoiseAndCorrectMerchantIsNot' in test

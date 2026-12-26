@@ -45,13 +45,42 @@ object AutoBookDeliveryEta {
         "高速", "地图", "导航", "路况", "收费站", "服务区", "出口", "公里", "路线",
         "去使用", "去开启", "开始导航", "查看路线", "打开", "前往", "附近"
     )
+    /** 推荐/广告商户卡片的元信息：月售、起送、人均、榜单等只属于推荐流，绝非订单店铺或菜品。 */
+    private val PROMO_NOISE = listOf(
+        "月售", "起送", "人均", "好评", "销量", "已售", "折起", "领券", "满减", "到手价",
+        "热销", "排行", "推荐", "营业", "分钟", "配送¥", "配送￥", "附近", "榜单"
+    )
+    /** 订单详情页「更多推荐」之后全是平台广告商户，解析店名/菜品必须在此截断。 */
+    private val RECOMMEND_START = listOf(
+        "更多推荐", "猜你喜欢", "为你推荐", "商家推荐", "附近商家", "周边推荐", "看了又看",
+        "推荐商家", "精选好店", "人气推荐", "附近热卖", "更多商家", "相关店铺", "超值推荐"
+    )
+    /** 美团等平台订单页里真实店名紧跟在「商品费用」标题之后（树/ OCR 同版式），不要求带（分店）。 */
+    private val GOODS_ANCHORS = listOf("商品费用", "商品清单", "商品明细", "订单商品", "商品列表", "商品信息")
+    private val SHOP_UI_NOISE = listOf(
+        "收藏", "更多", "分享", "进店", "展开", "收起", "点击收起", "评价", "复购", "再来一单",
+        "申请售后", "联系商家", "订单已完成", "费用明细", "商品费用", "月售", "人均", "按钮"
+    )
+    /** 菜品区遇到这些费用/优惠行即结束，后面的打包费/红包/合计/推荐均不是菜品。 */
+    private val ITEM_END = listOf(
+        "打包费", "餐盒费", "包装费", "用户配送费", "配送费", "运费", "放心吃", "商家赠送",
+        "已用", "红包", "优惠", "满减", "立减", "合计", "实付", "费用明细", "更多推荐"
+    )
+    private val PRICE_TOKEN_RX = Regex("""[¥￥]\s*([0-9]+(?:\.[0-9]+)?)""")
+    private val BARE_PRICE = Regex("""^[¥￥]$""")
 
     /** 判断既有 merchant 是否被 OCR 噪声污染；仅用于同单 2 分钟内由可信树结果纠正。 */
     fun isOcrNoiseMerchant(merchant: String): Boolean {
         val parts = merchant.split(" · ")
         return parts.any { s -> s.isNotBlank() && !s.first().isLetterOrDigit() } ||
-            NON_ORDER_LEXICON.any { merchant.contains(it) }
+            NON_ORDER_LEXICON.any { merchant.contains(it) } ||
+            PROMO_NOISE.any { k -> parts.any { it.contains(k) } }
     }
+
+    /** 已落库的 ETA 是否被推荐流/复制店名污染：启动恢复或合并时一律丢弃，绝不继续展示或继承。 */
+    fun isPollutedEta(eta: DeliveryEta): Boolean =
+        (eta.shop.isNotBlank() && isOcrNoiseMerchant(eta.shop)) ||
+            (eta.dish.isNotBlank() && (isOcrNoiseMerchant(eta.dish) || eta.dish.trim() == eta.shop.trim()))
     private val ORDER_STATE = listOf(
         "骑手正在送货", "骑手配送中", "骑手正赶往商家", "备餐", "收餐", "取餐中", "配送地址", "联系骑手", "申请退款",
         "骑手已接单", "已送达"
@@ -59,7 +88,8 @@ object AutoBookDeliveryEta {
     private val SHOP_RX = Regex("""^[^\s¥￥0-9]{2,22}(?:（[^）]{2,14}店）|\([^)]{2,14}店\))$""")
     private val SHOP_FALLBACK = Regex("""([^\s¥￥0-9]{2,20}[（(][^）)]{2,14}店[）)])""")
     private val DISH_BAD = listOf("¥", "￥", "赞", "好评", "已拼", "热销", "到手价", "自取价", "评价", "配送费", "销量", "领取", "免拼", "自取",
-        "骑手", "赶往", "配送", "联系", "退款", "送达", "预计", "备注", "地址", "更多", "查看", "实付", "分钟", "订单")
+        "骑手", "赶往", "配送", "联系", "退款", "送达", "预计", "备注", "地址", "更多", "查看", "实付", "分钟", "订单",
+        "月售", "起送", "人均", "收藏", "推荐", "营业", "折起", "领券", "满减", "附近", "门店")
     private val RIDER_RX = Regex("""距你[^\d]{0,24}(\d{1,4})\s*m[^\d]{0,24}(\d{1,3})\s*分钟""")
 
     fun supports(pkg: String): Boolean =
@@ -160,20 +190,34 @@ object AutoBookDeliveryEta {
             shop = pair.first
             dish = pair.second
         } else {
-            // 订单明细区在「预计送达」之后、「实付」附近；推荐商户都在锚点之前，不会混入。
-            val actualIdx = clean.indexOfFirst { it == "实付" || it.startsWith("实付 ") || it.startsWith("实付¥") }
-            val end = if (actualIdx >= bodyStart) (actualIdx + 2).coerceAtMost(clean.size) else (bodyStart + 24).coerceAtMost(clean.size)
+            // 订单区止于「实付/合计」或「更多推荐」；推荐流里全是带（分店）+月售的广告商户，必须截断。
+            val actualIdx = firstAtOrAfter(clean, bodyStart) { it == "实付" || it.startsWith("实付 ") || it.startsWith("实付¥") || it == "合计" || it.startsWith("合计 ") || it.startsWith("合计¥") }
+            val recIdx = firstAtOrAfter(clean, bodyStart) { l -> RECOMMEND_START.any { l.contains(it) } }
+            val end = minOf(actualIdx, recIdx, bodyStart + 120, clean.size)
             val window = clean.subList(bodyStart, end.coerceAtLeast(bodyStart))
             val windowText = window.joinToString(" | ")
-            for (i in window.indices) {
-                val line = window[i]
-                if (shop.isEmpty() && (SHOP_RX.matches(line) || SHOP_FALLBACK.containsMatchIn(line))) {
-                    shop = if (SHOP_RX.matches(line)) line else SHOP_FALLBACK.find(line)!!.groupValues[1]
-                    // 店名后常夹配送状态/按钮（「骑手正赶往商家」「联系骑手」），继续向后找首个真实菜品行。
-                    dish = window.subList((i + 1).coerceAtMost(window.size), window.size).firstOrNull { c ->
-                        c.length in 4..70 && DISH_BAD.none { c.contains(it) }
-                    }.orEmpty()
-                    break
+            // 真实订单页：店名紧跟「商品费用」标题，通常没有（分店）后缀（如「做不好渔粉就回成都」）。
+            val anchored = shopAfterGoodsAnchor(window)
+            if (anchored != null) {
+                shop = anchored.second
+                dish = parsePaidItems(window, anchored.first + 1, shop)
+                if (dish.isEmpty()) {
+                    dish = window.subList((anchored.first + 1).coerceAtMost(window.size), window.size)
+                        .firstOrNull { isLegacyDish(it, shop) }?.let(::tidyOrderText).orEmpty()
+                }
+            } else {
+                // 旧版式兼容：无「商品费用」锚点时，仅认带括号分店的商户行（仍受推荐区截断保护）。
+                for (i in window.indices) {
+                    val line = window[i]
+                    if (SHOP_RX.matches(line) || SHOP_FALLBACK.containsMatchIn(line)) {
+                        val cand = tidyOrderText(if (SHOP_RX.matches(line)) line else SHOP_FALLBACK.find(line)!!.groupValues[1])
+                        if (!isMerchantCandidate(cand)) continue
+                        shop = cand
+                        // 店名后常夹配送状态/按钮（「骑手正赶往商家」「联系骑手」），继续向后找首个真实菜品行。
+                        dish = window.subList((i + 1).coerceAtMost(window.size), window.size)
+                            .firstOrNull { isLegacyDish(it, shop) }?.let(::tidyOrderText).orEmpty()
+                        break
+                    }
                 }
             }
             rider = RIDER_RX.find(windowText)?.let { "骑手距你 ${it.groupValues[1]}m · ${it.groupValues[2]}分钟" }.orEmpty()
@@ -184,9 +228,11 @@ object AutoBookDeliveryEta {
 
     /** 下滑后只读到店名/菜品时，与仍在有效期内的已保存送达信息合并；已读到的字段优先，缺失才回填。 */
     fun mergePartial(saved: DeliveryEta?, pkg: String, partial: DeliveryEta, now: Long): DeliveryEta {
+        val usable = saved != null && !isPollutedEta(saved)
         if (partial.etaAtMs > 0L) {
             // OCR 噪声过滤后本屏可能只剩送达时间：保留同单已确认的店名/菜品，不让灵动岛丢信息。
-            if (saved == null || saved.pkg != pkg || !isVisible(saved, now)) return partial
+            // 但预计送达时间变化=新订单/新页面，绝不继承上一单的店名菜品，否则旧单信息会一直挂在岛上。
+            if (!usable || saved == null || saved.pkg != pkg || saved.etaAtMs != partial.etaAtMs || !isVisible(saved, now)) return partial
             return saved.copy(
                 shop = partial.shop.ifBlank { saved.shop },
                 dish = partial.dish.ifBlank { saved.dish },
@@ -196,13 +242,118 @@ object AutoBookDeliveryEta {
                 capturedAtMs = now
             )
         }
-        if (saved == null || saved.pkg != pkg || saved.etaAtMs <= 0L || !isVisible(saved, now)) return partial
+        if (!usable || saved == null || saved.pkg != pkg || saved.etaAtMs <= 0L || !isVisible(saved, now)) return partial
         return saved.copy(
             shop = partial.shop.ifBlank { saved.shop },
             dish = partial.dish.ifBlank { saved.dish },
             riderInfo = partial.riderInfo.ifBlank { saved.riderInfo },
             capturedAtMs = now
         )
+    }
+
+    private fun firstAtOrAfter(lines: List<String>, from: Int, pred: (String) -> Boolean): Int {
+        for (i in from.coerceAtLeast(0) until lines.size) if (pred(lines[i])) return i
+        return lines.size
+    }
+
+    private fun tidyOrderText(raw: String): String {
+        var s = raw.trim().replace(Regex("""\s*[>›»→]+\s*$"""), "").trim()
+        s = s.trimStart('|', '｜', ' ')
+        return s.trimEnd { c -> !c.isLetterOrDigit() && c !in "）)】」』.…" }
+    }
+
+    /** 店名合法性：含中文、无金额/推荐元信息/按钮/状态文案，且不是页面噪声。 */
+    private fun isMerchantCandidate(s: String): Boolean {
+        if (s.length !in 2..32) return false
+        if (!s.first().isLetterOrDigit() || s.any { it == '¥' || it == '￥' }) return false
+        if (s.count { it in '\u4e00'..'\u9fff' } < 2) return false
+        if (s.any { it.isDigit() } && !s.any { it in '\u4e00'..'\u9fff' }) return false
+        if (PROMO_NOISE.any { s.contains(it) } || NON_ORDER_LEXICON.any { s.contains(it) }) return false
+        if (SHOP_UI_NOISE.any { s.contains(it) }) return false
+        if (listOf("订单", "骑手", "配送", "送达", "预计", "申请", "联系", "退款", "合计", "红包", "优惠", "商家", "商户").any { s.contains(it) }) return false
+        return true
+    }
+
+    /** 在「商品费用」标题之后取真实店名：下一行即店名（可夹「收藏」按钮等 UI 噪声，向后最多找 4 行）。 */
+    private fun shopAfterGoodsAnchor(window: List<String>): Pair<Int, String>? {
+        for (i in window.indices) {
+            val line = window[i]
+            val key = GOODS_ANCHORS.firstOrNull { line == it || line.startsWith(it) } ?: continue
+            val rest = tidyOrderText(line.substring(key.length).trimStart(':', '：', ' ', '|'))
+            if (rest.isNotEmpty() && isMerchantCandidate(rest)) return i to rest
+            for (j in i + 1..minOf(i + 4, window.size - 1)) {
+                val cand = tidyOrderText(window[j])
+                if (isMerchantCandidate(cand)) return j to cand
+            }
+        }
+        return null
+    }
+
+    private fun isLegacyDish(raw: String, shop: String): Boolean {
+        val c = raw.trim()
+        if (c == shop || c.length !in 4..70) return false
+        if (DISH_BAD.any { c.contains(it) } || PROMO_NOISE.any { c.contains(it) } || SHOP_UI_NOISE.any { c.contains(it) }) return false
+        return true
+    }
+
+    /** 已实付菜品名：2~48 字、含中文、非规格（1人份/默认…）、非数量/金额/推荐元信息，且不与店名重复。 */
+    private fun isPaidItemName(s: String, shop: String): Boolean {
+        if (s.length !in 2..48 || s == shop) return false
+        if (!s.first().isLetterOrDigit() || s.first().isDigit()) return false
+        if (s.any { it == '¥' || it == '￥' || it.isDigit() || it == '×' || it == 'x' || it == 'X' || it == '+' }) return false
+        if (s.none { it in '\u4e00'..'\u9fff' }) return false
+        if (DISH_BAD.any { s.contains(it) } || PROMO_NOISE.any { s.contains(it) } || NON_ORDER_LEXICON.any { s.contains(it) }) return false
+        if (SHOP_UI_NOISE.any { s == it || s.contains(it) }) return false
+        if (s.contains("人份") || s.contains("默认") || s.contains("规格") || s.contains("加料")) return false
+        if (AutoBookOcrPost.isPromoSlogan(s)) return false
+        return true
+    }
+
+    private fun itemNameBefore(window: List<String>, from: Int, before: Int, shop: String): String {
+        for (j in before - 1 downTo from.coerceAtLeast(0)) {
+            val c = tidyOrderText(window[j])
+            if (isPaidItemName(c, shop)) return c
+        }
+        return ""
+    }
+
+    /**
+     * 按「菜品名 + 实付价格」成对提取已付费菜品：
+     * 树结构常是 菜名 / ¥ / 28.38 / 规格，OCR 常并成「菜名 ¥28.38」；¥0 的赠送/加料不计入「吃了什么」。
+     */
+    private fun parsePaidItems(window: List<String>, start: Int, shop: String): String {
+        val out = ArrayList<String>()
+        var cursor = start
+        var i = start
+        while (i < window.size) {
+            val raw = window[i].trim()
+            if (raw.isEmpty()) { i++; continue }
+            if (ITEM_END.any { raw.startsWith(it) } || RECOMMEND_START.any { raw.contains(it) }) break
+            val inline = PRICE_TOKEN_RX.find(raw)
+            if (inline != null) {
+                val amount = inline.groupValues[1].toDoubleOrNull() ?: 0.0
+                val before = tidyOrderText(raw.substring(0, inline.range.first))
+                var name = if (isPaidItemName(before, shop)) before else ""
+                if (name.isEmpty()) name = itemNameBefore(window, cursor, i, shop)
+                if (amount > 0.0 && name.isNotEmpty() && name !in out) out.add(name)
+                cursor = i + 1
+                i++
+                continue
+            }
+            if (BARE_PRICE.matches(raw)) {
+                val next = window.getOrNull(i + 1)?.trim()?.replace(",", "")?.trim('¥', '￥', ' ') ?: ""
+                val amount = next.toDoubleOrNull()
+                if (amount != null) {
+                    val name = itemNameBefore(window, cursor, i, shop)
+                    if (amount > 0.0 && name.isNotEmpty() && name !in out) out.add(name)
+                    cursor = i + 2
+                    i += 2
+                    continue
+                }
+            }
+            i++
+        }
+        return out.take(3).joinToString("、")
     }
 
     /**

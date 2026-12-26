@@ -318,13 +318,16 @@ object AutoBookStore {
     ): Boolean = synchronized(LOCK) {
         if (shop.isBlank()) return@synchronized false
         val merged = if (dish.isNotBlank()) "$shop · $dish" else shop
+        // 推荐流/广告元信息（月售、起送…）或重复店名作菜品的脏组合绝不进流水。
+        if (AutoBookDeliveryEta.isOcrNoiseMerchant(merged) || dish.trim() == shop.trim()) return@synchronized false
         val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
         val idx = txns.indexOfFirst { !it.revoked && it.packageName == pkg && it.kind == TxKind.EXPENSE }
         if (idx < 0) return@synchronized false
         val target = txns[idx]
         // 只回填支付成功后 2 分钟内的同单；浏览别家商家页/残留 ETA 不得污染历史流水店名。
         if (now - target.ts > 120_000L || target.ts > now + 5_000L) return@synchronized false
-        // 同单 2 分钟内若先前被 OCR 噪声污染（如导航卡片文字），允许可信树结果纠正一次。
+        // 同单 2 分钟内若先前被噪声污染（导航卡片/推荐商户+月售），允许可信订单区结果纠正一次；
+        // 之前只看是否含「 · 」，会把「松鼠便利 · 月售9999+」这种已带分隔符的脏商户误当正常回填而锁死。
         val polluted = AutoBookDeliveryEta.isOcrNoiseMerchant(target.merchant)
         if ((target.merchant.contains(" · ") && !polluted) || target.merchant == merged) return@synchronized false
         val next = txns.mapIndexed { i, t ->

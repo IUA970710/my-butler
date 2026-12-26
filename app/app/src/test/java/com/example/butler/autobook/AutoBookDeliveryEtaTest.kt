@@ -285,4 +285,81 @@ class AutoBookDeliveryEtaTest {
         assertEquals(AutoBookRules.evidenceOf(a), AutoBookRules.evidenceOf(a + "支付成功"))
         assertNotNull(AutoBookRules.evidenceOf(a))
     }
+
+    @Test
+    fun meituanBareShopNameAfterGoodsHeadingAndPaidDishesOnly() {
+        // 真机 12-26 午间订单页树：真实店名紧跟「商品费用」且无（分店）后缀；¥0 赠品/规格/数量/推荐广告都不算菜品。
+        val lines = listOf(
+            "12:10-12:25预计送达", "骑手正在送货", "12:10-12:25 预计送达", "放心吃", ":",
+            "食品安全、撒漏错送等商品问题保障中", "申请", "更多", "申请售后", "联系骑手", "联系商家", "再来一单",
+            "订单信息", "期望时间", "立即配送", "配送地址", "示例小区 (二单元)",
+            "备注信息", "放门口就好了，不用敲门，谢谢", "商品费用",
+            "做不好渔粉就回成都", "收藏",
+            "汤粉不分离", "¥", "0", "1人份", "x", "1",
+            "五谷麻辣鱼粉", "¥", "28.38", "1人份，煎蛋，巴沙鱼（无刺），中辣", "x", "1",
+            "煎蛋🍳", "¥", "3.5", "1人份", "x", "1",
+            "打包费", "¥", "1", "放心吃", "商家赠送", "已用1张美团红包", "- ", "¥", "14", "合计", "已优惠16.6元", "¥", "18.88",
+            "点击收起", "更多推荐", "配送¥3", "39分钟", "松鼠便利（示例店）", "4.8", "分", "月售9999+",
+            "金牌手抓饼·烤冷面·小吃（示例店）", "月售9999+", "¥", "28"
+        )
+        val e = AutoBookDeliveryEta.parseOrder(lines, beijingNow(12, 14), AutoBookDeliveryEta.MEITUAN_PKG)!!
+        assertEquals("做不好渔粉就回成都", e.shop)
+        assertEquals("五谷麻辣鱼粉、煎蛋", e.dish)
+        assertEquals("12:25预计送达", e.etaText)
+        assertEquals(beijingNow(12, 25), e.etaAtMs)
+        assertFalse(e.shop.contains("松鼠") || e.dish.contains("月售") || e.shop.contains("金牌"))
+    }
+
+    @Test
+    fun meituanRecommendationCardsAfterMoreRecommendNeverBecomeShopOrDish() {
+        val lines = listOf(
+            "预计12:25送达", "骑手正在送货", "更多推荐", "松鼠便利（示例店）", "4.8", "分", "月售9999+",
+            "金牌手抓饼·烤冷面·小吃（示例店）", "金牌手抓饼·烤冷面·小吃（示例店）", "月售9999+"
+        )
+        val p = AutoBookDeliveryEta.parseOrder(lines, beijingNow(12, 14), AutoBookDeliveryEta.MEITUAN_PKG)!!
+        assertEquals(beijingNow(12, 25), p.etaAtMs)
+        assertEquals("", p.shop)
+        assertEquals("", p.dish)
+    }
+
+    @Test
+    fun changedEtaIsANewOrderAndNeverInheritsOldShopOrDish() {
+        val old = DeliveryEta(
+            AutoBookDeliveryEta.MEITUAN_PKG, "金牌手抓饼·烤冷面·小吃（示例店）", "手抓饼+鸡蛋+鸡柳+烤冷面",
+            "预计12:30送达", beijingNow(12, 30), "", beijingNow(12, 10)
+        )
+        val fresh = DeliveryEta(AutoBookDeliveryEta.MEITUAN_PKG, "", "", "12:25预计送达", beijingNow(12, 25), "", beijingNow(12, 14))
+        val merged = AutoBookDeliveryEta.mergePartial(old, AutoBookDeliveryEta.MEITUAN_PKG, fresh, beijingNow(12, 14))
+        assertEquals("", merged.shop)
+        assertEquals("", merged.dish)
+        assertEquals(beijingNow(12, 25), merged.etaAtMs)
+        // 同一单（预计送达时刻相同）本屏只读到时间时，仍保留已确认的店名/菜品。
+        val sameOrder = old.copy(etaAtMs = beijingNow(12, 25), etaText = "12:25预计送达")
+        val kept = AutoBookDeliveryEta.mergePartial(sameOrder, AutoBookDeliveryEta.MEITUAN_PKG, fresh.copy(shop = "做不好渔粉就回成都", dish = ""), beijingNow(12, 14))
+        assertEquals("做不好渔粉就回成都", kept.shop)
+        assertEquals("手抓饼+鸡蛋+鸡柳+烤冷面", kept.dish)
+    }
+
+    @Test
+    fun promoCompositeMerchantIsRecognizedAsNoiseAndCorrectMerchantIsNot() {
+        assertTrue(AutoBookDeliveryEta.isOcrNoiseMerchant("松鼠便利 · 月售9999+"))
+        assertTrue(AutoBookDeliveryEta.isOcrNoiseMerchant("金牌手抓饼·烤冷面·小吃（示例店） · 月售9999+"))
+        assertFalse(AutoBookDeliveryEta.isOcrNoiseMerchant("做不好渔粉就回成都 · 五谷麻辣鱼粉、煎蛋"))
+        assertFalse(AutoBookDeliveryEta.isOcrNoiseMerchant("花小小新疆米粉 · 麻辣香锅炒米粉"))
+        // 已落库的同店名作菜品/含月售商户均视为污染，启动恢复与合并都不再继承。
+        val polluted = DeliveryEta(
+            AutoBookDeliveryEta.MEITUAN_PKG, "金牌手抓饼·烤冷面·小吃（示例店）", "金牌手抓饼·烤冷面·小吃（示例店）",
+            "12:25预计送达", beijingNow(12, 25), "", beijingNow(12, 14)
+        )
+        assertTrue(AutoBookDeliveryEta.isPollutedEta(polluted))
+        val fresh = DeliveryEta(AutoBookDeliveryEta.MEITUAN_PKG, "", "", "12:25预计送达", beijingNow(12, 25), "", beijingNow(12, 14))
+        val cleared = AutoBookDeliveryEta.mergePartial(polluted, AutoBookDeliveryEta.MEITUAN_PKG, fresh, beijingNow(12, 14))
+        assertEquals("", cleared.shop)
+        assertEquals("", cleared.dish)
+        val good = DeliveryEta(
+            AutoBookDeliveryEta.MEITUAN_PKG, "做不好渔粉就回成都", "五谷麻辣鱼粉、煎蛋",
+            "12:25预计送达", beijingNow(12, 25), "", beijingNow(12, 14)
+        )
+        assertFalse(AutoBookDeliveryEta.isPollutedEta(good))
+    }
 }

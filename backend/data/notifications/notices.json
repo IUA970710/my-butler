@@ -2026,5 +2026,15 @@
     "consumed": false,
     "opportunity_score": 19.8,
     "opportunity_level": "info"
+  },
+  {
+    "id": "20261226083054-96040a93-etf_daily",
+    "decision_id": "20261226083054-96040a93",
+    "task_id": "etf_daily",
+    "title": "ETF看板核验·数据截至 2026-12-25",
+    "body": "云端状态核验完成（非数据重算），数据截至 2026-12-25；新行情由当日 08:25 重建槽抓取，完整数据请到 ETF 报告页查看。",
+    "level": "info",
+    "created_at": "2026-12-26T08:30:55+08:00",
+    "consumed": false
   }
 ]

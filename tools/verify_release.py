@@ -13,7 +13,7 @@
     可能滞后（v20），不能当权威；
   - Gitee 只读 API 不返回 sha/size（历史踩坑），核验 tag + asset 存在 + name 正确；
   - GitHub asset 的 digest 字段兼容 sha256:/原始 hex 两种格式；
-  - token：GitHub 走本机 gh/环境变量；Gitee 只用本机环境变量 GITEE_TOKEN（A343：绝不再从交付 APK 解析）。
+  - token：GitHub 走 env/本机凭据库；Gitee 走 env/本机 Windows 凭据库（A343/A348：绝不再从交付 APK 解析）。
 """
 import argparse
 import base64

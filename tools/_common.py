@@ -7,7 +7,8 @@
   git credential 取 token、print 前缀包装、GitHub 请求头、禁止重定向 opener。
   抽到这里统一，新增脚本直接 import，改一处全局生效。
 
-边界：只读环境变量 / git credential，token 不落盘、不打印。
+边界（A343/A348）：环境变量优先，其次本机 git credential（Windows 凭据管理器）；
+token 不进仓库/APK/日志。命令行不携带明文，只经 stdin 交给 credential helper。
 纯标准库，无第三方依赖。
 """
 import os
@@ -34,23 +35,15 @@ def make_logger(prefix):
 
 
 def github_token(root=None):
-    """多源取 GitHub token（A53）：环境变量 → git credential → gh CLI。
+    """多源取 GitHub token（A53/A348）：环境变量 → git credential → gh CLI。
     任一来源缺失或抛异常只降级到下一来源，绝不让 WinError 2 打断发布链。"""
     for key in ("GH_TOKEN", "GITHUB_TOKEN"):
         value = os.environ.get(key, "").strip()
         if value:
             return value
-    try:
-        r = subprocess.run(
-            ["git", "credential", "fill"], cwd=root or project_root(),
-            input="protocol=https\nhost=github.com\n\n",
-            capture_output=True, text=True, timeout=15,
-        )
-        for line in (r.stdout or "").splitlines():
-            if line.startswith("password="):
-                return line.split("=", 1)[1].strip()
-    except Exception:
-        pass
+    value = _git_credential_password("github.com", root)
+    if value:
+        return value
     gh = os.environ.get("GH_CLI_PATH", r"C:/Program Files/GitHub CLI/gh.exe")
     if os.path.exists(gh):
         try:
@@ -64,8 +57,34 @@ def github_token(root=None):
 
 
 def gitee_token():
-    """Gitee token 只读环境变量，不落盘、不进仓库。"""
-    return os.environ.get("GITEE_TOKEN", "").strip()
+    """取 Gitee 令牌（A348）：环境变量优先，其次本机 Windows 凭据库的 gitee.com。
+    仅发布工具进程内使用，不写仓库/APK/日志；无凭据返回空串由调用方硬失败。"""
+    value = os.environ.get("GITEE_TOKEN", "").strip()
+    if value:
+        return value
+    return _git_credential_password("gitee.com")
+
+
+def _git_credential_password(host, root=None):
+    """A348：经 git credential fill 从本机凭据库读指定主机密码，失败静默降级。
+    禁交互、限时 15s；仅解析 stdout 的 password=，不打印/不记录 stderr。"""
+    try:
+        env = os.environ.copy()
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        env["GCM_INTERACTIVE"] = "never"
+        r = subprocess.run(
+            ["git", "credential", "fill"], cwd=root or project_root(),
+            input="protocol=https\nhost=%s\n\n" % host,
+            capture_output=True, text=True, timeout=15, env=env,
+        )
+        if r.returncode != 0:
+            return ""
+        for line in (r.stdout or "").splitlines():
+            if line.startswith("password="):
+                return line.split("=", 1)[1].strip()
+    except Exception:
+        pass
+    return ""
 
 
 def gh_headers(tok, user_agent=USER_AGENT, accept="application/vnd.github+json"):

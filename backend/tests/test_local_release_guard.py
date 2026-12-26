@@ -137,8 +137,8 @@ def test_a343_release_local_never_extracts_tokens_from_apk():
 
 
 def test_a343_publish_gitee_requires_env_token_not_dex():
-    """A343：Gitee 发布写入 token 只读本机环境变量；APK 提取函数禁止存在。"""
+    """A343/A348：写入 token 只经公共层从本机 env/凭据库取；APK 提取函数禁止存在。"""
     pub = (ROOT / "tools/publish_gitee.py").read_text(encoding="utf-8")
     assert "def token_from_apk" not in pub, "publish_gitee 仍能从 APK 提取 token"
-    assert "tok = gitee_token()" in pub, "未只从环境变量取 GITEE_TOKEN"
-    assert 'raise RuntimeError("GITEE_TOKEN 为空' in pub, "缺 env 凭据时必须硬失败"
+    assert "tok = gitee_token()" in pub, "必须经公共层取 GITEE_TOKEN（env 优先/本机凭据库回退）"
+    assert 'raise RuntimeError("GITEE_TOKEN 为空' in pub, "缺本机凭据时必须硬失败"

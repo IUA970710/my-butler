@@ -11,7 +11,7 @@
   - 私有仓库仅存 APK，不碰任何用户数据（A6 数据边界不变）。
   - 以 tag = v{versionCode} 建 release；同版本重复构建先删旧 release 再重建，
     保证 releases/latest 永远指向最新包（Gitee latest 按创建时间取）。
-  - token 只读环境变量，不落盘、不进仓库、不打印。
+  - token 由公共层 env 优先 / 本机凭据库回退读取（A348），不进仓库/APK/日志。
   - 纯标准库，urllib 上传 multipart/form-data。
 """
 import argparse
@@ -21,6 +21,8 @@ import os
 import sys
 import urllib.error
 import urllib.request
+
+from _common import gitee_token
 
 BASE = "https://gitee.com/api/v5/repos/iua970710/haodong-apk"
 
@@ -92,9 +94,9 @@ def main():
     ap.add_argument("--version-name", required=True)
     ap.add_argument("--sha256", default="")
     args = ap.parse_args()
-    token = os.environ.get("GITEE_TOKEN", "").strip()
+    token = gitee_token()
     if not token:
-        print("ERROR: 请设置 GITEE_TOKEN", file=sys.stderr)
+        print("ERROR: GITEE_TOKEN 为空，且本机凭据库无 gitee.com 令牌", file=sys.stderr)
         return 2
     if not os.path.isfile(args.apk):
         print(f"ERROR: APK 不存在 {args.apk}", file=sys.stderr)

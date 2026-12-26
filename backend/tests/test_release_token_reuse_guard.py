@@ -5,7 +5,8 @@
 背景：v247 及更早公开 APK 的 dex 含有效 GitHub（repo/workflow）与 Gitee（写）token。
 拍板方案 B：Gitee 公开只读镜像 + GitHub 公开只读；读全匿名，写操作仅用用户本机录入的 fine-grained PAT。
 本守卫锁死：release_local/publish_gitee/verify_release/cleanup 不得再有 token_from_apk / tokens_from_last_apk；
-Gradle 不得再声明 GITHUB_TOKEN/GITEE_TOKEN BuildConfig；发布写入 token 只来自本机进程环境。
+Gradle 不得再声明 GITHUB_TOKEN/GITEE_TOKEN BuildConfig；发布写入 token 只来自本机进程环境或
+Windows 凭据库（A348，经 git credential 读取），绝不来自 APK。
 含故障注入证明非假绿。
 """
 from pathlib import Path
@@ -57,16 +58,23 @@ def test_release_local_gradle_cmdline_has_no_token_props():
     assert "props=tokens" not in REL and 'props={}' not in REL
 
 
-def test_publish_and_verify_use_env_only():
+def test_publish_and_verify_use_local_credentials_only():
+    """A348：env 优先，否则从本机 Windows 凭据库取；仍禁止 APK 提取与打印令牌。"""
     assert "def _gitee_env() -> dict | None:" in REL
     fn = REL[REL.index("def _gitee_env("):REL.index("def publish_and_deliver(")]
-    assert 'os.environ.get("GITEE_TOKEN"' in fn and '"GITEE_TOKEN"' in fn
+    assert "tok = gitee_token()" in fn and '"GITEE_TOKEN"' in fn
+    assert "os.environ.get(" not in fn, "_gitee_env 不得绕过公共凭据层"
     assert "print" not in fn, "_gitee_env 内禁止 print token"
-    assert 'if not os.environ.get("GITEE_TOKEN", "").strip():' in REL, "发布前必须检查环境凭据"
+    assert 'if not gitee_token():' in REL, "发布前必须检查 Gitee 凭据"
+    assert 'if not github_token():' in REL, "发布前必须检查 GitHub 凭据"
+    assert "def _github_env() -> dict:" in REL and 'env["GH_TOKEN"] = tok' in REL
+    assert "env=gh_env" in REL, "gh 子进程必须收到会话内凭据，不能依赖已撤销的 OAuth"
     assert "token_from_apk" not in PUB and "tok = gitee_token()" in PUB
     assert 'raise RuntimeError("GITEE_TOKEN 为空' in PUB
     assert "token_from_apk" not in VER and "gt = gitee_token()" in VER
-    assert 'os.environ.get("GITEE_TOKEN"' in COMMON, "_common.gitee_token 只读环境变量"
+    assert 'os.environ.get("GITEE_TOKEN"' in COMMON, "_common.gitee_token 必须环境变量优先"
+    assert 'return _git_credential_password("gitee.com")' in COMMON, "Gitee 缺少本机凭据库回退"
+    assert 'value = _git_credential_password("github.com", root)' in COMMON, "GitHub 缺少本机凭据库回退"
 
 
 def test_app_runtime_never_reads_build_time_tokens():

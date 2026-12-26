@@ -51,9 +51,9 @@ JDK = TOOLCHAIN / "jdk-17.0.21.1+2"
 SDK = TOOLCHAIN / "android" / "sdk"
 
 sys.path.insert(0, str(TOOLS))
-from _common import GITHUB_API, DEFAULT_REPO, github_token, gh_headers, APK_ASSET_NAME  # noqa: E402
+from _common import GITHUB_API, DEFAULT_REPO, github_token, gitee_token, gh_headers, APK_ASSET_NAME  # noqa: E402
 # A343：APK 内零凭据。出包绝不再从旧 APK 解析凭据，也不向 Gradle 注入任何 *Token 属性。
-# Gitee 发布写入所需的 GITEE_TOKEN 只从当前进程环境读取（用户本机/Secret），不进构建命令行、不进日志。
+# A348：发布凭据只从当前进程环境或本机 Windows 凭据库读取，不进构建命令行、不进 APK/仓库/日志。
 
 
 class Timer:
@@ -154,6 +154,16 @@ def verify_apk(apk: Path, manifest: dict) -> None:
     print("[local-release] APK 校验通过：%d 条目，%d bytes，sha=%s" % (n, len(data), sha[:12]))
 
 
+def _github_env() -> dict:
+    """A348：为 gh CLI 子进程注入本机 GitHub 发布令牌；优先已有环境变量，否则读本机凭据库。
+    仅存在于子进程 env，不写 shell 配置/仓库/APK/日志，也不放进命令行。"""
+    env = os.environ.copy()
+    tok = github_token()
+    if tok:
+        env["GH_TOKEN"] = tok
+    return env
+
+
 def upload_github_release(apk: Path, notes: str, expect_sha: str = "") -> int:
     """本地上传 APK 到 GitHub Release asset（CI 原来用 gh CLI，本地同款）。
 
@@ -174,7 +184,8 @@ def upload_github_release(apk: Path, notes: str, expect_sha: str = "") -> int:
     print("\n" + "=" * 64, flush=True)
     print("[local-release] 上传 GitHub Release asset", flush=True)
     print("$ " + " ".join(str(x) for x in cmd), flush=True)
-    rc = subprocess.run(cmd, cwd=str(ROOT)).returncode
+    gh_env = _github_env()
+    rc = subprocess.run(cmd, cwd=str(ROOT), env=gh_env).returncode
     print("[local-release] 上传 GitHub asset %s 耗时 %.1fs" % ("OK" if rc == 0 else "FAIL",
                                                               time.time() - t), flush=True)
     if rc:
@@ -184,7 +195,7 @@ def upload_github_release(apk: Path, notes: str, expect_sha: str = "") -> int:
         q = subprocess.run(
             [str(gh_cli), "api", "repos/%s/releases/latest" % DEFAULT_REPO,
              "--jq", '.assets[] | select(.name=="haodong.apk") | .digest'],
-            cwd=str(ROOT), capture_output=True, text=True)
+            cwd=str(ROOT), capture_output=True, text=True, env=gh_env)
         got = (q.stdout or "").strip().replace("sha256:", "").lower()
         if got == expect_sha.lower():
             print("[local-release] GitHub asset 读回 sha 一致：%s" % got[:12], flush=True)
@@ -290,8 +301,8 @@ def build_apk(timer: Timer) -> Path:
 
 
 def _gitee_env() -> dict | None:
-    """Gitee 发布写入 token 只从当前进程环境读，经子进程 env 传递，不进 APK/命令行/日志。"""
-    tok = os.environ.get("GITEE_TOKEN", "").strip()
+    """A348：Gitee 发布令牌从当前环境或本机凭据库读，经子进程 env 传递，不进 APK/命令行/日志。"""
+    tok = gitee_token()
     return {"GITEE_TOKEN": tok} if tok else None
 
 
@@ -301,8 +312,10 @@ def publish_and_deliver(timer: Timer, apk: Path, notes: str, dry: bool, files: l
     if dry:
         print("[dry-run] 跳过：回填清单/推送/双源发布/核验/交付", flush=True)
         return 0
-    if not os.environ.get("GITEE_TOKEN", "").strip():
-        raise RuntimeError("GITEE_TOKEN 未设置：发布写入只读本机环境变量，APK 内不再带 token")
+    if not github_token():
+        raise RuntimeError("GitHub 发布令牌为空：请配置环境变量或本机凭据库 github.com（绝不写入 APK/仓库）")
+    if not gitee_token():
+        raise RuntimeError("GITEE_TOKEN 为空：环境变量及本机凭据库 gitee.com 均无令牌（绝不写入 APK/仓库）")
 
     # 1) 清单回填（本地 APK 为权威）。新清单只在 GitHub/Gitee 资产都就绪后才推云，
     #    否则任一下载源失败时，云端清单会指向不存在/未就绪的 APK。

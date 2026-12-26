@@ -31,7 +31,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     tok = gitee_token()
     if not tok:
-        raise RuntimeError("GITEE_TOKEN 为空：清理写入只从本机环境读取")
+        raise RuntimeError("GITEE_TOKEN 为空：请配置环境变量或本机凭据库 gitee.com 发布令牌")
     rels = sorted(list_releases(tok), key=tag_num)
     stale = rels[:-a.keep] if a.keep > 0 else rels
     log("releases=%d keep=%d 待清理=%d" % (len(rels), min(a.keep, len(rels)), len(stale)))

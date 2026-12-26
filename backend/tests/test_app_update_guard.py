@@ -109,7 +109,9 @@ def test_ci_injects_token_but_skips_domestic_gitee_upload():
     assert "境内补推" in wf, "CI 必须注释说明 Gitee 源改境内补推，防未来误加回境外步骤"
     push_script = (ROOT / "tools" / "push_gitee.py").read_text(encoding="utf-8")
     assert "haodong-apk" in push_script and "attach_files" in push_script
-    assert "os.environ.get(\"GITEE_TOKEN\"" in push_script, "脚本 token 只读环境变量"
+    assert "from _common import gitee_token" in push_script and "token = gitee_token()" in push_script, \
+        "A348：补推脚本必须经公共层读取 env 优先/本机凭据库回退的令牌"
+    assert "os.environ.get(\"GITEE_TOKEN\"" not in push_script, "不得绕过公共凭据层直读 env"
     assert "sha256" in push_script, "脚本必须校验 APK 哈希"
     assert 'name = "haodong.apk"' in push_script, \
         "2026-11-28 事故：上传文件名必须恒为 haodong.apk，否则 APP 精确匹配 MISS 静默回退慢源"

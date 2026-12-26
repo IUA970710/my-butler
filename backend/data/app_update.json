@@ -2,7 +2,7 @@
   "versionCode": 250,
   "versionName": "0.5.29",
   "asset": "haodong.apk",
-  "sha256": "c666ea3689981a1d615ffea64ef49e3fd4dd08b9af6aabcf78554b6ce9a15d38",
+  "sha256": "01b2aea1e9d15736b617eb8b484fc2becfc3750ac25d832dacef7a0081a0c847",
   "size": 45894217,
   "notes": "A346：修复云端通知后台延迟——精确闹钟/前台服务直接投递，绕过被系统冻结的 WorkManager 单点；A347：修复天气 UV 舍入边界与守卫精度口径；v250/0.5.29 双源发布。"
 }

@@ -1,8 +1,8 @@
 {
-  "versionCode": 250,
-  "versionName": "0.5.29",
+  "versionCode": 251,
+  "versionName": "0.5.30",
   "asset": "haodong.apk",
-  "sha256": "c666ea3689981a1d615ffea64ef49e3fd4dd08b9af6aabcf78554b6ce9a15d38",
+  "sha256": "d60a75e5a05d6dd426ca9bea4c6f950fbe9a6d1be597dcb4661679d52c1b530f",
   "size": 45894217,
-  "notes": "A346：修复云端通知后台延迟——精确闹钟/前台服务直接投递，绕过被系统冻结的 WorkManager 单点；A347：修复天气 UV 舍入边界与守卫精度口径；v250/0.5.29 双源发布。"
+  "notes": "v251: 云端已消费/恢复告警不再进首页与本地镜像；手机APP控制云端任务凭据恢复配套"
 }

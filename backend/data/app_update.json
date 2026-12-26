@@ -1,8 +1,8 @@
 {
-  "versionCode": 251,
-  "versionName": "0.5.30",
+  "versionCode": 252,
+  "versionName": "0.5.31",
   "asset": "haodong.apk",
-  "sha256": "d60a75e5a05d6dd426ca9bea4c6f950fbe9a6d1be597dcb4661679d52c1b530f",
+  "sha256": "a550e3244feee0c26ea1c5adeeaf8a4db01fa50795be9c30c496fe91bddd92bf",
   "size": 45894217,
-  "notes": "v251: 云端已消费/恢复告警不再进首页与本地镜像；手机APP控制云端任务凭据恢复配套"
+  "notes": "v252/0.5.31: A350 半张手单帧就位误触根治（OPEN_MIN_PALM+2帧就位+220ms）+ v251 consumed 告警过滤"
 }

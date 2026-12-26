@@ -207,15 +207,16 @@ def upload_github_release(apk: Path, notes: str, expect_sha: str = "") -> int:
 
 
 def dispatch_cloud_audit() -> int:
-    """云端 CI 只 dispatch 不 poll：后台跑同一套 workflow 做交叉审计。"""
+    """A349：只 dispatch 不 poll；仅派发纯测试 regression.yml，绝不派发会重构并发布 APK/回填清单的构建工作流。"""
     tok = github_token()
     if not tok:
         print("[local-release] WARN 无 token，跳过云端审计 dispatch（不影响交付）")
         return 0
     op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    # A349：只派发纯测试回归；旧实现误把会发布的构建 workflow 当审计，曾在 v250 覆盖权威资产。
     body = json.dumps({"ref": "master"}).encode("utf-8")
     req = urllib.request.Request(
-        "%s/repos/%s/actions/workflows/build-apk.yml/dispatches" % (GITHUB_API, DEFAULT_REPO),
+        "%s/repos/%s/actions/workflows/regression.yml/dispatches" % (GITHUB_API, DEFAULT_REPO),
         data=body, headers=gh_headers(tok, "local-release"), method="POST")
     try:
         with op.open(req, timeout=20) as resp:

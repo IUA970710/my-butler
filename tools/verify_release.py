@@ -11,15 +11,17 @@
 要点：
   - 期望值默认从 GitHub 云端 backend/data/app_update.json 读——本地那份 A24 故意不推，
     可能滞后（v20），不能当权威；
-  - Gitee 只读 API 不返回 sha/size（历史踩坑），核验 tag + asset 存在 + name 正确；
+  - Gitee API 不返回内容哈希；A349 起必须实际下载附件流式实算 SHA-256 并比 size，禁止只查 tag/name 造成双源分叉假绿；
   - GitHub asset 的 digest 字段兼容 sha256:/原始 hex 两种格式；
   - token：GitHub 走 env/本机凭据库；Gitee 走 env/本机 Windows 凭据库（A343/A348：绝不再从交付 APK 解析）。
 """
 import argparse
 import base64
+import hashlib
 import json
 import os
 import sys
+import time
 import urllib.request
 
 from _common import (GITHUB_API, DEFAULT_REPO, APK_ASSET_NAME,
@@ -34,6 +36,29 @@ def gh_get(path, tok, op):
                                  headers=gh_headers(tok, "haodong-verify"))
     with op.open(req, timeout=20) as r:
         return json.load(r)
+
+
+def artifact_matches(downloaded_bytes, downloaded_sha, expected_bytes, expected_sha):
+    """A349：双源交付同一字节流：下载实算字节数 + SHA-256 均逐字匹配才算 OK。"""
+    return (downloaded_bytes == expected_bytes
+            and downloaded_sha.lower() == expected_sha.lower())
+
+
+def download_sha256(url, timeout=180):
+    """A349：真实下载公开附件并流式实算 SHA-256，返回 (bytes, sha256_hex, seconds)。
+    Gitee API 无内容哈希，只查 tag/name/size 曾在 v250 放过双源分叉假绿。"""
+    h = hashlib.sha256()
+    total = 0
+    t0 = time.time()
+    req = urllib.request.Request(url, headers={"User-Agent": "haodong-verify", "Accept": "*/*"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        while True:
+            chunk = resp.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            h.update(chunk)
+    return total, h.hexdigest(), time.time() - t0
 
 
 def main(argv=None):
@@ -106,9 +131,20 @@ def main(argv=None):
         if isinstance(atts, list):
             gasset = next((x for x in atts if x.get("name") == APK_ASSET_NAME), None)
     g_ok = bool(grel and gasset)
-    log("GITEE tag=%s asset=%s -> %s" % (
-        grel["tag_name"] if grel else "?", gasset.get("name") if gasset else "?",
-        "OK" if g_ok else "FAIL"))
+    if g_ok and gasset.get("browser_download_url"):
+        try:
+            nbytes, actual_sha, secs = download_sha256(gasset["browser_download_url"])
+            g_ok = artifact_matches(nbytes, actual_sha, size, sha)
+            log("GITEE tag=%s asset=%s bytes=%d sha=%s -> %s（实下载实算 %.1fs，期望 bytes=%d sha=%s）" % (
+                grel["tag_name"], gasset.get("name"), nbytes, actual_sha, "OK" if g_ok else "FAIL",
+                secs, size, sha.lower()))
+        except Exception as e:
+            g_ok = False
+            log("GITEE tag=%s asset=%s -> FAIL（附件下载/实算失败：%s）" % (
+                grel["tag_name"] if grel else "?", gasset.get("name") if gasset else "?", str(e)[:140]))
+    else:
+        log("GITEE tag=%s asset=%s -> FAIL（缺 release/附件/下载 URL）" % (
+            grel["tag_name"] if grel else "?", gasset.get("name") if gasset else "?"))
     ok = ok and g_ok
 
     # 3. A51 云端实读门禁：双源 APK 对齐 ≠ 源码/配置已上云。

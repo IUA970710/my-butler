@@ -183,8 +183,86 @@ def quote_audit_line(quote_counts, shown):
         return ''
 
 
-def body_html(cfg, rows, status, gap_note, dyn_note='', quote_counts=None):
+# A351（2026-12-26 用户拍板重点盯价）：2027-01-12 深圳→哈尔滨 龙江航空，
+# 含税跌破 ¥1000 时在机票监控页顶部给醒目专项提醒。
+WATCH_DATE = '2027-01-12'
+WATCH_AIRLINE = 'LT'
+WATCH_PRICE_BELOW = 1000
+
+
+def watch_alert_from_offers(cfg, offers=None, rows=None):
+    """从本轮原始报价精确盯 LT 2027-01-12 含税是否跌破 ¥1000。
+
+    必须基于原始 offers（按日期择优后的 rows 可能只留当日最低航司，会漏掉
+    龙江不是当日最低但自身已跌破 ¥1000 的情况）。含税口径与 pricing.budget
+    一致（票面价 + 单段机建燃油），绝不另造税费算法。
+    """
+    if IS_RETURN or str((cfg.get('route') or {}).get('to') or '') != 'HRB':
+        return None
+    fee = int(pricing.budget(cfg)['fee'])
+    best = None
+    for o in (offers or []):
+        if str(o.get('date') or '') != WATCH_DATE or str(o.get('airline') or '') != WATCH_AIRLINE:
+            continue
+        try:
+            fare = int(round(float(o.get('price'))))
+        except (TypeError, ValueError):
+            continue
+        total = fare + fee
+        if total >= WATCH_PRICE_BELOW:
+            continue
+        if best is None or total < best['total']:
+            best = {'date': WATCH_DATE, 'airline': WATCH_AIRLINE, 'fare': fare,
+                    'total': total, 'fee': fee,
+                    'flight_no': str(o.get('flight_no') or '').strip(),
+                    'dep_time': str(o.get('dep_time') or '').strip(),
+                    'source': str(o.get('source') or '')}
+    if best is not None:
+        return best
+    # 仅传 rows 的兼容路径（老调用/单测）：rows 的 total 已是权威含税价。
+    for r in (rows or []):
+        if (str(r.get('date') or '') == WATCH_DATE
+                and str(r.get('airline') or '') == WATCH_AIRLINE
+                and int(r.get('total') or 0) < WATCH_PRICE_BELOW):
+            return {'date': WATCH_DATE, 'airline': WATCH_AIRLINE,
+                    'fare': int(r.get('fare') or 0), 'total': int(r['total']),
+                    'fee': int(r.get('fee') or 0),
+                    'flight_no': str(r.get('flight_no') or '').strip(),
+                    'dep_time': str(r.get('dep_time') or '').strip(),
+                    'source': str(r.get('source') or '')}
+    return None
+
+
+def watch_alert_html(cfg, watch_hit):
+    """跌破目标价时的前端醒目专项提醒横幅（A4：inline style + table，禁 <style>/grid）。"""
+    if not watch_hit:
+        return ''
+    import airlines as AL
+    name, site, _ = AL.info(watch_hit.get('airline'))
+    flight = (' · ' + watch_hit['flight_no']) if watch_hit.get('flight_no') else ''
+    dep = (' · ' + watch_hit['dep_time']) if watch_hit.get('dep_time') else ''
+    link = ('<a href="%s" style="color:#fff;text-decoration:underline;font-weight:700">' % site +
+            '去%s官网复核下单 ›</a>' % name) if site else ''
+    return (
+        '<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" '
+        'style="border-collapse:separate;border-spacing:0 0;margin:0 0 14px;'
+        'background:#c0392b;border:2px solid #f1c40f;border-radius:10px;overflow:hidden">'
+        '<tr><td style="padding:14px 16px;color:#fff;font-family:-apple-system,'
+        'BlinkMacSystemFont,Microsoft YaHei,sans-serif;line-height:1.7">'
+        '<div style="font-size:16px;font-weight:800;letter-spacing:.5px">'
+        '★ 专项盯价命中 · 龙江航空跌破 ¥%d ★</div>'
+        '<div style="font-size:14px;margin-top:6px">%s <b>%s</b> 出发含税 '
+        '<b style="font-size:20px">¥%d</b>（票面 ¥%d + 机建燃油 ¥%d）%s%s</div>'
+        '<div style="font-size:12px;opacity:.95;margin-top:6px">'
+        '已达到你设定的重点盯价目标（&lt;¥%d），建议尽快核对余票下单。%s</div>'
+        '</td></tr></table>'
+    ) % (WATCH_PRICE_BELOW, WATCH_DATE, name, watch_hit['total'], watch_hit['fare'],
+         watch_hit['fee'], flight, dep, WATCH_PRICE_BELOW, link)
+
+
+def body_html(cfg, rows, status, gap_note, dyn_note='', quote_counts=None, watch_hit=None):
     """手机优先的邮件正文：单列卡片，每张卡片自带航司与购票入口。"""
+
     import airlines as AL
     import mail_layout as ML
 
@@ -211,6 +289,9 @@ def body_html(cfg, rows, status, gap_note, dyn_note='', quote_counts=None):
         '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,'
         'Microsoft YaHei,sans-serif;color:#202124;max-width:640px;'
         'background:#f4f6fa;padding:14px;-webkit-text-size-adjust:100%">'
+
+        # A351：用户专项盯价命中置顶，优先于渠道降级横幅。
+        + watch_alert_html(cfg, watch_hit)
 
         # A50：渠道降级必须显式可见，禁止只剩单源还让用户以为三家都在盯。
         + channel_health_html(cfg, status)

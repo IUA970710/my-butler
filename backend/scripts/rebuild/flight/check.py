@@ -201,7 +201,7 @@ def log(msg):
     print('[%s] %s' % (datetime.datetime.now().strftime('%m-%d %H:%M:%S'), msg), flush=True)
 
 
-def export_app_report(cfg, rows, status, gap_note, dyn_note, note='', quote_counts=None):
+def export_app_report(cfg, rows, status, gap_note, dyn_note, note='', quote_counts=None, offers=None):
     """把本轮全部报价渲染成自包含 HTML，供 APP WebView 直接查看。
 
     quote_counts（A123）：本轮报价计数 {'total','target','other'}，只用于报告自解释
@@ -223,7 +223,8 @@ def export_app_report(cfg, rows, status, gap_note, dyn_note, note='', quote_coun
         # 本地跑（本机 GMT+8）与云端必须统一同一时区口径。
         stamp = datetime.datetime.now(CST).strftime('%Y-%m-%d %H:%M')
         if rows:
-            content = body_html(cfg, rows, status, gap_note or note, dyn_note, quote_counts)
+            watch_hit = watch_alert_from_offers(cfg, offers=offers, rows=rows)
+            content = body_html(cfg, rows, status, gap_note or note, dyn_note, quote_counts, watch_hit)
         else:
             content = channel_health_html(cfg, status) + (
                 '<div style="font:14px/1.7 -apple-system,sans-serif;color:#555;padding:16px">'
@@ -478,6 +479,8 @@ from report_html import (                           # noqa: E402
     OFFLINE_MARKERS, channel_offline, channel_health, channel_health_html,
     _opportunity_html, body_html, budget_alert_html, leg_of, light_rows,
     esc_air, scope_line, maybe_budget_alert,
+    WATCH_DATE, WATCH_AIRLINE, WATCH_PRICE_BELOW,
+    watch_alert_from_offers, watch_alert_html,
 )
 
 
@@ -646,7 +649,7 @@ def main(argv):
         log('报告机会评分失败（不影响主流程）：%s' % str(e)[-120:])
 
     # 先落盘 APP 报告，再走发信流程；发信失败也不影响 APP 查看。
-    export_app_report(cfg, rows, status, gap_note, dyn_note, quote_counts=quote_counts)
+    export_app_report(cfg, rows, status, gap_note, dyn_note, quote_counts=quote_counts, offers=offers)
 
     st['learn'].update({'anchor': anchor, 'week': pricing.week_index(st),
                         'ratio': round(pricing.ratio_of(cfg, pricing.week_index(st), 999), 3),

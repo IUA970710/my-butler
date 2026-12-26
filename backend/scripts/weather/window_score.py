@@ -564,7 +564,11 @@ def ride_thermal(temp, feel, wind):
 def build_advice(pts):
     day_rh = avg_range(pts, 7, 19, 2)
     day_pop = avg_range(pts, 7, 19, 4)
-    uv_max = max([p[3] for p in pts if p[3] is not None] or [0])
+    # A347（2026-12-26 v250 发布门禁实测）：先量化到报告/计划展示的 1 位小数，
+    # 再用同一个 uv_max 做阴天否决。旧逻辑用原始 float 判 <2.0，计划再 round(…,1)：
+    # 原始 1.96 会落盘成 2.0 却仍判 overcast=True，计划层守卫与用户看到的摘要自相矛盾。
+    raw_uv_max = max([p[3] for p in pts if p[3] is not None] or [0])
+    uv_max = round(raw_uv_max, 1)
     rh_noon = avg_range(pts, 11, 16, 2)
     codes = [p[5] for p in pts if 10 <= p[0] <= 15 and p[5] is not None]
     sunny = any(c in SUNNY_CODES for c in codes)

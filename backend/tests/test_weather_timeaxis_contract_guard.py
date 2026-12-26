@@ -266,11 +266,19 @@ def _artifact_conflict(html, plan=None):
     import re
     conflict = False
     if "全天阴天，无直射日照" in html:
-        i = html.find("紫外线指数")
-        seg = html[i:html.find("</table>", i)] if i >= 0 else ""
-        vals = [float(x) for x in re.findall(r'text-align:center;">([0-9.]+)</div>', seg)]
-        # 柱状图 6..22 时，索引 4..9 = 10..15 点（晾晒阴天判定窗口）
-        conflict = any(v >= 2.0 for v in vals[4:10])
+        # A347：柱状图按 A81 四舍五入显示整数，1.5~1.99 会显示成 2；把展示值
+        # 当作精确 UV 会把真实 uv_max=1.9 的真阴天误判成 A314 冲突。优先读
+        # 摘要区的 1 位小数真值（与计划/判定同精度）；旧产物无摘要才退回柱值，
+        # 且整数 2 不能证明原始值 >=2.0，只有 >=3 才是确定冲突。
+        m = re.search(r'紫外线<br><b[^>]*>([0-9.]+)</b>', html)
+        if m:
+            conflict = float(m.group(1)) >= 2.0
+        else:
+            i = html.find("紫外线指数")
+            seg = html[i:html.find("</table>", i)] if i >= 0 else ""
+            vals = [float(x) for x in re.findall(r'text-align:center;">([0-9.]+)</div>', seg)]
+            # 柱状图 6..22 时，索引 4..9 = 10..15 点（晾晒阴天判定窗口）
+            conflict = any(v >= 3.0 for v in vals[4:10])
     dry = (plan or {}).get("dry") or {}
     if dry.get("overcast") and (dry.get("uv_max") or 0) >= 2.0:
         conflict = True
@@ -285,11 +293,16 @@ def test_artifact_no_overcast_uv_conflict():
     plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.exists() else None
     assert not _artifact_conflict(html, plan), \
         "产物出现「全天阴天」与 UV>=2 冲突——云端未按 A314 重算（A314 复发）"
-    # 故障注入：把真实 HTML 的晾晒副文案改成事故文案，保留 UV 柱，守卫必须红灯
+    # A347 故障注入：把真实 HTML 的晾晒副文案改成事故文案，同时把摘要区精确 UV
+    # 抬到 2.4（真实 A314 冲突必须同时具备高 UV 真值；仅把 1.9 的柱值舍入成 2 不算）。
     broken = re.sub(r'有日照、湿度[^<]*|云量偏多，日照不足|湿度偏高，不易晾干|白天有降水，容易返潮',
                     '全天阴天，无直射日照', html, count=1)
+    broken = re.sub(r'(紫外线<br><b[^>]*>)([0-9.]+)(</b>)',
+                    lambda m: m.group(1) + "2.4" + m.group(3), broken, count=1)
     assert "全天阴天，无直射日照" in broken and _artifact_conflict(broken), \
         "产物守卫无法拦住 A314 事故样本（假绿）"
+    assert _artifact_conflict(broken, {"dry": {"overcast": True, "uv_max": 2.4}}), \
+        "HTML 精确摘要 >=2.0 与计划冲突未拦住（假绿）"
     assert _artifact_conflict(html, {"dry": {"overcast": True, "uv_max": 5.0}}), \
         "窗口计划阴天 vs UV 冲突未拦住（假绿）"
     assert not _artifact_conflict(html, {"dry": {"overcast": False,
@@ -297,3 +310,45 @@ def test_artifact_no_overcast_uv_conflict():
                                                  "sunny": True,
                                                  "reason": "全天阴天或湿度高"}}), \
         "窗口计划合并文案被误判为冲突"
+
+
+def test_uv_display_precision_boundary_is_consistent():
+    """A347：判定/计划/HTML 摘要共用 1 位小数精度；图表整数四舍五入不得当精确阈值。
+
+    云端 2026-12-26 08:36 产物实况：uv_max=1.9、code 全 3 → 真阴天，
+    柱状图按 A81 把 1.9 显示成 2，旧守卫误报 A314 复发并阻断 v250 发布。
+    """
+    import re
+
+    def pts_with(uv):
+        out = []
+        for hh in range(6, 23):
+            # 10–15 点全阴码，峰值 UV 覆盖到所有时段以独立于窗口
+            out.append([float(hh), 20.0, 60.0, uv, 0.0, 3, 10.0, 12.0, 0, 0.0, 82.0])
+        return out
+
+    # 判定层先量化：1.94→1.9 仍可判真阴天；1.96→2.0 必须否决 overcast。
+    low = ws.build_advice(pts_with(1.94))
+    assert low["uv_max"] == 1.9 and low["overcast"] is True
+    high = ws.build_advice(pts_with(1.96))
+    assert high["uv_max"] == 2.0 and high["overcast"] is False, \
+        "UV 量化后 >=2.0 仍判全天阴天，计划/摘要将出现 2.0 与无日照矛盾"
+    assert ws.build_advice(pts_with(0.0))["overcast"] is True
+
+    # 文案层：真实渲染 1.9 时，摘要写 1.9（不是 2.0），柱状图仍按 A81 显示整数。
+    both = _sample_doc(TODAY, code=3, uv=1.9, pop=0.0, wdir=90.0)
+    aq = {"hourly": {"time": both["hourly"]["time"],
+                     **{v: [82.0] * len(both["hourly"]["time"]) for v in wd.AQ_VARS}}}
+    ride_h, home_h, _ = wd.build_hourly({"bm:ride": both, "g:model_a": both, "aq": aq}, True)
+    html = rh.build_html(TODAY, ride_h, home_h, {"temp": -1.0, "wind": 1.0}, "test")
+    assert "全天阴天，无直射日照" in html, "1.9 的真阴天文案被误否决"
+    assert re.search(r'紫外线<br><b[^>]*>1\.9</b>', html), "HTML 摘要未保留 1 位小数精度"
+    assert not _artifact_conflict(html, {"dry": {"overcast": True, "uv_max": 1.9}}), \
+        "把柱状图四舍五入后的 2 当成 UV>=2.0，误杀真阴天产物"
+    # 对照：同一真实 HTML 只把摘要 UV 抬到 2.0，必须判冲突（不能为绿放宽阈值）。
+    hot = re.sub(r'(紫外线<br><b[^>]*>)([0-9.]+)(</b>)',
+                 lambda m: m.group(1) + "2.0" + m.group(3), html, count=1)
+    assert _artifact_conflict(hot, {"dry": {"overcast": True, "uv_max": 2.0}}), \
+        "摘要 UV=2.0 与全天阴天并存未拦住"
+    assert _artifact_conflict(html, {"dry": {"overcast": True, "uv_max": 2.0}}), \
+        "计划 uv_max=2.0 与全天阴天并存未拦住"

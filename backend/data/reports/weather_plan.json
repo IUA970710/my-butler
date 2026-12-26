@@ -1,32 +1,32 @@
 {
  "date": "2026-12-26",
- "created_at": "2026-12-26T11:26:50+08:00",
+ "created_at": "2026-12-26T13:29:43+08:00",
  "aqi": 107,
  "ride": {
   "ok": false,
   "best": {
-   "start": 14.5,
-   "end": 16.0,
+   "start": 16.0,
+   "end": 17.5,
    "risk": "low",
    "pop": 0.0,
-   "feel": 6.3,
-   "temp": 11.6,
-   "wind": 21.7
+   "feel": 6.6,
+   "temp": 12.0,
+   "wind": 21.9
   },
   "second": {
-   "start": 8.5,
-   "end": 10.0,
+   "start": 13.0,
+   "end": 14.5,
    "risk": "low",
    "pop": 0.0,
-   "feel": 3.4,
-   "temp": 8.7,
-   "wind": 26.2
+   "feel": 6.0,
+   "temp": 11.2,
+   "wind": 23.0
   },
   "thermal": {
-   "effective": 6.3,
+   "effective": 6.6,
    "level": 0,
    "cool_tip": true,
-   "wind_chill": 8.0
+   "wind_chill": 8.6
   },
   "reason": "低温，骑行体感差"
  },
@@ -34,11 +34,11 @@
   "ok": true,
   "windows": [
    {
-    "start": 10,
-    "end": 11
+    "start": 13,
+    "end": 14
    }
   ],
-  "day_rh": 42.2,
+  "day_rh": 42.4,
   "reason": ""
  },
  "dry": {

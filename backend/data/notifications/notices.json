@@ -2056,5 +2056,15 @@
     "level": "warning",
     "created_at": "2026-12-26T13:15:35+08:00",
     "consumed": false
+  },
+  {
+    "id": "20261226132931-9f4ac0f2-custom-mxy6j68l",
+    "decision_id": "20261226132931-9f4ac0f2",
+    "task_id": "custom-mxy6j68l",
+    "title": "天气早报 · 12-26",
+    "body": "今日不宜骑行，详见天气报告窗口建议；通风 13:00-14:00；AQI 107。点通知看天气报告。",
+    "level": "info",
+    "created_at": "2026-12-26T13:29:43+08:00",
+    "consumed": false
   }
 ]

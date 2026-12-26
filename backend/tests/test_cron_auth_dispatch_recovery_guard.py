@@ -133,12 +133,36 @@ def test_check_emits_recovery_while_keeping_alert_and_action_none():
         first = cw.check(now=now, local=False, cronjobs=failed_job, cronjob_checked=True)
         assert first["needs_alert"] is True and first["action"] == "none"
         assert [x["task_id"] for x in first["cronjob_recovery"]] == ["weather_daily"]
-        # 补跑成功落盘后，同样仍为 last_failed 的巡检不再重复派发。
+        # 补跑成功落盘后，同样仍为 last_failed 的巡检既不重复派发，也不再反复告警。
         rows.append({"status": "ok", "finished_at": "2026-12-26T13:29:43+08:00"})
         second = cw.check(now=now, local=False, cronjobs=failed_job, cronjob_checked=True)
-        assert second["needs_alert"] is True and second["cronjob_recovery"] == []
+        assert second["needs_alert"] is False and second["cronjob_recovery"] == []
+        assert second["cronjob_health"]["status"] == "ok"
+        assert second["cronjob_health"]["suppressed_recovered_failures"] == 1
     finally:
         cw._load_tasks, cw._read_jsonl, cw._stale_reports = real_tasks, real_rows, real_stale
+
+
+def test_stale_alert_suppression_never_swallows_missing_or_disabled():
+    cw = _load("cloud_watchdog_stale_alert_probe", "tools/cloud_watchdog.py")
+    now = _now_after_incident()
+    tasks = [{"id": "weather_daily", "cron": "30 12 * * *", "enabled": True},
+             {"id": "etf_daily", "cron": "30 8 * * *", "enabled": True},
+             {"id": "evening", "cron": "0 16 * * *", "enabled": True},
+             {"id": "off", "cron": "0 16 * * *", "enabled": False}]
+    last_ok = {"weather_daily": datetime(2026, 12, 26, 13, 29, 43, tzinfo=CST),
+               "etf_daily": datetime(2026, 12, 26, 8, 30, 55, tzinfo=CST),
+               "evening": datetime(2026, 12, 25, 16, 1, tzinfo=CST)}
+    # 已恢复任务的 last_failed 可以抑制，但 missing / disabled 必须继续告警。
+    health = cw.check_cronjob_health(
+        [{"title": "butler-1230", "enabled": True, "lastStatus": 4},
+         {"title": "butler-0830", "enabled": False, "lastStatus": 1}], tasks)
+    out = cw.suppress_recovered_failures(health, tasks, last_ok, now)
+    assert {p["reason"] for p in out["problems"]} == {"disabled", "missing"}, out
+    assert out["suppressed_recovered_failures"] == 1
+    # 无成功记录时必须 fail-closed，不能把从未成功过的任务当「已恢复」。
+    out2 = cw.suppress_recovered_failures(health, tasks, {}, now)
+    assert {p["reason"] for p in out2["problems"]} == {"last_failed", "disabled", "missing"}, out2
 
 
 def test_watchdog_workflow_wires_recovery_dispatch():

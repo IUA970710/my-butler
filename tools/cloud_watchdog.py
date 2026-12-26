@@ -277,6 +277,37 @@ def check_cronjob_health(jobs: list[dict], tasks: list[dict]) -> dict:
             "problems": problems, "status": "error" if problems else "ok"}
 
 
+def suppress_recovered_failures(health: dict, tasks: list[dict],
+                                last_success: dict[str, datetime],
+                                now: datetime) -> dict:
+    """已由补跑/准点成功覆盖的陈旧 last_failed 不再每两小时重复告警。
+
+    cron-job.org 的 lastStatus 只在自身下一次触发时才刷新；补跑成功后它仍
+    停在 4，旧逻辑会一直写「云端定时触发器异常」，直到该槽下一次准点触发。
+    missing / disabled 不受影响，仍始终告警。
+    """
+    if not health or not health.get("problems"):
+        return health
+    problems = []
+    for p in health["problems"]:
+        if p.get("reason") != "last_failed":
+            problems.append(p)
+            continue
+        title = str(p.get("title") or "")
+        matched = [t for t in tasks
+                   if (info := _cronjob_title_slot(t)) is not None and info[0] == title]
+        if not matched or any(str(t.get("id") or "") not in last_success for t in matched):
+            problems.append(p)
+            continue
+        if cronjob_recovery_plan(matched, [p], last_success, now):
+            problems.append(p)
+    out = dict(health)
+    out["problems"] = problems
+    out["status"] = "error" if problems else "ok"
+    out["suppressed_recovered_failures"] = len(health["problems"]) - len(problems)
+    return out
+
+
 def check(now: datetime | None = None, local: bool = False,
           reports: list[dict] | None = None,
           cronjobs: list[dict] | None = None,
@@ -318,7 +349,10 @@ def check(now: datetime | None = None, local: bool = False,
     cj = None
     if cronjob_checked:
         cj = check_cronjob_health(cronjobs or [], tasks)
-    recovery = cronjob_recovery_plan(tasks, (cj or {}).get("problems") or [], last_ok, now) if cj else []
+        recovery = cronjob_recovery_plan(tasks, cj.get("problems") or [], last_ok, now)
+        cj = suppress_recovered_failures(cj, tasks, last_ok, now)
+    else:
+        recovery = []
     return {
         "checked_at": now.isoformat(),
         "mode": "local" if local else "api",

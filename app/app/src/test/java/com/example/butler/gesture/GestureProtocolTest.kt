@@ -54,7 +54,9 @@ class GestureProtocolTest {
         var captures = 0
         var sends = 0
         repeat(20) {
-            assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, t)) // 单帧张手就位
+            assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, t)) // 连续两帧有效张手才就位
+            t += 33L
+            assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, t))
             t += 33L
             assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, t))
             t += 150L
@@ -129,8 +131,8 @@ class GestureProtocolTest {
         // 真机过渡态：食指未完全收拢，其余三指已握拳
         assertEquals(Gesture.FIST, GestureRule.classify(landmarksByRatios(listOf(1.209f, 0.711f, 0.708f, 0.704f))))
         assertEquals(Gesture.FIST, GestureRule.classify(landmarksByRatios(listOf(0.83f, 0.75f, 0.73f, 1.25f))))
-        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(landmarksByRatios(listOf(1.93f, 2.02f, 2.02f, 1.95f))))
-        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(landmarksByRatios(listOf(1.93f, 2.02f, 1.50f, 1.33f))))
+        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(landmarksByRatiosAndPalm(listOf(1.93f, 2.02f, 2.02f, 1.95f), 0.30f)))
+        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(landmarksByRatiosAndPalm(listOf(1.93f, 2.02f, 1.50f, 1.33f), 0.30f)))
         // 滞回：任何一指越过硬边界即判 NONE，避免半张手误触
         assertEquals(Gesture.NONE, GestureRule.classify(landmarksByRatios(listOf(1.50f, 1.46f, 1.44f, 1.20f))))
         assertEquals(Gesture.NONE, GestureRule.classify(landmarksByRatios(listOf(0.85f, 0.90f, 1.25f, 1.31f))))
@@ -187,7 +189,7 @@ class GestureProtocolTest {
         // 真机 OPEN 下限 1.33，对齐 GrabDrop >1.3 且硬边界 1.22
         assertEquals(1.30f, GestureRule.OPEN_MIN_RATIO)
         assertEquals(1.22f, GestureRule.OPEN_HARD_MIN_RATIO)
-        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(landmarksByRatios(listOf(1.33f, 1.35f, 1.31f, 1.40f))))
+        assertEquals(Gesture.OPEN_PALM, GestureRule.classify(landmarksByRatiosAndPalm(listOf(1.33f, 1.35f, 1.31f, 1.40f), 0.30f)))
         assertEquals(Gesture.NONE, GestureRule.classify(landmarksByRatios(listOf(1.25f, 1.30f, 1.35f, 1.28f))))
         assertEquals(Gesture.NONE, GestureRule.classify(landmarksByRatios(listOf(1.23f, 1.21f, 1.40f, 1.42f))))
     }
@@ -202,7 +204,7 @@ class GestureProtocolTest {
         assertFalse(GestureRule.handScale(fist).tooClose)
         assertEquals(Gesture.FIST, GestureRule.classify(fist))
 
-        val open = landmarksByRatios(listOf(1.855f, 1.900f, 1.907f, 1.868f)).toMutableList()
+        val open = landmarksByRatiosAndPalm(listOf(1.855f, 1.900f, 1.907f, 1.868f), 0.30f).toMutableList()
         open[1] = -0.034f to 0.30f
         assertFalse(GestureRule.handScale(open).tooClose)
         assertEquals(Gesture.OPEN_PALM, GestureRule.classify(open))
@@ -245,6 +247,7 @@ class GestureProtocolTest {
     fun sendDoesNotBlockCaptureWithin200Ms() {
         val sm = GestureStateMachine()
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 0L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 33L))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 100L))
         assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 250L))
         // CAPTURE 后 >=250ms 张手立即解锁并触发 SEND
@@ -324,11 +327,12 @@ class GestureProtocolTest {
     }
 
     @Test
-    fun singleOpenPalmFrameArmsBeforeFistCanCapture() {
+    fun twoOpenPalmFramesArmBeforeFistCanCapture() {
         val sm = GestureStateMachine()
-        // v245：OPEN_PALM 30 段中 76.7% 为单帧，单帧真实张手即完成就位
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 0L))
-        assertTrue(sm.debugState(0L).contains("armed=true"))
+        assertFalse(sm.debugState(0L).contains("armed=true"))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 33L))
+        assertTrue(sm.debugState(33L).contains("armed=true"))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 100L))
         assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 250L))
         assertFalse(sm.debugState(250L).contains("armed=true"))
@@ -352,23 +356,15 @@ class GestureProtocolTest {
     }
 
     @Test
-    fun armedSurvives400MsNoneJitterAndExpiresAt600Ms() {
+    fun armedExpiresAfter220MsNone() {
         val sm = GestureStateMachine()
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 0L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 33L))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 100L))
-        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 350L))
-        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 500L))
-        assertTrue(sm.debugState(500L).contains("armed=true"))
-        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 600L))
-        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 750L))
-
-        val sm2 = GestureStateMachine()
-        assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.OPEN_PALM, 0L))
-        assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.NONE, 100L))
-        assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.NONE, 700L))
-        assertFalse(sm2.debugState(700L).contains("armed=true"))
-        assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 800L))
-        assertEquals(GestureEvent.NONE, sm2.onFrame(Gesture.FIST, 950L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 330L))
+        assertFalse(sm.debugState(330L).contains("armed=true"))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 400L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 550L))
     }
 
     @Test
@@ -400,10 +396,100 @@ class GestureProtocolTest {
         arm(sm)
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 100L))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 350L))
-        assertTrue(sm.debugState(350L).contains("armed=true"))
+        assertFalse(sm.debugState(350L).contains("armed=true"))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 700L))
         assertFalse(sm.debugState(700L).contains("armed=true"))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 800L))
         assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 950L))
+    }
+
+    private fun landmarksByRatiosAndPalm(rs: List<Float>, palm: Float): List<Pair<Float, Float>> {
+        val pts = MutableList(21) { 0.4f to 0.65f }
+        pts[0] = 0.4f to (0.65f + palm)
+        for (i in 0..3) {
+            pts[intArrayOf(5, 9, 13, 17)[i]] = 0.4f to 0.65f
+            pts[intArrayOf(8, 12, 16, 20)[i]] = 0.4f to (0.65f + palm - palm * rs[i])
+        }
+        return pts
+    }
+
+    @Test
+    fun smallPalmHalfOpenPalmNeverClassifiesOrArms() {
+        // 真机 14:18/14:22 误判帧：palm=0.045-0.137，ratios 刚过 OPEN 硬边界 1.22
+        val falseOpens = listOf(
+            listOf(1.663f, 1.641f, 1.480f, 1.307f) to 0.101f,
+            listOf(1.459f, 1.405f, 1.349f, 1.256f) to 0.137f,
+            listOf(1.312f, 1.333f, 1.365f, 1.340f) to 0.075f,
+            listOf(2.037f, 2.021f, 1.398f, 1.225f) to 0.020f
+        )
+        val sm = GestureStateMachine()
+        var t = 0L
+        var events = 0
+        repeat(3) {
+            for ((rs, palm) in falseOpens) {
+                assertEquals(Gesture.NONE, GestureRule.classify(landmarksByRatiosAndPalm(rs, palm)))
+                if (sm.onFrame(Gesture.NONE, t) != GestureEvent.NONE) events++
+                t += 33L
+            }
+        }
+        assertFalse(sm.debugState(t).contains("armed=true"))
+        // 自然握拢的真机 FIST 帧（palm=0.107）不得触发截图
+        val fist = GestureRule.classify(landmarksByRatiosAndPalm(listOf(1.006f, 0.912f, 0.774f, 0.611f), 0.107f))
+        assertEquals(Gesture.FIST, fist)
+        repeat(8) { if (sm.onFrame(fist, t + it * 33L) != GestureEvent.NONE) events++ }
+        assertEquals(0, events)
+    }
+
+    @Test
+    fun twoConsecutiveOpenPalmFramesRequiredForArming() {
+        val sm = GestureStateMachine()
+        // 单帧有效张手不再就位；延迟增量仅 33ms，仍满足 <=250ms
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 0L))
+        assertFalse(sm.debugState(0L).contains("armed=true"))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 100L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 250L))
+        // 连续两帧有效张手才就位
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 400L))
+        assertFalse(sm.debugState(400L).contains("armed=true"))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 433L))
+        assertTrue(sm.debugState(433L).contains("armed=true"))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 500L))
+        assertEquals(GestureEvent.CAPTURE, sm.onFrame(Gesture.FIST, 650L))
+    }
+
+    @Test
+    fun staleArmingExpiresAfter220MsNone() {
+        val sm = GestureStateMachine()
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 0L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.OPEN_PALM, 33L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 100L))
+        assertTrue(sm.debugState(100L).contains("armed=true"))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.NONE, 330L))
+        assertFalse(sm.debugState(330L).contains("armed=true"))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 400L))
+        assertEquals(GestureEvent.NONE, sm.onFrame(Gesture.FIST, 550L))
+    }
+
+    @Test
+    fun realMistriggerReplayFrom1422ProducesZeroCaptures() {
+        // 14:22:19-21 真机误触逐帧回放（33ms 节奏）：半张手 palm=0.101/0.137 + 自然握拢 palm=0.107
+        val seq = listOf(
+            GestureRule.classify(landmarksByRatiosAndPalm(listOf(1.138f, 0.986f, 0.871f, 0.888f), 0.101f)),
+            Gesture.NONE,
+            GestureRule.classify(landmarksByRatiosAndPalm(listOf(1.663f, 1.641f, 1.480f, 1.307f), 0.101f)),
+            GestureRule.classify(landmarksByRatiosAndPalm(listOf(1.459f, 1.405f, 1.349f, 1.256f), 0.137f)),
+            GestureRule.classify(landmarksByRatiosAndPalm(listOf(1.006f, 0.912f, 0.774f, 0.611f), 0.107f))
+        )
+        assertEquals(listOf(Gesture.FIST, Gesture.NONE, Gesture.NONE, Gesture.NONE, Gesture.FIST), seq)
+        val sm = GestureStateMachine()
+        var t = 0L
+        var events = 0
+        repeat(4) {
+            for (g in seq) {
+                if (sm.onFrame(g, t) != GestureEvent.NONE) events++
+                t += 33L
+            }
+        }
+        assertEquals(0, events)
     }
 }

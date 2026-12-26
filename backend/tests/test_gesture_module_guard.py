@@ -10,7 +10,7 @@
   - 服务自建 LifecycleOwner（不依赖 Activity/ProcessLifecycleOwner）+ camera 前台服务
   - RGBA_8888 逐像素重排（禁止 asIntBuffer 直读导致红蓝互换）+ 仅打印 avgRGB，前摄不落盘
   - 3/4 多数决 + 滞回、NONE 容忍 220ms、150ms 保持、1.0s 冷却分层（CAPTURE 后 >=250ms 张手立即解锁）、防重复触发与 latched 死锁自愈
-  - v244/v245 两阶段姿态转换门控：单帧 OPEN_PALM 即就位（armed=true）后才允许 FIST 触发 CAPTURE，CAPTURE/reset 清 armed、持续 NONE 600ms 清 armed，SEND 不阻塞 CAPTURE 且 SEND 的 OPEN_PALM 兼作下一次就位
+   - v244/v245/v350 两阶段姿态转换门控：连续 2 帧有效 OPEN_PALM（palm>=0.20）才就位（armed=true）后才允许 FIST 触发 CAPTURE，CAPTURE/reset 清 armed、持续 NONE 220ms 清 armed，SEND 不阻塞 CAPTURE 且 SEND 的 OPEN_PALM 兼作下一次就位
   - 640×480 输入 + 21 点低延迟 One Euro（4.0/0.15）+ 近距仅诊断不阻塞（对齐 GrabDrop，v243 移除 palm/minEdge 门控）
   - 隐私红线：一次性 32B token 认证 GET、敏感前台暂停、投送后清缓存
   - GrabDrop v1.0 + SCREENSHOT_READY / SCREENSHOT_RELEASE / HEARTBEAT(3s) +
@@ -334,7 +334,7 @@ def test_v243_no_too_close_gate_and_bitmap_recycle_fix():
 def test_v244_open_palm_arming_gate_contract():
     """A341g/v244：姿态转换门控根治静止自然握拳误触（对齐 GrabDrop 两阶段）。"""
     assert "private var armed = false" in PROTOCOL
-    assert "openFrames >= 1" in PROTOCOL
+    assert "openFrames >= 2" in PROTOCOL
     assert "if (gesture == Gesture.FIST && !armed) return GestureEvent.NONE" in PROTOCOL
     assert "if (lastEvent == GestureEvent.CAPTURE) {\n                lastCaptureAtMs = nowMs\n                cooldownUntilMs = nowMs + cooldownMs\n                armed = false" in PROTOCOL
     assert "armed = false" in PROTOCOL.split("fun reset()")[1]
@@ -344,7 +344,7 @@ def test_v244_open_palm_arming_gate_contract():
     assert "先张手就位" in SETTINGS and "握拳保持 150ms" in SETTINGS
     for name in (
         "staticFistAndLandmarksZeroJumpNeverCaptureWithoutArming",
-        "singleOpenPalmFrameArmsBeforeFistCanCapture",
+        "twoOpenPalmFramesArmBeforeFistCanCapture",
         "sendOpenPalmRearmsNextCaptureWithoutExtraGesture",
         "resetClearsArmedStateForPrivacyAndScreenOff",
         "sustainedNoneDisarmsStaleOpenPalm",
@@ -364,9 +364,9 @@ def test_v244_open_palm_arming_gate_contract():
 
 
 def test_v245_send_unblock_capture_and_fast_arming_contract():
-    """A341h/v245：SEND 不阻塞 CAPTURE + 单帧张手就位 + armed 600ms 过期，保持零误触。"""
-    assert "armedNoneTimeoutMs: Long = 600L" in PROTOCOL
-    assert "if (openFrames >= 1) armed = true" in PROTOCOL
+    """A341h/v245：保留 SEND 不阻塞 CAPTURE；②③单帧就位/600ms 过期由 A350 真机误触作废并收紧。"""
+    assert "armedNoneTimeoutMs: Long = 220L" in PROTOCOL
+    assert "if (openFrames >= 2) armed = true" in PROTOCOL
     assert "if (gesture == Gesture.FIST && !armed) return GestureEvent.NONE" in PROTOCOL
     assert "lastCaptureAtMs = nowMs\n                cooldownUntilMs = nowMs + cooldownMs\n                armed = false" in PROTOCOL
     # SEND 分支必须清零冷却且仅抑制同一次张手连发，不锁后续 CAPTURE
@@ -378,23 +378,49 @@ def test_v245_send_unblock_capture_and_fast_arming_contract():
     assert "nowMs - lastCaptureAtMs >= 250L" in PROTOCOL
     for name in (
         "sendDoesNotBlockCaptureWithin200Ms",
-        "singleOpenPalmFrameArmsBeforeFistCanCapture",
-        "armedSurvives400MsNoneJitterAndExpiresAt600Ms",
+        "twoOpenPalmFramesArmBeforeFistCanCapture",
+        "armedExpiresAfter220MsNone",
         "captureClearsArmedSoSustainedFistNeverRepeats",
         "staticFistAndLandmarksZeroJumpNeverCaptureWithoutArming",
     ):
         assert name in PROTOCOL_TEST, name
-    # 故障注入：恢复 SEND 1s 阻塞 / 恢复 2 帧门控 / CAPTURE 不清 armed / 恢复 220ms 过期必须红灯
+    # 故障注入：恢复 SEND 1s 阻塞 / 恢复单帧就位 / CAPTURE 不清 armed / 恢复 600ms 过期必须红灯
     for bad, token in (
         (PROTOCOL.replace("cooldownUntilMs = 0L\n                latched = false\n                suppressGesture = Gesture.OPEN_PALM",
                           "cooldownUntilMs = nowMs + cooldownMs"),
          "cooldownUntilMs = 0L\n                latched = false\n                suppressGesture = Gesture.OPEN_PALM"),
-        (PROTOCOL.replace("if (openFrames >= 1) armed = true", "if (openFrames >= 2) armed = true"),
-         "if (openFrames >= 1) armed = true"),
+        (PROTOCOL.replace("if (openFrames >= 2) armed = true", "if (openFrames >= 1) armed = true"),
+         "if (openFrames >= 2) armed = true"),
         (PROTOCOL.replace("lastCaptureAtMs = nowMs\n                cooldownUntilMs = nowMs + cooldownMs\n                armed = false",
                           "lastCaptureAtMs = nowMs\n                cooldownUntilMs = nowMs + cooldownMs"),
          "lastCaptureAtMs = nowMs\n                cooldownUntilMs = nowMs + cooldownMs\n                armed = false"),
-        (PROTOCOL.replace("armedNoneTimeoutMs: Long = 600L", "armedNoneTimeoutMs: Long = 220L"),
-         "armedNoneTimeoutMs: Long = 600L"),
+        (PROTOCOL.replace("armedNoneTimeoutMs: Long = 220L", "armedNoneTimeoutMs: Long = 600L"),
+         "armedNoneTimeoutMs: Long = 220L"),
+    ):
+        assert token not in bad, f"故障注入未生效: {token}"
+
+
+def test_v350_false_open_palm_mistrigger_guard():
+    """A350：真机 14:18/14:22 半张手单帧就位误触根治（分类尺度 + 两帧就位 + 220ms 过期）。"""
+    assert "OPEN_MIN_PALM = 0.20f" in PROTOCOL
+    assert "open >= 3 && rs.minOrNull()!! >= OPEN_HARD_MIN_RATIO && palm >= OPEN_MIN_PALM -> Gesture.OPEN_PALM" in PROTOCOL
+    # FIST 不受张手掌尺度下限影响：真机有效握拳 palm=0.101-0.382
+    assert "fist >= 3 && rs.maxOrNull()!! <= FIST_HARD_MAX_RATIO -> Gesture.FIST" in PROTOCOL
+    assert "if (openFrames >= 2) armed = true" in PROTOCOL
+    assert "armedNoneTimeoutMs: Long = 220L" in PROTOCOL
+    for name in (
+        "smallPalmHalfOpenPalmNeverClassifiesOrArms",
+        "twoConsecutiveOpenPalmFramesRequiredForArming",
+        "staleArmingExpiresAfter220MsNone",
+        "realMistriggerReplayFrom1422ProducesZeroCaptures",
+    ):
+        assert name in PROTOCOL_TEST, name
+    # 故障注入：去张手尺度下限 / 恢复单帧就位 / 恢复 600ms 过期必须红灯
+    for bad, token in (
+        (PROTOCOL.replace(" && palm >= OPEN_MIN_PALM", ""), " && palm >= OPEN_MIN_PALM"),
+        (PROTOCOL.replace("if (openFrames >= 2) armed = true", "if (openFrames >= 1) armed = true"),
+         "if (openFrames >= 2) armed = true"),
+        (PROTOCOL.replace("armedNoneTimeoutMs: Long = 220L", "armedNoneTimeoutMs: Long = 600L"),
+         "armedNoneTimeoutMs: Long = 220L"),
     ):
         assert token not in bad, f"故障注入未生效: {token}"

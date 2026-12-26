@@ -22,6 +22,8 @@ object GestureRule {
     const val FIST_HARD_MAX_RATIO = 1.30f
     const val OPEN_MIN_RATIO = 1.30f
     const val OPEN_HARD_MIN_RATIO = 1.22f
+    /** 真机 14:18/14:22 误判 OPEN_PALM palm=0.045-0.137，有效张手 palm>=0.23；仅约束张手，不约束握拳。 */
+    const val OPEN_MIN_PALM = 0.20f
     private const val MIN_PALM = 0.02f
 
     /** 近距尺度诊断：仅回报 palm/minEdge，不再阻塞清晰手势（对齐 GrabDrop）。 */
@@ -59,7 +61,7 @@ object GestureRule {
         val open = rs.count { it >= OPEN_MIN_RATIO }
         return when {
             fist >= 3 && rs.maxOrNull()!! <= FIST_HARD_MAX_RATIO -> Gesture.FIST
-            open >= 3 && rs.minOrNull()!! >= OPEN_HARD_MIN_RATIO -> Gesture.OPEN_PALM
+            open >= 3 && rs.minOrNull()!! >= OPEN_HARD_MIN_RATIO && palm >= OPEN_MIN_PALM -> Gesture.OPEN_PALM
             else -> Gesture.NONE
         }
     }
@@ -69,16 +71,16 @@ object GestureRule {
 }
 
 /**
- * 两阶段姿态转换状态机（对齐 GrabDrop）：单帧 OPEN_PALM 即就位，仅 armed && FIST 保持 150ms 触发 CAPTURE；
+ * 两阶段姿态转换状态机（对齐 GrabDrop）：连续 2 帧有效 OPEN_PALM 才就位，仅 armed && FIST 保持 150ms 触发 CAPTURE；
  * CAPTURE 后冷却 1.0s 且清 armed 防重复截图；SEND 不阻塞后续 CAPTURE，仅抑制同一次张手连发 SEND；
- * NONE 容忍 220ms 丢手抖动，armed 持续 NONE 600ms 过期；CAPTURE 后 ≥250ms 出现不同手势立即解锁；
+ * NONE 容忍 220ms 丢手抖动，armed 持续 NONE 220ms 过期；CAPTURE 后 ≥250ms 出现不同手势立即解锁；
  * 冷却到期即清 latched，持续同手势由 suppressGesture 抑制防重复触发。
  */
 class GestureStateMachine(
     private val holdMs: Long = 150L,
     private val cooldownMs: Long = 1000L,
     private val noneToleranceMs: Long = 220L,
-    private val armedNoneTimeoutMs: Long = 600L
+    private val armedNoneTimeoutMs: Long = 220L
 ) {
     private var candidate = Gesture.NONE
     private var candidateSinceMs = 0L
@@ -94,10 +96,10 @@ class GestureStateMachine(
     private var armedNoneSinceMs = 0L
 
     fun onFrame(gesture: Gesture, nowMs: Long): GestureEvent {
-        // 姿态转换门控：单帧 OPEN_PALM 即就位（真机 76.7% 张手仅 1 帧）；持续 NONE 600ms 清就位，避免陈旧就位误触
+        // 姿态转换门控：连续 2 帧有效 OPEN_PALM 才就位，持续 NONE 220ms 清就位，避免单帧半张手/陈旧就位误触
         if (gesture == Gesture.OPEN_PALM) {
             openFrames++
-            if (openFrames >= 1) armed = true
+            if (openFrames >= 2) armed = true
             armedNoneSinceMs = 0L
         } else {
             openFrames = 0

@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 REG = (ROOT / ".github/workflows/regression.yml").read_text(encoding="utf-8")
 REL = (ROOT / "tools/release_local.py").read_text(encoding="utf-8")
 VER = (ROOT / "tools/verify_release.py").read_text(encoding="utf-8")
+GITLEAKS = (ROOT / ".gitleaks.toml").read_text(encoding="utf-8")
+GESTURE_TEST = (ROOT / "app/app/src/test/java/com/example/butler/gesture/GestureProtocolTest.kt").read_text(encoding="utf-8")
 sys.path.insert(0, str(ROOT / "tools"))
 
 
@@ -92,3 +94,22 @@ def test_download_sha256_function_streams_real_bytes(tmp_path):
     # 内容差 1 字节，实算哈希必须变 → artifact_matches 拒绝
     changed = payload[:-1] + b"X"
     assert not mod.artifact_matches(len(changed), hashlib.sha256(changed).hexdigest(), len(payload), digest)
+
+
+def _gitleaks_fixture_ok(test_src: str, config: str) -> bool:
+    """A349b：手动全历史 gitleaks 命中的顺序 hex 是测试夹具；须显式假标识 + 仅精确常量历史豁免。"""
+    marked = 'val token = "TEST_ONLY_" + "0123456789abcdef".repeat(4)' in test_src
+    exact = "'''^0123456789abcdef$'''," in config
+    narrow_paths = "paths = [" in config and "GestureProtocolTest" not in config.split("paths = [", 1)[1]
+    return marked and exact and narrow_paths and "useDefault = true" in config
+
+
+def test_manual_audit_gitleaks_false_positive_fixture_is_explicit_and_narrow():
+    assert _gitleaks_fixture_ok(GESTURE_TEST, GITLEAKS)
+    # 故障注入：去掉显式假标识 / 去掉精确豁免 / 取消默认规则 / 整文件放行 任一项都必须判红
+    assert not _gitleaks_fixture_ok(GESTURE_TEST.replace('"TEST_ONLY_" + ', ''), GITLEAKS)
+    assert not _gitleaks_fixture_ok(GESTURE_TEST, GITLEAKS.replace("    '''^0123456789abcdef$''',\n", ""))
+    assert not _gitleaks_fixture_ok(GESTURE_TEST, GITLEAKS.replace("useDefault = true", "useDefault = false"))
+    assert not _gitleaks_fixture_ok(GESTURE_TEST, GITLEAKS.replace("paths = [", "paths = [\n    '''GestureProtocolTest.kt''',"))
+    # 真凭证形状与默认规则保持有效，局部构造不命中本地形状闸也不能替代远端 gitleaks
+    assert "github_pat_" not in GITLEAKS and "useDefault = false" not in GITLEAKS

@@ -174,7 +174,8 @@ class GestureProtocolTest {
 
     @Test
     fun readyJsonCarriesOneTimeTokenAndFormat() {
-        val token = "0123456789abcdef".repeat(4)
+        // A349：夹具显式带 TEST_ONLY_ 前缀，避免被凭证形状扫描误认成真实 64 位 hex 密钥。
+        val token = "TEST_ONLY_" + "0123456789abcdef".repeat(4)
         val ready = GrabDropProtocol.screenshotReadyJson("A1B2C3D4", "Note 11T", 43210, 300000, token, "jpeg", 1766622000L)
         assertTrue(ready.contains("\"token\":\"$token\""))
         assertTrue(ready.contains("\"format\":\"jpeg\""))

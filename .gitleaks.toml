@@ -18,6 +18,9 @@ description = "已审阅的测试夹具与文档示例，不含真实凭证"
 regexes = [
     '''(FAKE|EXAMPLE|TEST|SAMPLE|PLACEHOLDER|YOUR_[A-Z_]+)[A-Za-z0-9_\-]*''',
     '''ghp_[A-Za-z0-9]{0,6}(FAKE|TEST|EXAMPLE)[A-Za-z0-9]*''',
+    # A349：GestureProtocolTest 的 one-time token 夹具是顺序 16 hex 重复 4 次，现值为 TEST_ONLY_ 前缀；
+    # 只精确放行这一个公开测试常量（含历史提交命中），不放行整文件/任意 hex，真凭证规则全保留。
+    '''^0123456789abcdef$''',
 ]
 paths = [
     '''_review/''',

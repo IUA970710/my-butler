@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-26T14:59:26+08:00",
+  "generated_at": "2026-12-26T15:10:06+08:00",
   "files": {
     "weather.html": {
       "sha256": "092ebc5e82fd34659337c9feb47ec85e22a40379b121fb094450c58972fd809f",
@@ -43,12 +43,12 @@
       "theme_tracked": true
     },
     "flight.html": {
-      "sha256": "2cb640fb917756f4f884b38c9209f8850d9b8ad5d4e13cd6a31d4e9b63a71590",
-      "bytes": 115017,
+      "sha256": "1f0495d202525692cab9cee0d50c9713ddc380b8889a0e4575656dbb06fd4a8f",
+      "bytes": 115019,
       "data_date": "2027-02-05",
       "generators": {
-        "backend/scripts/rebuild/flight/check.py": "181ac20dc710a87e16fa687af93554c1cac1dafcc62028b304e8b4a9b1ce3155",
-        "backend/scripts/rebuild/flight/report_html.py": "ce6359b7fd265207ade25886b5a4a1573fef6273b3cc4d432e0d25cf325d454d",
+        "backend/scripts/rebuild/flight/check.py": "f478068a3b6a72d26d5cb8e8e6ce0b8eeadd5ce397118e0c183115a38a40770a",
+        "backend/scripts/rebuild/flight/report_html.py": "db98a313b3132df6222501f3fa4c688fa00eae479932509782a66fd71f2de302",
         "backend/scripts/shared/report_theme.py": "6086577f5ce4be9627da61684c7706bb5e70ff52ae5f24970e1890f221d5f828"
       },
       "theme_css": "c6879ec8984bd5b2d23c266d5065cb5797ac37dcbcdd13f2b358d60ace35d8db",
@@ -59,8 +59,8 @@
       "bytes": 119594,
       "data_date": "2026-12-16",
       "generators": {
-        "backend/scripts/rebuild/flight/check.py": "181ac20dc710a87e16fa687af93554c1cac1dafcc62028b304e8b4a9b1ce3155",
-        "backend/scripts/rebuild/flight/report_html.py": "ce6359b7fd265207ade25886b5a4a1573fef6273b3cc4d432e0d25cf325d454d",
+        "backend/scripts/rebuild/flight/check.py": "f478068a3b6a72d26d5cb8e8e6ce0b8eeadd5ce397118e0c183115a38a40770a",
+        "backend/scripts/rebuild/flight/report_html.py": "db98a313b3132df6222501f3fa4c688fa00eae479932509782a66fd71f2de302",
         "backend/scripts/shared/report_theme.py": "6086577f5ce4be9627da61684c7706bb5e70ff52ae5f24970e1890f221d5f828"
       },
       "theme_css": "c6879ec8984bd5b2d23c266d5065cb5797ac37dcbcdd13f2b358d60ace35d8db",

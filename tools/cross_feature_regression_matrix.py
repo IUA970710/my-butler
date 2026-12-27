@@ -19,7 +19,7 @@ MATRIX = [
      "guards": ["test_flight_refresh_latency_guard.py", "test_report_refresh_guard.py", "test_report_cache_freshness_guard.py", "test_flight_force_refresh_guard.py"]},
     {"id": "notification_isolated", "capability": "云端通知正常送达且不被报告拉取/本地存储改动拖垮（a354/独立性）",
      "triggers": ["app/app/src/main/java/com/example/butler/data/GitHubApi.kt", "app/app/src/main/java/com/example/butler/data/CloudData.kt", "app/app/src/main/java/com/example/butler/data/LocalNoticeStore.kt", "app/app/src/main/java/com/example/butler/**/*Notice*"],
-     "guards": ["test_notification_delivery_timeliness_guard.py", "test_notification_timeliness_contract_guard.py", "test_cloud_notification_independence_guard.py"]},
+     "guards": ["test_notification_regression_guard.py", "test_notification_delivery_timeliness_guard.py", "test_notification_timeliness_contract_guard.py", "test_cloud_notification_independence_guard.py"]},
     {"id": "flight_truth_and_resilience", "capability": "机票只留直飞/经停、候选真票价精查、官网失败可见且兜底不洗白",
      "triggers": ["backend/scripts/rebuild/flight/sources/flightlist.py", "backend/scripts/rebuild/flight/sources/*.py", "backend/scripts/rebuild/flight/check.py", "backend/scripts/rebuild/flight/config*.json"],
      "guards": ["test_flight_refresh_latency_guard.py", "test_flightlist_verify_guard.py", "test_flight_channel_resilience_guard.py"]},

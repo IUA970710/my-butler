@@ -64,6 +64,8 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
                 armNextRetry(appContext, slot, attempt)
                 throw e
             }
+            // A357：只记录非敏感调度元数据，便于次日按日志核对真实到点到达；不写标题/正文/token。
+            android.util.Log.i("PollWorker", "poll slot=${slot.ifBlank { "-" }} attempt=$attempt retry=${retryAttempt} fresh=${fresh.size}")
             var notifyFailed = false
             if (fresh.isNotEmpty()) {
                 // 其它路径已投递成功，撤掉可能残留的确认/重试闹钟，避免无意义再拉。
@@ -95,6 +97,7 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
                         }.getOrDefault(false)
                         Notifier.show(appContext, n.id.hashCode(), n.title, n.body,
                             createdAt = n.created_at, target = target, strong = strong)
+                        android.util.Log.i("PollWorker", "delivered hash=${n.id.hashCode()} slot=${slot.ifBlank { "-" }} attempt=$attempt")
                         // A105：弹窗成功即落一条本地执行记录，保证「每个弹窗在执行动态里都有对应一条」。
                         // 用云端 n.id 作记录 id（与云端条目同源，合并时按 id 去重只剩一条）；
                         // created_at 用云端原始时间，与通知详情口径一致。写失败静默不影响投递台账。

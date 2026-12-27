@@ -37,21 +37,53 @@ class NoticeRepository(private val ctx: Context) {
         }
     }
 
+    /** 一个通知源的解析结果；newest=最新条目时间，用于多源仲裁而不是盲信先返回者。 */
+    private data class NoticeSource(val name: String, val notices: List<Notice>, val newest: Long)
+
+    private fun parseSource(name: String, body: String): NoticeSource? = try {
+        val list = GSON.fromJson<List<Notice>>(body, NOTICE_LIST_TYPE) ?: emptyList()
+        NoticeSource(name, list, list.maxOfOrNull { parseCreatedAt(it.created_at) } ?: 0L)
+    } catch (e: Exception) {
+        android.util.Log.w("NoticeRepository", "parse failed source=$name: ${e.javaClass.simpleName}")
+        null
+    }
+
     private suspend fun readAll(preferFresh: Boolean = false): List<Notice> {
-        // A343：通知只读，走公开仓库匿名源，不需要本机或内嵌 token。
-        // A354：带档位闹钟先走较短缓存的 API 新鲜源，任何错误/限流回退 raw，投递不降级为失败。
         val repo = Preferences.getRepo(ctx)
-        val raw = if (preferFresh) {
-            try {
-                GitHubApi.readFreshPublicTextBlocking(repo, PATH)
-            } catch (e: Exception) {
-                android.util.Log.w("NoticeRepository", "fresh source unavailable, fallback raw: ${e.message}")
-                GitHubApi.readPublicTextBlocking(repo, PATH)
-            }
-        } else {
-            GitHubApi.readPublicTextBlocking(repo, PATH)
+        if (!preferFresh) {
+            return GSON.fromJson<List<Notice>>(GitHubApi.readPublicTextBlocking(repo, PATH), NOTICE_LIST_TYPE) ?: emptyList()
         }
-        return GSON.fromJson<List<Notice>>(raw, NOTICE_LIST_TYPE) ?: emptyList()
+        // A357（2026-12-28 实机回归）：旧实现把匿名API第一个200当作最新并直接返回；夜间匿名额度耗尽/边缘旧响应时
+        // 即使raw已有新内容也不会看，10次探针全拉空，直到解锁后周期raw才一次补弹两档。现改为：
+        //   ① 有本机PAT用认证新鲜源（5000/h，仍8s上限）；无PAT才用旧匿名新鲜源。
+        //   ② 同时取raw独立源；两路分别解析验真，按最新 created_at、再按条目数选新，不让旧200遮住新raw。
+        //   ③ 新鲜源异常仍回退raw；两路都不可用才抛异常让外层有界续探，既有台账去重与Mutex不变。
+        val sources = ArrayList<NoticeSource>()
+        val token = Preferences.getToken(ctx)
+        try {
+            val freshBody = if (token.isNotBlank()) {
+                GitHubApi.readFreshAuthenticatedTextBlocking(repo, PATH, token)
+            } else {
+                GitHubApi.readFreshPublicTextBlocking(repo, PATH)
+            }
+            parseSource(if (token.isNotBlank()) "auth" else "anon", freshBody)?.let { sources.add(it) }
+        } catch (e: Exception) {
+            android.util.Log.w("NoticeRepository", "fresh source unavailable, fallback raw: ${e.message}")
+        }
+        try {
+            val rawBody = GitHubApi.readPublicTextBlocking(repo, PATH)
+            parseSource("raw", rawBody)?.let { sources.add(it) }
+        } catch (e: Exception) {
+            android.util.Log.w("NoticeRepository", "raw source unavailable: ${e.message}")
+        }
+        if (sources.isEmpty()) throw IllegalStateException("通知新鲜源与raw均不可用，保留台账待下次探针")
+        val chosen = sources.maxWithOrNull(compareBy<NoticeSource> { it.newest }.thenBy { it.notices.size })!!
+        val summary = sources.joinToString(",") { "${it.name}:n=${it.notices.size},max=${it.newest}" }
+        if (sources.size > 1 && sources.any { it.name != chosen.name && chosen.newest > it.newest }) {
+            android.util.Log.i("NoticeRepository", "newest source wins chosen=${chosen.name} [$summary]")
+        }
+        android.util.Log.i("NoticeRepository", "read preferFresh=true chosen=${chosen.name} [$summary]")
+        return chosen.notices
     }
 
     /**

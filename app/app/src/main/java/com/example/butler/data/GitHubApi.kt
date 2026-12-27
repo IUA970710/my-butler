@@ -188,5 +188,30 @@ interface GitHubApi {
                 return body?.string() ?: ""
             }
         }
+
+        /**
+         * A357（2026-12-28 真机通知积压回归）：配置了本机用户的 GitHub PAT 时，通知的新鲜读走认证核心额度
+         * （5000/h，用户本机现有凭据，不嵌入包、不上传第三方、不写日志）。匿名额度仅60/h/IP，夜间重试会耗尽。
+         * 与公开新鲜源同URL/同短缓存，仍复用 freshClient 的8s硬上限；Token缺失/失效由调用方回退匿名与raw。
+         */
+        fun readFreshAuthenticatedTextBlocking(repo: String, path: String, token: String): String {
+            val parts = repo.split("/")
+            require(parts.size == 2) { "仓库格式应为 owner/repo" }
+            val nonce = System.currentTimeMillis()
+            val url = "https://api.github.com/repos/${parts[0]}/${parts[1]}/contents/$path" +
+                "?ref=master&_butler_fresh=$nonce"
+            val req = Request.Builder().url(url)
+                .header("Authorization", "Bearer $token")
+                .header("Accept", "application/vnd.github.raw+json")
+                .header("Cache-Control", "no-cache")
+                .header("X-GitHub-Api-Version", VERSION)
+                .build()
+            val http: okhttp3.Response = freshClient.newCall(req).execute()
+            http.use { resp ->
+                if (!resp.isSuccessful) throw java.io.IOException("认证新鲜只读失败 HTTP ${resp.code()}")
+                val body = resp.body()
+                return body?.string() ?: ""
+            }
+        }
     }
 }

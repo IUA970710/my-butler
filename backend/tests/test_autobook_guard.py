@@ -733,17 +733,27 @@ def test_jd_ocr_badge_artifact_and_bracketed_dish_never_pollute_final_fields():
     for concrete in ("兰州牛肉拉面", "麻辣牛肉面", "e兰州", "中海店"):
         assert concrete not in eta, f"生产解析不得写死具体订单内容: {concrete}"
     assert 'fun normalizeJdDish(' in eta and 'normalizeJdDish(raw)' in eta
-    assert 's.startsWith("e")' in eta and "u4e00" in eta, "京东店铺黄色外卖角标 OCR 读出的前导 e 噪声须清洗"
+    assert 'JD_SHOP_BADGE_NOISE_PREFIX' in eta and '[aAeE]' in eta and '外到' in eta, "外卖角标 OCR 的单字母(e/a/A)或外到噪声前缀须清洗，不能只处理旧版 e"
+    assert "replace('｜', '|')" in eta and "trim('|', ' ', '\\u3000')" in eta, "去掉同行外卖标签后残留的竖线/空格须清洗，不能因此拒掉整间店"
+    assert 'fun repairJdOcrMeatGlyphs(' in eta and "牛[肉内]+" in eta and "replace('內', '内')" in eta, "暗色订单页肉/内字形混淆及重复字须归一为牛肉，不能污染最终店名菜品"
+    assert 'repairJdOcrMeatGlyphs(s)' in eta and 'repairJdOcrMeatGlyphs(tidy(s))' in eta, "店名与菜品清洗出口都要经过字形修复"
     assert '汤面分离' in eta and '汤粉分离' in eta and 'endsWith("份")' in eta, "汤面分离等包装选项和大小份规格不得进入菜品"
     assert 'closing > 0' in eta and 's.substring(0, closing)' in eta, "带括注菜品须先取核心菜名，不信任其后的规格文案"
     test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
     for marker in (
         "jdRealOcrBadgeNoiseAndBracketedDishWithSoupSeparateOption",
         "jdDishSizeTokensNeverBecomeDishWhenNoRealDishIsVisible",
+        "jdV253RealOcrBadgeNoiseAndMeatGlyphVariantsAllEndAtExactFinalFields",
+        "jdRealBrandNamesAreNotMangledByBadgeNoiseCleanup",
         'assertEquals("兰州牛肉拉面", e.shop)',
         'assertEquals("麻辣牛肉面", e.dish)',
         'assertEquals("", e.dish)',
         '"[麻辣牛肉面<]汤面分离"',
+        '"外到兰州牛肉拉面(中海店)"',
+        '"a兰州牛肉内拉面(中海店)"',
+        '"A兰州牛內拉面(中海店)"',
+        '"兰州牛内拉面(中海)"',
+        '"|外卖 |兰州牛内拉面(中海)"',
     ):
         assert marker in test, f"缺少真机形态回归断言: {marker}"
 

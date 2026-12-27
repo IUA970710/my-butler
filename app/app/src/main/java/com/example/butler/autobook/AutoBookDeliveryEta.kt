@@ -423,17 +423,30 @@ object AutoBookDeliveryEta {
         s.trim().trim('|', ']', '[', 'く', '<', '>', '›', '»', '→', '·', ' ', '\u3000').trim()
 
     private fun normalizeShop(raw: String): String {
-        var s = tidy(raw)
-        s = s.replace(Regex("""^外卖\s*"""), "").trim()
-        // 真机：黄色「外卖」角标 OCR 偶发读成小写 e 并与后面的中文店名粘连，去掉这个单字符标签噪声。
-        if (s.length >= 4 && s.startsWith("e") && s[1] in '\u4e00'..'\u9fff') s = s.substring(1).trim()
+        var s = tidy(raw).replace('｜', '|')
+        s = s.replace(Regex("""^外卖\s*"""), "").trim('|', ' ', '\u3000')
+        // 真机：黄色「外卖」角标 OCR 偶发读成单个拉丁字母（e/a，大小写不定）或「外到」并与中文店名粘连。
+        // 只剥标签噪声前缀；多字母英文品牌名不命中。去掉标签后可能还残留分隔竖线，一并清掉。
+        s = s.replace(JD_SHOP_BADGE_NOISE_PREFIX, "").trim('|', ' ', '\u3000')
         // OCR 偶发把店名左侧的「外卖」小标签并成首字（如读成「到」），去掉后再保留完整店名。
         if (s.length >= 5 && s.startsWith("到") && s.contains("店")) s = s.substring(1).trim()
         // 店铺名后括号内的门店地址/分店信息对记账无意义，一律剥离。
         s = s.replace(Regex("""[（(][^）)]*[）)]?"""), "").trim()
-        s = s.replace(Regex("""\s*·\s*"""), "·")
-        return s
+        s = s.replace(Regex("""\s*·\s*"""), "·").trim('|', '｜', ' ', '\u3000')
+        return repairJdOcrMeatGlyphs(s)
     }
+
+    /** 京东黄色「外卖」小角标像素化后的高发误读：单个 a/A/e/E，或把「外卖」并成「外到」。 */
+    private val JD_SHOP_BADGE_NOISE_PREFIX = Regex("""^(?:[aAeE](?=[\u4e00-\u9fff]{3,})|外到)""")
+
+    /**
+     * 暗色订单页细笔画「肉」易被 ML Kit 读成「内/內」，甚至重复读出一个字。
+     * 只在后续接面食/牛肉菜品词时归一，例如「牛内拉面」「牛肉内拉面」「牛內面」→「牛肉拉面/牛肉面」。
+     */
+    private fun repairJdOcrMeatGlyphs(raw: String): String =
+        raw.replace('內', '内').replace(
+            Regex("""牛[肉内]+(?=拉面|面馆|面|粉|米线|汤|饭|锅|煲|饼|包|丸|腩|腱)"""), "牛肉"
+        )
 
     /** 京东菜品行的通用清洗：去价格、去 OCR 误读的方括号/尖括号，去掉尾部「汤面分离」等包装规格。 */
     private fun normalizeJdDish(raw: String): String {
@@ -451,7 +464,7 @@ object AutoBookDeliveryEta {
                 break
             }
         }
-        return tidy(s)
+        return repairJdOcrMeatGlyphs(tidy(s))
     }
 
     private fun isJdShopName(s: String): Boolean {

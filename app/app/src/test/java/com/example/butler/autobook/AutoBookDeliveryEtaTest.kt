@@ -396,4 +396,40 @@ class AutoBookDeliveryEtaTest {
         assertEquals("兰州牛肉拉面", e.shop)
         assertEquals("", e.dish)
     }
+
+    @Test
+    fun jdV253RealOcrBadgeNoiseAndMeatGlyphVariantsAllEndAtExactFinalFields() {
+        // v253 真机新抓原文：同一订单的离线 OCR 对黄标签和肉字有多种误读；无论哪种形态，最终字段必须精确。
+        val shopVariants = listOf(
+            "e兰州牛肉拉面(中海店)",             // v252 旧现场：小写 e 前导
+            "外到兰州牛肉拉面(中海店)",           // v253 主对话实测：中文前缀噪声
+            "a兰州牛肉内拉面(中海店)",           // v253 原文：小写 a 前导 + 多读一个内
+            "A兰州牛內拉面(中海店)",             // v253 原文：大写 A 前导 + 肉误作內
+            "兰州牛内拉面(中海)",                // v253 原文：无前缀；肉误作内，且括号分店名不完整
+            "外卖 兰州牛肉拉面（中海店）",         // 正常：标签识别正确
+            "|外卖 |兰州牛内拉面(中海)"            // v253 原文：标签与店名同行，残留竖线/空格且肉误作内、分店缺字
+        )
+        val dishVariants = listOf("[麻辣牛肉面<]汤面分离", "[麻辣牛内面<]汤面分离", "[麻辣牛內面<]汤面分离")
+        for (rawShop in shopVariants) for (rawDish in dishVariants) {
+            // 模拟下滑后的订单中段：无预计送达，仍有配送态/打包费与菜品价格；不含真实订单号/地址。
+            val lines = listOf(
+                "发票信息个人〉", "配送骑手/支付方式等v", rawShop, "进店>", "到手¥12.68",
+                rawDish, "24.5", "大份", "数量x1", "商品总价", "424.5", "打包费", "运费", "¥2."
+            )
+            val p = AutoBookDeliveryEta.parseOrder(lines, beijingNow(12, 0), AutoBookDeliveryEta.JD_PKG)!!
+            assertEquals("raw shop=$rawShop", "兰州牛肉拉面", p.shop)
+            assertEquals("raw dish=$rawDish", "麻辣牛肉面", p.dish)
+            assertEquals(0L, p.etaAtMs)
+        }
+    }
+
+    @Test
+    fun jdRealBrandNamesAreNotMangledByBadgeNoiseCleanup() {
+        for ((raw, expected) in listOf("KFC炸鸡(示例店)" to "KFC炸鸡", "外婆家(示例店)" to "外婆家")) {
+            val lines = listOf("今天12:10预计送达", raw, "进店 >", "示例配料", "到手¥12.00", "商品总价", "¥12")
+            val p = AutoBookDeliveryEta.parseOrder(lines, beijingNow(12, 0), AutoBookDeliveryEta.JD_PKG)!!
+            assertEquals("raw shop=$raw", expected, p.shop)
+            assertEquals("示例配料", p.dish)
+        }
+    }
 }

@@ -104,10 +104,20 @@ object CloudData {
         return if (parts.size == 2) parts[0] to parts[1] else null
     }
 
-    private fun readRaw(ctx: Context, path: String): String? {
+    private fun readRaw(ctx: Context, path: String, preferFresh: Boolean = false): String? {
         // A343：公开仓库只读数据匿名获取，不需要也不携带任何 token。
         val p = repoParts(ctx) ?: return null
-        return GitHubApi.readPublicTextBlocking("${p.first}/${p.second}", path)
+        val repo = "${p.first}/${p.second}"
+        // A356：强制重抓完成后的报告读取不能被 raw 的 5 分钟 CDN 缓存挡住。
+        // 只有显式 preferFresh 才走 A354 已落地的匿名新鲜源；失败回退 raw，旧调用零变化。
+        if (preferFresh) {
+            try {
+                return GitHubApi.readFreshPublicTextBlocking(repo, path)
+            } catch (e: Exception) {
+                android.util.Log.w("ButlerReport", "fresh report source unavailable, fallback raw: ${e.message}")
+            }
+        }
+        return GitHubApi.readPublicTextBlocking(repo, path)
     }
 
     /** 拉取通知：失败返回 Failure，调用方据此保留本地缓存而非写空。 */
@@ -308,7 +318,7 @@ object CloudData {
      *  修法：①升级刷新改为「原子覆盖写内置版」（ensureFreshCache），全程不删文件；
      *  ②URI 改用内容摘要做版本号（稳定、不随 mtime 抖动）。这样文件从创建到更新始终
      *  存在，旧版也不会越权停留。 */
-    fun loadReportHtml(ctx: Context, name: String = "weather"): String {
+    fun loadReportHtml(ctx: Context, name: String = "weather", preferFresh: Boolean = false): String {
         // A261：本机导入的真报告优先，绝不拉云端脱敏版覆盖。
         if (name == "finance" && hasLocalReport(ctx, name)) {
             val lf = localReportFile(ctx, name)
@@ -329,7 +339,7 @@ object CloudData {
         var lastError: String? = null
         for (path in candidates) {
             try {
-                val html = readRaw(ctx, path)
+                val html = readRaw(ctx, path, preferFresh)
                 if (!html.isNullOrBlank()) { fetched = html; break }
             } catch (e: Exception) {
                 // A47：不再静默吞——记下真实错误，UI 显示"云端拉取失败"来源。
@@ -369,4 +379,12 @@ object CloudData {
         setMeta(name, source, stamp)
         return reportFileUri(ctx, name)
     }
+
+    /** A356：重抓前快照本地缓存内容指纹；完成后用它确认屏幕上真的换成了新报告。 */
+    fun cachedReportDigest(ctx: Context, name: String): String = try {
+        val f = reportCacheFile(ctx, name)
+        if (!f.exists() || f.length() == 0L) "" else
+            java.security.MessageDigest.getInstance("SHA-256").digest(f.readBytes())
+                .joinToString("") { "%02x".format(it) }
+    } catch (_: Exception) { "" }
 }

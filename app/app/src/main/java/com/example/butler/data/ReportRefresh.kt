@@ -36,6 +36,13 @@ object ReportRefresh {
     // 超时不足会让 APP 在云端成功前提早放弃、误报"重抓失败"，而戳其实随后前进——体验割裂。
     // 只给 flight_both 单独放宽到 300s（留余量）；weather/etf 单程 150s 够用，不动。
     private const val FLIGHT_BOTH_TIMEOUT_MS = 300_000L
+    // A356（2026-12-27 实据）：单程 flight 的真实长尾 = runner 排队/装依赖 + 外部官网失败重试 + 提交。
+    // GitHub run 52110730777 dispatch→完成 160s，APP 却在 150s 放弃；此时云端仍成功，报告随后前进。
+    // 单程必须用独立的 300s 运行预算（不改 weather/etf 的 150s），且超时前必须按 run id 关联。
+    private const val FLIGHT_TIMEOUT_MS = 300_000L
+    // A356：run success 后读回必须走新鲜源并确认本地缓存指纹已变，避免 raw max-age=300 把旧报告当新。
+    private const val REPORT_FRESH_WAIT_MS = 12_000L
+    private const val REPORT_FRESH_POLL_MS = 500L
     // A272：等待时间尽可能短——轮询 1s（原 3s）。GitHub 轮询是轻量 API，
     // 1s 不增加云端负担，但把「run 已完成→用户看到新报告」的滞后从最多 3s 压到 1s。
     private const val POLL_INTERVAL_MS = 1_000L
@@ -160,9 +167,31 @@ object ReportRefresh {
     data class PullResult(val result: ForceResult, val reports: Map<String, String>)
 
     /** A299：A298 已单程 dispatch，只拉回本程报告（少一次云端往返；空串保护 A88 不回归）。 */
-    private suspend fun pullReport(ctx: Context, reportKey: String): Map<String, String> {
-        val html = withContext(Dispatchers.IO) { CloudData.loadReportHtml(ctx, reportKey) }
+    private suspend fun pullReport(ctx: Context, reportKey: String, requireAdvance: Boolean = true): Map<String, String> {
+        val before = CloudData.cachedReportDigest(ctx, reportKey)
+        val started = System.currentTimeMillis()
+        var html = ""
+        while (true) {
+            html = withContext(Dispatchers.IO) {
+                CloudData.loadReportHtml(ctx, reportKey, preferFresh = true)
+            }
+            val after = CloudData.cachedReportDigest(ctx, reportKey)
+            if (html.isNotBlank() && (before.isBlank() || after != before)) {
+                android.util.Log.i("ReportRefresh", "report visible key=$reportKey changed=${before.isNotBlank()} waitMs=${System.currentTimeMillis() - started}")
+                return mapOf(reportKey to html)
+            }
+            if (!requireAdvance || System.currentTimeMillis() - started >= REPORT_FRESH_WAIT_MS) break
+            delay(REPORT_FRESH_POLL_MS)
+        }
+        android.util.Log.w("ReportRefresh", "report not advanced key=$reportKey waitMs=${System.currentTimeMillis() - started}")
         return if (html.isNotBlank()) mapOf(reportKey to html) else emptyMap()
+    }
+
+    /** A356：首 key=本次重抓的那程，须确认可见后才算更新；旧合同要求的另一页只新鲜读一次，不白等。 */
+    suspend fun pullUpdatedReports(ctx: Context, keys: List<String>): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        keys.forEachIndexed { i, k -> out.putAll(pullReport(ctx, k, requireAdvance = i == 0)) }
+        return out
     }
 
     suspend fun pullFlight(ctx: Context, reportKey: String): PullResult {
@@ -197,30 +226,51 @@ object ReportRefresh {
         if (token.isBlank() || parts.size != 2) return@withContext false
         val taskId = taskIdFor(reportKey)
 
+        // A356：dispatch 返回 204 不带 run id，改为先取 id 基线、只认新 id。
+        // 旧实现按 created_at >= 触发前10s 找最新 run，会把上次仍在跑/刚结束的 run 当成本次。
+        val baseline = recentRuns(parts[0], parts[1], token)?.mapNotNull { r ->
+            r.optLong("id", 0L).takeIf { it > 0L }
+        }?.toSet()
         // 1) dispatch：POST /repos/{owner}/{repo}/actions/workflows/{wf}/dispatches
         val dispatched = dispatch(parts[0], parts[1], token, taskId)
         if (!dispatched) return@withContext false
 
-        // 2) 轮询该 workflow 最近一次 run，等到 completed。
-        //    dispatch 返回 204 不携带 run id，故按「触发后 created_at >= 触发时刻」锁定本次 run。
-        val since = System.currentTimeMillis() - 10_000L   // 留 10s 时钟余量
+        // 2) 关联：有基线只认未见过的 id；基线读取失败时保守退回时间窗（仍不会选中历史已完成 run）。
+        val since = System.currentTimeMillis() - 10_000L
+        val started = System.currentTimeMillis()
         val maxWait = when (taskId) {
             "etf" -> ETF_TIMEOUT_MS
+            "flight", "flight_return" -> FLIGHT_TIMEOUT_MS
             "flight_both" -> FLIGHT_BOTH_TIMEOUT_MS
             else -> TIMEOUT_MS
         }
-        val deadline = System.currentTimeMillis() + maxWait
+        val deadline = started + maxWait
+        var lastState = ""
         while (System.currentTimeMillis() < deadline) {
             delay(POLL_INTERVAL_MS)
-            val run = latestRun(parts[0], parts[1], token) ?: continue
-            val created = parseEpoch(run.optString("created_at")) ?: continue
-            if (created < since) continue                    // 上一次的旧 run，忽略
+            val runs = recentRuns(parts[0], parts[1], token) ?: continue
+            val run = runs.firstOrNull { r ->
+                val id = r.optLong("id", 0L)
+                val created = parseEpoch(r.optString("created_at")) ?: 0L
+                if (baseline != null) id > 0L && id !in baseline
+                else created >= since
+            } ?: continue
+            val runId = run.optLong("id", 0L)
             val status = run.optString("status")
-            if (status == "completed") {
-                return@withContext run.optString("conclusion") == "success"
+            val conclusion = run.optString("conclusion")
+            val state = "$runId/$status/$conclusion"
+            if (state != lastState) {
+                lastState = state
+                android.util.Log.i("ReportRefresh", "run=$runId task=$taskId status=$status conclusion=$conclusion elapsedMs=${System.currentTimeMillis() - started}")
             }
-            // in_progress / queued / waiting：继续等
+            if (status == "completed") {
+                val success = conclusion == "success"
+                android.util.Log.i("ReportRefresh", "finished run=$runId task=$taskId success=$success elapsedMs=${System.currentTimeMillis() - started}")
+                return@withContext success
+            }
+            // queued / in_progress / waiting / requested：继续等，绝不把仍在运行说成失败。
         }
+        android.util.Log.w("ReportRefresh", "run wait budget exhausted task=$taskId elapsedMs=${System.currentTimeMillis() - started} last=$lastState budgetMs=$maxWait")
         false   // 超时：调用方仍会重拉一次，不至于卡死
     }
 
@@ -249,9 +299,9 @@ object ReportRefresh {
         }
     }
 
-    /** 取该 workflow 最近一次 run（不按 event 过滤，靠 created_at 锁定本次）。 */
-    private fun latestRun(owner: String, repo: String, token: String): JSONObject? {
-        val url = URL("https://api.github.com/repos/$owner/$repo/actions/workflows/$WORKFLOW/runs?per_page=3")
+    /** A356：取最近 runs；dispatch 前作 id 基线，dispatch 后只接受不在基线的新 run。 */
+    private fun recentRuns(owner: String, repo: String, token: String): List<JSONObject>? {
+        val url = URL("https://api.github.com/repos/$owner/$repo/actions/workflows/$WORKFLOW/runs?per_page=20")
         val conn = url.openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = "GET"
@@ -262,7 +312,7 @@ object ReportRefresh {
             if (conn.responseCode !in 200..299) return null
             val txt = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val runs = JSONObject(txt).optJSONArray("workflow_runs") ?: return null
-            if (runs.length() == 0) null else runs.getJSONObject(0)
+            (0 until runs.length()).map { runs.getJSONObject(it) }
         } catch (e: Exception) {
             android.util.Log.w("ReportRefresh", "poll failed: ${e.message}")
             null

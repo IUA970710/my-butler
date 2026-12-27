@@ -432,8 +432,7 @@ class MainActivity : ComponentActivity() {
                 onBack = { showResults = false; jumpReport = -1; jumpTab = -1 },
                 // 下拉刷新：天气秒级直抓；ETF/机票只重拉云端已生成报告（不发信、不重抓）。
                 onReportRefresh = { key ->
-                    val guard = refreshGuards.computeIfAbsent(key) { java.util.concurrent.atomic.AtomicBoolean(false) }
-                    if (!guard.compareAndSet(false, true)) return@ResultsScreen
+                    val guard = refreshGuards.computeIfAbsent(key) { java.util.concurrent.atomic.AtomicBoolean(false) }; if (!guard.compareAndSet(false, true)) return@ResultsScreen
                     refreshingKeys = refreshingKeys + key
                     lifecycleScope.launch {
                         try {
@@ -479,10 +478,12 @@ class MainActivity : ComponentActivity() {
                     lifecycleScope.launch {
                         try {
                             val r = withContext(Dispatchers.IO) { com.example.butler.data.ReportRefresh.forceRefreshFlight(this@MainActivity, key) }
+                            val updated = if (r.ok) withContext(Dispatchers.IO) { com.example.butler.data.ReportRefresh.pullUpdatedReports(this@MainActivity, listOf(key, mapOf("flight_return" to "flight", "flight" to "flight_return")[key] ?: "flight")) } else emptyMap()
+                            val f = updated["flight"] ?: ""; val b = updated["flight_return"] ?: ""
+                            if (f.isNotBlank()) reports = reports + ("flight" to f)
+                            if (b.isNotBlank()) reports = reports + ("flight_return" to b)
                             Toast.makeText(this@MainActivity, r.reason, Toast.LENGTH_LONG).show()
-                            if (r.ok) { val f = withContext(Dispatchers.IO) { com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, "flight") }; val b = withContext(Dispatchers.IO) { com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, "flight_return") }; if (f.isNotBlank()) reports = reports + ("flight" to f); if (b.isNotBlank()) reports = reports + ("flight_return" to b) }
-                        } catch (e: Exception) {
-                            android.util.Log.w("ButlerForceRefresh", "force failed: ${e.message}")
+                        } catch (e: Exception) { android.util.Log.w("ButlerForceRefresh", "force failed: ${e.message}")
                         } finally { guard.set(false); refreshingKeys = refreshingKeys - key }
                     }
                 },

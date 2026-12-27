@@ -29,6 +29,18 @@ NAME = 'flightlist'
 # playwright 实例——_query_hainan 每次调用都 `with sync_playwright()`，合规。
 MAX_DATE_WORKERS = 2
 _QUERY = {}
+# A356：精查依赖声明（哪一个上游渠道可能产出该航司的低价日历报价）。
+# 新增 @_register('XX') 时必须在此声明全部上游；漏声明则 upstream_names() 返回 None，
+# collect 自动退回“全部渠道完成后再精查”，宁可慢也不漏精查（安全默认）。
+UPSTREAM_BY_AIRLINE = {'HU': ('hainan', 'travelpayouts')}
+
+
+def upstream_names():
+    """当前已注册查询器的全部日历上游；注册表或依赖声明不完整时返回 None（不提前精查）。"""
+    registered = frozenset(_QUERY)
+    if not registered or any(c not in UPSTREAM_BY_AIRLINE for c in registered):
+        return None
+    return frozenset(name for c in registered for name in UPSTREAM_BY_AIRLINE[c])
 
 
 def _register(code):

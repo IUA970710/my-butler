@@ -391,21 +391,90 @@ def collect(cfg, dates, only=None):
             got, note = [], '异常 %s' % traceback.format_exc()[-120:]
         return name, got, note, time.time() - t0
 
-    # A276：7 个渠道原本串行，实测单源 0.3–26s、合计 ~60s；不同渠道不同 host，
-    # 有界并发 4 不会给任一站点加压。map 保序，status/offers 顺序与串行版完全一致。
+    # A356：精查只依赖能产出 HU 日历价的上游（hainan / travelpayouts）。先完成这两个，
+    # 其余官网在另一个受控并发额度里继续跑；精查与它们重叠。全轮总并发仍 ≤4：
+    # 重叠时渠道池只开 2 个 worker，精查内部最多 2 个（同 host 上限不变）。
+    # 任一查询器没有声明全部上游 → upstream_names() 返回 None → 自动走旧的“全完再查”，
+    # 宁可慢也不能漏掉未来新航司候选的精查（正确性优先）。
+    fl_refine, fl_setup_error = None, None
+    early_names = set()
+    try:
+        try:
+            from .sources import flightlist           # 包内 import（测试/守卫）
+        except ImportError:
+            import sources.flightlist as flightlist  # 脚本直跑（CI/云端）
+        ok, why = flightlist.ready(cfg)
+        if ok and flightlist.supported():
+            thr_cfg = cfg.get('budget') or {}
+            try:
+                cap = int(thr_cfg.get('total_max', 1000)) - pricing.fee_of(cfg)
+            except (TypeError, ValueError):
+                cap = 810
+            early_names = set(flightlist.upstream_names() or ())
+
+            def fl_refine(batch):
+                # 早批与兜底补位共用同一阈值/函数；返回 (refined_offers, note)。
+                return flightlist.verify_offers(cfg, batch, threshold=cap)
+    except Exception:
+        fl_setup_error = traceback.format_exc()[-120:]
+
+    early_names_active = (early_names & {name for name, _ in jobs}) if len(jobs) > 1 else set()
+    outcomes = {}
+    early_batch = []
+    early_refined, fl_note, fl_error = None, None, None
+    refine_pool = refine_future = None
     if len(jobs) > 1:
-        with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
-            results = list(pool.map(_run, jobs))
+        workers = min(2, len(jobs)) if (fl_refine and early_names_active) else min(4, len(jobs))
+        pool = ThreadPoolExecutor(max_workers=workers)
+        try:
+            # 提交顺序优先两个早完成上游，让精查尽快开工；输出仍按原 jobs 顺序装配。
+            scheduled = ([j for j in jobs if j[0] in early_names_active]
+                         + [j for j in jobs if j[0] not in early_names_active])
+            future_by_name = {name: pool.submit(_run, (name, mod)) for name, mod in scheduled}
+            for name, _ in jobs:
+                if name in early_names_active:
+                    outcomes[name] = future_by_name[name].result()
+            for name, got, note, elapsed in outcomes.values():
+                for o in got:
+                    o['source'] = name
+                    early_batch.append(o)
+            if fl_refine and early_names_active:
+                refine_pool = ThreadPoolExecutor(max_workers=1)
+                refine_future = refine_pool.submit(fl_refine, early_batch)
+            for name, _ in jobs:
+                if name not in outcomes:
+                    outcomes[name] = future_by_name[name].result()
+        finally:
+            pool.shutdown(wait=True)
     else:
-        results = [_run(j) for j in jobs]
-    for name, got, note, elapsed in results:
+        for job in jobs:
+            outcomes[job[0]] = _run(job)
+
+    if refine_future is not None:
+        try:
+            early_refined, fl_note = refine_future.result()
+        except Exception:
+            fl_error = traceback.format_exc()[-120:]
+        finally:
+            refine_pool.shutdown(wait=True)
+
+    # 原 jobs 顺序回填。早批只取精查函数的输出（含替换/剔除以及未命中的原对象），
+    # 绝不把同一 offer 再追加一次；其它航司原样保留，顺序与旧版一致。
+    for name, got, note, elapsed in (outcomes[n] for n, _ in jobs):
         status[name] = '%s（%d 条，%.1fs）' % (note, len(got), elapsed)
-        for o in got:
-            o['source'] = name
-            offers.append(o)
+        if name in early_names_active:
+            for o in (early_refined if early_refined is not None else got):
+                src = str(o.get('source') or '')
+                if src == name or src.startswith(name + '+flightlist'):
+                    offers.append(o)
+        else:
+            for o in got:
+                o['source'] = name
+                offers.append(o)
 
     # A73：官网航司渠道掉线 → 聚合源单航司兜底。config 里 sources.<name> 可配
     # fallback_airline 指定兜底航司；未配置则不启用（保持旧行为，零副作用）。
+    fallback_raw = []
     tp_mod = next((m for m in all_mods
                    if getattr(m, 'NAME', '') == 'travelpayouts'), None)
     if tp_mod is not None and tp_mod.ready(cfg)[0]:
@@ -421,40 +490,48 @@ def collect(cfg, dates, only=None):
             # 只补位、不改 status[name]——横幅判定看的是官网源自身成败。
             for o in got:
                 o['source'] = 'travelpayouts_fallback'
-                offers.append(o)
+                fallback_raw.append(o)
             status['travelpayouts_fallback_%s' % code.lower()] = (
                 '%s 官网失败兜底：%s（%d 条，%.1fs）'
                 % (name, note, len(got), time.time() - t0))
+
+    # A356：精查接入点。① 正常路径早批已在后台精查，只把“兜底新增”的报价补查；
+    # ② 上游映射不完整/只有单渠道时 deferred_full=True，等兜底齐后走旧版整批精查。
+    # ③ 任一步异常只标记 status，原报价保留；不拿性能改动破坏 HU 兜底的真实直飞票面。
+    if fl_refine is not None:
+        if (not early_names_active):
+            offers.extend(fallback_raw)
+            try:
+                offers, fl_note = fl_refine(offers)
+            except Exception:
+                fl_error = traceback.format_exc()[-120:]
+        elif fallback_raw and not fl_error:
+            try:
+                fb_refined, fb_note = fl_refine(fallback_raw)
+                offers.extend(fb_refined)
+                fl_note = ((fl_note + '；兜底新增 ' + fb_note) if fl_note else fb_note)
+            except Exception:
+                fl_error = traceback.format_exc()[-120:]
+                offers.extend(fallback_raw)
+        else:
+            offers.extend(fallback_raw)
+        if fl_error:
+            status['flightlist'] = '精查异常 %s' % fl_error
+        elif fl_note is not None:
+            status['flightlist'] = fl_note
+            log('官网航班列表精查：%s' % fl_note)
+    else:
+        offers.extend(fallback_raw)
+        if fl_setup_error:
+            status['flightlist'] = '精查异常 %s' % fl_setup_error
+
     # 2026-12-16 用户要求「只看直飞/经停，不要中转」。抓取层（travelpayouts）
     # 已在源头剔除；这里再统一过滤一次作防御——新渠道/异常路径若带回中转票
     # 也不会进 best_by_date/判定/通知。单一判定点仍是 sources.drop_connections。
     offers, dropped = sources.drop_connections(offers)
     if dropped:
         log('已剔除中转票 %d 条（只看直飞/经停）' % dropped)
-
-    # A257（2026-12-17 方案B）：低价日历混入中转联程虚低价的海航源，
-    # 对候选日（票面 ≤ 预算票价上限）抓官网航班列表精查，用真实直飞/经停价
-    # 替换。两级筛选：日历价已超预算的日子无需精查（含中转的它都超，则
-    # 直飞/经停必超）。精查失败保留原报价、不破坏已验证功能。
-    try:
-        try:
-            from .sources import flightlist           # 包内 import（测试/守卫）
-        except ImportError:
-            import sources.flightlist as flightlist  # 脚本直跑（CI/云端）
-        ok, why = flightlist.ready(cfg)
-        if ok and flightlist.supported():
-            thr_cfg = cfg.get('budget') or {}
-            try:
-                cap = int(thr_cfg.get('total_max', 1000)) - pricing.fee_of(cfg)
-            except (TypeError, ValueError):
-                cap = 810
-            offers, fl_note = flightlist.verify_offers(cfg, offers, threshold=cap)
-            status['flightlist'] = fl_note
-            log('官网航班列表精查：%s' % fl_note)
-    except Exception:
-        status['flightlist'] = '精查异常 %s' % traceback.format_exc()[-120:]
     return offers, status, active
-
 
 def best_by_date(offers, only=None):
     """每个出行日取一条报价：先比价格，同价再比白名单优先级（龙江 > 春秋 > 南航）。"""

@@ -39,6 +39,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
+from commitment_gate import release_check, record_release
 APP = ROOT / "app"
 PY = sys.executable
 DELIVER_DIR = Path.home() / "WorkBuddy" / "2026-12-01-23-31-34"
@@ -235,6 +238,12 @@ def run_gates(timer: Timer, dry: bool = False) -> None:
         raise RuntimeError("本机工具链未就绪（JDK17/SDK35）")
     ensure_local_properties()
 
+    # 0.5) 常设承诺硬门禁：已实现未发布的强制条款必须可复验并随本版交付；原始消息候选须先独立复核。
+    # 在任何编译/上传之前执行，失败直接抛错停止发布。
+    t_commit = time.monotonic()
+    pending_commitments = release_check(run=True, dry=dry)
+    print("[local-release] 常设承诺门禁 OK %.1fs（随版 %d 条）" % (time.monotonic() - t_commit, len(pending_commitments)), flush=True)
+
     # 1) Kotlin 静态门禁：split 结构 + 全量 by 委托 import（A254）
     screens = [str(p) for p in (ROOT / "app/app/src/main/java/com/example/butler/ui").glob("Screens*.kt")]
     if timer.run("Kotlin split 静态门禁", [PY, str(TOOLS / "check_kotlin_split.py"), *screens]):
@@ -378,6 +387,9 @@ def publish_and_deliver(timer: Timer, apk: Path, notes: str, dry: bool, files: l
     out = DELIVER_DIR / ("衡序_v%d_%s.apk" % (vc, vn))
     shutil.copy2(apk, out)
     print("[local-release] 已交付：%s" % out, flush=True)
+    shipped_ids = record_release("v%d/%s" % (vc, vn), sha)
+    if shipped_ids:
+        print("[local-release] 承诺条款已转 SHIPPED_PENDING_VERIFY：%s" % ", ".join(shipped_ids), flush=True)
 
     # 7) 云端异步审计（不等待）
     dispatch_cloud_audit()

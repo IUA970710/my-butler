@@ -29,6 +29,7 @@ from _common import GITHUB_API as API_BASE, DEFAULT_REPO, github_token, make_log
 # A263：PII 强制门禁——Git Data API 绕过 git push，pre-push 钩子不触发，
 # 必须在 blob 上传前逐文件内容拦截，真实个人信息不得进公开仓库。
 from pii_enforce import enforce_bytes, PIIBlocked
+from commitment_gate import enforce_push, record_push, CommitmentBlocked
 
 PROJECT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 # 本地同步台账（A方案·2026-11-28）：记录每个已推送文件的本地 sha256 与云端 blob sha。
@@ -162,8 +163,11 @@ def push(repo, branch, message, files, tok, skip_ci=False, dry_run=False, delete
         log('  + ' + rel)
     for rel in dels:
         log('  - ' + rel)
+    # 常设承诺硬门禁：在任何 dry-run 返回、凭据读取、blob 上传之前执行。
+    # 命中 OPEN 强制条款必须实际运行验收；通过后仅在真正提交成功才记证据。
+    passed_commitments = enforce_push(rel_names + dels, message)
     if dry_run:
-        log('dry-run：未发起网络请求')
+        log('dry-run：未发起网络请求；承诺门禁已演练，不改变条款状态')
         return
     if not tok:
         raise RuntimeError('未取到 GitHub 凭据（git credential fill 为空）')
@@ -225,6 +229,9 @@ def push(repo, branch, message, files, tok, skip_ci=False, dry_run=False, delete
     api('PATCH', base + '/git/refs/heads/' + branch,
         {'sha': commit['sha'], 'force': False}, tok)
     log('已原子提交 %s → %s' % (commit['sha'][:8], branch))
+    if passed_commitments:
+        record_push(passed_commitments, commit['sha'], rel_names + dels, full_msg)
+        log('承诺门禁：已记录同次实现证据 %s → IMPLEMENTED_UNRELEASED' % ','.join(passed_commitments))
 
     # 6) A方案：成功后记录本地同步指纹（失败不影响推送结果）
     try:
@@ -261,6 +268,9 @@ if __name__ == '__main__':
     except PIIBlocked as e:
         log('PII-BLOCKED: %s' % e)
         sys.exit(2)   # 门禁命中必须非零退出，让 CI/调用方感知拒绝
+    except CommitmentBlocked as e:
+        log('COMMITMENT-BLOCKED: %s' % e)
+        sys.exit(3)
     except Exception as e:
         log('FAIL: %s' % e)
         sys.exit(1)

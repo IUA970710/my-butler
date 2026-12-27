@@ -1,6 +1,7 @@
 package com.example.butler.health
 
 import androidx.test.core.app.ApplicationProvider
+import com.example.butler.autobook.AutoBookDeliveryEta
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -152,5 +153,59 @@ class HealthContractsTest {
         assertEquals(70.0, saved.weightKg!!, 0.001)
         val today = java.util.Calendar.getInstance().apply { clear(); set(2026, 11, 23) }
         assertEquals(28, BodyMetrics.ageAt(saved.birthDate, today))
+    }
+
+    @Test
+    fun structuredMealPortionsPersistLocallyMergeIdempotentlyAndLinkToTxn() {
+        val pkg = AutoBookDeliveryEta.JD_PKG
+        val shop = "示例粥铺"
+        val eta = 1_000_000L
+        val captured = 999_000L
+        val egg = MealPortion("五香茶叶蛋", 2, "30克（60克）", 2, 30.0, 60.0)
+        val front = MealPortion("前腿肉小笼包", 1, "6个 / 200克", 6, 200.0, 200.0)
+        val beef = MealPortion("川味牛肉小笼包", 1, "6个 / 200克", 6, 200.0, 200.0)
+        assertEquals(3, HealthStore.recordDetectedMeal(ctx, pkg, shop, eta, captured, listOf(egg, front, beef), "txn-1"))
+        // 同一帧重复读屏不得重复插行或改变数值。
+        assertEquals(0, HealthStore.recordDetectedMeal(ctx, pkg, shop, eta, captured, listOf(egg, front, beef), "txn-1"))
+        val stored = HealthStore.mealPortionsForTxn(ctx, "txn-1")
+        assertEquals(3, stored.size)
+        assertEquals(egg, stored.first { it.portion.name == "五香茶叶蛋" }.portion)
+        assertEquals(front, stored.first { it.portion.name == "前腿肉小笼包" }.portion)
+        assertEquals(beef, stored.first { it.portion.name == "川味牛肉小笼包" }.portion)
+        assertTrue(stored.all { it.txnId == "txn-1" && it.pkg == pkg && it.shop == shop && it.etaAtMs == eta })
+
+        // 后一帧 OCR 只读到菜名：补 capturedAt，但不得把已有数量/规格/个数/克重清空。
+        assertEquals(1, HealthStore.recordDetectedMeal(ctx, pkg, shop, eta, captured + 500, listOf(MealPortion("五香茶叶蛋"))))
+        val kept = HealthStore.mealPortionsForTxn(ctx, "txn-1").first { it.portion.name == "五香茶叶蛋" }
+        assertEquals(egg, kept.portion)
+        assertEquals(captured + 500, kept.capturedAtMs)
+        assertEquals("txn-1", kept.txnId)
+
+        // 独立 butler_health_v1；财务本机 prefs 不出现营养份量 key。
+        assertTrue(ctx.getSharedPreferences("butler_health_v1", android.content.Context.MODE_PRIVATE)
+            .getString(HealthStore.KEY_MEAL_PORTIONS, "").orEmpty().isNotBlank())
+        assertFalse(ctx.getSharedPreferences("butler_autobook_v1", android.content.Context.MODE_PRIVATE)
+            .contains(HealthStore.KEY_MEAL_PORTIONS))
+
+        // 先识别、后落账：只关联最近一次未绑定的同来源捕获，不覆盖已关联交易。
+        val pendingShop = "示例汤粉店"
+        val pendingTs = 2_000_000L
+        assertEquals(1, HealthStore.recordDetectedMeal(ctx, pkg, pendingShop, 0L, pendingTs + 400, listOf(front)))
+        assertEquals(1, HealthStore.linkPendingMealPortions(ctx, pkg, "txn-2", pendingTs))
+        assertEquals(1, HealthStore.mealPortionsForTxn(ctx, "txn-2").size)
+        assertEquals(front, HealthStore.mealPortionsForTxn(ctx, "txn-2").single().portion)
+        assertEquals(0, HealthStore.linkPendingMealPortions(ctx, pkg, "txn-other", pendingTs))
+        assertEquals(0, HealthStore.linkPendingMealPortions(ctx, "com.tencent.mm", "txn-3", pendingTs))
+        assertEquals(3, HealthStore.mealPortionsForTxn(ctx, "txn-1").size)
+        assertEquals(4, HealthStore.mealPortions(ctx).size)
+
+        // 同一交易已直接关联后，不再吸收后续待定捕获；新的待定捕获留给下一笔交易。
+        val later = pendingTs + 1_500L
+        assertEquals(1, HealthStore.recordDetectedMeal(ctx, pkg, "示例面馆", 0L, later + 100, listOf(egg)))
+        assertEquals(0, HealthStore.linkPendingMealPortions(ctx, pkg, "txn-2", later))
+        assertEquals(1, HealthStore.linkPendingMealPortions(ctx, pkg, "txn-3", later))
+        assertEquals(egg, HealthStore.mealPortionsForTxn(ctx, "txn-3").single().portion)
+        assertEquals(1, HealthStore.mealPortionsForTxn(ctx, "txn-2").size)
+        assertEquals(5, HealthStore.mealPortions(ctx).size)
     }
 }

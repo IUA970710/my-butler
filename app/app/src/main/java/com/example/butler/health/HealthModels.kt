@@ -90,6 +90,32 @@ data class MealEntry(
     val calibratedAt: Long? = null
 )
 
+/**
+ * 一道已点菜品的结构化份量（供后续卡路里/碳水/蛋白/脂肪估算，不用于展示）。
+ * quantity 是订单「数量×N」；specText 保留页面的份量规格原文（如「30克（60克）」）；
+ * pieces 是本行总个数；unitWeightG 是每订单份的克重，totalWeightG 是本行合计克重。
+ * 页面未写的字段保持 null，不猜单位克重或把规格混进 name。
+ */
+data class MealPortion(
+    val name: String,
+    val quantity: Int? = null,
+    val specText: String = "",
+    val pieces: Int? = null,
+    val unitWeightG: Double? = null,
+    val totalWeightG: Double? = null
+)
+
+/** 一次订单识别到的结构化份量；独立存 butler_health_v1，txnId 在财务落账后关联，不改 AutoTxn。 */
+data class MealPortionRecord(
+    val captureId: String,
+    val pkg: String,
+    val shop: String,
+    val etaAtMs: Long = 0L,
+    val capturedAtMs: Long = 0L,
+    val txnId: String? = null,
+    val portion: MealPortion
+)
+
 data class EstimateResult(
     val facts: NutritionFacts? = null,
     val confidence: Float = 0f,
@@ -164,4 +190,9 @@ object HealthKeys {
 
     fun dishKey(shop: String, dish: String): String =
         "${normalize(shop)}|${normalize(dish)}".trim('|')
+
+    /** 同一次订单跨多次读屏的稳定键：有 ETA 用 pkg+ETA+店名；无 ETA 仅限当天同店。 */
+    fun mealCaptureId(pkg: String, shop: String, etaAtMs: Long, capturedAtMs: Long, dayKey: (Long) -> String): String =
+        if (etaAtMs > 0L) "${pkg.trim()}|${etaAtMs}|${normalize(shop)}"
+        else "${pkg.trim()}|day:${dayKey(capturedAtMs)}|${normalize(shop)}"
 }

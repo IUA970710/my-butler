@@ -24,6 +24,8 @@ object HealthStore {
     const val KEY_SUPPLEMENT_LIBRARY = "supplement_library"
     const val KEY_NUTRITION_TARGETS = "nutrition_targets"
     const val KEY_MEAL_ENTRIES = "meal_entries"
+    /** 外卖订单识别到的逐菜份量（数量/规格/个数/克重），与财务流水分开，只供营养统计。 */
+    const val KEY_MEAL_PORTIONS = "meal_portions"
     const val KEY_ESTIMATE_CACHE = "estimate_cache"
     const val KEY_SUPPLEMENT_LOGS = "supplement_logs"
     const val KEY_WORKOUT_PLANS = "workout_plans"
@@ -140,6 +142,101 @@ object HealthStore {
             v.facts.kcal.toString(), v.precision.name, opt(v.calibratedAt)))
         saveRows(ctx, KEY_MEAL_ENTRIES, rows)
     }
+
+    // ---- meal_portions（结构化份量；meal_entries 仍只放营养事实，不把未知营养填 0 冒充已估算） ----
+    fun mealPortions(ctx: Context): List<MealPortionRecord> =
+        loadRows(ctx, KEY_MEAL_PORTIONS).mapNotNull(::portionRecord)
+
+    private fun portionRecord(f: List<String>): MealPortionRecord? {
+        if (f.size < 12 || f[0].isBlank() || f[6].isBlank()) return null
+        return MealPortionRecord(
+            captureId = f[0], pkg = f[1], shop = f[2], etaAtMs = lng(f[3]) ?: 0L,
+            capturedAtMs = lng(f[4]) ?: 0L, txnId = f[5].ifBlank { null },
+            portion = MealPortion(f[6], int(f[7]), f[8], int(f[9]), num(f[10]), num(f[11]))
+        )
+    }
+
+    private fun portionRow(v: MealPortionRecord): List<String> = listOf(
+        v.captureId, v.pkg, v.shop, v.etaAtMs.toString(), v.capturedAtMs.toString(), opt(v.txnId),
+        v.portion.name, opt(v.portion.quantity), v.portion.specText, opt(v.portion.pieces),
+        opt(v.portion.unitWeightG), opt(v.portion.totalWeightG)
+    )
+
+    /** 同单重复读屏只更新同一 captureId+菜名，保留已识别字段；返回实际改动的行数。 */
+    fun upsertMealPortions(ctx: Context, records: List<MealPortionRecord>): Int = synchronized(LOCK) {
+        val rows = loadRows(ctx, KEY_MEAL_PORTIONS).toMutableList()
+        var changed = 0
+        for (raw in records) {
+            val name = raw.portion.name.trim().take(60)
+            if (raw.captureId.isBlank() || name.isEmpty()) continue
+            val incoming = raw.copy(portion = raw.portion.copy(name = name))
+            val idx = rows.indexOfFirst { it.size >= 12 && it[0] == incoming.captureId && it[6] == name }
+            if (idx < 0) {
+                rows.add(portionRow(incoming))
+                changed++
+            } else {
+                val old = portionRecord(rows[idx]) ?: continue
+                val merged = old.copy(
+                    pkg = incoming.pkg.ifBlank { old.pkg }, shop = incoming.shop.ifBlank { old.shop },
+                    etaAtMs = if (incoming.etaAtMs > 0L) incoming.etaAtMs else old.etaAtMs,
+                    capturedAtMs = maxOf(old.capturedAtMs, incoming.capturedAtMs),
+                    txnId = incoming.txnId ?: old.txnId,
+                    portion = old.portion.copy(
+                        quantity = incoming.portion.quantity ?: old.portion.quantity,
+                        specText = incoming.portion.specText.ifBlank { old.portion.specText },
+                        pieces = incoming.portion.pieces ?: old.portion.pieces,
+                        unitWeightG = incoming.portion.unitWeightG ?: old.portion.unitWeightG,
+                        totalWeightG = incoming.portion.totalWeightG ?: old.portion.totalWeightG
+                    )
+                )
+                val row = portionRow(merged)
+                if (row != rows[idx]) { rows[idx] = row; changed++ }
+            }
+        }
+        if (changed > 0) prefs(ctx).edit().putString(KEY_MEAL_PORTIONS, joinRows(rows)).apply()
+        changed
+    }
+
+    /** 自动记账识别到份量时调用：仅写 butler_health_v1，返回新增/更新的份量行数。 */
+    fun recordDetectedMeal(
+        ctx: Context, pkg: String, shop: String, etaAtMs: Long, capturedAtMs: Long,
+        portions: List<MealPortion>, txnId: String? = null
+    ): Int {
+        if (pkg.isBlank() || shop.isBlank() || portions.isEmpty()) return 0
+        val captureId = HealthKeys.mealCaptureId(pkg, shop, etaAtMs, capturedAtMs, ::dayKey)
+        return upsertMealPortions(ctx, portions.filter { it.name.isNotBlank() }.map {
+            MealPortionRecord(captureId, pkg, shop, etaAtMs, capturedAtMs, txnId, it)
+        })
+    }
+
+    /** 先识别份量、后落账时，把最近一次同来源未关联捕获挂到该交易；不覆盖已关联的其他交易。 */
+    fun linkPendingMealPortions(
+        ctx: Context, pkg: String, txnId: String, txnTs: Long, windowMs: Long = 120_000L
+    ): Int = synchronized(LOCK) {
+        if (txnId.isBlank()) return@synchronized 0
+        val rows = loadRows(ctx, KEY_MEAL_PORTIONS).toMutableList()
+        // 该交易已直接关联过份量时不再吸收其他待定捕获，避免同来源短时间多单错挂。
+        if (rows.any { it.size >= 6 && it[5] == txnId }) return@synchronized 0
+        val pending = rows.mapNotNull(::portionRecord).filter {
+            it.pkg == pkg && it.txnId == null && kotlin.math.abs(it.capturedAtMs - txnTs) <= windowMs
+        }
+        if (pending.isEmpty()) return@synchronized 0
+        val nearest = pending.minOf { kotlin.math.abs(it.capturedAtMs - txnTs) }
+        val ids = pending.filter { kotlin.math.abs(it.capturedAtMs - txnTs) == nearest }.map { it.captureId }.toSet()
+        var changed = 0
+        for (i in rows.indices) {
+            val rec = portionRecord(rows[i]) ?: continue
+            if (rec.captureId in ids && rec.txnId == null) {
+                rows[i] = portionRow(rec.copy(txnId = txnId))
+                changed++
+            }
+        }
+        if (changed > 0) prefs(ctx).edit().putString(KEY_MEAL_PORTIONS, joinRows(rows)).apply()
+        changed
+    }
+
+    fun mealPortionsForTxn(ctx: Context, txnId: String): List<MealPortionRecord> =
+        mealPortions(ctx).filter { it.txnId == txnId }
 
     /** 同款精校复用：只返回 CALIBRATED 的最新一条。 */
     fun calibratedMealFor(ctx: Context, dishKey: String): MealEntry? =

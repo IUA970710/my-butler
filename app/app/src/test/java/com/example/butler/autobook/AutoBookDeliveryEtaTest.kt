@@ -1,5 +1,6 @@
 package com.example.butler.autobook
 
+import com.example.butler.health.MealPortion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -432,4 +433,73 @@ class AutoBookDeliveryEtaTest {
             assertEquals("示例配料", p.dish)
         }
     }
+
+    @Test
+    fun jdStructuredPortionsKeepCountsSpecsGramsWhileDisplayNamesStayClean() {
+        // 用户逐项校准的蒸鲜香小笼包订单形态（脱敏合成行）：三菜、名称含（6个）、数量与克重拆行。
+        val lines = listOf(
+            "外卖", "示例粥铺·小笼包", "进店 >", "示例街道小吃第1名",
+            "五香茶叶蛋", "到手¥3.00", "¥3.00", "30克（60克）", "数量×2",
+            "前腿肉鲜肉小笼包（6个）", "到手¥8.00", "¥8.00", "200克", "数量×1",
+            "川味牛肉小笼包（6个）", "到手¥8.00", "¥8.00", "200克", "数量×1",
+            // 调料即便作为独立行出现也不计主菜品/营养份量（用户校准口径）。
+            "醋", "到手¥0.00", "¥0.00", "数量×1",
+            "麻油", "到手¥0.00", "¥0.00", "数量×1",
+            "蘸料", "到手¥0.00", "¥0.00", "数量×1",
+            "商品总价", "¥19.00", "打包费", "¥1.00"
+        )
+        val eta = AutoBookDeliveryEta.parseOrder(lines, beijingNow(19, 20), AutoBookDeliveryEta.JD_PKG)!!
+        // 灵动岛/流水仍只拿规范菜名：不带（6个）、克重、数量或冗余「鲜肉」。
+        assertEquals("五香茶叶蛋、前腿肉小笼包、川味牛肉小笼包", eta.dish)
+        assertEquals(3, eta.mealPortions.size)
+        assertFalse(eta.mealPortions.any { it.name in listOf("醋", "麻油", "蘸料") })
+        val egg = eta.mealPortions[0]
+        assertEquals(MealPortion("五香茶叶蛋", quantity = 2, specText = "30克（60克）", pieces = 2, unitWeightG = 30.0, totalWeightG = 60.0), egg)
+        for ((i, name) in listOf("前腿肉小笼包", "川味牛肉小笼包").withIndex()) {
+            val bun = eta.mealPortions[i + 1]
+            assertEquals(name, bun.name)
+            assertEquals(1, bun.quantity)
+            assertEquals("6个 / 200克", bun.specText)
+            assertEquals(6, bun.pieces)
+            assertEquals(200.0, bun.unitWeightG!!, 0.001)
+            assertEquals(200.0, bun.totalWeightG!!, 0.001)
+        }
+        assertFalse(eta.dish.contains("6个") || eta.dish.contains("克") || eta.dish.contains("数量") || eta.dish.contains("鲜肉"))
+    }
+
+    @Test
+    fun jdPortionsAlsoParseWhenNameFollowsPriceLineAndPreserveSizeSpec() {
+        val lines = listOf(
+            "今天19:20预计送达", "外卖", "示例面馆·招牌烩面示例店", "进店 >",
+            "到手¥0.50", "示例配料", "¥0.6", "3克（3克）", "数量 x1",
+            "到手¥12.00", "示例炒面", "小份（1人份）", "数量x1", "商品总价", "¥25.00"
+        )
+        val eta = AutoBookDeliveryEta.parseOrder(lines, beijingNow(19, 20), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("示例配料、示例炒面", eta.dish)
+        assertEquals(2, eta.mealPortions.size)
+        val topping = eta.mealPortions[0]
+        assertEquals("示例配料", topping.name)
+        assertEquals(1, topping.quantity)
+        assertEquals("3克（3克）", topping.specText)
+        assertNull(topping.pieces)
+        assertEquals(3.0, topping.unitWeightG!!, 0.001)
+        assertEquals(3.0, topping.totalWeightG!!, 0.001)
+        val noodle = eta.mealPortions[1]
+        assertEquals("示例炒面", noodle.name)
+        assertEquals(1, noodle.quantity)
+        assertEquals("小份（1人份）", noodle.specText)
+        assertNull(noodle.pieces)
+        assertNull(noodle.unitWeightG)
+        assertNull(noodle.totalWeightG)
+    }
+
+    @Test
+    fun jdPortionFieldsMergeAcrossFramesWithoutLosingRichValues() {
+        val rich = MealPortion("五香茶叶蛋", 2, "30克（60克）", 2, 30.0, 60.0)
+        val saved = DeliveryEta(AutoBookDeliveryEta.JD_PKG, "示例粥铺", "五香茶叶蛋", "预计19:40送达", 1000L, "", 1L, listOf(rich))
+        val weak = saved.copy(dish = "", etaAtMs = 0L, mealPortions = listOf(MealPortion("五香茶叶蛋")))
+        val merged = AutoBookDeliveryEta.mergePartial(saved, AutoBookDeliveryEta.JD_PKG, weak, 2L)
+        assertEquals(rich, merged.mealPortions.single())
+    }
 }
+

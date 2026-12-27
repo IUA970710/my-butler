@@ -56,11 +56,14 @@ object HealthHooks {
     @Volatile var mealDetectedListener: ((MealDetected) -> Unit)? = null
     @Volatile var expenseCommittedListener: ((ExpenseCommitted) -> Unit)? = null
 
-    data class MealDetected(val shop: String, val dish: String, val etaAtMs: Long, val pkg: String)
+    data class MealDetected(
+        val shop: String, val dish: String, val etaAtMs: Long, val pkg: String,
+        val portions: List<MealPortion> = emptyList()
+    )
     data class ExpenseCommitted(val txnId: String, val packageName: String, val amount: Double, val merchant: String)
 
-    fun onMealDetected(shop: String, dish: String, etaAtMs: Long, pkg: String) {
-        mealDetectedListener?.invoke(MealDetected(shop, dish, etaAtMs, pkg))
+    fun onMealDetected(shop: String, dish: String, etaAtMs: Long, pkg: String, portions: List<MealPortion> = emptyList()) {
+        mealDetectedListener?.invoke(MealDetected(shop, dish, etaAtMs, pkg, portions))
     }
 
     fun onExpenseCommitted(txnId: String, packageName: String, amount: Double, merchant: String) {

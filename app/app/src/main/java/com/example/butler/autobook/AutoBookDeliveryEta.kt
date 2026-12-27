@@ -1,5 +1,6 @@
 package com.example.butler.autobook
 
+import com.example.butler.health.MealPortion
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -17,7 +18,9 @@ data class DeliveryEta(
     val etaText: String,
     val etaAtMs: Long,
     val riderInfo: String = "",
-    val capturedAtMs: Long = 0L
+    val capturedAtMs: Long = 0L,
+    /** 仅本次识别在内存中透传给营养记录；不写进 DeliveryEta 财务缓存，展示仍只用 dish。 */
+    val mealPortions: List<MealPortion> = emptyList()
 )
 
 object AutoBookDeliveryEta {
@@ -185,10 +188,12 @@ object AutoBookDeliveryEta {
         var shop = ""
         var dish = ""
         var rider = ""
+        var mealPortions: List<MealPortion> = emptyList()
         if (isJd) {
-            val pair = extractJdShopDish(clean, bodyStart)
-            shop = pair.first
-            dish = pair.second
+            val found = extractJdShopDish(clean, bodyStart)
+            shop = found.first
+            dish = found.second
+            mealPortions = found.third
         } else {
             // 订单区止于「实付/合计」或「更多推荐」；推荐流里全是带（分店）+月售的广告商户，必须截断。
             val actualIdx = firstAtOrAfter(clean, bodyStart) { it == "实付" || it.startsWith("实付 ") || it.startsWith("实付¥") || it == "合计" || it.startsWith("合计 ") || it.startsWith("合计¥") }
@@ -223,7 +228,7 @@ object AutoBookDeliveryEta {
             rider = RIDER_RX.find(windowText)?.let { "骑手距你 ${it.groupValues[1]}m · ${it.groupValues[2]}分钟" }.orEmpty()
         }
         if (etaAtMs <= 0L && shop.isEmpty() && dish.isEmpty()) return null
-        return DeliveryEta(pkg, shop, dish, etaText, etaAtMs, rider, now)
+        return DeliveryEta(pkg, shop, dish, etaText, etaAtMs, rider, now, mealPortions)
     }
 
     /** 下滑后只读到店名/菜品时，与仍在有效期内的已保存送达信息合并；已读到的字段优先，缺失才回填。 */
@@ -239,7 +244,8 @@ object AutoBookDeliveryEta {
                 etaAtMs = partial.etaAtMs,
                 etaText = partial.etaText,
                 riderInfo = partial.riderInfo.ifBlank { saved.riderInfo },
-                capturedAtMs = now
+                capturedAtMs = now,
+                mealPortions = mergePortions(saved.mealPortions, partial.mealPortions)
             )
         }
         if (!usable || saved == null || saved.pkg != pkg || saved.etaAtMs <= 0L || !isVisible(saved, now)) return partial
@@ -247,8 +253,28 @@ object AutoBookDeliveryEta {
             shop = partial.shop.ifBlank { saved.shop },
             dish = partial.dish.ifBlank { saved.dish },
             riderInfo = partial.riderInfo.ifBlank { saved.riderInfo },
-            capturedAtMs = now
+            capturedAtMs = now,
+            mealPortions = mergePortions(saved.mealPortions, partial.mealPortions)
         )
+    }
+
+    /** 同单多帧只补缺字段，已识别的数量/规格/克重不被后续较弱的 OCR 帧清空。 */
+    private fun mergePortions(saved: List<MealPortion>, fresh: List<MealPortion>): List<MealPortion> {
+        if (saved.isEmpty()) return fresh
+        if (fresh.isEmpty()) return saved
+        val merged = LinkedHashMap<String, MealPortion>()
+        for (p in saved) merged[p.name] = p
+        for (p in fresh) {
+            val old = merged[p.name]
+            merged[p.name] = if (old == null) p else old.copy(
+                quantity = p.quantity ?: old.quantity,
+                specText = p.specText.ifBlank { old.specText },
+                pieces = p.pieces ?: old.pieces,
+                unitWeightG = p.unitWeightG ?: old.unitWeightG,
+                totalWeightG = p.totalWeightG ?: old.totalWeightG
+            )
+        }
+        return merged.values.toList()
     }
 
     private fun firstAtOrAfter(lines: List<String>, from: Int, pred: (String) -> Boolean): Int {
@@ -360,7 +386,7 @@ object AutoBookDeliveryEta {
      * 京东订单详情页（Taro 自绘 OCR 文本）提取店名与菜品：
      * 店名行后通常紧跟「进店 >」；菜品在「商品总价/合计」之前，以无金额、无数量行或「菜名 + 到手¥…」出现。
      */
-    private fun extractJdShopDish(clean: List<String>, from: Int): Pair<String, String> {
+    private fun extractJdShopDish(clean: List<String>, from: Int): Triple<String, String, List<MealPortion>> {
         val tail = clean.subList(from.coerceIn(0, clean.size), clean.size)
         var shop = ""
         var shopIdx = -1
@@ -394,12 +420,18 @@ object AutoBookDeliveryEta {
             }
         }
         // 没定位到店名说明当前屏不在菜品区（例如只露出页尾金额/状态），不猜菜品，避免把状态文案当菜名。
-        if (shopIdx < 0) return "" to ""
+        if (shopIdx < 0) return Triple("", "", emptyList())
         val stop = tail.indexOfFirst {
             it.contains("商品总价") || it == "合计" || it.startsWith("合计") || it.startsWith("实付")
         }.let { if (it >= 0) it else tail.size }
+        val dishStart = shopIdx + 1
+        val portions = parseJdMealPortions(tail, dishStart, stop)
+        if (portions.isNotEmpty()) {
+            // 展示仍只取干净规范菜名；完整份量另由 health 本机存储保存，绝不拼进 dish/灵动岛。
+            return Triple(shop, portions.map { it.name }.distinct().take(3).joinToString("、"), portions)
+        }
+        // 兼容旧版式：价格行 OCR 漏读时仍保留原有菜名展示能力，但不伪造结构化份量。
         val dishes = ArrayList<String>()
-        val dishStart = if (shopIdx >= 0) shopIdx + 1 else 0
         for (i in dishStart until stop) {
             val raw = tidy(tail[i])
             if (raw.isEmpty()) continue
@@ -415,7 +447,120 @@ object AutoBookDeliveryEta {
             val name = normalizeJdDish(raw)
             if (isJdDishName(name)) dishes.add(name)
         }
-        return shop to dishes.distinct().take(3).joinToString("、")
+        return Triple(shop, dishes.distinct().take(3).joinToString("、"), emptyList())
+    }
+
+    private val JD_QTY_RX = Regex("""数量\s*[×xX*]\s*(\d{1,3})""")
+    private val JD_ALT_QTY_RX = Regex("""(?:^|\s)[×xX*]\s*(\d{1,3})(?:\s|$)""")
+    private val JD_PIECE_RX = Regex("""(\d{1,3})\s*(?:个|只|枚|颗|粒)""")
+    private val JD_GRAM_RX = Regex("""(\d+(?:\.\d+)?)\s*(?:克|[gG](?![a-zA-Z]))""")
+    private val JD_PORTION_UNIT_RX = Regex("""\d+(?:\.\d+)?\s*(?:个|只|枚|颗|粒|克|千克|[kK][gG]|[gG]|毫升|[mM][lL])""")
+    private val JD_SIZE_PREFIX_RX = Regex("""^(?:超大份|特大份|大份|中份|小份|标准份|常规份|加量份|大碗|中碗|小碗)(?:[（(].*)?$""")
+    private val JD_SPEC_PARENS_RX = Regex("""[（(]([^（）()]{1,24})[）)]""")
+    private val JD_COUNTABLE_SUFFIXES = listOf(
+        "蛋", "小笼包", "包子", "包", "饺子", "饺", "馄饨", "烧麦", "烧卖", "丸", "饼", "汉堡", "堡",
+        "卷", "串", "粽", "汤圆", "元宵", "鸡翅", "翅", "鸡腿", "挞"
+    )
+    /** 用户校准：醋/麻油/蘸料等调味即便作为独立付费行出现，也不计入主菜品或营养份量。 */
+    private val JD_CONDIMENT_ONLY = setOf(
+        "醋", "陈醋", "香醋", "米醋", "白醋", "麻油", "香油", "芝麻油", "蘸料", "蘸酱",
+        "调味料", "调味汁", "酱油", "生抽", "老抽", "辣椒油", "辣油", "芥末", "蒜泥"
+    )
+
+    /** 京东菜品块锚点：到手价行，或「菜名 ¥价」合并行；原价/规格数字行不是新菜品。 */
+    private fun isJdItemAnchor(raw: String): Boolean {
+        if (raw.isEmpty() || raw.none { it.isDigit() }) return false
+        if (raw.contains("到手")) return true
+        val price = PRICE_TOKEN_RX.find(raw) ?: return false
+        val before = tidy(raw.substring(0, price.range.first))
+        return before.isNotEmpty() && isJdDishName(normalizeJdDish(before))
+    }
+
+    private fun jdInlineName(raw: String): String {
+        val cut = raw.indexOf("到手").takeIf { it > 0 }
+            ?: PRICE_TOKEN_RX.find(raw)?.range?.first?.takeIf { it > 0 } ?: return ""
+        val head = raw.substring(0, cut).trim()
+        return if (isJdDishName(normalizeJdDish(head))) head else ""
+    }
+
+    private fun jdSpecTokensFromName(rawName: String): List<String> =
+        JD_SPEC_PARENS_RX.findAll(rawName).mapNotNull { m ->
+            val inner = m.groupValues[1].trim()
+            if (JD_PORTION_UNIT_RX.containsMatchIn(inner) || JD_SIZE_PREFIX_RX.matches(inner)) inner else null
+        }.toList()
+
+    private fun jdSpecTokensFromDetails(details: List<String>): List<String> = details.mapNotNull { raw ->
+        val s = tidy(raw)
+        if (s.isEmpty() || s.length > 40 || s.contains('¥') || s.contains('￥') || s.contains("到手")) return@mapNotNull null
+        if (JD_QTY_RX.containsMatchIn(s) || JD_ALT_QTY_RX.containsMatchIn(s)) return@mapNotNull null
+        if (JD_PORTION_UNIT_RX.containsMatchIn(s) || JD_SIZE_PREFIX_RX.matches(s)) s else null
+    }
+
+    /**
+     * 从京东已付费菜品块抽取结构化份量（不改变展示用 dish）。
+     * 真机校准例：五香茶叶蛋 数量×2、30克（60克）→ 2个/每份30克/共60克；
+     * 前腿肉鲜肉小笼包（6个）数量×1、200克 → 规范名「前腿肉小笼包」、6个/200克。
+     */
+    private fun parseJdMealPortions(tail: List<String>, start: Int, stop: Int): List<MealPortion> {
+        if (start < 0 || start >= stop || stop > tail.size) return emptyList()
+        val region = (start until stop).map { tidy(tail[it]) }
+        val anchors = region.indices.filter { isJdItemAnchor(region[it]) }
+        if (anchors.isEmpty()) return emptyList()
+        data class Picked(val anchor: Int, val rawName: String, val nameIdx: Int)
+        val picked = ArrayList<Picked>()
+        val usedNameLines = HashSet<Int>()
+        for ((pos, anchor) in anchors.withIndex()) {
+            val prev = if (pos > 0) anchors[pos - 1] else -1
+            val next = if (pos + 1 < anchors.size) anchors[pos + 1] else region.size
+            var rawName = jdInlineName(region[anchor])
+            var nameIdx = -1
+            if (rawName.isEmpty()) {
+                for (j in anchor - 1 downTo maxOf(prev + 1, 0)) {
+                    if (j in usedNameLines) continue
+                    val raw = region[j]
+                    if (raw.isNotEmpty() && isJdDishName(normalizeJdDish(raw))) { rawName = raw; nameIdx = j; break }
+                }
+            }
+            if (rawName.isEmpty()) {
+                for (j in anchor + 1 until next) {
+                    if (j in usedNameLines) continue
+                    val raw = region[j]
+                    if (raw.isNotEmpty() && isJdDishName(normalizeJdDish(raw))) { rawName = raw; nameIdx = j; break }
+                }
+            }
+            if (rawName.isNotEmpty()) {
+                if (nameIdx >= 0) usedNameLines.add(nameIdx)
+                picked.add(Picked(anchor, rawName, nameIdx))
+            }
+        }
+        val out = ArrayList<MealPortion>()
+        for ((pos, p) in picked.withIndex()) {
+            val name = normalizeJdDish(p.rawName)
+            if (!isJdDishName(name)) continue
+            val next = if (pos + 1 < picked.size) picked[pos + 1].anchor else region.size
+            val details = (p.anchor + 1 until next).filter { it !in usedNameLines }.map { region[it] }
+            val joinedDetails = details.joinToString(" ")
+            val qty = (JD_QTY_RX.find(joinedDetails) ?: JD_ALT_QTY_RX.find(joinedDetails)
+                ?: JD_QTY_RX.find(p.rawName))?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+            val specs = (jdSpecTokensFromName(p.rawName) + jdSpecTokensFromDetails(details)).distinct()
+            val specText = specs.joinToString(" / ")
+            val explicitPieces = JD_PIECE_RX.find(p.rawName)?.groupValues?.get(1)?.toIntOrNull()
+                ?: JD_PIECE_RX.find(specText)?.groupValues?.get(1)?.toIntOrNull()
+            val pieces = when {
+                explicitPieces != null && explicitPieces > 0 -> explicitPieces * (qty ?: 1)
+                qty != null && JD_COUNTABLE_SUFFIXES.any { name.endsWith(it) } -> qty
+                else -> null
+            }
+            val grams = JD_GRAM_RX.findAll(specText).mapNotNull { it.groupValues[1].toDoubleOrNull()?.takeIf { g -> g > 0.0 } }.toList()
+            val unitG = grams.firstOrNull()
+            val totalG = when {
+                grams.isEmpty() -> null
+                grams.size >= 2 -> grams.last()
+                else -> unitG?.times((qty ?: 1).toDouble())
+            }
+            out.add(MealPortion(name, qty, specText, pieces, unitG, totalG))
+        }
+        return out.distinctBy { it.name }
     }
 
     /** 去掉 OCR 在行首/行尾读出的边框、标签竖线等噪声，并统一店名中「·」两侧空格。 */
@@ -457,6 +602,8 @@ object AutoBookDeliveryEta {
         // 即使尾部「汤面分离」被识别错字也不会让整行超长而被丢弃。
         val closing = s.indexOfFirst { it in "]】］〕」』>〉》" }
         if (closing > 0) s = s.substring(0, closing)
+        // 名称里的（6个）是份量规格，不是菜名：先整段去掉（含内容），不能只删括号留下「6个」。
+        s = s.replace(Regex("""[（(][^（）()]{0,24}(?:\d+(?:\.\d+)?\s*(?:个|只|枚|颗|粒|克|[gG])|[大中小]份|标准份|常规份|加量份)[^（）()]{0,24}[）)]"""), "")
         s = s.replace(Regex("""[\[\]<>〈〉《》【】く〔〕「」『』()（）]"""), "").replace(Regex("""\s+"""), "").trim()
         for (suffix in listOf("汤面分离", "汤粉分离", "面汤分离", "粉汤分离", "汤面分装", "汤粉分装", "汤粉不分离", "粉面分离")) {
             if (s.length > suffix.length && s.endsWith(suffix)) {
@@ -464,7 +611,8 @@ object AutoBookDeliveryEta {
                 break
             }
         }
-        return repairJdOcrMeatGlyphs(tidy(s))
+        // 「前腿肉鲜肉小笼包」中紧接肉类的「鲜肉」是冗余修饰；展示/营养统一规范名「前腿肉小笼包」。
+        return repairJdOcrMeatGlyphs(tidy(s)).replace("肉鲜肉", "肉")
     }
 
     private fun isJdShopName(s: String): Boolean {
@@ -483,6 +631,7 @@ object AutoBookDeliveryEta {
     private fun isJdDishName(s: String): Boolean {
         if (s.length !in 2..MAX_JD_DISH_LEN) return false
         if (!s.first().isLetterOrDigit() || s == "外卖" || s.contains("进店")) return false
+        if (s in JD_CONDIMENT_ONLY || s.removeSuffix("包").trim() in JD_CONDIMENT_ONLY) return false
         // 「大份/小份/标准份」是规格不是菜品，避免首行菜名被过滤后拿规格行顶替。
         if (s.endsWith("份") && s.length <= 4) return false
         if (JD_DISH_NOISE.any { s.contains(it) } || NON_ORDER_LEXICON.any { s.contains(it) }) return false

@@ -405,6 +405,57 @@ def test_health_contracts_prewired_local_only_and_noop():
     assert "HealthContractsTest" in test and "calibratedMealReuseAndEstimateCache" in test
 
 
+def test_structured_meal_portions_keep_counts_grams_separate_from_display_and_finance():
+    """外卖份量进营养统计：展示菜名干净；数量/规格/个数/克重独立存本机，不改 AutoTxn 财务格式。"""
+    hdir = KT / "health"
+    models = _s(hdir / "HealthModels.kt")
+    store = _s(hdir / "HealthStore.kt")
+    contracts = _s(hdir / "HealthContracts.kt")
+    eta = _s(AB / "AutoBookDeliveryEta.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    astore = _s(AB / "AutoBookStore.kt")
+    rules_models = _s(AB / "AutoBookModels.kt")
+    # 独立结构化字段：不得把规格/克重拼进 name/dish；AutoTxn 与财务序列化保持原样。
+    for field in ("val quantity: Int?", "val specText: String", "val pieces: Int?", "val unitWeightG: Double?", "val totalWeightG: Double?"):
+        assert field in models, f"MealPortion 缺字段 {field}"
+    assert "data class MealPortionRecord(" in models and "val portion: MealPortion" in models
+    txn_block = rules_models[rules_models.index("data class AutoTxn("):rules_models.index("/** 未落账事件诊断")]
+    assert "portion" not in txn_block.lower() and "weight" not in txn_block.lower()
+    assert 'KEY_MEAL_PORTIONS = "meal_portions"' in store and 'PREF = "butler_health_v1"' in store
+    assert "import com.example.butler.CloudSync" not in store and "import com.example.butler.data.CloudData" not in store
+    for fn in ("fun mealPortions(ctx: Context)", "fun upsertMealPortions(", "fun recordDetectedMeal(",
+               "fun linkPendingMealPortions(", "fun mealPortionsForTxn("):
+        assert fn in store, f"HealthStore 缺 {fn}"
+    # 解析：真实校准三菜、可选份量括号、数量×N、单位/合计克重；仅展示仍只用 dish。
+    for token in ("fun parseJdMealPortions(", "JD_PIECE_RX", "JD_GRAM_RX", "JD_QTY_RX", "totalWeightG",
+                  "pieces = when", "肉鲜肉", "份量规格，不是菜名", "JD_CONDIMENT_ONLY", '"蘸料"', '"麻油"'):
+        assert token in eta, f"AutoBookDeliveryEta 缺结构化解析 {token}"
+    assert 'joinToString("、")' in eta and 'return Triple(shop, portions.map { it.name }' in eta
+    # 接线：识别后写健康本机库、落账补 txnId；钩子透传份量；财务 Store 只读查交易 ID。
+    assert "import com.example.butler.health.HealthStore" in svc
+    assert "HealthHooks.onMealDetected(eta.shop, eta.dish, eta.etaAtMs, pkg, eta.mealPortions)" in svc
+    assert "HealthStore.recordDetectedMeal(" in svc and "AutoBookStore.recentExpenseTxnId(this, pkg, now)" in svc
+    assert "HealthStore.linkPendingMealPortions(this, txn.packageName, txn.id, txn.ts)" in svc
+    assert "val portions: List<MealPortion> = emptyList()" in contracts
+    assert "fun recentExpenseTxnId(" in astore
+    # 展示/财务持久化不写份量：saveEta 仍只序列化既有 7 字段；健康表只在 butler_health_v1。
+    save_eta = astore[astore.index("fun saveEta(ctx: Context, eta: DeliveryEta)"):astore.index("fun loadEta(ctx: Context)")]
+    assert "mealPortions" not in save_eta and "portion" not in save_eta.lower()
+    assert "KEY_MEAL_PORTIONS" not in _s(ROOT / "app/app/src/main/java/com/example/butler/autobook/AutoBookStore.kt")
+    # 回归测试锁：JVM 三菜校准+后置名称/规格、Robolectric 往返/幂等/关联/财务隔离。
+    jvm = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
+    for t in ("jdStructuredPortionsKeepCountsSpecsGramsWhileDisplayNamesStayClean",
+              "jdPortionsAlsoParseWhenNameFollowsPriceLineAndPreserveSizeSpec",
+              "jdPortionFieldsMergeAcrossFramesWithoutLosingRichValues"):
+        assert t in jvm
+    for literal in ("五香茶叶蛋、前腿肉小笼包、川味牛肉小笼包", 'specText = "30克（60克）"', '"6个 / 200克"',
+                    "quantity = 2", "pieces = 2", "unitWeightG = 30.0", "totalWeightG = 60.0"):
+        assert literal in jvm, f"校准例缺 {literal}"
+    ht = _s(ROOT / "app/app/src/test/java/com/example/butler/health/HealthContractsTest.kt")
+    assert "structuredMealPortionsPersistLocallyMergeIdempotentlyAndLinkToTxn" in ht
+    assert "HealthStore.KEY_MEAL_PORTIONS" in ht and "butler_autobook_v1" in ht
+
+
 def test_eastmoney_total_asset_guard_against_securities_value():
     """东方财富总资产不得被瞬态坐标或证券市值金额误配（真机 17:21:20 回归锁）。"""
     snap = _s(AB / "AutoBookSnapshot.kt")

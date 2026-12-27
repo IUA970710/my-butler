@@ -308,6 +308,15 @@ object AutoBookStore {
         bumpRevision(ctx)
     }
 
+    /** 订单页识别到营养份量时，只读查找刚支付且尚未被历史回填污染的同来源消费交易 ID。 */
+    fun recentExpenseTxnId(ctx: Context, pkg: String, now: Long = System.currentTimeMillis()): String? = synchronized(LOCK) {
+        val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
+        txns.firstOrNull {
+            !it.revoked && it.packageName == pkg && it.kind == TxKind.EXPENSE &&
+                now - it.ts in 0..120_000L
+        }?.id
+    }
+
     /**
      * 支付成功页先落账、订单详情页随后读到店名/菜品时，把它回填到最近一笔同来源消费流水。
      * 只改 merchant 展示字段，绝不动 evidence / dedupKey，避免影响页面防重签名。

@@ -19,6 +19,7 @@ import java.util.concurrent.TimeoutException
 import kotlin.math.abs
 import com.example.butler.data.AssetStore
 import com.example.butler.health.HealthHooks
+import com.example.butler.health.HealthStore
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -654,10 +655,17 @@ class AutoBookService : AccessibilityService() {
             return
         }
         if (eta.shop.isNotBlank() || eta.dish.isNotBlank()) {
-            if (eta.etaAtMs > 0L) HealthHooks.onMealDetected(eta.shop, eta.dish, eta.etaAtMs, pkg)
+            if (eta.etaAtMs > 0L) HealthHooks.onMealDetected(eta.shop, eta.dish, eta.etaAtMs, pkg, eta.mealPortions)
             // 合并后的同单有效 ETA 可纠正此前被 OCR 噪声污染的 merchant；
             // 2 分钟窗口 + 非噪声已回填拒绝保证不会反复污染历史流水。
             AutoBookStore.attachMerchantToRecentTxn(this, pkg, eta.shop, eta.dish, now)
+            // 营养份量独立存 butler_health_v1，仅关联刚支付的交易 ID；绝不改财务流水或展示菜名。
+            if (eta.shop.isNotBlank() && eta.mealPortions.isNotEmpty()) {
+                HealthStore.recordDetectedMeal(
+                    this, pkg, eta.shop, eta.etaAtMs, now, eta.mealPortions,
+                    AutoBookStore.recentExpenseTxnId(this, pkg, now)
+                )
+            }
         }
         if (eta.etaAtMs <= 0L) {
             trace("订单信息已识别", "$pkg ${eta.shop} · ${eta.dish}".take(100))
@@ -705,6 +713,8 @@ class AutoBookService : AccessibilityService() {
         val res = AutoBookStore.commit(this, txn)
         if (res.committed) {
             HealthHooks.onExpenseCommitted(txn.id, txn.packageName, txn.amount, txn.merchant)
+            // 若份量先于落账被读到，此时补上交易关联；只写健康本机存储，不改财务记录。
+            HealthStore.linkPendingMealPortions(this, txn.packageName, txn.id, txn.ts)
             if (useOverlay) {
                 overlay?.showReceipt("✓ 衡序已记账 ¥${money(txn.amount)}", "$dText · ${txn.category}", txn.id)
             } else if (txn.kind == TxKind.PROFIT_SNAPSHOT) {

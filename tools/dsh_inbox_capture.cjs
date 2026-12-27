@@ -22,12 +22,11 @@ function walk(dir) {
 function scan(file) {
   const sid = path.basename(path.dirname(file)); scanned++;
   let raw; try { raw = z.zstdDecompressSync(fs.readFileSync(file)).toString('utf8'); } catch (e) { failed++; return; }
-  const lines = raw.split('\n').filter(Boolean); let last = Number(state[sid] || 0), workspace = '', n = 0, maxSeq = last;
+  const lines = raw.split('\n').filter(Boolean); let last = Number(state[sid] || 0), workspace = '', n = 0;
   const rows = [];
   for (let i = 0; i < lines.length; i++) {
     let o; try { o = JSON.parse(lines[i]); } catch (_) { continue; }
     if (i === 0 && o.type === 'session') workspace = o.cwd || '';
-    if (typeof o.seq === 'number') maxSeq = Math.max(maxSeq, o.seq);
     if (isExcluded(workspace)) continue;
     if (o.type !== 'user/message' || !o.data || !o.data.source || o.data.source.kind !== 'user') continue;
     if (typeof o.seq !== 'number' || o.seq <= last) continue;
@@ -36,7 +35,8 @@ function scan(file) {
     if (!text) continue;
     rows.push({ session: sid, seq: o.seq, time: o.time || null, workspace, text }); n++;
   }
-  if (isExcluded(workspace)) { state[sid] = maxSeq; skipped++; return; }
+  // 排除区完全不管：不追加原文，也不保留会话 ID/已读水位；未来在该工作区新建的会话同样走此分支。
+  if (isExcluded(workspace)) { delete state[sid]; skipped++; return; }
   if (rows.length) {
     fs.mkdirSync(path.dirname(inboxPath), { recursive: true });
     fs.appendFileSync(inboxPath, rows.map(r => JSON.stringify(r)).join('\n') + '\n', { encoding: 'utf8' });

@@ -240,4 +240,19 @@ def test_real_dsh_incremental_capture_only_takes_user_text(env, tmp_path, monkey
     assert [x["seq"] for x in recs] == [1, 3] and all("系统上下文" not in x["text"] for x in recs)
     assert all("不要再提" not in x["text"] for x in recs)
     assert [x["seq"] for x in cg.unreviewed_candidates(d)] == [1]
+    state_file = d / "inbox_state.json"
+    assert "session-daily" not in json.loads(state_file.read_text(encoding="utf-8")), "排除区不留水位/会话引用"
     assert cg.capture_inbox(d)["new"] == 0 and cg.capture_inbox(d)["skipped"] == 1
+    assert "session-daily" not in json.loads(state_file.read_text(encoding="utf-8"))
+    # 未来在排除区新建的任意会话 ID（工作区前缀匹配）同样不采集、不留状态。
+    future = tmp_path / "sessions" / "workspace-daily-new" / "brand-new-session-id"
+    future.mkdir(parents=True)
+    future_raw = "\n".join(json.dumps(x, ensure_ascii=False) for x in [
+        {"type": "session", "id": "future", "cwd": "C:/日常问答/子目录"},
+        {"type": "user/message", "seq": 1, "time": 200, "data": {"source": {"kind": "user"}, "content": [{"type": "text", "text": "以后每次都提醒我，这是新日常会话"}]}},
+    ])
+    subprocess.run([str(node), "-e", js, str(future / "session.v4.jsonl.zstd"), future_raw], check=True)
+    rr = cg.capture_inbox(d)
+    assert rr["ok"] and rr["new"] == 0 and rr["skipped"] == 2
+    assert "brand-new-session-id" not in json.loads(state_file.read_text(encoding="utf-8"))
+    assert all("新日常会话" not in x["text"] for x in cg._inbox_records(d))

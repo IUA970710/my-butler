@@ -1,8 +1,8 @@
 {
-  "versionCode": 253,
-  "versionName": "0.5.32",
+  "versionCode": 254,
+  "versionName": "0.5.33",
   "asset": "haodong.apk",
-  "sha256": "debb4aa1e75ff601624d085b1e81a70aea657d531fca08d306c5cc45a0106d9f",
-  "size": 45894265,
-  "notes": "京东外卖灵动岛 OCR 修复：店名去掉角标噪声，菜品保留核心菜名，不再被「汤份/汤面分离」规格顶替；通知交付增加 HyperOS 自启动恢复与安装守卫。"
+  "sha256": "51f980ced8877115af078d4b6e737f4bf98c0d28391670b23e2e96c10d290486",
+  "size": 45894269,
+  "notes": "云端通知提速：全档位匿名新鲜源＋有界短间隔重试，缩短落库后等待并串行防重；同时合入京东外卖店名/菜品OCR二次修复。"
 }

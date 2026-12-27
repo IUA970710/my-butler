@@ -362,4 +362,38 @@ class AutoBookDeliveryEtaTest {
         )
         assertFalse(AutoBookDeliveryEta.isPollutedEta(good))
     }
+
+    @Test
+    fun jdRealOcrBadgeNoiseAndBracketedDishWithSoupSeparateOption() {
+        // 真机 12-27 订单页：树零文本走 OCR；黄色「外卖」角标被读成前导 e；菜品带方括号与「汤面分离」，随后才是规格大份。
+        val lines = listOf(
+            "今天11:35预计送达",
+            "订单编号 0000000000000000", "备注信息 示例备注", "发票信息/配送骑手等 v",
+            "e兰州牛肉拉面(中海店)", "进店 >", "示例街道拉面第3名",
+            "[麻辣牛肉面<]汤面分离", "到手¥12.68", "¥24.5", "大份", "数量 x1",
+            "商品总价", "¥24.5", "打包费", "¥1", "运费", "¥2.5", "超级月卡", "-¥0.82", "优惠券", "-¥11",
+            "合计", "共减¥11.82(超级月卡省0.82元)", "¥16.18", "点击收起", "快速解决问题", "你可能还喜欢"
+        )
+        val e = AutoBookDeliveryEta.parseOrder(lines, beijingNow(11, 23), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("兰州牛肉拉面", e.shop)
+        assertEquals("麻辣牛肉面", e.dish)
+        assertEquals("今天11:35预计送达", e.etaText)
+        assertEquals(beijingNow(11, 35), e.etaAtMs)
+        // OCR 把菜名与到手价并成一行时同样只保留核心菜名；角标/规格/包装选项一律不进最终字段。
+        val merged = lines.map { if (it == "[麻辣牛肉面<]汤面分离") "[麻辣牛肉面<]汤面分离 到手¥12.68" else it }
+        val m = AutoBookDeliveryEta.parseOrder(merged, beijingNow(11, 23), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("兰州牛肉拉面", m.shop)
+        assertEquals("麻辣牛肉面", m.dish)
+    }
+
+    @Test
+    fun jdDishSizeTokensNeverBecomeDishWhenNoRealDishIsVisible() {
+        val lines = listOf(
+            "今天11:35预计送达", "e兰州牛肉拉面(中海店)", "进店 >", "示例街道拉面第3名",
+            "大份", "中份", "小份", "标准份", "商品总价", "¥24.5"
+        )
+        val e = AutoBookDeliveryEta.parseOrder(lines, beijingNow(11, 23), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("兰州牛肉拉面", e.shop)
+        assertEquals("", e.dish)
+    }
 }

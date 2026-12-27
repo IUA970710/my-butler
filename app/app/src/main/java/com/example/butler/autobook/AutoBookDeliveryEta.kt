@@ -383,7 +383,11 @@ object AutoBookDeliveryEta {
             }
         }
         if (shop.isEmpty()) {
-            val idx = tail.indexOfFirst { val s = normalizeShop(it); !s.contains("进店") && isJdShopName(s) && s.contains("店") }
+            val idx = tail.indexOfFirst { raw ->
+                // 括号里的（xx店）会被 normalizeShop 剥掉，须用原文判断是否门店行。
+                val s = normalizeShop(raw)
+                !s.contains("进店") && isJdShopName(s) && (raw.contains("店") || s.contains("店"))
+            }
             if (idx >= 0) {
                 shop = normalizeShop(tail[idx])
                 shopIdx = idx
@@ -403,12 +407,13 @@ object AutoBookDeliveryEta {
                 // OCR 可能把「菜名」与右侧「到手¥示例价」并成一行：只取价格前的菜名部分。
                 val cut = raw.indexOf("到手").takeIf { it > 0 } ?: raw.indexOf('¥').takeIf { it > 0 } ?: -1
                 if (cut > 0) {
-                    val head = tidy(raw.substring(0, cut))
+                    val head = normalizeJdDish(raw.substring(0, cut))
                     if (isJdDishName(head)) dishes.add(head)
                 }
                 continue
             }
-            if (isJdDishName(raw)) dishes.add(raw)
+            val name = normalizeJdDish(raw)
+            if (isJdDishName(name)) dishes.add(name)
         }
         return shop to dishes.distinct().take(3).joinToString("、")
     }
@@ -420,12 +425,33 @@ object AutoBookDeliveryEta {
     private fun normalizeShop(raw: String): String {
         var s = tidy(raw)
         s = s.replace(Regex("""^外卖\s*"""), "").trim()
+        // 真机：黄色「外卖」角标 OCR 偶发读成小写 e 并与后面的中文店名粘连，去掉这个单字符标签噪声。
+        if (s.length >= 4 && s.startsWith("e") && s[1] in '\u4e00'..'\u9fff') s = s.substring(1).trim()
         // OCR 偶发把店名左侧的「外卖」小标签并成首字（如读成「到」），去掉后再保留完整店名。
         if (s.length >= 5 && s.startsWith("到") && s.contains("店")) s = s.substring(1).trim()
         // 店铺名后括号内的门店地址/分店信息对记账无意义，一律剥离。
         s = s.replace(Regex("""[（(][^）)]*[）)]?"""), "").trim()
         s = s.replace(Regex("""\s*·\s*"""), "·")
         return s
+    }
+
+    /** 京东菜品行的通用清洗：去价格、去 OCR 误读的方括号/尖括号，去掉尾部「汤面分离」等包装规格。 */
+    private fun normalizeJdDish(raw: String): String {
+        var s = tidy(raw)
+        val price = listOf(s.indexOf("到手"), s.indexOf('¥'), s.indexOf('￥')).filter { it > 0 }.minOrNull()
+        if (price != null) s = s.substring(0, price)
+        // 若 OCR 把菜名括在里面（[菜名<]规格），只取闭括号前的核心，后面的包装/规格文案一律不作数，
+        // 即使尾部「汤面分离」被识别错字也不会让整行超长而被丢弃。
+        val closing = s.indexOfFirst { it in "]】］〕」』>〉》" }
+        if (closing > 0) s = s.substring(0, closing)
+        s = s.replace(Regex("""[\[\]<>〈〉《》【】く〔〕「」『』()（）]"""), "").replace(Regex("""\s+"""), "").trim()
+        for (suffix in listOf("汤面分离", "汤粉分离", "面汤分离", "粉汤分离", "汤面分装", "汤粉分装", "汤粉不分离", "粉面分离")) {
+            if (s.length > suffix.length && s.endsWith(suffix)) {
+                s = s.dropLast(suffix.length).trim()
+                break
+            }
+        }
+        return tidy(s)
     }
 
     private fun isJdShopName(s: String): Boolean {
@@ -444,6 +470,8 @@ object AutoBookDeliveryEta {
     private fun isJdDishName(s: String): Boolean {
         if (s.length !in 2..MAX_JD_DISH_LEN) return false
         if (!s.first().isLetterOrDigit() || s == "外卖" || s.contains("进店")) return false
+        // 「大份/小份/标准份」是规格不是菜品，避免首行菜名被过滤后拿规格行顶替。
+        if (s.endsWith("份") && s.length <= 4) return false
         if (JD_DISH_NOISE.any { s.contains(it) } || NON_ORDER_LEXICON.any { s.contains(it) }) return false
         // 商品宣传图上的味觉口号（「得香」「鲜香…」）不是菜品名。
         if (AutoBookOcrPost.isPromoSlogan(s)) return false

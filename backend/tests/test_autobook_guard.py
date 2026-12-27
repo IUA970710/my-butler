@@ -725,3 +725,25 @@ def test_meituan_order_anchor_and_recommendation_cards_never_pollute_eta_or_merc
     assert 'meituanRecommendationCardsAfterMoreRecommendNeverBecomeShopOrDish' in test
     assert 'changedEtaIsANewOrderAndNeverInheritsOldShopOrDish' in test
     assert 'promoCompositeMerchantIsRecognizedAsNoiseAndCorrectMerchantIsNot' in test
+
+
+def test_jd_ocr_badge_artifact_and_bracketed_dish_never_pollute_final_fields():
+    """真机暗色京东订单页：外卖角标读成 e 粘店名、菜品带括注/汤面分离后缀时，最终字段仍须干净且不得用大份代菜。"""
+    eta = _s(AB / "AutoBookDeliveryEta.kt")
+    for concrete in ("兰州牛肉拉面", "麻辣牛肉面", "e兰州", "中海店"):
+        assert concrete not in eta, f"生产解析不得写死具体订单内容: {concrete}"
+    assert 'fun normalizeJdDish(' in eta and 'normalizeJdDish(raw)' in eta
+    assert 's.startsWith("e")' in eta and "u4e00" in eta, "京东店铺黄色外卖角标 OCR 读出的前导 e 噪声须清洗"
+    assert '汤面分离' in eta and '汤粉分离' in eta and 'endsWith("份")' in eta, "汤面分离等包装选项和大小份规格不得进入菜品"
+    assert 'closing > 0' in eta and 's.substring(0, closing)' in eta, "带括注菜品须先取核心菜名，不信任其后的规格文案"
+    test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
+    for marker in (
+        "jdRealOcrBadgeNoiseAndBracketedDishWithSoupSeparateOption",
+        "jdDishSizeTokensNeverBecomeDishWhenNoRealDishIsVisible",
+        'assertEquals("兰州牛肉拉面", e.shop)',
+        'assertEquals("麻辣牛肉面", e.dish)',
+        'assertEquals("", e.dish)',
+        '"[麻辣牛肉面<]汤面分离"',
+    ):
+        assert marker in test, f"缺少真机形态回归断言: {marker}"
+

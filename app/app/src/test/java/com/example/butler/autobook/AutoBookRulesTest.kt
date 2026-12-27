@@ -726,6 +726,74 @@ class AutoBookRulesTest {
     }
 
     @Test
+    fun jdPaySuccessInlineDiscountDoesNotHideChannelPaidAmount() {
+        // 真机 12-27 18:57：无障碍树把实付与共优惠合成同一节点「白条付款¥15.28，共优惠¥0.02」；
+        // 旧逻辑因整行含「优惠」丢弃15.28，又看到下方推荐价格，报「未提取到唯一金额」。重复节点亦按真机保留。
+        val lines = listOf(
+            "返回", "支付成功", "支付成功", "回首页", "白条付款¥15.28，共优惠¥0.02",
+            "查看订单", "查看订单", "分享祝福", "12元宝藏金券", "下单抽抽乐", "下单抽抽乐",
+            "活动规则", "恭喜你，抽中3项奖励", "满15减10", "满15减10", "满40减12", "满40减12",
+            "满50减16", "满50减16", "¥14", "已售200万+", "¥269", "已售5000+", "¥417.92", "到手价"
+        )
+        val r = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        assertEquals(15.28, r.txn!!.amount, 0.001)
+        assertEquals("京东白条", r.txn!!.fromAccount)
+        assertEquals(TxKind.EXPENSE, r.txn!!.kind)
+        assertEquals("支付成功", r.txn!!.screen)
+    }
+
+    @Test
+    fun explicitPayOptionalDiscountMatrixAlwaysUsesPaidAmountNotDiscount() {
+        // 优惠可有可无、金额大小不同、文案/标点/渠道不同，都只落实付；推荐价、订单原价、共优惠额不得抢金额。
+        val paid15_28 = listOf(
+            "白条付款¥15.28", // 不优惠
+            "白条付款¥15.28，共优惠¥0.02",
+            "白条付款 ¥15.28 ， 优惠 ¥0.02",
+            "白条付款¥15.28，已优惠¥0.02",
+            "白条付款¥15.28，立减¥0.02",
+            "白条付款¥15.28，共减¥0.02",
+            "白条付款¥15.28（含红包¥0.02）",
+            "白条付款¥15.28，共优惠¥0.00",
+            "白条付款￥15.28，共优惠￥0.02，推荐商品¥269",
+            "微信支付¥15.28，随机立减¥0.02",
+            "微信零钱支付¥15.28，已省¥0.02",
+            "支付宝付款¥15.28，优惠¥0.02",
+            "实付¥15.28",
+            "实付¥15.28，共优惠¥0.02",
+            "实付 ¥15.28（原价¥20.00，已优惠¥4.72）",
+            "实付款¥15.28，已优惠¥0.02",
+            "实付金额：¥15.28，优惠¥0.02",
+            "实际支付¥15.28，立减¥0.02",
+            "实际付款￥15.28（共优惠￥0.02）",
+            "订单金额¥20.00，优惠¥4.72，实付¥15.28",
+            "共优惠¥0.02，白条付款¥15.28",
+            "支付优惠¥0.02，实付金额：￥15.28",
+            "已优惠¥0.02，实付¥15.28，推荐商品¥269"
+        )
+        for (line in paid15_28) {
+            val paid = AutoBookRules.extractedAmount(listOf("支付成功", "商品优惠前 ¥999", line, "推荐商品 ¥269"))
+            assertEquals("行=$line", 15.28, paid ?: -1.0, 0.001)
+        }
+        // 千分位实付、优惠额带千分位也不得混入。
+        assertEquals(1015.28, AutoBookRules.extractedAmount(listOf("支付成功", "实付金额¥1,015.28，共优惠¥0.02", "推荐商品¥2,269.00"))!!, 0.001)
+        // 纯优惠节点（含单独一行/只有优惠金额）绝不能成为实付，更不能用推荐价补位。
+        // 注：只有负号金额的旧降级路径另由 negativeOnlyAmountStillParsedAsFallback 锁定，不在此改变。
+        for (line in listOf("支付优惠¥0.02", "立减¥0.02", "已优惠¥0.02", "共优惠¥0.02", "优惠金额¥0.02", "支付优惠")) {
+            assertNull("纯优惠被当实付: $line", AutoBookRules.extractedAmount(listOf("支付成功", line)))
+        }
+        // 未发生扣款的标签即使同行带优惠后缀，也不能被新规则提升为实付。
+        for (line in listOf(
+            "待付款¥15.28，共优惠¥0.02", "待支付金额¥15.28，共优惠¥0.02", "未支付¥15.28，共优惠¥0.02",
+            "应付款金额¥15.28，共优惠¥0.02", "需支付¥15.28，共优惠¥0.02", "取消支付¥15.28，共优惠¥0.02"
+        )) {
+            assertNull("未扣款被当实付: $line", AutoBookRules.extractedAmount(listOf(line)))
+        }
+        // 两个明确实付互相矛盾时拒绝猜测，不偷偷取其中一个。
+        assertNull(AutoBookRules.extractedAmount(listOf("优惠前实付¥20.00，优惠后实付¥15.28")))
+    }
+
+    @Test
     fun channelPayPrefixIsActualAmountAmidOtherCurrencyLines() {
         val lines = listOf("支付成功", "微信零钱支付¥28.50", "到手价", "¥199", "满减券¥5")
         val r = AutoBookRules.analyze(lines, "com.tencent.mm", accounts)

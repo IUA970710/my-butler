@@ -282,7 +282,36 @@ object AutoBookRules {
     private val NEGATIVE_AMOUNT_RX = Regex("""[-−–—]\s*[¥￥$]""")
 
     /** 渠道直付句式：「白条付款¥15.99」「微信支付¥28.50」，等同于实付口径。 */
-    private val CHANNEL_PAY_AMOUNT_RX = Regex("""(?:付款|支付|扣款|扣费)\s*[¥￥]\s*\d""")
+    private val CHANNEL_PAY_AMOUNT_RX = Regex("""(?:付款|支付|扣款|扣费)\s*[¥￥]\s*([\d,]+(?:\.\d{1,2})?)""")
+
+    /** 实付标签后直接跟金额（可带冒号），用于从含同行优惠的长句中只取实付。 */
+    private val EXPLICIT_PAY_AMOUNT_RX = Regex(
+        "(?:" + ACTUAL_PAY_LABELS.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) } + ")" +
+            """\s*[：:]?\s*[¥￥]\s*([\d,]+(?:\.\d{1,2})?)"""
+    )
+
+    private val NEGATED_PAY_PREFIXES = listOf("未", "待", "应", "需", "无需", "取消", "免")
+
+    private fun payAmounts(rx: Regex, normalized: String): List<Double> =
+        rx.findAll(normalized).mapNotNull { m ->
+            val before = normalized.substring(0, m.range.first).takeLast(6).trimEnd()
+            if (NEGATED_PAY_PREFIXES.any { before.endsWith(it) }) return@mapNotNull null
+            val v = m.groupValues[1].replace(",", "").toDoubleOrNull() ?: return@mapNotNull null
+            v.takeIf { it > 0.0 && it <= 10_000_000.0 }
+        }.toList()
+
+    /**
+     * 从一行中取明确标注的实付金额，不把同一行后面的优惠额当候选。
+     * 真机京东可把两者并成同一节点：「白条付款¥15.28，共优惠¥0.02」（也可能没有优惠后缀）。
+     * 先认「实付/实付金额/实际支付…」等标签（含冒号写法），再认「白条付款/微信支付…」渠道直付。
+     * 同类明确金额若互相矛盾则返回 null，交给上层按歧义拒绝，绝不猜优惠后的数字。
+     */
+    private fun explicitPayAmount(line: String): Double? {
+        val normalized = normalizeSpokenAmount(line)
+        val explicit = payAmounts(EXPLICIT_PAY_AMOUNT_RX, normalized).distinct()
+        if (explicit.isNotEmpty()) return explicit.singleOrNull()
+        return payAmounts(CHANNEL_PAY_AMOUNT_RX, normalized).distinct().singleOrNull()
+    }
 
     /** 判断行是否只是优惠/减免标签（用于跨行金额归组）。 */
     private fun isNoiseLine(line: String): Boolean = NOISE_AMOUNT_LABELS.any { line.contains(it) }
@@ -300,6 +329,7 @@ object AutoBookRules {
         headingAmount(lines[idx])?.let { return it }
         for (j in idx + 1 until minOf(idx + 4, lines.size)) {
             val l = lines[j]
+            explicitPayAmount(l)?.let { return it }
             if (isNoiseLine(l) || NEGATIVE_AMOUNT_RX.containsMatchIn(l)) continue
             if (ORDER_AMOUNT_LABELS.any { l.contains(it) }) break
             if (l.contains("¥") || l.contains("￥")) {
@@ -317,6 +347,13 @@ object AutoBookRules {
         var lastDiscountLine = -1
         for (i in lines.indices) {
             val line = lines[i].take(160)
+            // 同一行同时写实付与优惠时，明确标注的实付是无歧义的最高优先级；先取它，
+            // 不能让「共优惠¥0.02」把整行标成噪声，也不能再让 firstAmount 取出优惠额。
+            val explicitPaid = explicitPayAmount(line)
+            if (explicitPaid != null) {
+                candidates.add(Triple(explicitPaid, 4, line))
+                continue
+            }
             val noise = isNoiseLine(line)
             if (noise) lastDiscountLine = i
             val value = firstAmount(line) ?: continue
@@ -325,10 +362,8 @@ object AutoBookRules {
             val order = ORDER_AMOUNT_LABELS.any { line.contains(it) }
             val currency = line.contains("¥") || line.contains("￥") || line.contains("CNY", true) || line.contains("RMB", true)
             val weak = line.contains("金额") || line.contains("元")
-            val channelPay = CHANNEL_PAY_AMOUNT_RX.containsMatchIn(line)
             val tier = when {
                 actual && !noise -> 4
-                channelPay && !noise -> 4
                 resultPay != null && value == resultPay && !noise -> 4
                 order && !noise -> 3
                 currency && !noise -> 2

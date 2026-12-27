@@ -594,6 +594,15 @@ def test_purchase_success_tree_signal_and_strong_pay_amount():
     rules = _s(AB / "AutoBookRules.kt")
     assert '"购买成功"' in rules
     assert 'CHANNEL_PAY_AMOUNT_RX' in rules
+    # 真机 12-27 18:57：实付与「共优惠」在同一无障碍节点，整行含优惠不得丢掉渠道直付金额。
+    assert 'EXPLICIT_PAY_AMOUNT_RX' in rules and 'fun explicitPayAmount(' in rules
+    assert 'val explicitPaid = explicitPayAmount(line)' in rules and 'explicit.singleOrNull()' in rules
+    assert 'NEGATED_PAY_PREFIXES' in rules and '共优惠' in rules
+    test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookRulesTest.kt")
+    assert 'jdPaySuccessInlineDiscountDoesNotHideChannelPaidAmount' in test
+    assert '白条付款¥15.28，共优惠¥0.02' in test
+    assert 'explicitPayOptionalDiscountMatrixAlwaysUsesPaidAmountNotDiscount' in test
+    assert '"白条付款¥15.28", // 不优惠' in test and '"实付¥15.28",' in test
 
 
 def test_no_ocr_bypass_path_anywhere_in_autobook():

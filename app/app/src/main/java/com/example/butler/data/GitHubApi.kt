@@ -107,6 +107,20 @@ interface GitHubApi {
                 .build()
         }
 
+        /** A354：闹钟投递专用的低等待客户端。匿名 Contents API 若慢/超时，最多 8s 即交给
+         *  raw 兜底；raw 的既有 20s 上限不变，两者相加不超过 receiver 的 30s WakeLock。 */
+        private val freshClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .readTimeout(5, TimeUnit.SECONDS)
+                .callTimeout(8, TimeUnit.SECONDS)
+                .addInterceptor { chain ->
+                    chain.proceed(chain.request().newBuilder()
+                        .header("Cache-Control", "no-cache").build())
+                }
+                .build()
+        }
+
         private val instance: GitHubApi by lazy {
             Retrofit.Builder()
                 .baseUrl("https://api.github.com/")
@@ -129,6 +143,33 @@ interface GitHubApi {
         /** 阻塞式读取，供已在 IO 线程执行的调用方使用。 */
         fun readContentBlocking(token: String, repo: String, path: String): GithubContent =
             runBlocking { readContent(token, repo, path) }
+
+        /**
+         * A354：匿名读取公开通知源的新鲜通道，不带任何 token/Authorization、不增加付费服务。
+         *
+         * raw.githubusercontent.com 对 master 分支引用有 max-age=300 的 CDN 缓存；Contents API
+         * 文档缓存更短（实测 public, max-age=60, s-maxage=60），加一次性 nonce 防命中旧边缘键。
+         * Accept raw 直接返回文件正文，因此调用方的 Gson 解析不变。仅由带档位的闹钟链使用，
+         * 避免前台/周期轮询消耗匿名额度（每 IP 每小时 60 次）；失败由调用方回退 raw。
+         */
+        fun readFreshPublicTextBlocking(repo: String, path: String): String {
+            val parts = repo.split("/")
+            require(parts.size == 2) { "仓库格式应为 owner/repo" }
+            val nonce = System.currentTimeMillis()
+            val url = "https://api.github.com/repos/${parts[0]}/${parts[1]}/contents/$path" +
+                "?ref=master&_butler_fresh=$nonce"
+            val req = Request.Builder().url(url)
+                .header("Accept", "application/vnd.github.raw+json")
+                .header("Cache-Control", "no-cache")
+                .header("X-GitHub-Api-Version", VERSION)
+                .build()
+            val http: okhttp3.Response = freshClient.newCall(req).execute()
+            http.use { resp ->
+                if (!resp.isSuccessful) throw java.io.IOException("匿名新鲜只读失败 HTTP ${resp.code()}")
+                val body = resp.body()
+                return body?.string() ?: ""
+            }
+        }
 
         /**
          * 公开仓库匿名只读（A343）：走 raw.githubusercontent.com，不带任何 token/Authorization。

@@ -23,13 +23,16 @@ import kotlinx.coroutines.launch
 class CloudPollReceiver : BroadcastReceiver() {
     companion object {
         const val EXTRA_SLOT = "cloud_poll_slot"
-        // A275：主闹钟拉空后 2 分钟的确认闹钟带此标记，worker 不会无限续排。
+        // A275：主闹钟拉空后的确认闹钟带此标记；A354 起同一条确认链还带有限次重试编号。
         const val EXTRA_CONFIRM = "cloud_poll_confirm"
+        const val EXTRA_RETRY_ATTEMPT = "cloud_poll_retry_attempt"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         val slot = intent.getStringExtra(EXTRA_SLOT).orEmpty()
         val confirm = intent.getBooleanExtra(EXTRA_CONFIRM, false)
+        // 升级前已排上的旧确认闹钟没有编号，按第 1 次重试处理，升级时不断链。
+        val retryAttempt = intent.getIntExtra(EXTRA_RETRY_ATTEMPT, if (confirm) 1 else 0)
         val pending = goAsync()
         val wakeLock = runCatching {
             (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
@@ -40,11 +43,11 @@ class CloudPollReceiver : BroadcastReceiver() {
         try {
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    PollWorker.deliverOnce(context.applicationContext, slot, confirm)
+                    PollWorker.deliverOnce(context.applicationContext, slot, confirm, retryAttempt)
                 } catch (e: Exception) {
                     android.util.Log.w("CloudPoll", "direct poll failed for $slot: ${e.message}")
                     // 直接投递异常才退回 WorkManager 保底，避免单点丢通知。
-                    runCatching { PollWorker.triggerNow(context.applicationContext, slot, confirm) }
+                    runCatching { PollWorker.triggerNow(context.applicationContext, slot, confirm, retryAttempt) }
                 } finally {
                     runCatching { wakeLock?.release() }
                     pending.finish()

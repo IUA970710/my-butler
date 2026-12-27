@@ -31,8 +31,14 @@ object CloudPollAlarm {
     // 不会把刚排上的短间隔确认一起取消。
     private const val REQ_CONFIRM_BASE = 0x6F00
     private const val GRACE_MIN = 3   // 目标时刻后 3 分钟拉，覆盖云端执行+落库延迟
-    const val CONFIRM_DELAY_MIN = 2   // A275：拉空后 2 分钟再确认一次，覆盖机票慢抓数
+    // A354：任何云端任务都不是只确认一次。拉空/异常后按累计秒数继续探针，先密后疏，
+    // 只在本次档位的有限窗口内增加唤醒；不缩小前台轮询，也不按任务类型/档位特判。
+    private val RETRY_DELAY_SEC = intArrayOf(15, 20, 25, 30, 30, 45, 60, 60, 90)
     private const val ACTION = "com.example.butler.CLOUD_POLL_FIRE"
+
+    /** 下一次重试编号从 1 开始；编号越界表示本档位有界重试已结束，不再无限续排。 */
+    fun hasRetry(attempt: Int): Boolean = attempt in 1..RETRY_DELAY_SEC.size
+    fun retryDelaySec(attempt: Int): Int = RETRY_DELAY_SEC.getOrElse(attempt - 1) { 0 }
 
     private fun alarmManager(ctx: Context) = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
@@ -57,12 +63,13 @@ object CloudPollAlarm {
         return PendingIntent.getBroadcast(ctx, REQ_BASE + slotIndex(ctx, slot), intent, flags())
     }
 
-    /** A275：拉空后的确认闹钟。带 EXTRA_CONFIRM，worker 不会再排第三轮。 */
-    private fun confirmPendingIntent(ctx: Context, slot: String): PendingIntent {
+    /** A354：独立确认/重试闹钟，带确认标记与重试编号；同一档位只保留最近一次待触发探针。 */
+    private fun confirmPendingIntent(ctx: Context, slot: String, attempt: Int): PendingIntent {
         val intent = Intent(ctx, CloudPollReceiver::class.java).apply {
             action = ACTION
             putExtra(CloudPollReceiver.EXTRA_SLOT, slot)
             putExtra(CloudPollReceiver.EXTRA_CONFIRM, true)
+            putExtra(CloudPollReceiver.EXTRA_RETRY_ATTEMPT, attempt)
         }
         return PendingIntent.getBroadcast(
             ctx, REQ_CONFIRM_BASE + slotIndex(ctx, slot), intent, flags())
@@ -88,19 +95,18 @@ object CloudPollAlarm {
         scheduleIntentAt(ctx, pendingIntent(ctx, slot), triggerAt)
     }
 
-    /** A275：主闹钟拉空后由 worker 调用；只确认一次，确认阶段不再排。 */
-    fun scheduleConfirmPoll(ctx: Context, slot: String) {
-        if (slot.isBlank()) return
-        val triggerAt = Calendar.getInstance().apply {
-            add(Calendar.MINUTE, CONFIRM_DELAY_MIN)
-        }.timeInMillis
-        scheduleIntentAt(ctx.applicationContext, confirmPendingIntent(ctx.applicationContext, slot), triggerAt)
+    /** A354：拉空或异常后由 worker 排下一次短间隔探针；attempt 从 1 起，越界不排。 */
+    fun scheduleConfirmPoll(ctx: Context, slot: String, attempt: Int = 1) {
+        if (slot.isBlank() || !hasRetry(attempt)) return
+        val triggerAt = System.currentTimeMillis() + retryDelaySec(attempt) * 1000L
+        scheduleIntentAt(ctx.applicationContext,
+            confirmPendingIntent(ctx.applicationContext, slot, attempt), triggerAt)
     }
 
-    /** A275：任何路径已投递成功则撤掉可能残留的确认闹钟，避免无意义二次拉取。 */
+    /** A354：任何路径已投递成功则撤掉可能残留的确认/重试闹钟，避免无意义再拉。 */
     fun cancelConfirmPoll(ctx: Context, slot: String) {
         if (slot.isBlank()) return
-        alarmManager(ctx.applicationContext).cancel(confirmPendingIntent(ctx.applicationContext, slot))
+        alarmManager(ctx.applicationContext).cancel(confirmPendingIntent(ctx.applicationContext, slot, 1))
     }
 
     private fun scheduleIntentAt(ctx: Context, pi: PendingIntent, triggerAt: Long) {

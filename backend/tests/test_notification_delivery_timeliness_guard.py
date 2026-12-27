@@ -95,15 +95,15 @@ def test_receiver_direct_delivery_bypasses_workmanager():
     assert "goAsync()" in r and "pending.finish()" in r, "receiver 必须 goAsync 保活到投递完成"
     assert "PowerManager.PARTIAL_WAKE_LOCK" in r and "acquire(30_000L)" in r, \
         "goAsync 必须持短时 WakeLock 防止 ROM 在 IO 中途冻结进程"
-    assert "PollWorker.deliverOnce(context.applicationContext, slot, confirm)" in r, \
-        "receiver 必须直接调 deliverOnce，不能只入队 WorkManager"
+    assert "PollWorker.deliverOnce(context.applicationContext, slot, confirm, retryAttempt)" in r, \
+        "receiver 必须直接调 deliverOnce（A354 带重试编号），不能只入队 WorkManager"
     assert "ForegroundPollService" in f and "PollWorker.deliverOnce(this@ForegroundPollService)" in f, \
         "前台服务协程也必须直投，不许再汇入 WorkManager 单点"
     assert "PollWorker.triggerNow" not in f, "前台服务不应再依赖 WorkManager 触发轮询"
     # 故障注入：只保留 triggerNow 必须被识别为回归
-    broken = r.replace("PollWorker.deliverOnce(context.applicationContext, slot, confirm)", "")
-    assert "PollWorker.deliverOnce(context.applicationContext, slot, confirm)" not in broken
-    assert "PollWorker.deliverOnce(context.applicationContext, slot, confirm)" in r
+    broken = r.replace("PollWorker.deliverOnce(context.applicationContext, slot, confirm, retryAttempt)", "")
+    assert "PollWorker.deliverOnce(context.applicationContext, slot, confirm, retryAttempt)" not in broken
+    assert "PollWorker.deliverOnce(context.applicationContext, slot, confirm, retryAttempt)" in r
 
 
 def test_receiver_triggers_poll_and_reschedules():
@@ -212,22 +212,31 @@ def _custom_slots() -> list[str]:
     return sorted(set(out))
 
 
-def test_empty_poll_schedules_exactly_one_confirm():
-    """主闹钟拉空 → 排一次确认；确认阶段仍空 → 停；命中 → 撤残留确认。"""
+def test_empty_poll_schedules_bounded_short_retry_chain():
+    """A354 取代 A275「只确认一次」：拉空/异常/弹窗失败续排有限短探针，命中撤残留。"""
     worker, alarm, recv = _read(WORKER), _read(ALARM), _read(RECEIVER)
-    assert "if (fresh.isEmpty())" in worker, "worker 未区分拉空与命中"
-    assert "slot.isNotBlank() && !confirm" in worker and \
-        "CloudPollAlarm.scheduleConfirmPoll" in worker, \
-        "拉空必须且只能由主闹钟排一次确认，确认阶段不得续排"
+    assert "if (fresh.isNotEmpty())" in worker, "worker 未区分拉空与命中"
+    assert "armNextRetry(appContext, slot, attempt)" in worker and \
+        "CloudPollAlarm.scheduleConfirmPoll(appContext, slot, next)" in worker, \
+        "拉空/异常必须续排下一次探针，不能只等 5 分钟轮询"
+    fetch_block = worker.split("val fresh = try {", 1)[1].split("var notifyFailed", 1)[0]
+    assert "catch (e: Exception) {" in fetch_block and \
+        "armNextRetry(appContext, slot, attempt)" in fetch_block, "源异常时也必须续排重试"
+    assert "if (notifyFailed) armNextRetry(appContext, slot, attempt)" in worker, \
+        "弹窗失败且未记账时必须续排，不能永久漏掉"
     assert "CloudPollAlarm.cancelConfirmPoll" in worker, \
-        "命中后必须撤掉残留确认闹钟，避免无意义二次拉取"
-    assert "EXTRA_CONFIRM" in recv and "getBooleanExtra(EXTRA_CONFIRM" in recv, \
-        "receiver 必须把确认标记透传给 worker"
-    assert "PollWorker.triggerNow(context.applicationContext, slot, confirm)" in recv, \
-        "receiver 必须带 slot + confirm 触发轮询"
+        "命中后必须撤掉残留确认/重试闹钟，避免无意义二次拉取"
+    assert "EXTRA_CONFIRM" in recv and "getBooleanExtra(EXTRA_CONFIRM" in recv and \
+        "EXTRA_RETRY_ATTEMPT" in recv and "getIntExtra(EXTRA_RETRY_ATTEMPT" in recv, \
+        "receiver 必须把确认标记与重试编号透传给 worker"
+    assert "PollWorker.deliverOnce(context.applicationContext, slot, confirm, retryAttempt)" in recv, \
+        "receiver 必须带 slot + confirm + 重试编号直投"
+    assert "PollWorker.triggerNow(context.applicationContext, slot, confirm, retryAttempt)" in recv, \
+        "异常回退 WorkManager 也必须保留 slot + confirm + 重试编号"
     assert "confirmPendingIntent" in alarm and "EXTRA_CONFIRM" in alarm and \
-        "scheduleConfirmPoll" in alarm and "add(Calendar.MINUTE, CONFIRM_DELAY_MIN)" in alarm, \
-        "确认闹钟必须以 now+短间隔 排，且带独立标记"
+        "EXTRA_RETRY_ATTEMPT" in alarm and "scheduleConfirmPoll" in alarm and \
+        "System.currentTimeMillis() + retryDelaySec(attempt) * 1000L" in alarm, \
+        "确认链必须以 now+策略间隔排，且携带重试编号"
 
 
 def test_confirm_alarm_is_isolated_from_main_reschedule():
@@ -238,47 +247,135 @@ def test_confirm_alarm_is_isolated_from_main_reschedule():
     assert confirm_base != base, "确认闹钟与主闹钟 requestCode 重叠，重排会把确认取消"
     assert "REQ_BASE + slotIndex" in alarm and "REQ_CONFIRM_BASE + slotIndex" in alarm, \
         "主/确认闹钟必须用不同 requestCode 段"
-    assert "scheduleIntentAt(ctx.applicationContext, confirmPendingIntent" in alarm, \
+    assert "scheduleIntentAt(ctx.applicationContext," in alarm and \
+        "confirmPendingIntent(ctx.applicationContext, slot, attempt), triggerAt)" in alarm, \
         "确认闹钟必须走同一 setAlarmClock 三级 fallback，不能降级为普通闹钟"
     # 主链重排仍遍历全部固定档 + 自定义档，确认链不参与。
     assert "CloudTaskStore.TIME_SLOTS.forEach" in alarm and "custom.forEach" in alarm, \
         "重排主链必须覆盖所有档位；确认链不能被当成重排对象"
 
 
-def test_confirm_window_covers_all_slots_and_all_task_types():
-    """行为断言：每档位 × 每任务类型，机票实测 3:23 落库都能被二次确认捞到。
+def _retry_delays():
+    import re
+    alarm = _read(ALARM)
+    m = re.search(r"RETRY_DELAY_SEC\s*=\s*intArrayOf\(([^)]+)\)", alarm)
+    assert m, "缺少统一的 RETRY_DELAY_SEC 策略"
+    return [int(x.strip()) for x in m.group(1).split(",")]
 
-    16:00 事故现场：主闹钟 16:03:00，通知 16:03:23 落库 → 主链拉空；
-    确认 16:05:00 → 命中。窗口 = GRACE_MIN + CONFIRM_DELAY_MIN，必须 ≥ 5min。
+
+def test_retry_window_covers_all_slots_and_all_task_types():
+    """A354 行为断言：每档位 × 每任务类型共用先密后疏的有限短探针。
+
+    取代 A275 的 GRACE+2min 单次确认。覆盖到机票实测 3:23 落库及 16:02:41
+    落库；重放源最长 60s 陈旧后，仍须由短探针在 5 分钟轮询之前捞到。
     """
     import json
     alarm = _read(ALARM)
     grace = _const_int(alarm, "GRACE_MIN")
-    confirm = _const_int(alarm, "CONFIRM_DELAY_MIN")
-    assert 1 <= confirm <= 2, "确认间隔须短（1–2min），不能退化成另一个 5min 周期"
-    window = grace + confirm
-    assert window >= 5, f"总窗口 {window}min 覆盖不了机票实测 3:23 落库"
+    delays = _retry_delays()
+    assert len(delays) == 9 and all(10 <= d <= 120 for d in delays), \
+        "探针须短且先密后疏，不能退化成另一个 5min 周期"
+    assert delays[:5] == sorted(delays[:5]) and delays[0] <= 15, "首分钟须密探，抢在 API 60s 缓存失效后立刻发现"
+    window_sec = grace * 60 + sum(delays)
+    assert window_sec >= 9 * 60, f"重试总窗口 {window_sec}s 覆盖不了实测慢落库"
 
     cfg = json.loads((ROOT / "backend" / "config" / "tasks.json").read_text(encoding="utf-8"))
     task_ids = sorted(t["id"] for t in cfg.get("tasks", []) if t.get("enabled"))
     slots = sorted(set(_slots()) | set(_custom_slots()))
     assert len(slots) >= 6 and len(task_ids) >= 1, "档位/任务集为空，行为断言无意义"
 
-    # 落库偏移（分钟）：覆盖秒级任务、机票实测 3:23、4min 慢抓数；
-    # 超过窗口的 6min 属于极端退化，由周期轮询/次日兜底，不在此契约内。
-    landings = (0.0, 23 / 60, 117 / 60, 3 + 23 / 60, 4.0)
+    # 到达时刻（相对目标，秒）：主闹钟 + 每次重试的累计延迟；实际每次从执行时 now 起算。
+    attempts = [grace * 60]
+    for d in delays:
+        attempts.append(attempts[-1] + d)
+    # API 响应实测 Cache-Control public, max-age=60, s-maxage=60；保守按 60s 才可见建模。
+    fresh_cache_max_sec = 60
+    # 落库偏移（秒）：覆盖秒级任务、16:00 实测 2:41、机票实测 3:23、4min 慢抓数。
+    landings = (0, 23, 117, 161, 203, 240)
     for slot in slots:
         for tid in task_ids:
-            for offset in landings:
-                caught = offset <= window
-                if offset == 3 + 23 / 60:
-                    assert caught, f"{tid}@{slot} 机票 3:23 落库漏捞（窗口 {window}min）"
-                    # 故障注入：去掉二次确认，同一现场必须漏——证明断言非假绿。
-                    assert offset > grace, \
-                        "故障注入失效：去掉确认后 3:23 仍被主闹钟捞到，守卫是假绿"
-
+            for landing in landings:
+                visible = landing + fresh_cache_max_sec
+                delivery = next((t for t in attempts if t >= visible), None)
+                if landing == 203:
+                    assert delivery is not None and delivery <= 270, \
+                        f"{tid}@{slot} 3:23 落库经 60s 源缓存后未被短探针捞到: {delivery}"
+            # 16:00 实测重放：落库 161s、旧 raw 视界约 300s；新链保守 60s 源延迟也应 240s 到达。
+            assert next(t for t in attempts if t >= 161 + fresh_cache_max_sec) <= 240, \
+                f"{slot}@16:00 实测落库偏移不能收敛到目标+4min"
+    # 故障注入：若只剩主闹钟一次拉取，3:23+60s 缓存陈旧必然漏；证明模拟非假绿。
+    only_main = [grace * 60]
+    assert not any(t >= 203 + fresh_cache_max_sec for t in only_main)
+    # 故障注入：把探针退化成旧的单次 +120s，实测 2:41+60s 要等到目标+5min，未达新合同。
+    old_two_probe = [grace * 60, grace * 60 + 120]
+    assert next(t for t in old_two_probe if t >= 161 + fresh_cache_max_sec) == 300
+    assert next(t for t in attempts if t >= 161 + fresh_cache_max_sec) == 240
 
 def test_fault_injection_missing_confirm_source_detected():
     broken = _read(WORKER).replace("CloudPollAlarm.scheduleConfirmPoll", "")
     assert "CloudPollAlarm.scheduleConfirmPoll" not in broken
     assert "CloudPollAlarm.scheduleConfirmPoll" in _read(WORKER)
+
+# ---------- A354 全云端任务缩短落库→到达尾差 ----------
+
+def test_fresh_api_source_is_anonymous_short_cache_and_falls_back_raw():
+    """带档位投递先读较短缓存的匿名 API；raw 仍独立兜底，不放宽到单一失败点。"""
+    gh, repo, worker = _read(APP / "data" / "GitHubApi.kt"), _read(APP / "data" / "NoticeRepository.kt"), _read(WORKER)
+    fresh_fn = gh.split("fun readFreshPublicTextBlocking", 1)[1].split("fun readPublicTextBlocking", 1)[0]
+    assert "https://api.github.com/repos/" in fresh_fn
+    assert 'header("Accept", "application/vnd.github.raw+json")' in fresh_fn
+    assert "ref=master&_butler_fresh=$nonce" in fresh_fn and "System.currentTimeMillis()" in fresh_fn, \
+        "必须带 ref 与一次性 nonce，避免落到旧 CDN 键"
+    assert not any(h in fresh_fn for h in ('header("Authorization"', 'header("authorization"', '"Bearer ')), \
+        "通知公共读请求不能夹带用户 token"
+    assert "GitHubApi.readFreshPublicTextBlocking(repo, PATH)" in repo and \
+        "GitHubApi.readPublicTextBlocking(repo, PATH)" in repo.split("catch (e: Exception) {", 1)[1], \
+        "API 错误/限流必须回退 raw，不能把投递降级为失败"
+    assert "repo.fetchNew(preferFresh = slot.isNotBlank())" in worker, \
+        "只有带档位的闹钟链走新鲜源；前台/周期轮询不消耗匿名额度"
+    # 故障注入：忽略新鲜标志恒走 raw / 删除回退都必须被识别为未修复。
+    assert "repo.fetchNew()" not in worker
+    broken = worker.replace("repo.fetchNew(preferFresh = slot.isNotBlank())", "repo.fetchNew()")
+    assert "preferFresh = slot.isNotBlank()" not in broken
+
+
+def test_fresh_read_timeout_fits_receiver_wake_budget():
+    """匿名 API 低等待客户端最多 8s，回退 raw 仍最多 20s，合计 < 30s WakeLock。"""
+    import re
+    gh = _read(APP / "data" / "GitHubApi.kt")
+    fresh = gh.split("private val freshClient", 1)[1].split("private val instance", 1)[0]
+    for method, sec in (("connectTimeout", 3), ("readTimeout", 5), ("callTimeout", 8)):
+        m = re.search(method + r"\((\d+), TimeUnit.SECONDS\)", fresh)
+        assert m and int(m.group(1)) == sec, f"新鲜客户端 {method} 应={sec}s，保证异常时让位 raw"
+    base = gh.split("private val client", 1)[1].split("private val freshClient", 1)[0]
+    assert "callTimeout(20, TimeUnit.SECONDS)" in base
+    recv = _read(RECEIVER)
+    assert "acquire(30_000L)" in recv
+    assert 8 + 20 < 30, "API 超时+raw 回退预算已超过 receiver 30s WakeLock"
+
+
+def test_retry_is_bounded_and_success_or_exhaustion_stops_chain():
+    """全档位有界重试：编号 1..N，越界不排；成功撤链，前台 raw 兜底仍在。"""
+    alarm, worker = _read(ALARM), _read(WORKER)
+    delays = _retry_delays()
+    assert "fun hasRetry(attempt: Int): Boolean = attempt in 1..RETRY_DELAY_SEC.size" in alarm
+    assert "if (!CloudPollAlarm.hasRetry(next)) return" in worker, "次数耗尽必须停，不能无限耗电"
+    assert "if (slot.isBlank() || !hasRetry(attempt)) return" in alarm
+    assert "retryAttempt: Int = 0" in worker and "val attempt = if (retryAttempt > 0) retryAttempt" in worker, \
+        "主闹钟=0、首重试=1；旧版 confirm 无编号必须按第1次兼容"
+    fgs = _read(NOTIFY / "ForegroundPollService.kt")
+    assert "PollWorker.deliverOnce(this@ForegroundPollService)" in fgs, "5min 前台 raw 兜底不得被替换掉"
+    assert len(delays) <= 12 and sum(delays) <= 8 * 60, "有限唤醒预算上限：最多12次且总时长不超过8min"
+
+
+def test_delivery_paths_serialized_against_duplicate_notifications():
+    """短间隔重试会撞上 FGS 5min 轮询；fetch→notify→mark 必须同进程串行。"""
+    w = _read(WORKER)
+    assert "import kotlinx.coroutines.sync.Mutex" in w and "import kotlinx.coroutines.sync.withLock" in w
+    assert "private val DELIVERY_LOCK = Mutex()" in w
+    body = w.split("suspend fun deliverOnce", 1)[1]
+    assert "DELIVERY_LOCK.withLock {" in body
+    locked = body.split("DELIVERY_LOCK.withLock {", 1)[1]
+    assert locked.index("repo.fetchNew(preferFresh") < locked.index("Notifier.show") < \
+        locked.rindex("repo.markProcessed(listOf(n))"), \
+        "读源、弹窗、记账必须在同一把锁内，否则并发可重复弹同一条"

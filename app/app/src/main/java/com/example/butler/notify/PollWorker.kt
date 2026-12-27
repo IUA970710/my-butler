@@ -14,6 +14,8 @@ import androidx.work.WorkerParameters
 import com.example.butler.data.NoticeRepository
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
 import java.util.concurrent.TimeUnit
@@ -27,8 +29,9 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
         // 不会意外展开二次确认链。
         val slot = inputData.getString(CloudPollReceiver.EXTRA_SLOT).orEmpty()
         val confirm = inputData.getBoolean(CloudPollReceiver.EXTRA_CONFIRM, false)
+        val retryAttempt = inputData.getInt(CloudPollReceiver.EXTRA_RETRY_ATTEMPT, if (confirm) 1 else 0)
         try {
-            deliverOnce(applicationContext, slot, confirm)
+            deliverOnce(applicationContext, slot, confirm, retryAttempt)
             Result.success()
         } catch (e: Exception) {
             // 401/403/404 是永久失败（token 失效/仓库错），重试只会空耗电。
@@ -39,22 +42,35 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
     companion object {
         private const val WORK_NAME = "butler_poll"
         private const val WORK_NOW = "butler_poll_now"
+        // A354：闹钟直投、前台协程与 WorkManager 在同一进程共享串行门槛，避免短间隔重试
+        // 与恰好到点的 5 分钟轮询并发读到同一条未记账通知而重复弹窗。
+        private val DELIVERY_LOCK = Mutex()
 
         /** A346：云端通知直接投递核心。闹钟接收器(goAsync+WakeLock)、前台服务协程与
          *  WorkManager 三条链路共用，彻底消除「所有冗余最终都汇入 WorkManager」的单点瓶颈。
          *  HyperOS/Greeze 会在 App 后台冻结 WorkManager 作业到用户打开 App 才放行，
          *  导致 06:33/08:33/08:38 精确闹钟按时响却 10:02 才批量弹三条通知。 */
-        suspend fun deliverOnce(appContext: Context, slot: String = "", confirm: Boolean = false) {
+        suspend fun deliverOnce(appContext: Context, slot: String = "", confirm: Boolean = false,
+                                retryAttempt: Int = 0) {
+            // 升级兼容：旧确认闹钟只带 confirm 不带编号，等价于第 1 次重试；主闹钟为 0。
+            val attempt = if (retryAttempt > 0) retryAttempt else if (confirm) 1 else 0
+            DELIVERY_LOCK.withLock {
             val repo = NoticeRepository(appContext)
-            val fresh = repo.fetchNew()
-            if (fresh.isEmpty()) {
-                // 主闹钟拉空：2 分钟后确认一次；确认阶段仍空则到此为止（不无限续排）。
-                if (slot.isNotBlank() && !confirm) {
-                    runCatching { CloudPollAlarm.scheduleConfirmPoll(appContext, slot) }
-                }
-            } else if (slot.isNotBlank()) {
-                // 其它路径已投递成功，撤掉可能残留的确认闹钟，避免无意义二次拉取。
-                runCatching { CloudPollAlarm.cancelConfirmPoll(appContext, slot) }
+            // A354：只有闹钟链带 slot。该路径先读有 nonce 的匿名 Contents API（s-maxage=60，
+            // 8 秒内收尾；出错才回退 raw），前台/周期轮询仍走 raw 做独立兜底。
+            val fresh = try {
+                repo.fetchNew(preferFresh = slot.isNotBlank())
+            } catch (e: Exception) {
+                armNextRetry(appContext, slot, attempt)
+                throw e
+            }
+            var notifyFailed = false
+            if (fresh.isNotEmpty()) {
+                // 其它路径已投递成功，撤掉可能残留的确认/重试闹钟，避免无意义再拉。
+                if (slot.isNotBlank()) runCatching { CloudPollAlarm.cancelConfirmPoll(appContext, slot) }
+            } else {
+                // 拉空可能是云端还在执行或源仍陈旧：排下一次有界短间隔探针，不再只确认一次。
+                armNextRetry(appContext, slot, attempt)
             }
             for (n in fresh) {
                 // A316：用户勾选取消的 5 类噪音（执行回执/回执详情/窗口复核/巡检告警/
@@ -92,9 +108,22 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
                         repo.markProcessed(listOf(n))
                     }
                 } catch (e: Exception) {
+                    notifyFailed = true
                     android.util.Log.w("PollWorker", "notify failed for ${n.id}: ${e.message}")
                 }
             }
+            // 通知权限/渠道错误或系统偶发失败也不能干等 5 分钟：未记账的条目下次 fetchNew
+            // 仍会返回，借同一条有界重试链再试；次数耗尽后仍由前台轮询兜底，不无限空转。
+            if (notifyFailed) armNextRetry(appContext, slot, attempt)
+            }
+        }
+
+        /** A354：当前是第 attempt 次（主闹钟为 0）；只把编号加一交给独立的确认闹钟段。 */
+        private fun armNextRetry(appContext: Context, slot: String, attempt: Int) {
+            if (slot.isBlank()) return
+            val next = attempt + 1
+            if (!CloudPollAlarm.hasRetry(next)) return
+            runCatching { CloudPollAlarm.scheduleConfirmPoll(appContext, slot, next) }
         }
 
         fun schedule(context: Context) {
@@ -111,12 +140,14 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
         /** 立即执行一次轮询（APP 启动/前台服务每 5 分钟调用）。
          *  2026-11-27 起改为 APPEND_OR_REPLACE：REPLACE 会掐掉正在投递通知的 worker，
          *  造成"执行动态有、通知栏没有"。追加不打断在跑的那次，重复触发由投递台账去重。 */
-        fun triggerNow(context: Context, slot: String = "", confirm: Boolean = false) {
+        fun triggerNow(context: Context, slot: String = "", confirm: Boolean = false,
+                       retryAttempt: Int = 0) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED).build()
             val input = Data.Builder()
                 .putString(CloudPollReceiver.EXTRA_SLOT, slot)
                 .putBoolean(CloudPollReceiver.EXTRA_CONFIRM, confirm)
+                .putInt(CloudPollReceiver.EXTRA_RETRY_ATTEMPT, retryAttempt)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
                 WORK_NOW, ExistingWorkPolicy.APPEND_OR_REPLACE,

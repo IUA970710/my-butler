@@ -37,9 +37,20 @@ class NoticeRepository(private val ctx: Context) {
         }
     }
 
-    private suspend fun readAll(): List<Notice> {
-        // A343：通知只读，走公开仓库匿名 raw，不再需要本机或内嵌 token。
-        val raw = GitHubApi.readPublicTextBlocking(Preferences.getRepo(ctx), PATH)
+    private suspend fun readAll(preferFresh: Boolean = false): List<Notice> {
+        // A343：通知只读，走公开仓库匿名源，不需要本机或内嵌 token。
+        // A354：带档位闹钟先走较短缓存的 API 新鲜源，任何错误/限流回退 raw，投递不降级为失败。
+        val repo = Preferences.getRepo(ctx)
+        val raw = if (preferFresh) {
+            try {
+                GitHubApi.readFreshPublicTextBlocking(repo, PATH)
+            } catch (e: Exception) {
+                android.util.Log.w("NoticeRepository", "fresh source unavailable, fallback raw: ${e.message}")
+                GitHubApi.readPublicTextBlocking(repo, PATH)
+            }
+        } else {
+            GitHubApi.readPublicTextBlocking(repo, PATH)
+        }
         return GSON.fromJson<List<Notice>>(raw, NOTICE_LIST_TYPE) ?: emptyList()
     }
 
@@ -51,8 +62,8 @@ class NoticeRepository(private val ctx: Context) {
      * 现在改为「逐条投递台账」：只有 Notifier.show 成功后才 markProcessed 记账，
      * 未投递的下次轮询还会重试；窗口放宽到 24h，不再因延迟漏掉真实低价票（A12）。
      */
-    suspend fun fetchNew(): List<Notice> {
-        val sorted = readAll().sortedBy { it.created_at }
+    suspend fun fetchNew(preferFresh: Boolean = false): List<Notice> {
+        val sorted = readAll(preferFresh).sortedBy { it.created_at }
         val shownBefore = Preferences.getShownNoticeIds(ctx)
         val lastId = Preferences.getLastNoticeId(ctx)
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L

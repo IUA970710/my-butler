@@ -2142,5 +2142,15 @@
     "level": "info",
     "created_at": "2026-12-27T08:30:55+08:00",
     "consumed": false
+  },
+  {
+    "id": "20261227083547-2d47cfc0-weather_daily",
+    "decision_id": "20261227083547-2d47cfc0",
+    "task_id": "weather_daily",
+    "title": "天气早报 · 12-27",
+    "body": "今日骑行适宜，最佳骑行窗口 16:30-18:00（12℃，体感 8℃）；通风 15:00-16:00；晾晒 12:00-15:00；AQI 98。点通知看天气报告。",
+    "level": "info",
+    "created_at": "2026-12-27T08:35:55+08:00",
+    "consumed": false
   }
 ]

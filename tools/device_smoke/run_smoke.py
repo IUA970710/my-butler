@@ -340,6 +340,12 @@ def main(argv: list[str] | None = None) -> int:
             ensure_a11y = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(ensure_a11y)
             ensure_a11y.restore(adb, a.serial)
+            # A352：冒烟会重装 APK，必须同时恢复被 HyperOS 覆盖安装撤销的自启动权限。
+            dspec = importlib.util.spec_from_file_location(
+                "ensure_delivery", Path(__file__).resolve().parents[1] / "ensure_delivery.py")
+            ensure_delivery = importlib.util.module_from_spec(dspec)
+            dspec.loader.exec_module(ensure_delivery)
+            ensure_delivery.restore(adb, a.serial)
         except Exception as exc:
             print(f"[smoke] 无障碍恢复异常：{exc}", flush=True)
 

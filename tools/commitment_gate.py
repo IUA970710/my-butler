@@ -168,8 +168,21 @@ def _save_with_history(ledger: dict, entry: dict, status: str, note: str, d: Pat
     save_ledger(ledger, d)
 
 
+_ACTIVE_CHECK_STATUSES = ("OPEN", "IMPLEMENTED_UNRELEASED", "SHIPPED_PENDING_VERIFY", "VERIFIED")
+
+
+def _push_guard_needs_check(entry: dict) -> bool:
+    """常设性：OPEN 必须验收；已实现/已交付/已验证且仍有 checks 的代码条款，命中触发路径也必须复验防回归。"""
+    if not entry.get("blocking"):
+        return False
+    status = entry.get("status")
+    if status == "OPEN":
+        return True
+    return status in _ACTIVE_CHECK_STATUSES and bool(entry.get("checks"))
+
+
 def enforce_push(paths: list[str], message: str = "", d: Path | None = None, run: bool = True) -> list[str]:
-    """原子推送前调用。命中 OPEN 强制条款则必须全部验收通过；返回本次满足的条款 ID。"""
+    """原子推送前调用。命中 OPEN 强制条款必须验收；命中仍有自动 checks 的已落地强制条款必须复验防回归。"""
     t0 = time.monotonic()
     d = base_dir(d)
     # 零模型 Token：先刷新真实用户原始消息收件箱；语义复核在发布/收尾前独立审计，普通提交不调用模型。
@@ -177,27 +190,33 @@ def enforce_push(paths: list[str], message: str = "", d: Path | None = None, run
     ledger = load_ledger(d)
     hits = []
     for e in ledger.get("commitments", []):
-        if not _blocking_open(e):
+        if not _push_guard_needs_check(e):
             continue
         m = matches_paths(e, paths)
-        if m:
+        # OPEN 也看提交说明关键词（行为型条款可能只有关键词触发器）；已落地条款只在代码触发或带 checks 时复验。
+        kw = matches_text(e, message) and (e.get("status") == "OPEN" or bool(e.get("checks")))
+        if m or kw:
             hits.append((e, m))
     if not hits:
         append_event(d, "push.scan", paths=list(paths), hits=[], elapsed_ms=round((time.monotonic() - t0) * 1000, 1))
-        print("[commitments] 已扫描 %d 条；本次改动无触发的 OPEN 强制条款" % len(ledger.get("commitments", [])))
+        print("[commitments] 已扫描 %d 条；本次改动无触发的强制条款" % len(ledger.get("commitments", [])))
         return []
     satisfied = []
     for e, matched in hits:
-        print("[commitments] BLOCK-CHECK %s %s" % (e["id"], e.get("title", "")))
-        print("[commitments]   命中路径: %s" % ", ".join(matched[:8]))
+        print("[commitments] BLOCK-CHECK %s %s [%s]" % (e["id"], e.get("title", ""), e.get("status", "")))
+        print("[commitments]   命中路径: %s" % (", ".join(matched[:8]) or "提交说明关键词"))
         try:
             results = verify_entry(e, print) if run else []
         except CommitmentBlocked as exc:
             append_event(d, "push.blocked", id=e["id"], paths=matched, reason=str(exc),
                          elapsed_ms=round((time.monotonic() - t0) * 1000, 1))
+            if e.get("status") == "OPEN":
+                raise CommitmentBlocked(
+                    "%s。本次改动命中该条款；必须同次交付实现和可执行验收证据，或由用户明确记录 WAIVED_BY_USER。"
+                    % str(exc)) from exc
             raise CommitmentBlocked(
-                "%s。本次改动命中该条款；必须同次交付实现和可执行验收证据，或由用户明确记录 WAIVED_BY_USER。"
-                % str(exc)) from exc
+                "%s。本次改动命中已落地强制条款 %s（%s），回归验收未通过，禁止推送；修复回归后重试。"
+                % (str(exc), e["id"], e.get("status"))) from exc
         satisfied.append((e["id"], results))
     append_event(d, "push.checks_passed", ids=[x[0] for x in satisfied], paths=list(paths),
                  elapsed_ms=round((time.monotonic() - t0) * 1000, 1))
@@ -215,14 +234,21 @@ def record_push(ids: list[str], commit: str, paths: list[str], message: str = ""
     d = base_dir(d)
     ledger = load_ledger(d)
     results = _PASSED_CACHE.pop(tuple(ids), {})
+    transitioned = []
     for cid in ids:
         e = _entry_by_id(ledger, cid)
+        if e.get("status") != "OPEN":
+            # 已落地条款的复验不得把状态回退，也不得用无关提交覆盖原实现/发布证据。
+            continue
         e["evidence"] = {
             "commit": commit, "recorded_at": now_iso(), "paths": list(paths), "message": message,
             "checks": results.get(cid, []),
         }
         _save_with_history(ledger, e, "IMPLEMENTED_UNRELEASED", "原子提交 %s 同次通过验收" % commit[:12], d)
-    append_event(d, "push.implemented", ids=list(ids), commit=commit)
+        transitioned.append(cid)
+    if not transitioned:
+        return
+    append_event(d, "push.implemented", ids=transitioned, commit=commit)
     sync_handoff(d)
 
 
@@ -231,21 +257,38 @@ def release_entries(ledger: dict) -> list[dict]:
             and e.get("status") == "IMPLEMENTED_UNRELEASED"]
 
 
+def _release_reverify_entries(ledger: dict) -> list[dict]:
+    """已发布待验/已验证的强制代码条款，每次整包发布都复验，防止通关后回归。"""
+    out = []
+    for e in ledger.get("commitments", []):
+        if not (e.get("blocking") and e.get("release_blocking", True) and e.get("checks")):
+            continue
+        if e.get("status") in ("SHIPPED_PENDING_VERIFY", "VERIFIED") and e.get("id") not in {x["id"] for x in release_entries(ledger)}:
+            out.append(e)
+    return out
+
+
 def release_check(d: Path | None = None, run: bool = True, dry: bool = False) -> list[dict]:
-    """发布前：所有已实现未发布的强制条款必须有可复验证据，生成受管发布清单。"""
+    """发布前：待随版条款必须齐交付证据并逐条复验；已落地有 checks 的常设条款复验防回归，生成受管清单。"""
     t0 = time.monotonic()
     d = base_dir(d)
+    manifest_path = d / "pending_release_manifest.json"
+    if manifest_path.exists():
+        manifest_path.unlink()  # 先使旧清单失效：本轮任一验收/审计失败，都不能留下上一轮的绿色清单。
     ledger = load_ledger(d)
     pending = release_entries(ledger)
+    reverify = _release_reverify_entries(ledger)
+    pending_ids = {e["id"] for e in pending}
     for e in pending:
-        ev = e.get("evidence") or {}
-        if not ev.get("commit"):
+        if not (e.get("evidence") or {}).get("commit"):
             raise CommitmentBlocked("条款 %s 缺实现提交，禁止发布" % e["id"])
+    for e in pending + reverify:
+        ev = e.setdefault("evidence", {})
         if run:
             try:
                 results = verify_entry(e, print)
             except CommitmentBlocked as exc:
-                append_event(d, "release.blocked", id=e["id"], reason=str(exc))
+                append_event(d, "release.blocked", id=e["id"], reason=str(exc), status=e.get("status"))
                 raise
             ev["release_checks"] = results
             ev["release_checked_at"] = now_iso()
@@ -256,22 +299,27 @@ def release_check(d: Path | None = None, run: bool = True, dry: bool = False) ->
         append_event(d, "release.blocked_audit", count=len(pending_candidates))
         raise CommitmentBlocked("发布前独立捕获审计未完成：%d 条承诺候选未复核（先运行 audit-brief 并 audit-apply）"
                                 % len(pending_candidates))
-    cap_summary = {k: cap.get(k) for k in ("ok", "new", "scanned", "failed", "error") if k in cap}
+    cap_summary = {k: cap.get(k) for k in ("ok", "new", "scanned", "failed", "skipped", "error") if k in cap}
     manifest = {
         "generated_at": now_iso(), "dry_run": dry,
         "implemented_unreleased": [{"id": e["id"], "title": e.get("title", ""), "commit": (e.get("evidence") or {}).get("commit"),
                                     "release_checks": (e.get("evidence") or {}).get("release_checks", [])} for e in pending],
         "shipped_pending_verify": [{"id": e["id"], "title": e.get("title", ""), "release": (e.get("evidence") or {}).get("release", "")}
                                    for e in ledger.get("commitments", []) if e.get("status") == "SHIPPED_PENDING_VERIFY"],
+        "reverified": [{"id": e["id"], "title": e.get("title", ""), "status": e.get("status"),
+                        "release_checks": (e.get("evidence") or {}).get("release_checks", [])} for e in reverify],
         "open_blocking": [{"id": e["id"], "title": e.get("title", "")} for e in ledger.get("commitments", []) if _blocking_open(e)],
         "inbox": cap_summary,
     }
-    if pending:
+    if pending or reverify:
         save_ledger(ledger, d)  # 保存 release_checks
     _atomic_json(d / "pending_release_manifest.json", manifest)
-    append_event(d, "release.checked", ids=[e["id"] for e in pending], elapsed_ms=round((time.monotonic() - t0) * 1000, 1))
-    print("[commitments] 发布检查通过：待随本版交付 %d 条；待真机/实体验证 %d 条；OPEN 强制条款 %d 条（由各自触发器把关）"
-          % (len(pending), len(manifest["shipped_pending_verify"]), len(manifest["open_blocking"])))
+    append_event(d, "release.checked", ids=[e["id"] for e in pending], reverified=[e["id"] for e in reverify],
+                 elapsed_ms=round((time.monotonic() - t0) * 1000, 1))
+    print("[commitments] 发布检查通过：待随本版交付 %d 条；已落地复验防回归 %d 条；待真机/实体验证 %d 条；OPEN 强制条款 %d 条（由各自触发器把关）"
+          % (len(pending), len(reverify), len(manifest["shipped_pending_verify"]), len(manifest["open_blocking"])))
+    for x in manifest["reverified"]:
+        print("[commitments]   常设复验防回归 %s %s [%s]" % (x["id"], x["title"], x["status"]))
     for x in manifest["implemented_unreleased"]:
         print("[commitments]   随版交付 %s %s @%s" % (x["id"], x["title"], str(x["commit"])[:12]))
     for x in manifest["shipped_pending_verify"]:

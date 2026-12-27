@@ -64,8 +64,41 @@ def test_open_without_evidence_blocks_triggered_push_and_passes_only_with_real_c
     assert saved["status"] == "IMPLEMENTED_UNRELEASED"
     assert saved["evidence"]["commit"].startswith("abc123")
     assert saved["evidence"]["checks"][0]["ok"] is True
-    # 已实现的条款不要求后续每次自动记账改动重复实现；发布门禁负责随版。
-    assert cg.enforce_push(target, "next unrelated autobook fix", d) == []
+    # 已实现不强转状态/覆盖提交证据，但仍是常设条款：后续命中同一触发路径必须复验防回归。
+    ids2 = cg.enforce_push(target, "next autobook fix touching the same path", d)
+    assert ids2 == ["SC-TEST-001"]
+    cg.record_push(ids2, "othercommit9999", target, "next autobook fix", d)
+    kept = cg.load_ledger(d)["commitments"][0]
+    assert kept["status"] == "IMPLEMENTED_UNRELEASED" and kept["evidence"]["commit"].startswith("abc123")
+    # 完全无关的路径不触发。
+    assert cg.enforce_push(["tools/handoff.py"], "", d) == []
+
+
+def test_verified_commitment_remains_a_guard_on_push_and_release(env):
+    d = env
+    target = ["app/app/src/main/java/com/example/butler/autobook/AutoBookRules.kt"]
+    ok = {"type": "command", "label": "常设回归夹具", "args": ["{python}", "-c", "print('ok')"]}
+    good = make_entry(cid="SC-STANDING", status="VERIFIED", checks=[ok], evidence={"note": "真实证据已核对"})
+    cg.save_ledger({"schema": 1, "commitments": [good]}, d)
+    assert cg.enforce_push(target, "normal guard-path change", d) == ["SC-STANDING"]
+    cg.record_push(["SC-STANDING"], "unrelated123", target, "normal change", d)
+    saved = cg.load_ledger(d)["commitments"][0]
+    assert saved["status"] == "VERIFIED" and saved["evidence"]["note"] == "真实证据已核对" and "commit" not in saved["evidence"]
+    cg.release_check(d, run=True, dry=True)
+    m = json.loads((d / "pending_release_manifest.json").read_text(encoding="utf-8"))
+    assert [x["id"] for x in m["reverified"]] == ["SC-STANDING"] and m["reverified"][0]["release_checks"][0]["ok"] is True
+    assert m["implemented_unreleased"] == []
+    # 后续改动引入回归：即使条款早已 VERIFIED，推送/发布都要重新实跑并拒绝，且旧清单失效。
+    bad = {"type": "command", "label": "模拟回归失败", "args": ["{python}", "-c", "raise SystemExit(8)"]}
+    saved = cg.load_ledger(d)["commitments"][0]; saved["checks"] = [bad]
+    cg.save_ledger({"schema": 1, "commitments": [saved]}, d)
+    with pytest.raises(cg.CommitmentBlocked, match="回归验收未通过"):
+        cg.enforce_push(target, "regressing change", d)
+    with pytest.raises(cg.CommitmentBlocked, match="验收失败"):
+        cg.release_check(d, run=True, dry=True)
+    assert not (d / "pending_release_manifest.json").exists()
+    still = cg.load_ledger(d)["commitments"][0]
+    assert still["status"] == "VERIFIED" and still["evidence"]["note"] == "真实证据已核对"
 
 
 def test_failing_or_malformed_check_blocks_and_leaves_no_green_evidence(env):
@@ -191,11 +224,20 @@ def test_real_dsh_incremental_capture_only_takes_user_text(env, tmp_path, monkey
     js = "const fs=require('fs'),z=require('zlib');fs.writeFileSync(process.argv[1],z.zstdCompressSync(Buffer.from(process.argv[2],'utf8')));"
     out = sessions / "session-test" / "session.v4.jsonl.zstd"
     subprocess.run([str(node), "-e", js, str(out), raw], check=True)
+    # 用户明确排除的纯日常问答工作区（含 Windows 反斜杠写法）：即使有“下次”候选也不得采集。
+    daily_dir = tmp_path / "sessions" / "workspace-daily" / "session-daily"
+    daily_dir.mkdir(parents=True)
+    daily_raw = "\n".join(json.dumps(x, ensure_ascii=False) for x in [
+        {"type": "session", "id": "daily", "cwd": "C:\\日常问答"},
+        {"type": "user/message", "seq": 1, "time": 100, "data": {"source": {"kind": "user"}, "content": [{"type": "text", "text": "下次聊天不要再提这件事"}]}},
+    ])
+    subprocess.run([str(node), "-e", js, str(daily_dir / "session.v4.jsonl.zstd"), daily_raw], check=True)
     monkeypatch.setenv("DSH_SESSIONS_DIR", str(tmp_path / "sessions"))
     d = env
     r = cg.capture_inbox(d)
-    assert r["ok"] and r["new"] == 2
+    assert r["ok"] and r["new"] == 2 and r["skipped"] == 1
     recs = cg._inbox_records(d)
     assert [x["seq"] for x in recs] == [1, 3] and all("系统上下文" not in x["text"] for x in recs)
+    assert all("不要再提" not in x["text"] for x in recs)
     assert [x["seq"] for x in cg.unreviewed_candidates(d)] == [1]
-    assert cg.capture_inbox(d)["new"] == 0
+    assert cg.capture_inbox(d)["new"] == 0 and cg.capture_inbox(d)["skipped"] == 1

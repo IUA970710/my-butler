@@ -1,8 +1,8 @@
 {
-  "versionCode": 255,
-  "versionName": "0.5.34",
+  "versionCode": 256,
+  "versionName": "0.5.35",
   "asset": "haodong.apk",
-  "sha256": "61ff5236a29352c0884bd643060adccb397a6f41459d5434cbb9ddda1a3f0edc",
-  "size": 45910653,
-  "notes": "自动记账：修复支付成功页实付金额与优惠在同一行时漏记的问题；新增外卖份量与克重结构化记录，供后续健康营养统计使用。"
+  "sha256": "6a7698095fcf4163f736cf8206a412b5a62aac421eed8025da8fe410db4b7c80",
+  "size": 45910645,
+  "notes": "机票下拉重抓根治：单程运行预算300s+身份关联+新鲜回读；云端HU精查与其它渠道重叠提速；全链路实测v256；新增修A不得破坏B跨功能回归矩阵"
 }

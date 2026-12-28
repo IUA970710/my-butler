@@ -61,6 +61,19 @@ def download_sha256(url, timeout=180):
     return total, h.hexdigest(), time.time() - t0
 
 
+def cloud_gate(log):
+    """A51 云端源码实读门禁；A362 可独立成段与制品下载重叠执行，判据/日志保持原样。"""
+    import handoff
+    rep = handoff.cloud_report()
+    cloud_ok = rep["ok"] and not rep["empty"]
+    log("云端实读: 源码一致 %d / 不同步 %d / 产物漂移 %d -> %s"
+        % (len(rep["same"]), len(rep["source_diff"]),
+           len(rep["artifact_drift"]), "OK" if cloud_ok else "FAIL"))
+    for rel, why in rep["source_diff"][:8]:
+        log("  BLOCK  %s  %s" % (rel, why))
+    return cloud_ok
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="双源核验 GitHub + Gitee")
     ap.add_argument("--version-code", type=int, default=0)
@@ -69,7 +82,14 @@ def main(argv=None):
     ap.add_argument("--apk", default="apk/hengxu/衡序.apk")
     ap.add_argument("--skip-cloud-gate", action="store_true",
                     help="A51：默认强制云端实读门禁；仅诊断时可跳过")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--assets-only", action="store_true",
+                      help="A362：只做两源资产实下载/摘要门禁，供发布器与原子推送并行；云端源码门禁随后单独强制")
+    mode.add_argument("--cloud-only", action="store_true",
+                      help="A362：只做云端源码实读门禁；配合 --assets-only 两段共同等价于默认完整核验")
     a = ap.parse_args(argv)
+    if a.cloud_only:
+        return 0 if cloud_gate(log) else 2
 
     op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     gtok = github_token()
@@ -151,15 +171,8 @@ def main(argv=None):
     # 假绿事故教训：verify 只比本地自拍指纹，云端被定时任务改或推送没落地都报绿。
     # 发布前必须实读 GitHub 逐文件比对；源码不同步直接阻塞，产物漂移仅提示。
     cloud_ok = True
-    if not a.skip_cloud_gate:
-        import handoff
-        rep = handoff.cloud_report()
-        cloud_ok = rep["ok"] and not rep["empty"]
-        log("云端实读: 源码一致 %d / 不同步 %d / 产物漂移 %d -> %s"
-            % (len(rep["same"]), len(rep["source_diff"]),
-               len(rep["artifact_drift"]), "OK" if cloud_ok else "FAIL"))
-        for rel, why in rep["source_diff"][:8]:
-            log("  BLOCK  %s  %s" % (rel, why))
+    if not a.skip_cloud_gate and not a.assets_only:
+        cloud_ok = cloud_gate(log)
     ok = ok and cloud_ok
     log("结论: %s" % ("双源 + 云端一致门禁通过" if ok else "发布门禁未通过"))
     return 0 if ok else 2

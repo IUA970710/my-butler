@@ -32,9 +32,11 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,6 +64,8 @@ from _common import GITHUB_API, DEFAULT_REPO, github_token, gitee_token, gh_head
 class Timer:
     def __init__(self):
         self.rows: list[tuple[str, float]] = []
+        # A362：发布上传/核验为独立子进程，可与主线程步骤并行；计时行必须线程安全。
+        self._rows_lock = threading.Lock()
         self.t0 = time.time()
 
     def run(self, label: str, cmd: list[str], cwd: Path | None = None,
@@ -78,6 +82,7 @@ class Timer:
                 e.update(env)
             rc = subprocess.run([str(x) for x in cmd], cwd=str(cwd or ROOT), env=e).returncode
             dt = time.time() - t
+        with self._rows_lock:
             self.rows.append((label, dt))
             print("[local-release] %s %s 耗时 %.1fs" % (label, "OK" if rc == 0 else "FAIL", dt),
                   flush=True)
@@ -362,38 +367,49 @@ def publish_and_deliver(timer: Timer, apk: Path, notes: str, dry: bool, files: l
         except Exception as exc:
             print("[local-release] 恢复本地清单失败：%s" % str(exc)[:120], flush=True)
 
-    # 2) 先上传 GitHub Release asset：旧清单此时仍指向旧版本，不会诱导用户升级到半成品
-    if timer.run("上传 GitHub asset", [sys.executable, "-c",
-                                        "import sys;sys.path.insert(0,r'%s');"
-                                        "from release_local import upload_github_release;"
-                                        "sys.exit(upload_github_release(__import__('pathlib').Path(r'%s'), r'''%s''', r'''%s'''))"
-                                        % (TOOLS, apk, notes, sha)]):
+    # A362：GitHub/Gitee 上传是两个互不依赖的发布子进程，并行执行；仍等两者全部结束再决定，
+    # 任一失败仍不推新清单。原 A176/A244 的上传实现、读回摘要、token 通道完整复用。
+    gh_upload = [sys.executable, "-c",
+                 "import sys;sys.path.insert(0,r'%s');"
+                 "from release_local import upload_github_release;"
+                 "sys.exit(upload_github_release(__import__('pathlib').Path(r'%s'), r'''%s''', r'''%s'''))"
+                 % (TOOLS, apk, notes, sha)]
+    gitee_upload = py("publish_gitee.py") + ["--apk", str(apk), "--version-code", str(vc),
+                                             "--version-name", vn, "--notes", notes]
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="release-upload") as pool:
+        gh_future = pool.submit(timer.run, "上传 GitHub asset", gh_upload)
+        gt_future = pool.submit(timer.run, "补推 Gitee", gitee_upload, None, _gitee_env())
+        gh_rc, gt_rc = gh_future.result(), gt_future.result()
+    if gh_rc or gt_rc:
         _restore_local_manifest_on_abort()
         return 1
 
-    # 3) Gitee 加速源（A244：复用构建期已探活 token，子进程不再重复解包 dex 探活）
-    if timer.run("补推 Gitee", py("publish_gitee.py") + ["--apk", str(apk),
-                                                          "--version-code", str(vc),
-                                                          "--version-name", vn, "--notes", notes],
-                 env=_gitee_env()):
-        _restore_local_manifest_on_abort()
-        return 1
-
-    # 4) 双源资产均就绪后才原子推送代码 + 清单（最后一道发布动作）
+    # 4) 双源资产均就绪后才原子推送代码 + 清单（最后一道发布动作）。
+    # A362：资产实下载（Gitee 约23s）与原子推送（约16s）无数据依赖，并行重叠；推送期间云端
+    # 清单仍是旧版本，不提前暴露半成品。推送完成后立即做云端源码门禁，同时资产下载仍在继续。
+    m2 = read_manifest()
+    verify_args = ["--version-code", str(vc), "--sha256", m2["sha256"],
+                   "--size", str(m2["size"]), "--apk", str(apk)]
     push_files = list(dict.fromkeys(files + ["backend/data/app_update.json",
                                              "tools/handoff.py", "tools/release_local.py"]))
-    if timer.run("原子推送", py("git_atomic_push.py") + ["--message", "release(v%d): %s" % (vc, notes),
-                                                          "--skip-ci", *push_files]):
+    push_cmd = py("git_atomic_push.py") + ["--message", "release(v%d): %s" % (vc, notes),
+                                            "--skip-ci", *push_files]
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="release-verify") as pool:
+        asset_future = pool.submit(timer.run, "双源资产核验（与推送并行）",
+                                   py("verify_release.py") + verify_args + ["--assets-only"],
+                                   None, _gitee_env(), 1)
+        push_rc = timer.run("原子推送", push_cmd)
+        cloud_rc = 1
+        if push_rc == 0:
+            # 资产下载在后台继续；云端实读与下载重叠。默认完整核验仍由下面两段共同强制，不退化为
+            # 旧 --skip-cloud-gate 诊断路径。
+            cloud_rc = timer.run("云端源码门禁", py("verify_release.py") + verify_args + ["--cloud-only"],
+                                 retries=1)
+        asset_rc = asset_future.result()
+    if push_rc:
         _restore_local_manifest_on_abort()
         return 1
-
-    # 5) 双源核验（云端实读已并发 15s）
-    m2 = read_manifest()
-    if timer.run("双源核验", py("verify_release.py") + ["--version-code", str(vc),
-                                                        "--sha256", m2["sha256"],
-                                                        "--size", str(m2["size"]),
-                                                        "--apk", str(apk)],
-                 env=_gitee_env(), retries=1):
+    if asset_rc or cloud_rc:
         return 1
 
     # 6) APK 校验 + 交付

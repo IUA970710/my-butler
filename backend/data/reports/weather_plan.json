@@ -1,32 +1,32 @@
 {
  "date": "2026-12-28",
- "created_at": "2026-12-28T12:31:21+08:00",
- "aqi": 80,
+ "created_at": "2026-12-28T20:01:12+08:00",
+ "aqi": 82,
  "ride": {
   "ok": true,
   "best": {
-   "start": 15.5,
-   "end": 17.0,
+   "start": 16.0,
+   "end": 17.5,
    "risk": "low",
    "pop": 0.0,
-   "feel": 13.5,
-   "temp": 15.6,
-   "wind": 6.3
+   "feel": 12.4,
+   "temp": 14.4,
+   "wind": 6.1
   },
   "second": {
    "start": 20.0,
    "end": 21.5,
    "risk": "low",
    "pop": 0.0,
-   "feel": 10.9,
-   "temp": 12.6,
-   "wind": 6.1
+   "feel": 8.6,
+   "temp": 10.8,
+   "wind": 5.2
   },
   "thermal": {
-   "effective": 13.5,
+   "effective": 12.4,
    "level": 2,
    "cool_tip": true,
-   "wind_chill": 14.1
+   "wind_chill": 12.5
   },
   "reason": ""
  },
@@ -34,43 +34,43 @@
   "ok": true,
   "windows": [
    {
-    "start": 16,
-    "end": 17
+    "start": 15,
+    "end": 16
    }
   ],
-  "day_rh": 41.8,
+  "day_rh": 43.2,
   "reason": ""
  },
  "dry": {
   "ok": true,
   "windows": [
    {
-    "start": 12,
-    "end": 15
+    "start": 13,
+    "end": 16
    }
   ],
   "sunny": true,
   "overcast": false,
-  "uv_max": 5.5,
+  "uv_max": 3.8,
   "reason": ""
  },
  "outlook": [
   {
    "date": "2026-12-29",
    "ride_ok": true,
-   "vent_ok": true,
+   "vent_ok": false,
    "dry_ok": false
   },
   {
    "date": "2026-12-30",
    "ride_ok": true,
-   "vent_ok": true,
+   "vent_ok": false,
    "dry_ok": false
   },
   {
    "date": "2026-12-31",
    "ride_ok": false,
-   "vent_ok": true,
+   "vent_ok": false,
    "dry_ok": false
   }
  ]

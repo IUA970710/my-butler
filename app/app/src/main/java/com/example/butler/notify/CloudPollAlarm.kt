@@ -30,7 +30,12 @@ object CloudPollAlarm {
     // A275：确认闹钟独立 requestCode 段，rescheduleAll 只重排主闹钟，
     // 不会把刚排上的短间隔确认一起取消。
     private const val REQ_CONFIRM_BASE = 0x6F00
+    // A358：提前探针独立 requestCode 段，不覆盖 A106 主闹钟(+3min)、也不覆盖 A354 确认链。
+    private const val REQ_EARLY_BASE = 0x7000
     private const val GRACE_MIN = 3   // 目标时刻后 3 分钟拉，覆盖云端执行+落库延迟
+    // A358：在 A106 主闹钟之前加纯增量早探针（档位后秒数），只尝试提前交付真实已落库的新通知；
+    // 拉空/异常不续排、不动主链，原 +3min 主闹钟与 A354 九次有界重试完整保留作慢落库/弱网兜底。
+    private val EARLY_PROBE_OFFSET_SEC = intArrayOf(60, 90, 120, 150)
     // A354：任何云端任务都不是只确认一次。拉空/异常后按累计秒数继续探针，先密后疏，
     // 只在本次档位的有限窗口内增加唤醒；不缩小前台轮询，也不按任务类型/档位特判。
     private val RETRY_DELAY_SEC = intArrayOf(15, 20, 25, 30, 30, 45, 60, 60, 90)
@@ -75,6 +80,20 @@ object CloudPollAlarm {
             ctx, REQ_CONFIRM_BASE + slotIndex(ctx, slot), intent, flags())
     }
 
+    /** A358：主链之前的只读早探针；retryAttempt=-1 是既有四参直投接口的判别位，不是重试编号。 */
+    private fun earlyPendingIntent(ctx: Context, slot: String, probeIndex: Int): PendingIntent {
+        val intent = Intent(ctx, CloudPollReceiver::class.java).apply {
+            action = ACTION
+            putExtra(CloudPollReceiver.EXTRA_SLOT, slot)
+            putExtra(CloudPollReceiver.EXTRA_CONFIRM, false)
+            putExtra(CloudPollReceiver.EXTRA_RETRY_ATTEMPT, -1)
+        }
+        // 每个档位×提前秒数独立 requestCode；FLAG_UPDATE_CURRENT 只刷新同一探针。
+        return PendingIntent.getBroadcast(ctx,
+            REQ_EARLY_BASE + slotIndex(ctx, slot) * EARLY_PROBE_OFFSET_SEC.size + probeIndex,
+            intent, flags())
+    }
+
     /** 档位标签（HH:mm）→ 目标时刻 + GRACE_MIN 的当日毫秒；已过则取次日。 */
     fun nextTrigger(slot: String, now: Calendar = Calendar.getInstance()): Long {
         val parts = slot.split(":")
@@ -89,6 +108,29 @@ object CloudPollAlarm {
         // 目标已过 → 排次日，绝不设到过去（A61 教训）。
         if (at.timeInMillis <= now.timeInMillis) at.add(Calendar.DAY_OF_YEAR, 1)
         return at.timeInMillis
+    }
+
+    /** A358：档位目标时刻 + 指定早探针秒数；已过则取次日，绝不设到过去。 */
+    fun nextEarlyTrigger(slot: String, offsetSec: Int, now: Calendar = Calendar.getInstance()): Long {
+        val parts = slot.split(":")
+        val hour = parts.getOrNull(0)?.toIntOrNull() ?: 0
+        val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        val at = (now.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.SECOND, offsetSec)
+        }
+        if (at.timeInMillis <= now.timeInMillis) at.add(Calendar.DAY_OF_YEAR, 1)
+        return at.timeInMillis
+    }
+
+    private fun scheduleEarlyAt(ctx: Context, slot: String, now: Calendar) {
+        EARLY_PROBE_OFFSET_SEC.forEachIndexed { index, offsetSec ->
+            scheduleIntentAt(ctx, earlyPendingIntent(ctx, slot, index),
+                nextEarlyTrigger(slot, offsetSec, now))
+        }
     }
 
     private fun scheduleAt(ctx: Context, slot: String, triggerAt: Long) {
@@ -107,6 +149,34 @@ object CloudPollAlarm {
     fun cancelConfirmPoll(ctx: Context, slot: String) {
         if (slot.isBlank()) return
         alarmManager(ctx.applicationContext).cancel(confirmPendingIntent(ctx.applicationContext, slot, 1))
+    }
+
+    /**
+     * A358：早探针已真实投递当前档位 → 撤掉本档其余早探针、旧主链与残留确认；
+     * 随后只预约下一周期，避免 +3min 主链再拉空后启动无意义重试。异常时原主链仍在，外层 runCatching 不影响通知。
+     */
+    fun finishEarlyDelivery(ctx: Context, slot: String) {
+        if (slot.isBlank()) return
+        val app = ctx.applicationContext
+        val am = alarmManager(app)
+        EARLY_PROBE_OFFSET_SEC.indices.forEach { index ->
+            am.cancel(earlyPendingIntent(app, slot, index))
+        }
+        cancelConfirmPoll(app, slot)
+        am.cancel(pendingIntent(app, slot))
+        // 刚结束的周期 T：档位在今天且已到点则取今天，否则是昨天（覆盖 23:59 等跨午夜档）。
+        val now = Calendar.getInstance()
+        val target = (now.clone() as Calendar).apply {
+            val parts = slot.split(":")
+            set(Calendar.HOUR_OF_DAY, parts.getOrNull(0)?.toIntOrNull() ?: 0)
+            set(Calendar.MINUTE, parts.getOrNull(1)?.toIntOrNull() ?: 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        if (target.timeInMillis > now.timeInMillis) target.add(Calendar.DAY_OF_YEAR, -1)
+        target.add(Calendar.DAY_OF_YEAR, 1)
+        scheduleAt(app, slot, nextTrigger(slot, target))
+        scheduleEarlyAt(app, slot, target)
     }
 
     private fun scheduleIntentAt(ctx: Context, pi: PendingIntent, triggerAt: Long) {
@@ -134,10 +204,14 @@ object CloudPollAlarm {
         val now = Calendar.getInstance()
         CloudTaskStore.TIME_SLOTS.forEach { (slot, _) ->
             scheduleAt(ctx, slot, nextTrigger(slot, now))
+            scheduleEarlyAt(ctx, slot, now)
         }
         // 自定义时间走同一 scheduleAt：requestCode 从 100 起，与原 6 档互不覆盖。
         val custom = Preferences.getCloudCustomSlots(ctx).split(",")
             .map { it.trim() }.filter { CloudTaskStore.parseSlot(it) != null }
-        custom.forEach { slot -> scheduleAt(ctx, slot, nextTrigger(slot, now)) }
+        custom.forEach { slot ->
+            scheduleAt(ctx, slot, nextTrigger(slot, now))
+            scheduleEarlyAt(ctx, slot, now)
+        }
     }
 }

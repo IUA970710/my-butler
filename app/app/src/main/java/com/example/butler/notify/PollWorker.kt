@@ -1,6 +1,7 @@
 package com.example.butler.notify
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.work.Constraints
 import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -42,6 +43,10 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
     companion object {
         private const val WORK_NAME = "butler_poll"
         private const val WORK_NOW = "butler_poll_now"
+        // A358：只合并同一进程内短窗重复的无档位轮询（前台启动/回前台/周期恰好重叠），绝不拦截精确闹钟探针。
+        private const val SLOTLESS_COALESCE_WINDOW_MS = 10_000L
+        // 只在一次无档位拉取完整成功返回后记录；异常不记，让队列里的下一次兜底仍真实重试。
+        private var lastSlotlessSuccessAt = 0L
         // A354：闹钟直投、前台协程与 WorkManager 在同一进程共享串行门槛，避免短间隔重试
         // 与恰好到点的 5 分钟轮询并发读到同一条未记账通知而重复弹窗。
         private val DELIVERY_LOCK = Mutex()
@@ -54,25 +59,36 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
                                 retryAttempt: Int = 0) {
             // 升级兼容：旧确认闹钟只带 confirm 不带编号，等价于第 1 次重试；主闹钟为 0。
             val attempt = if (retryAttempt > 0) retryAttempt else if (confirm) 1 else 0
+            // A358：-1 是早探针判别位；它沿用主闹钟 attempt=0 的日志/审计口径，但失败绝不启动第二条重试链。
+            val earlyProbe = retryAttempt < 0
             DELIVERY_LOCK.withLock {
+            val monoNow = SystemClock.elapsedRealtime()
+            if (slot.isBlank() && lastSlotlessSuccessAt != 0L &&
+                monoNow - lastSlotlessSuccessAt < SLOTLESS_COALESCE_WINDOW_MS) {
+                android.util.Log.i("PollWorker", "poll slot=- coalesced ageMs=${monoNow - lastSlotlessSuccessAt}")
+                return@withLock
+            }
             val repo = NoticeRepository(appContext)
             // A354：只有闹钟链带 slot。该路径先读有 nonce 的匿名 Contents API（s-maxage=60，
             // 8 秒内收尾；出错才回退 raw），前台/周期轮询仍走 raw 做独立兜底。
             val fresh = try {
                 repo.fetchNew(preferFresh = slot.isNotBlank())
             } catch (e: Exception) {
-                armNextRetry(appContext, slot, attempt)
+                // 早探针异常只让原 +3min 主链兜底，不另起链、不重复唤醒。
+                if (!earlyProbe) armNextRetry(appContext, slot, attempt)
                 throw e
             }
             // A357：只记录非敏感调度元数据，便于次日按日志核对真实到点到达；不写标题/正文/token。
             android.util.Log.i("PollWorker", "poll slot=${slot.ifBlank { "-" }} attempt=$attempt retry=${retryAttempt} fresh=${fresh.size}")
             var notifyFailed = false
-            if (fresh.isNotEmpty()) {
-                // 其它路径已投递成功，撤掉可能残留的确认/重试闹钟，避免无意义再拉。
-                if (slot.isNotBlank()) runCatching { CloudPollAlarm.cancelConfirmPoll(appContext, slot) }
-            } else {
-                // 拉空可能是云端还在执行或源仍陈旧：排下一次有界短间隔探针，不再只确认一次。
-                armNextRetry(appContext, slot, attempt)
+            if (!earlyProbe) {
+                if (fresh.isNotEmpty()) {
+                    // 其它路径已投递成功，撤掉可能残留的确认/重试闹钟，避免无意义再拉。
+                    if (slot.isNotBlank()) runCatching { CloudPollAlarm.cancelConfirmPoll(appContext, slot) }
+                } else {
+                    // 拉空可能是云端还在执行或源仍陈旧：排下一次有界短间隔探针，不再只确认一次。
+                    armNextRetry(appContext, slot, attempt)
+                }
             }
             for (n in fresh) {
                 // A316：用户勾选取消的 5 类噪音（执行回执/回执详情/窗口复核/巡检告警/
@@ -117,7 +133,14 @@ class PollWorker(appContext: Context, params: WorkerParameters) : Worker(appCont
             }
             // 通知权限/渠道错误或系统偶发失败也不能干等 5 分钟：未记账的条目下次 fetchNew
             // 仍会返回，借同一条有界重试链再试；次数耗尽后仍由前台轮询兜底，不无限空转。
-            if (notifyFailed) armNextRetry(appContext, slot, attempt)
+            if (earlyProbe) {
+                // A358：只有确实拿到新条目且全部展示/记账成功，才收掉今天原主链并预约下一周期；
+                // 拉空、异常、权限/记账失败都不动原主链，由它按原 A346/A354 契约兜底。
+                if (fresh.isNotEmpty() && !notifyFailed) {
+                    runCatching { CloudPollAlarm.finishEarlyDelivery(appContext, slot) }
+                }
+            } else if (notifyFailed) armNextRetry(appContext, slot, attempt)
+            if (slot.isBlank()) lastSlotlessSuccessAt = SystemClock.elapsedRealtime()
             }
         }
 

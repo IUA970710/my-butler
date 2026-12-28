@@ -33,6 +33,8 @@ class CloudPollReceiver : BroadcastReceiver() {
         val confirm = intent.getBooleanExtra(EXTRA_CONFIRM, false)
         // 升级前已排上的旧确认闹钟没有编号，按第 1 次重试处理，升级时不断链。
         val retryAttempt = intent.getIntExtra(EXTRA_RETRY_ATTEMPT, if (confirm) 1 else 0)
+        // A358：retryAttempt=-1 表示主链之前的纯增量早探针；它失败不能排第二条链。
+        val earlyProbe = retryAttempt < 0
         val pending = goAsync()
         val wakeLock = runCatching {
             (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
@@ -47,7 +49,8 @@ class CloudPollReceiver : BroadcastReceiver() {
                 } catch (e: Exception) {
                     android.util.Log.w("CloudPoll", "direct poll failed for $slot: ${e.message}")
                     // 直接投递异常才退回 WorkManager 保底，避免单点丢通知。
-                    runCatching { PollWorker.triggerNow(context.applicationContext, slot, confirm, retryAttempt) }
+                    // A358 早探针失败不另起 WorkManager 链；原 +3min 主闹钟/重试链仍在。
+                    if (!earlyProbe) runCatching { PollWorker.triggerNow(context.applicationContext, slot, confirm, retryAttempt) }
                 } finally {
                     runCatching { wakeLock?.release() }
                     pending.finish()
@@ -59,7 +62,9 @@ class CloudPollReceiver : BroadcastReceiver() {
             android.util.Log.w("CloudPoll", "trigger poll failed for $slot: ${e.message}")
         }
         // 闹钟是一次性的，触发后必须重排下一次（对齐 A61 LocalAlarmReceiver 的模式）。
-        try {
+        // A358 早探针不在这里重排：成功由 finishEarlyDelivery 原子换到下一周期，
+        // 失败则让原主链完整保留。主闹钟/确认回调仍按原逻辑重排，确保一次性闹钟不断链。
+        if (!earlyProbe) try {
             CloudPollAlarm.rescheduleAll(context.applicationContext)
         } catch (e: Exception) {
             android.util.Log.w("CloudPoll", "reschedule failed: ${e.message}")

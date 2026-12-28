@@ -495,6 +495,41 @@ def test_self_drawn_page_ocr_fallback_is_on_device_and_memory_only():
     assert '"com.tencent.mm"' in ocr, "微信自绘支付页未纳入 OCR 兜底"
 
 
+
+def test_wechat_payment_success_ocr_currency_loss_still_reaches_account_supplement():
+    """2026-12-28 微信医保缴费漏记：真机OCR同形态（合成脱敏）「。支付成功 | 示例市税务局 | 368.40 | 返回商家」。
+
+    根因=结果标题带前导装饰句点未被认作标题 + 大号 ¥ 被 ML Kit 漏识后裸小数无金额层，
+    规则返回未提取唯一金额，连待补付款账户都不进入。修复必须仅对确证结果页的唯一裸两位小数兜底，
+    仍保留原货币/标签层、歧义拒绝、账户缺失不猜零钱/银行与跨屏唯一银行补证。
+    """
+    rules = _s(AB / "AutoBookRules.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookRulesTest.kt")
+    assert 'RESULT_HEADING_DECORATIONS' in rules and 'fun cleanResultHeading(' in rules
+    assert 'RESULT_HEADING_RX.matches(heading)' in rules
+    assert 'BARE_RESULT_AMOUNT_RX' in rules and r'^(\d{1,7}(?:,\d{3})*)\.(\d{2})$' in rules
+    assert 'BARE_RESULT_AMOUNT_RX.matchEntire(l.trim())' in rules
+    assert 'return bare.singleOrNull()' in rules, '多个不同裸金额必须按歧义拒绝'
+    # 仍仅在已确证结果态标题后的有限行兜底；不得越过原显式实付/货币优先级。
+    rp = rules[rules.find('private fun resultPayAmount('):rules.find('private fun extractAmount(')]
+    assert 'lines.indexOfFirst { isResultHeading(it) }' in rp and 'idx + 1 until minOf(idx + 4' in rp
+    assert rp.find('explicitPayAmount(l)') < rp.find('BARE_RESULT_AMOUNT_RX.matchEntire')
+    assert 'l.contains("¥") || l.contains("￥")' in rp
+    assert 'ORDER_AMOUNT_LABELS.any { l.contains(it) }' in rp and 'isNoiseLine(l)' in rp
+    # 医保/税务缴费归生活缴费。
+    cat = rules[rules.find('CATEGORY_RULES'):rules.find('fun evidenceOf(')]
+    assert '"医保", "社保", "缴费", "税务"' in cat
+    # 规则仍先因缺账户拒绝并进入原内存待补窗，不猜零钱；补证路径仍唯一银行/金额匹配。
+    assert 'if (!result.ok && result.reason.startsWith("付款账户无法唯一匹配"))' in svc
+    assert 'pendingWechat = PendingWechat(amt, lines, System.currentTimeMillis())' in svc
+    assert 'val hint = if (pkg == "com.tencent.mm") AutoBookWechatHint.parse(lines)' in svc
+    assert 'AutoBookWechatHint.resolveAccount(hint.banks, refs) ?: return false' in svc
+    assert 'AutoBookRules.analyze(pending.lines + "支付方式：$account", "com.tencent.mm", refs, cfg.minConfidence)' in svc
+    for name in ('wechatMedicalPaymentOcrResultStillQueuesForUniqueAccountSupplement', 'bareResultAmountOnlyTrustedOnUniqueResultPage'):
+        assert name in test, f'缺真机OCR行JVM回归 {name}'
+
+
 def test_wechat_cross_screen_account_hint_never_guesses_or_persists():
     """微信会话列表银行提醒只补唯一账户，金额与时间窗双校验，不落盘、不监听通知栏。"""
     hint = _s(AB / "AutoBookWechatHint.kt")

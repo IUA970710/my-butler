@@ -996,4 +996,41 @@ class AutoBookRulesTest {
         )
         assertEquals("餐饮外卖", AutoBookRules.reclassifyWithMerchant(txn, "示例木桶饭 · 牛腩土豆饭"))
     }
+
+    @Test
+    fun wechatMedicalPaymentOcrResultStillQueuesForUniqueAccountSupplement() {
+        // 真机同形态 OCR（合成脱敏值）：支付成功标题带前导装饰句点，金额行没有货币符号。
+        // 先复现旧规则断链：应能提取唯一实付 368.40，并只因缺付款账户进入跨屏补证，不得猜账户。
+        val realOcr = listOf("。支付成功", "示例市税务局", "368.40", "返回商家")
+        assertEquals(368.40, AutoBookRules.extractedAmount(realOcr) ?: -1.0, 0.001)
+        val missing = AutoBookRules.analyze(realOcr, "com.tencent.mm", accounts)
+        assertFalse("缺付款账户必须拒绝而非猜零钱，reason=${missing.reason}", missing.ok)
+        assertTrue("应进入待补付款账户，reason=${missing.reason}", missing.reason.startsWith("付款账户无法唯一匹配"))
+        // 会话列表补证命中本机唯一中国银行储蓄卡后，保留真实 OCR 行也能完整落账并正确分类生活缴费。
+        val ok = AutoBookRules.analyze(realOcr + "支付方式：中国银行储蓄卡", "com.tencent.mm", accounts)
+        assertTrue("reason=${ok.reason}", ok.ok)
+        val tx = ok.txn!!
+        assertEquals(368.40, tx.amount, 0.001)
+        assertEquals("中国银行储蓄卡", tx.fromAccount)
+        assertEquals(listOf(BalanceDelta("中国银行储蓄卡", -368.40)), tx.deltas)
+        assertEquals("生活缴费", tx.category)
+    }
+
+    @Test
+    fun bareResultAmountOnlyTrustedOnUniqueResultPage() {
+        // 非结果页裸数字不提升为金额。
+        val notResult = listOf("示例市税务局", "368.40")
+        assertNull(AutoBookRules.extractedAmount(notResult))
+        assertFalse(AutoBookRules.analyze(notResult, "com.tencent.mm", accounts).ok)
+        // 结果页出现多个不同的裸小数金额：歧义，拒绝。
+        val ambiguous = listOf("。支付成功", "示例市税务局", "368.40", "25.00", "返回商家")
+        assertNull(AutoBookRules.extractedAmount(ambiguous))
+        assertFalse(AutoBookRules.analyze(ambiguous + "支付方式：中国银行储蓄卡", "com.tencent.mm", accounts).ok)
+        // 有 ¥ 的正常页面仍按原货币/标签层提取，不被裸金额兜底干扰。
+        val normal = listOf("支付成功", "商户：瑞幸咖啡", "支付金额：￥18.50", "付款方式：零钱")
+        val r = AutoBookRules.analyze(normal, "com.tencent.mm", accounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        assertEquals(18.50, r.txn!!.amount, 0.001)
+        assertEquals("微信零钱", r.txn!!.fromAccount)
+    }
 }

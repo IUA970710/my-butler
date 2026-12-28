@@ -53,8 +53,16 @@ object AutoBookRules {
         """^(支付成功|交易成功|付款成功|支付完成|已支付|购买成功|还款成功|转账成功|收款成功|退款成功|订单支付成功)(?:\s*[¥￥]?\s*[\d,]+(?:\.\d{1,2})?)?$"""
     )
 
-    private fun isResultHeading(line: String): Boolean =
-        RESULT_HEADING_RX.matches(line.trim()) && !PROMISE_RESULT_RX.containsMatchIn(line)
+    /** OCR 常把结果标题前的勾选图标识别成「。」等装饰标点，仅剥离标题边缘装饰，不动金额/文字。 */
+    private val RESULT_HEADING_DECORATIONS = "。．.，,、·•✓✔√ "
+
+    private fun cleanResultHeading(line: String): String =
+        line.trim().trim { it in RESULT_HEADING_DECORATIONS }
+
+    private fun isResultHeading(line: String): Boolean {
+        val heading = cleanResultHeading(line)
+        return heading.isNotEmpty() && RESULT_HEADING_RX.matches(heading) && !PROMISE_RESULT_RX.containsMatchIn(heading)
+    }
 
     private fun isPromisedResult(line: String): Boolean = PROMISE_RESULT_RX.containsMatchIn(line)
 
@@ -163,7 +171,7 @@ object AutoBookRules {
         "购物消费" to listOf("京东", "淘宝", "天猫", "拼多多", "超市", "商城", "便利店", "服饰", "数码", "DeepSeek", "深度求索",
             // 电商通用结果信号：抖音月付「购买成功」页无渠道名，具体商品名也不含业态词，归购物消费而非其他支出。
             "购买成功", "抖音月付", "确认收货"),
-        "生活缴费" to listOf("水电", "燃气", "话费", "宽带", "物业", "学费", "房租"),
+        "生活缴费" to listOf("水电", "燃气", "话费", "宽带", "物业", "学费", "房租", "医保", "社保", "缴费", "税务", "缴税", "税款"),
         "娱乐休闲" to listOf("电影", "游戏", "会员", "视频", "音乐", "旅游", "酒店"),
         "医疗健康" to listOf("医院", "药房", "药店", "挂号", "体检", "诊所"),
         "转账还款" to listOf("还款", "转账", "转入", "转出", "提现", "零钱充值", "余额充值", "红包"),
@@ -322,11 +330,15 @@ object AutoBookRules {
         return m.groupValues[1].replace(",", "").toDoubleOrNull()
     }
 
+    /** OCR 丢货币符号后的裸金额行：整行必须是两位小数金额，才允许在已确证结果页内兜底。 */
+    private val BARE_RESULT_AMOUNT_RX = Regex("""^(\d{1,7}(?:,\d{3})*)\.(\d{2})$""")
+
     /** 真实支付结果页：标题同行金额或紧随其后的首个货币金额即实付额，优先于订单总额明细。 */
     private fun resultPayAmount(lines: List<String>): Double? {
         val idx = lines.indexOfFirst { isResultHeading(it) }
         if (idx < 0) return null
         headingAmount(lines[idx])?.let { return it }
+        val bare = LinkedHashSet<Double>()
         for (j in idx + 1 until minOf(idx + 4, lines.size)) {
             val l = lines[j]
             explicitPayAmount(l)?.let { return it }
@@ -335,8 +347,13 @@ object AutoBookRules {
             if (l.contains("¥") || l.contains("￥")) {
                 firstAmount(l)?.takeIf { it > 0.0 }?.let { return it }
             }
+            // ML Kit 偶发把大号货币符号整个漏识（真机微信医保页：标题成「。支付成功」，金额行只剩独立两位小数）。
+            // 只在独立结果态标题后、无标签/无货币候选时收集整行裸两位小数；多个不同金额仍按歧义拒绝。
+            val bareMatch = BARE_RESULT_AMOUNT_RX.matchEntire(l.trim()) ?: continue
+            val value = (bareMatch.groupValues[1].replace(",", "") + "." + bareMatch.groupValues[2]).toDoubleOrNull() ?: continue
+            if (value > 0.0 && value <= 10_000_000.0) bare.add(value)
         }
-        return null
+        return bare.singleOrNull()
     }
 
     /** @return Pair(金额, 分层 4=实付标签 3=订单总额 2=¥符号 1=弱金额标签) */

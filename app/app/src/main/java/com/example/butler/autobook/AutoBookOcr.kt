@@ -36,7 +36,10 @@ object AutoBookOcr {
         "com.tencent.mm", "com.xunmeng.pinduoduo", "com.larus.nova"
     )
 
-    private const val MIN_GAP_MS = 2000L
+    // 支付结果态近实时：树<3行时 OCR 兜底间隔压到 300ms（原 2000ms 会把结果渲染后的首帧再拖 2s）；
+    // 连续失败有界退避，且仍受 active 忙 / 前台一致性 / 同帧静默跳过 / TIMEOUT_MS 保护。
+    private const val MIN_GAP_MS = 300L
+    private const val MAX_BACKOFF_MS = 1_000L
     private const val TIMEOUT_MS = 2600L
     private const val RETRY_GAP_MS = 500L
 
@@ -56,6 +59,7 @@ object AutoBookOcr {
     private var lastShotAt = 0L
     private var lastKey = ""
     private var lastHash = 0L
+    private var failStreak = 0
 
     fun isSupported(pkg: String): Boolean = pkg in SUPPORTED
 
@@ -87,7 +91,8 @@ object AutoBookOcr {
                 return
             }
             val now = SystemClock.elapsedRealtime()
-            if (now - lastShotAt < MIN_GAP_MS) {
+            val gap = if (failStreak > 0) minOf(MAX_BACKOFF_MS, MIN_GAP_MS shl minOf(failStreak, 2)) else MIN_GAP_MS
+            if (now - lastShotAt < gap) {
                 skipLog(service, "OCR跳过", "$pkg 限频")
                 return
             }
@@ -134,6 +139,7 @@ object AutoBookOcr {
             return
         }
         if (bmp == null) {
+            failStreak = minOf(failStreak + 1, 3)
             req.onError(req.error.ifEmpty { "截图超时" })
             return
         }
@@ -154,8 +160,10 @@ object AutoBookOcr {
                         if (t.isSuccessful) {
                             lastHash = hash
                             lastKey = key
+                            failStreak = 0
                             req.onResult(linesOf(t.result, bmp.height, req.excludeRects))
                         } else {
+                            failStreak = minOf(failStreak + 1, 3)
                             req.onError("识别失败")
                         }
                     } catch (_: Throwable) {

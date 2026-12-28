@@ -706,6 +706,52 @@ def test_payment_capture_latency_is_minimized_without_stale_retry_storm():
     assert 'collectLines(root)' not in svc[svc.find('private fun handleCapture('):]
 
 
+def test_payment_result_near_real_time_fast_path_preserves_all_gates():
+    """2026-12-28 美团 H5 收银台无障碍窗口超时 30s：增量加速到近实时，不得放松任何安全门槛。
+
+    只增量调度 120ms 加速子循环 + 300ms OCR 兜底间隔（原 2000ms），窗口发现兜底读无障碍树；
+    落账/离页/20s 即停。既有 800ms 常规轮询、1.2s 复查、150ms 硬间隔、60ms 窗口校验、
+    树优先/OCR 后置、AutoBookRules 与去重全部保留。
+    """
+    svc = _s(AB / "AutoBookService.kt")
+    ocr = _s(AB / "AutoBookOcr.kt")
+    assert 'POLL_INTERVAL_MS = 800L' in svc
+    assert 'POLL_RECHECK_MS = 1_200L' in svc
+    assert 'ACCEPT_GAP_MS = 150L' in svc
+    assert 'WINDOW_RETRY_MS = 60L' in svc
+    assert 'FAST_PAY_POLL_MS = 120L' in svc, '支付结果态加速子循环必须压到 150ms 以内'
+    assert 'FAST_PAY_WINDOW_MS = 20_000L' in svc, '加速必须有界，禁止常驻高频扫描'
+    m = re.search(r'FAST_PAY_POLL_MS = (\d+)L', svc)
+    assert m and int(m.group(1)) <= 150
+    w = re.search(r'FAST_PAY_WINDOW_MS = ([\d_]+)L', svc)
+    assert w and int(w.group(1).replace('_', '')) <= 30_000
+    mg = re.search(r'MIN_GAP_MS = (\d+)L', ocr)
+    assert mg and int(mg.group(1)) <= 400, 'OCR 兜底限频必须压到 400ms 以内，否则结果渲染后仍被拖住'
+    assert 'failStreak' in ocr and 'MAX_BACKOFF_MS' in ocr, 'OCR 高频重试必须有连续失败退避'
+    # 加速子循环只增量调度 probeForeground，绝不直接落账或跳过规则/去重。
+    tick = svc[svc.find('private val fastPayTick'):svc.find('private fun probeForeground(')]
+    assert 'probeForeground()' in tick
+    assert 'AutoBookStore.commit' not in tick and 'handleResolved' not in tick
+    assert 'isFastPay(fastPayPkg)' in tick
+    # 放行仅在加速窗内绕过 1.2s 复查，仍进入完整 handleCapture 树解析链路。
+    fg = svc[svc.find('private fun probeForeground('):svc.find('override fun onAccessibilityEvent(')]
+    assert '!isFastPay(pkg, now) && now - lastPollAt < POLL_RECHECK_MS' in fg
+    assert 'AutoBookWindowGate.sameApp(fg,' in fg, '窗口发现兜底仍必须按包名校验'
+    assert 'handleCapture(pickRicherRoot(' in fg
+    # 加速启停：仅白名单 OCR 支持包，且落账立即停、离页/超时停。
+    arm = svc[svc.find('private fun armFastPay('):svc.find('private val fastPayTick')]
+    assert 'AutoBookOcr.isSupported(pkg)' in arm
+    assert 'disarmFastPay("已落账")' in svc[svc.find('private fun commitNow('):]
+    assert 'disarmFastPay("超时或离页")' in tick
+    # 树优先 + OCR 后置铁律与唯一入口未动。
+    hc = svc[svc.find('private fun handleCapture('):]
+    ocr_at = hc.find('requestOcrFallback(')
+    tree_at = hc.find('val captureLines = capture.lines')
+    assert ocr_at > tree_at > 0, 'OCR 仍必须在无障碍树解析之后才触发'
+    assert '仅当无障碍树读不到文本（<3 行）才走截图 OCR' in ocr
+    assert 'AutoBookRules.analyze(' in hc and 'commitOcrPayment' in hc
+
+
 def test_ocr_never_admits_text_baked_into_delivery_images():
     """OCR 不得把外卖图片/商品宣传图上的文字识别进记账证据。"""
     post = _s(AB / "AutoBookOcrPost.kt")

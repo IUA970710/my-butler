@@ -86,6 +86,9 @@ class AutoBookService : AccessibilityService() {
     private var lastPollPkg = ""
     private var lastPollWindowId = -1
     private var lastPollAt = 0L
+    // 支付结果态近实时加速窗：仅在白名单支付页且尚未落账时增量启用，落账/离页/20s 即停。
+    @Volatile private var fastPayPkg = ""
+    @Volatile private var fastPayUntilMs = 0L
 
     private fun hint(msg: String) {
         if (!AutoBookStore.toastEnabled(this)) return
@@ -130,6 +133,9 @@ class AutoBookService : AccessibilityService() {
         private const val WINDOW_MAX_ATTEMPTS = 16
         private const val POLL_INTERVAL_MS = 800L
         private const val POLL_RECHECK_MS = 1_200L
+        // 加速子循环只增量调度，不修改上面既有轮询常量；结果态可见后 ≤120ms 捕获。
+        private const val FAST_PAY_POLL_MS = 120L
+        private const val FAST_PAY_WINDOW_MS = 20_000L
         private const val WECHAT_PENDING_MS = 180_000L
         private const val IPC_TIMEOUT_MS = 1_500L
         private const val STALE_CAPTURE_MS = 10_000L
@@ -218,6 +224,44 @@ class AutoBookService : AccessibilityService() {
         try { captureHandler.postDelayed(pollTick, POLL_INTERVAL_MS) } catch (_: Exception) { }
     }
 
+    private fun isFastPay(pkg: String, now: Long = System.currentTimeMillis()): Boolean =
+        fastPayUntilMs > now && fastPayPkg == pkg
+
+    /** 进入白名单支付页且尚未落账时开启有界加速；仍走完整树优先 + 规则 + 去重链路。 */
+    private fun armFastPay(pkg: String) {
+        if (!AutoBookOcr.isSupported(pkg)) return
+        val now = System.currentTimeMillis()
+        val starting = now >= fastPayUntilMs || fastPayPkg != pkg
+        fastPayPkg = pkg
+        fastPayUntilMs = now + FAST_PAY_WINDOW_MS
+        if (starting) {
+            trace("支付态加速开始", pkg)
+            captureHandler.removeCallbacks(fastPayTick)
+            try { captureHandler.postDelayed(fastPayTick, FAST_PAY_POLL_MS) } catch (_: Exception) { }
+        }
+    }
+
+    private fun disarmFastPay(reason: String) {
+        if (fastPayUntilMs == 0L) return
+        fastPayUntilMs = 0L
+        fastPayPkg = ""
+        captureHandler.removeCallbacks(fastPayTick)
+        trace("支付态加速结束", reason)
+    }
+
+    private val fastPayTick = object : Runnable {
+        override fun run() {
+            if (!pollActive || !isFastPay(fastPayPkg)) {
+                disarmFastPay("超时或离页")
+                return
+            }
+            runIpcGuarded(IPC_TIMEOUT_MS, task = { probeForeground() }, onFailure = { })
+            if (isFastPay(fastPayPkg)) {
+                try { captureHandler.postDelayed(this, FAST_PAY_POLL_MS) } catch (_: Exception) { }
+            }
+        }
+    }
+
     /**
      * 所有可能阻塞的无障碍 IPC（rootInActiveWindow / windows / 节点树遍历）都放到有界 IPC 线程池，
      * 由看门狗线程等待最多 [timeoutMs]：HyperOS 上切页瞬间顶层节点查询实测可阻塞 151 秒，
@@ -267,10 +311,29 @@ class AutoBookService : AccessibilityService() {
         val focused = ws.firstOrNull { w ->
             try { w.isFocused && w.type == AccessibilityWindowInfo.TYPE_APPLICATION } catch (_: Exception) { false }
         }
-        val root = try { focused?.root } catch (_: Exception) { null }
+        var root = try { focused?.root } catch (_: Exception) { null }
             ?: try { rootInActiveWindow } catch (_: Exception) { null }
-        val pkg = try { root?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+        var pkg = try { root?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+        // H5 收银台窗口添加超时期间焦点可能仍指向旧页/空：用无障碍事件已更新的前台包名
+        // 在 windows 列表找同包窗口兜底，仍只读无障碍树，不绕过窗口门与规则安全门槛。
+        if (pkg.isBlank() || pkg == packageName || pkg !in cfg.packages) {
+            val fg = foregroundPackage
+            if (!fg.isNullOrBlank() && fg in cfg.packages) {
+                val alt = ws.firstOrNull { w ->
+                    try {
+                        val r = w.root
+                        w.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                            AutoBookWindowGate.sameApp(fg, r?.packageName?.toString().orEmpty())
+                    } catch (_: Exception) { false }
+                }?.let { try { it.root } catch (_: Exception) { null } }
+                if (alt != null) {
+                    root = alt
+                    pkg = fg
+                }
+            }
+        }
         if (pkg.isBlank() || pkg == packageName || !enabled || pkg !in cfg.packages) {
+            if (fastPayUntilMs > 0L && !isFastPay(pkg)) disarmFastPay("前台已离开加速页")
             lastPollPkg = pkg
             lastPollWindowId = -1
             return
@@ -278,7 +341,7 @@ class AutoBookService : AccessibilityService() {
         val wid = try { root?.windowId ?: -1 } catch (_: Exception) { -1 }
         val now = System.currentTimeMillis()
         val changed = pkg != lastPollPkg || wid != lastPollWindowId
-        if (!changed && now - lastPollAt < POLL_RECHECK_MS) return
+        if (!changed && !isFastPay(pkg, now) && now - lastPollAt < POLL_RECHECK_MS) return
         lastPollPkg = pkg
         lastPollWindowId = wid
         lastPollAt = now
@@ -473,6 +536,9 @@ class AutoBookService : AccessibilityService() {
                 return@execute
             }
             val lines = captureLines.map { it.text }
+            // 白名单支付页尚未落账时开启有界 120ms 加速子循环；仍走树优先 + AutoBookRules + 去重，
+            // 真正落账由 commitNow 立即停止加速，绝不因加速放宽安全门槛或常驻高频扫描。
+            if (AutoBookOcr.isSupported(probe.pkg) && lines.isNotEmpty()) armFastPay(probe.pkg)
             // 订单详情页顶部有效区诊断（不上传，仅本机轨迹）：用于通用阶段2回填取证。
             if (lines.any { it.contains("待发货") || it.contains("订单详情") || it.contains("查看订单") }) {
                 trace("订单页树", lines.take(16).joinToString(" | ").take(120))
@@ -712,6 +778,7 @@ class AutoBookService : AccessibilityService() {
     private fun commitNow(txn: AutoTxn, dText: String, useOverlay: Boolean) {
         val res = AutoBookStore.commit(this, txn)
         if (res.committed) {
+            disarmFastPay("已落账")
             HealthHooks.onExpenseCommitted(txn.id, txn.packageName, txn.amount, txn.merchant)
             // 若份量先于落账被读到，此时补上交易关联；只写健康本机存储，不改财务记录。
             HealthStore.linkPendingMealPortions(this, txn.packageName, txn.id, txn.ts)

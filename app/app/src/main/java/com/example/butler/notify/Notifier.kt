@@ -20,19 +20,25 @@ object Notifier {
     private const val CHANNEL_KEEP = "butler_keep"
     const val FOREGROUND_ID = 1001
 
-    // 通知点击后由 MainActivity 解析，直接弹出详情，不需要再手动去执行动态页找。
+    // 通知点击后由 MainActivity 解析，直接进入对应页面，不弹中间详情。
     const val EXTRA_FROM_NOTIFICATION = "from_notification"
     const val EXTRA_TITLE = "notice_title"
     const val EXTRA_BODY = "notice_body"
     const val EXTRA_CREATED_AT = "notice_created_at"
     const val EXTRA_TARGET = "notice_target"   // 目标报告标签：weather/etf/flight
-    // A366：非报告类通用提醒（本地医保/房租等）的落地标识，只开全屏只读详情，不映射报告。
-    const val TARGET_NOTICE = "__notice_detail__"
+    // A366：非报告类通用提醒（本地医保/房租等）直接进现有「本地任务」清单，不造第二套详情页。
+    const val TARGET_LOCAL_TASKS = "__local_tasks__"
+    // v264 已发到通知栏的通用 PendingIntent 仍携带旧哨兵，升级后必须兼容并去同一个本地任务页。
+    const val LEGACY_TARGET_NOTICE = "__notice_detail__"
+
+    /** 通用提醒落地判定：新旧通用哨兵都只进本地任务；报告 target 不在此列。 */
+    fun resolvesToLocalTasks(target: String): Boolean =
+        target == TARGET_LOCAL_TASKS || target == LEGACY_TARGET_NOTICE
 
     /**
      * 标题 → 报告标签的唯一映射（单一真源）。
      * PollWorker 真实通知、测试弹窗、首页通知卡三处共用，避免映射散落导致入口漏传 target。
-     * 未知标题返回空串 = 不是报告提醒；show() 会归一为 TARGET_NOTICE 打开通用详情页。
+     * 未知标题返回空串 = 不是报告提醒；show() 会归一为 TARGET_LOCAL_TASKS 直达本地任务。
      */
     fun targetForTitle(title: String): String = when {
         title.contains("返程机票") -> "flight_return"   // A77：返程票优先匹配，避免被下面"机票"截走
@@ -156,7 +162,7 @@ object Notifier {
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_BODY, body)
             putExtra(EXTRA_CREATED_AT, createdAt)
-            putExtra(EXTRA_TARGET, target.ifBlank { TARGET_NOTICE })
+            putExtra(EXTRA_TARGET, target.ifBlank { TARGET_LOCAL_TASKS })
         }
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0

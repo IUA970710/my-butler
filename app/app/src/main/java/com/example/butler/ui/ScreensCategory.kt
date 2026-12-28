@@ -194,6 +194,12 @@ fun CategoryRouteScreen(
     onDeleteLocal: (LocalTask) -> Unit,
     onToggleLocal: (LocalTask) -> Unit
 ) {
+    // A366：首页最新提醒/系统通用提醒携通用哨兵时，直接复用「情报 → 本地任务」的同一清单。
+    // 直接入口不在大类子路由内，返回箭头走顶层 onBack 回首页；原「情报→本地任务」仍走下方子路由。
+    if (route == "本地任务") {
+        LocalTasksScreen(localTasks, onBack, onAddLocal, onEditLocal, onDeleteLocal, onToggleLocal)
+        return
+    }
     // A331：子页在宿主内部局部管理，返回只退到父分类页；旧实现把 onNavigate 直接改顶层
     // categoryRoute，导致子页 onBack 复用顶层 onBack（清 route）直接跳回首页「乱跳转」。
     var subRoute by remember(route) { mutableStateOf<String?>(null) }

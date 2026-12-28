@@ -55,7 +55,6 @@ import com.example.butler.ui.CloudTaskEditScreen
 import com.example.butler.ui.FinanceScreen
 import com.example.butler.ui.GoldScreen
 import com.example.butler.ui.HomeScreen
-import com.example.butler.ui.NoticeDetailScreen
 import com.example.butler.ui.PushGuideDialog
 import com.example.butler.ui.ResultsScreen
 import com.example.butler.ui.TaskEditScreen
@@ -84,9 +83,9 @@ class MainActivity : ComponentActivity() {
         val body = intent.getStringExtra(Notifier.EXTRA_BODY).orEmpty()
         // A316：历史残留通知栏的噪音（回执/窗口复核/巡检/测试串）点进来不弹详情框
         if ((title.isBlank() && body.isBlank()) || NoticeFilter.shouldHide(title, body)) return null
-        // A366：升级前已发出的通用通知PendingIntent没有target，点开也归一成只读详情，不再吞掉。
+        // A366：升级前通用通知PendingIntent没有target，点开也直达现有本地任务，不再吞掉。
         return IncomingNotice(title, body, intent.getStringExtra(Notifier.EXTRA_CREATED_AT).orEmpty(),
-            intent.getStringExtra(Notifier.EXTRA_TARGET).orEmpty().ifBlank { Notifier.TARGET_NOTICE })
+            intent.getStringExtra(Notifier.EXTRA_TARGET).orEmpty().ifBlank { Notifier.TARGET_LOCAL_TASKS })
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -241,7 +240,7 @@ class MainActivity : ComponentActivity() {
         // A324：通知点进仅 target 非空直跳报告页；无 target 一律消费清空，不弹任何详情窗。
         LaunchedEffect(incomingNotice.value) {
             incomingNotice.value?.let { d ->
-                if (d.target.isNotBlank() && d.target != Notifier.TARGET_NOTICE) {
+                if (d.target.isNotBlank() && !Notifier.resolvesToLocalTasks(d.target)) {
                     // A79：返程通知跳到「机票监控」同一页（index 2），不再有独立第 4 页。
                     // 该页按任务启用状态自动显示去程/返程报告。
                     // reportKey 用于下面强制重拉：返程通知必须重拉 flight_return.html，
@@ -276,6 +275,10 @@ class MainActivity : ComponentActivity() {
                     }
                 } else if (d.target.isBlank()) {
                     incomingNotice.value = null   // A324：无 target 一律消费，不弹详情窗
+                } else {
+                    // A366：首页卡/系统栏的通用提醒直达现有本地任务清单；不新造详情页、不弹窗。
+                    showGold = false; showLocalConfig = false; showFinance = false; showUpdate = false; showCloudEdit = false; showEdit = false; showResults = false
+                    incomingNotice.value = null; categoryRoute = "本地任务"
                 }
             }
         }
@@ -301,7 +304,6 @@ class MainActivity : ComponentActivity() {
             // 必须按 id 去重，否则回前台后一条通知显示两遍。
             notices = (cloudOnly + local).distinctBy { it.id }.sortedByDescending { it.created_at }
         }
-
         LaunchedEffect(Unit) {
             com.example.butler.notify.NoticeEventBus.events.collect { ev ->
                 resumeSignal.value += 1  // 触发上面 LaunchedEffect 重算合并本地镜像
@@ -318,7 +320,6 @@ class MainActivity : ComponentActivity() {
             val info = withContext(Dispatchers.IO) { UpdateRepository.check(this@MainActivity) }
             updateInfo = info
         }
-
         // A324：冷启动不再弹未读通知详情窗；未读内容照常显示在首页通知卡与执行动态页。
 
         // 保活/通知引导弹窗：等系统引导走完 + 通知跳转处理完才弹（一次一个）。
@@ -364,7 +365,6 @@ class MainActivity : ComponentActivity() {
         }
         Box(Modifier.fillMaxSize()) {
         when {
-            incomingNotice.value?.target == Notifier.TARGET_NOTICE -> incomingNotice.value?.let { d -> NoticeDetailScreen(d, onBack = { incomingNotice.value = null }) }
             showGold -> GoldScreen(onBack = { showGold = false }); showLocalConfig -> com.example.butler.ui.LocalConfigScreen({ showLocalConfig = false })
             showFinance -> FinanceScreen(onBack = { showFinance = false }, hoistedWebPool = reportWebHost.pool, hoistedFirstFrame = reportWebHost.financeFirstFrame)
             // A331：覆盖层排在 categoryRoute 前，否则大类页点新建/编辑/更新「没反应」；关闭后回原分类页。
@@ -558,7 +558,7 @@ class MainActivity : ComponentActivity() {
                 loading = loading,
                 latestNotice = latestNotice,
                 onOpenNotice = { n ->
-                    val target = Notifier.targetForNotice(n.task_id, n.title).ifBlank { Notifier.TARGET_NOTICE }
+                    val target = Notifier.targetForNotice(n.task_id, n.title).ifBlank { Notifier.TARGET_LOCAL_TASKS }
                     if (target.isNotBlank()) {
                         incomingNotice.value = IncomingNotice(n.title, n.body, n.created_at, target = target)
                     }

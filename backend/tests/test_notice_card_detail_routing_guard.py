@@ -1,97 +1,122 @@
 # -*- coding: utf-8 -*-
-"""A366 首页“最新提醒 → 查看详情”根治守卫（2026-12-28真机v263复现）。
+"""A366 首页“最新提醒 → 查看详情”根治守卫（2026-12-28）。
 
-真证：首页最新提醒=本地20:00医保，内容仅标题/两行正文/时间，UI可点整卡；真实点“查看详情”
-后仍首页。根因：首页卡只对报告 target(weather/etf/flight)写 incomingNotice，医保/房租等
-通用通知 target 为空被静默丢弃；系统通知栏通用提醒同样进 effect 后只清空、无落地页。
-修法不改A324（禁止任何通知详情弹窗）：通用提醒一律进独立全屏只读提醒详情页（返回箭头），
-报告通知仍直达原报告；首页卡与系统通知栏共用非空通用目标，空target只留给无通知/过滤兜底。
+真证：v263 首页最新提醒=本地20:00医保，整卡可点；实际点“查看详情”仍停首页。
+根因：首页卡只对报告 target(weather/etf/flight) 写入 incomingNotice，医保/房租等通用
+提醒 target 为空被静默丢弃；本地闹钟系统通知同样空 target，进 effect 后只清空无去向。
+用户澄清的目标页：必须直达现有「本地任务」清单（原「情报 → 本地任务」同一屏，
+保留编辑/删除/开关），不是新建全屏提醒详情、不是弹窗、不是报告页。
+
+锁定：报告直达原报告不回归；通用首页卡与系统通知（含v263空target旧PendingIntent、
+v264旧哨兵）统一进现有本地任务；真空白仍清空；A324不弹任何通知详情窗。
 """
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-APP = ROOT / "app/app/src/main/java/com/example/butler"
-MAIN = (APP / "MainActivity.kt").read_text(encoding="utf-8")
-NOTIFIER = (APP / "notify/Notifier.kt").read_text(encoding="utf-8")
-DETAIL = APP / "ui/NoticeDetailScreen.kt"
+APP = ROOT / 'app/app/src/main/java/com/example/butler'
+MAIN = (APP / 'MainActivity.kt').read_text(encoding='utf-8')
+NOTIFIER = (APP / 'notify/Notifier.kt').read_text(encoding='utf-8')
+HUB = (APP / 'ui/ScreensCategory.kt').read_text(encoding='utf-8')
+ALL_KT = '\n'.join(p.read_text(encoding='utf-8') for p in APP.rglob('*.kt'))
 
 
-def _card():
-    return MAIN[MAIN.index("onOpenNotice = {"):MAIN.index("onRefresh = {")]
+def _card(src=MAIN):
+    return src[src.index('onOpenNotice = {'):src.index('onRefresh = {')]
 
 
-def _effect():
-    return MAIN[MAIN.index("LaunchedEffect(incomingNotice.value) {"):MAIN.index("// 启动即加载")]
+def _effect(src=MAIN):
+    return src[src.index('LaunchedEffect(incomingNotice.value) {'):src.index('// 启动即加载')]
 
 
-def _route_is_not_dropped(src: str) -> bool:
-    """纯判定：首页卡通用提醒必须被赋予非空落地目标并写入 incomingNotice。"""
-    c = src[src.index("onOpenNotice = {"):src.index("onRefresh = {")]
-    return (".ifBlank { Notifier.TARGET_NOTICE }" in c and
-            "incomingNotice.value = IncomingNotice(n.title, n.body, n.created_at, target = target)" in c)
+def _generic_branch(eff):
+    return eff[eff.index('} else if (d.target.isBlank()) {'):]
 
 
-def test_home_generic_notice_has_real_destination_not_silent_drop():
+def _normalizes_generic_card(src):
+    card = _card(src)
+    return ('.ifBlank { Notifier.TARGET_LOCAL_TASKS }' in card
+            and 'incomingNotice.value = IncomingNotice(n.title' in card)
+
+
+def _effect_routes_generic(eff):
+    tail = _generic_branch(eff)
+    return ('categoryRoute = "本地任务"' in tail and 'incomingNotice.value = null' in tail
+            and 'showResults = false' in tail and 'showEdit = false' in tail)
+
+
+def test_home_generic_notice_is_not_silently_dropped():
     card = _card()
-    assert _route_is_not_dropped(MAIN), "医保/房租等通用提醒target空时又被静默丢弃"
-    assert "target.isNotBlank()" in card and "incomingNotice.value = IncomingNotice(n.title" in card
-    assert "Notifier.targetForNotice(n.task_id, n.title).ifBlank { Notifier.TARGET_NOTICE }" in card
+    assert _normalizes_generic_card(MAIN), '首页医保/房租等通用提醒空target又被静默丢弃'
+    assert 'val target = Notifier.targetForNotice(n.task_id, n.title).ifBlank { Notifier.TARGET_LOCAL_TASKS }' in card
+    assert 'if (target.isNotBlank())' in card and 'incomingNotice.value = IncomingNotice(n.title' in card
 
 
-def test_system_notification_generic_blank_target_is_normalized_to_detail_page():
-    assert "const val TARGET_NOTICE" in NOTIFIER
-    show = NOTIFIER[NOTIFIER.index("fun show("):NOTIFIER.index("val piFlags", NOTIFIER.index("fun show("))]
-    assert "putExtra(EXTRA_TARGET, target.ifBlank { TARGET_NOTICE })" in show,         "本地医保/通用云端提醒点系统通知仍传空target，会只清空不展示"
-    nf = MAIN[MAIN.index("private fun noticeFrom("):MAIN.index("override fun onNewIntent(")]
-    assert 'intent.getStringExtra(Notifier.EXTRA_TARGET).orEmpty().ifBlank { Notifier.TARGET_NOTICE }' in nf, "升级前已发出的通用通知PendingIntent没有target，也必须归一详情而非被静默吞掉"
-    # 报告目标不能经通用页绕行；旧单一映射保持，不为医保乱映射成天气。
-    assert 'taskId == "weather" || taskId.startsWith("weather_") -> "weather"' in NOTIFIER
-    assert 'else -> ""' in NOTIFIER
+def test_generic_notice_reuses_existing_local_tasks_screen_not_invented_detail():
+    assert not (APP / 'ui/NoticeDetailScreen.kt').exists(), '必须撤掉自造提醒详情页，回到用户指定的现有本地任务页'
+    assert 'NoticeDetailScreen' not in ALL_KT, '源码不得残留第二套提醒详情路由'
+    direct = HUB[HUB.index('fun CategoryRouteScreen('):HUB.index('// A331：')]
+    for token in ('if (route == "本地任务") {',
+                  'LocalTasksScreen(localTasks, onBack, onAddLocal, onEditLocal, onDeleteLocal, onToggleLocal)',
+                  'return'):
+        assert token in direct, f'直接落地未复用现有本地任务屏及完整操作回调：{token}'
+    # 原「情报→本地任务」子路由与其局部返回原样保留（旧A331守卫独立锁定）。
+    assert 'LocalTasksScreen(localTasks, subBack, onAddLocal, onEditLocal, onDeleteLocal, onToggleLocal)' in HUB
+    assert 'onOpenLocalTasks = { subRoute = "本地任务" }' in HUB
 
 
-def test_incoming_effect_keeps_generic_sentinel_and_still_clears_truly_blank_unknown():
+def test_effect_sends_generic_to_local_tasks_and_keeps_report_direct_chain():
     eff = _effect()
-    assert "if (d.target.isNotBlank() && d.target != Notifier.TARGET_NOTICE) {" in eff,         "通用目标不得被误当报告或提前消费清空"
-    assert "} else if (d.target.isBlank()) {" in eff, "真正空target兜底仍须清空，保持A324/PushGuide"
-    assert "incomingNotice.value = null" in eff and "NoticeDetailDialog" not in eff
-    # 报告分支保留互斥页清理和非阻塞直达。
-    for token in ("showResults = true", "resultsPagerState.requestScrollToPage", "jumpToken++", "CloudData.loadReportHtml"):
+    assert 'if (d.target.isNotBlank() && !Notifier.resolvesToLocalTasks(d.target)) {' in eff
+    assert _effect_routes_generic(eff), '通用提醒 effect 未切到本地任务或未清互斥/消费态'
+    blank = eff[eff.index('} else if (d.target.isBlank()) {'):eff.index('} else {', eff.index('} else if (d.target.isBlank()) {'))]
+    assert 'incomingNotice.value = null' in blank, '真正空target兜底仍须清空，不阻塞PushGuide'
+    # 报告分支旧能力不回归。
+    for token in ('showResults = true', 'resultsPagerState.requestScrollToPage', 'jumpToken++', 'CloudData.loadReportHtml'):
         assert token in eff
-    # 状态机：报告->报告；通用->保留给详情屏；空->清空。
-    def settle(target):
-        if target and target != "NOTICE":
-            return "report"
-        if target == "NOTICE":
-            return "detail"
-        return "clear"
-    assert settle("weather") == "report" and settle("NOTICE") == "detail" and settle("") == "clear"
+    when_pos = MAIN.index('when {', MAIN.index('Box(Modifier.fillMaxSize())'))
+    assert 'incomingNotice.value?.target ==' not in MAIN[when_pos:when_pos+500], '通用提醒不再另开顶层独立页，应复用categoryRoute本地任务'
+    assert 'categoryRoute != null -> CategoryRouteScreen(' in MAIN
 
 
-def test_top_level_shows_fullscreen_page_for_generic_sentinel_before_other_overlays():
-    branch = "incomingNotice.value?.target == Notifier.TARGET_NOTICE -> incomingNotice.value?.let { d -> NoticeDetailScreen(d, onBack = { incomingNotice.value = null }) }"
-    assert branch in MAIN, "通用提醒未接入顶层全屏详情页"
-    when_pos = MAIN.index("when {", MAIN.index("Box(Modifier.fillMaxSize())"))
-    assert MAIN.index(branch, when_pos) < MAIN.index("showGold ->", when_pos), "提醒详情应优先覆盖旧叠加页"
-    assert len(MAIN.splitlines()) <= 650, "MainActivity超650行硬上限，详情实现须下沉"
+def test_notifier_contract_new_and_old_pending_intents_route_to_local_tasks():
+    assert 'const val TARGET_LOCAL_TASKS = "__local_tasks__"' in NOTIFIER
+    assert 'const val LEGACY_TARGET_NOTICE = "__notice_detail__"' in NOTIFIER
+    assert 'target == TARGET_LOCAL_TASKS || target == LEGACY_TARGET_NOTICE' in NOTIFIER
+    assert 'putExtra(EXTRA_TARGET, target.ifBlank { TARGET_LOCAL_TASKS })' in NOTIFIER, '本地医保等空target系统通知仍无去向'
+    nf = MAIN[MAIN.index('private fun noticeFrom('):MAIN.index('override fun onNewIntent(')]
+    assert '.ifBlank { Notifier.TARGET_LOCAL_TASKS }' in nf, 'v263旧通用PendingIntent空target必须升级后直达本地任务'
+    # 报告映射仍逐项保留；通用哨兵不得混入报告tab推断。
+    for mapping in ('taskId == "flight_hit" || taskId.startsWith("flight_") -> "flight"',
+                    'taskId == "etf" || taskId.startsWith("etf_") -> "etf"',
+                    'taskId == "weather" || taskId.startsWith("weather_") -> "weather"',
+                    'else -> ""'):
+        assert mapping in NOTIFIER, f'旧报告target映射回归：{mapping}'
+    eff = _effect()
+    assert 'resultsPagerState.requestScrollToPage' in eff and 'CloudData.loadReportHtml' in eff
 
 
-def test_detail_screen_is_fullscreen_readonly_no_dialog_and_shows_full_content():
-    assert DETAIL.is_file(), "缺独立全屏提醒详情页"
-    s = DETAIL.read_text(encoding="utf-8")
-    assert "internal fun NoticeDetailScreen(d: IncomingNotice, onBack: () -> Unit)" in s
-    for token in ("AppBackButton(onBack = onBack)", "verticalScroll(rememberScrollState())",
-                  "d.title", "d.body", "d.createdAt", "提醒详情"):
-        assert token in s, f"提醒详情页缺少 {token}"
-    code_only = "\n".join(line for line in s.splitlines() if not line.lstrip().startswith(("*", "/*", "//")))
-    assert "AlertDialog" not in code_only and "Dialog(" not in code_only and "知道了" not in code_only, "A324：必须是全屏页，不得复活通知详情弹窗或中间确认"
-    assert "SharedPreferences" not in code_only and "File(" not in code_only and "NotificationManager" not in code_only, "查看详情只读展示，不写业务/通知状态"
+def test_direct_local_tasks_back_returns_home_while_original_child_back_stays_local():
+    # 纯状态机：两类入口同一页面，返回目标各自为首页/父大类。
+    def back(entered_from_home):
+        return 'HomeScreen' if entered_from_home else 'CategoryHub'
+    assert back(True) == 'HomeScreen' and back(False) == 'CategoryHub'
+    sig = HUB[HUB.index('fun CategoryRouteScreen('):HUB.index('// A331：')]
+    assert 'LocalTasksScreen(localTasks, onBack,' in sig, '直接入口返回必须走顶层onBack，不能传只会清null的subBack'
+    assert 'val subBack = { subRoute = null }' in HUB and 'LocalTasksScreen(localTasks, subBack' in HUB
+    assert len(MAIN.splitlines()) <= 650, 'MainActivity超650行硬上限'
 
 
-def test_fault_injection_reverting_generic_fallback_turns_red():
-    old = MAIN.replace("Notifier.targetForNotice(n.task_id, n.title).ifBlank { Notifier.TARGET_NOTICE }",
-                       "Notifier.targetForNotice(n.task_id, n.title)")
-    assert old != MAIN and not _route_is_not_dropped(old)
-    no_show_fallback = NOTIFIER.replace("target.ifBlank { TARGET_NOTICE }", "target")
-    assert no_show_fallback != NOTIFIER and "putExtra(EXTRA_TARGET, target.ifBlank { TARGET_NOTICE })" not in no_show_fallback
-    clobber = MAIN.replace("} else if (d.target.isBlank()) {", "} else {")
-    assert clobber != MAIN and "} else if (d.target.isBlank()) {" not in clobber
+def test_fault_injection_old_swallow_or_wrong_page_turns_red():
+    # 故障1：首页空target不归一（v263旧实现）→ 静默丢弃。
+    old_card = MAIN.replace('Notifier.targetForNotice(n.task_id, n.title).ifBlank { Notifier.TARGET_LOCAL_TASKS }', 'Notifier.targetForNotice(n.task_id, n.title)')
+    assert old_card != MAIN and not _normalizes_generic_card(old_card)
+    # 故障2：effect把通用目标误当报告或只消费不落地（v263旧实现）。
+    wrong_eff = _effect().replace('showResults = false', 'showResults = true')
+    assert wrong_eff != _effect() and not _effect_routes_generic(wrong_eff)
+    drop_eff = _effect().replace('categoryRoute = "本地任务"', '/* dropped */')
+    assert drop_eff != _effect() and not _effect_routes_generic(drop_eff)
+    # 故障3：自造已撤详情页回潮必须被同一检出函数判红。
+    def invented_detail(src):
+        return 'NoticeDetailScreen' in src or (APP / 'ui/NoticeDetailScreen.kt').exists()
+    assert not invented_detail(ALL_KT)
+    assert invented_detail(ALL_KT + '\nNoticeDetailScreen(d)')

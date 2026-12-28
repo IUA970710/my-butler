@@ -1,8 +1,8 @@
 {
-  "versionCode": 261,
-  "versionName": "0.5.40",
+  "versionCode": 262,
+  "versionName": "0.5.41",
   "asset": "haodong.apk",
-  "sha256": "c7e8d9184ab46cc1b05f21beebf0586eb9c95a2e4ba7543b4843e4db181b7bbb",
+  "sha256": "5edfeec75be41fe674c2feefa42d6d29f8382ac1662a032a054a3af110f136fd",
   "size": 45927097,
-  "notes": "A362 发布流水线提速：双源上传并行、推送与制品核验重叠、云端门禁不减；v261/0.5.40"
+  "notes": "A362 发布编排优化：双源上传并行、原子推送与制品核验重叠、云端门禁不减；修复重试计时回归，v262/0.5.41"
 }

@@ -269,7 +269,7 @@ class MainActivity : ComponentActivity() {
                     // 在 effect 内重拉会被重启取消，故另起协程。
                     lifecycleScope.launch {
                         val fresh = withContext(Dispatchers.IO) {
-                            CloudData.loadReportHtml(this@MainActivity, reportKey)
+                            CloudData.loadReportHtml(this@MainActivity, reportKey, preferFresh = true)
                         }
                         if (fresh.isNotBlank()) reports = reports + (reportKey to fresh)
                     }
@@ -308,7 +308,7 @@ class MainActivity : ComponentActivity() {
                 resumeSignal.value += 1  // 触发上面 LaunchedEffect 重算合并本地镜像
                 if (ev.target.isNotBlank()) {
                     val fresh = withContext(Dispatchers.IO) {
-                        CloudData.loadReportHtml(this@MainActivity, ev.target)
+                        CloudData.loadReportHtml(this@MainActivity, ev.target, preferFresh = true)
                     }
                     if (fresh.isNotBlank()) reports = reports + (ev.target to fresh)
                 }
@@ -430,16 +430,16 @@ class MainActivity : ComponentActivity() {
                 hoistedPagerState = resultsPagerState, hoistedCloudListState = cloudListState,
                 hoistedWebPool = reportWebHost.pool, hoistedFirstFrame = reportWebHost.reportFirstFrame,
                 onBack = { showResults = false; jumpReport = -1; jumpTab = -1 },
-                // 下拉刷新：天气秒级直抓；ETF/机票只重拉云端已生成报告（不发信、不重抓）。
                 onReportRefresh = { key ->
                     val guard = refreshGuards.computeIfAbsent(key) { java.util.concurrent.atomic.AtomicBoolean(false) }; if (!guard.compareAndSet(false, true)) return@ResultsScreen
                     refreshingKeys = refreshingKeys + key
                     lifecycleScope.launch {
                         try {
                             if (key == "weather") {
-                                val now = com.example.butler.data.LiveWeather.fetch(this@MainActivity)
-                                if (now == null) Toast.makeText(this@MainActivity, "实况获取失败，数据源暂时不可用", Toast.LENGTH_SHORT).show()
-                                else { val same = liveWeather?.signature() == now.signature(); liveWeather = now; liveWeatherTick++ ; Toast.makeText(this@MainActivity, if (same) "实况无变化（${now.stamp} 已核对）" else "实况已更新 ${now.stamp}", Toast.LENGTH_SHORT).show() }
+                                val r = com.example.butler.data.WeatherRefresh.pull(this@MainActivity, liveWeather, reports["weather"].orEmpty()) { com.example.butler.data.LiveWeather.fetch(this@MainActivity) }
+                                if (r.reportUri.isNotBlank()) reports = reports + ("weather" to r.reportUri)
+                                r.live?.let { now -> liveWeather = now; liveWeatherTick++ }
+                                Toast.makeText(this@MainActivity, r.toast, Toast.LENGTH_LONG).show()
                             } else {
                                 // A296：机票下拉无论 ok 与否都显示真实 reason，绝不再 fall-through 误报"已是最新"。
                                 if (key.startsWith("flight")) {
@@ -451,7 +451,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 // A88 P0：loadReportHtml 内含阻塞网络 IO 最长 20s，必须切 IO 线程，否则 ANR。
                                 val before = reports[key]
-                                val html = withContext(Dispatchers.IO) { com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, key) }
+                                val html = withContext(Dispatchers.IO) { com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, key, preferFresh = true) }
                                 if (html.isNotBlank()) reports = reports + (key to html)
                                 // A95：toast 如实区分 已是最新 / 已更新 / 云端较旧（防误导诊断）。
                                 val meta = com.example.butler.data.CloudData.reportMeta(key)

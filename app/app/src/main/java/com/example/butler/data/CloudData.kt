@@ -108,9 +108,18 @@ object CloudData {
         // A343：公开仓库只读数据匿名获取，不需要也不携带任何 token。
         val p = repoParts(ctx) ?: return null
         val repo = "${p.first}/${p.second}"
-        // A356：强制重抓完成后的报告读取不能被 raw 的 5 分钟 CDN 缓存挡住。
-        // 只有显式 preferFresh 才走 A354 已落地的匿名新鲜源；失败回退 raw，旧调用零变化。
+        // A356/A361：云端已落库、通知已到的报告不能被 raw 的 max-age=300 旧响应挡住。
+        // preferFresh 时优先用本机 PAT 走认证新鲜源（5000/h，A357 已接通）；无凭据/失败
+        // 才试匿名新鲜源（60/h），两者都失败才保留原来的 raw 兜底。旧调用零变化。
         if (preferFresh) {
+            val token = Preferences.getToken(ctx)
+            if (token.isNotBlank()) {
+                try {
+                    return GitHubApi.readFreshAuthenticatedTextBlocking(repo, path, token)
+                } catch (e: Exception) {
+                    android.util.Log.w("ButlerReport", "fresh authenticated source unavailable, try anonymous: ${e.message}")
+                }
+            }
             try {
                 return GitHubApi.readFreshPublicTextBlocking(repo, path)
             } catch (e: Exception) {

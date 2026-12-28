@@ -32,6 +32,10 @@ class WebViewPool(
     private val views = mutableMapOf<String, WebView>()
     /** key -> 实际 loadUrl 的 uri；避免依赖 WebView 规范化后的 web.url 比对。 */
     private val loadedUri = mutableMapOf<String, String>()
+    /** A361：onPageFinished 已到的 key。重载期间失效，防止实况条注入到即将被替换的旧页面。 */
+    private val pageReady = mutableSetOf<String>()
+    /** A361：只保留每个 key 最新一次待注入动作；页面就绪后兑现一次即清。 */
+    private val pendingPageReady = mutableMapOf<String, (WebView) -> Unit>()
     private var dark = false
 
     fun configureDark(isDark: Boolean) {
@@ -52,9 +56,24 @@ class WebViewPool(
         web.tag = key
         if (uri.isNotBlank() && loadedUri[key] != uri) {
             loadedUri[key] = uri
+            pageReady.remove(key)
             web.loadUrl(uri) // onPageFinished 里按 web.tag 找到 key 再注入当前 dark
         }
         return web
+    }
+
+    /**
+     * A361：页面就绪栅栏。实况条必须画在这一次报告加载完成之后；若新 URI 尚未交给 WebView，
+     * 或 onPageFinished 尚未回来，只暂存最新动作，加载完成再兑现，绝不在旧 DOM 上画完即被冲掉。
+     * expectedUri 是调用方这一次要显示的报告版本；同一个已就绪页面则立即注入，不改旧路径。
+     */
+    fun whenPageReady(key: String, expectedUri: String, action: (WebView) -> Unit) {
+        val web = views[key] ?: return
+        if (pageReady.contains(key) && (expectedUri.isBlank() || loadedUri[key] == expectedUri)) {
+            action(web)
+            return
+        }
+        pendingPageReady[key] = action
     }
 
     /** 只有真正加载过内容的 WebView 才需要预热/注入；空 uri 不产生视图内容。 */
@@ -95,6 +114,11 @@ class WebViewPool(
                     ReportTheme.inject(it, dark)
                     if (key == "weather") HabitInject.inject(it, dark)
                 }
+                // A361：先完成主题/习惯注入，再兑现一次实况条；失败只丢弃本次临时提示，不影响页面。
+                if (view != null) {
+                    pageReady.add(key)
+                    pendingPageReady.remove(key)?.let { action -> runCatching { action(view) } }
+                }
                 // 首帧就绪：财务页据此收起骨架（默认 null，结果页不受影响）。
                 onFirstFrame?.invoke(key)
             }
@@ -119,5 +143,7 @@ class WebViewPool(
         }
         views.clear()
         loadedUri.clear()
+        pageReady.clear()
+        pendingPageReady.clear()
     }
 }

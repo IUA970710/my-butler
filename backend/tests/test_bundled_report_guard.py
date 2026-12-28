@@ -64,10 +64,13 @@ def test_cloud_data_has_asset_fallback():
     # 注意 ensureFreshCache（升级刷新）也会调 readBundledReport，且理应在云端之前，
     # 所以不能用全文件首次出现位置判断——必须限定在 loadReportHtml 函数体内。
     fn = src[src.index("fun loadReportHtml"):]
-    # A47（2026-11-29）：readRawSafe 改为带 try-catch 的 readRaw（为记录降级真实错误），
-    # 但"云端优先、assets 兜底"的顺序语义不变。两种写法都认。
-    cloud_marker = ("val html = readRawSafe(ctx, path)" if "val html = readRawSafe(ctx, path)" in fn
-                    else "val html = readRaw(ctx, path)")
+    # A47（2026-11-29）：readRawSafe 改为带 try-catch 的 readRaw（为记录降级真实错误）。
+    # A356 起读取带 preferFresh（新鲜源），A361 的显式新鲜消费点仍走同一个 readRaw，
+    # "云端优先、assets 兜底"的顺序语义不变。只认这几种真实调用形态，避免匹配注释。
+    cloud_markers = ("val html = readRaw(ctx, path, preferFresh)",
+                     "val html = readRawSafe(ctx, path)", "val html = readRaw(ctx, path)")
+    cloud_marker = next((m for m in cloud_markers if m in fn), None)
+    assert cloud_marker is not None, "loadReportHtml 缺真实云端读取调用"
     i_cloud = fn.index(cloud_marker)
     i_asset = fn.index("readBundledReport(ctx, name)")
     assert i_cloud < i_asset, "loadReportHtml 内必须云端优先、assets 兜底，不能颠倒"

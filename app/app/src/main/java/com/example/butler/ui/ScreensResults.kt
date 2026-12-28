@@ -111,7 +111,12 @@ fun ResultsScreen(
         if (liveWeatherTick > liveWeatherConsumedTick) {
             liveWeather?.let { now ->
                 if (activePool.hasLoaded("weather")) {
-                    LiveWeatherInject.inject(activePool.get("weather", ""), now, dark)
+                    // A361：报告与实况同时刷新时，新报告会重载 WebView；等本次 URI 的首帧完成
+                    // 再画 3 秒实况条，避免先画在旧 DOM 上随即被新报告 loadUrl 冲掉。
+                    // 报告没重载（已是最新）时 same URI+ready 立即注入，保留 A311/A312 行为。
+                    activePool.whenPageReady("weather", reports["weather"].orEmpty()) { web ->
+                        LiveWeatherInject.inject(web, now, dark)
+                    }
                 }
             }
             onLiveWeatherConsumed(liveWeatherTick)
@@ -722,4 +727,3 @@ internal fun ReportHost(pool: WebViewPool, activeKey: String) {
         }
     )
 }
-

@@ -90,10 +90,11 @@ internal class CloudSync(private val ctx: Context, private val scope: CoroutineS
                         fun report(name: String) = async(Dispatchers.IO) {
                             // A322：冷启动三报告并行拉取，任一报告瞬时超时会让当天日报停在昨日缓存；
                             // 单次 2s 退避重试，绝不无限重跑（总超时仍受外层 25s 约束）。
-                            var uri = withTimeoutOrNull(18_000L) { CloudData.loadReportHtml(ctx, name) }
+                            // A361：冷启动/回前台也走新鲜源；旧 raw 的 5 分钟缓存不得把已落库报告挡在门外。
+                            var uri = withTimeoutOrNull(18_000L) { CloudData.loadReportHtml(ctx, name, preferFresh = true) }
                             if (uri == null) {
                                 kotlinx.coroutines.delay(2_000L)
-                                uri = withTimeoutOrNull(18_000L) { CloudData.loadReportHtml(ctx, name) }
+                                uri = withTimeoutOrNull(18_000L) { CloudData.loadReportHtml(ctx, name, preferFresh = true) }
                             }
                             uri ?: run {
                                 Log.w("ButlerReport", "report $name timeout 18s, keep cache")

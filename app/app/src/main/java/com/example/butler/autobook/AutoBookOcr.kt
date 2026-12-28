@@ -75,7 +75,8 @@ object AutoBookOcr {
         onError: (String) -> Unit = {},
         isForeground: () -> Boolean = { true },
         excludeRects: List<AutoBookOcrPost.Rect> = emptyList(),
-        fast: Boolean = false
+        fast: Boolean = false,
+        manual: Boolean = false
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isSupported(pkg)) {
             skipLog(service, "OCR跳过", "$pkg 不支持")
@@ -86,23 +87,31 @@ object AutoBookOcr {
             skipLog(service, "OCR前台不一致", pkg)
             return
         }
-        val req = Request(pkg, windowId, onResult, onError, isForeground, excludeRects)
+        val req = Request(pkg, windowId, onResult, onError, isForeground, excludeRects, manual)
+        var busy = false
         synchronized(this) {
             if (active != null) {
-                skipLog(service, "OCR跳过", "$pkg 忙")
-                return
+                if (!manual) {
+                    skipLog(service, "OCR跳过", "$pkg 忙")
+                    return
+                }
+                busy = true
+            } else {
+                val now = SystemClock.elapsedRealtime()
+                val baseGap = if (fast) FAST_MIN_GAP_MS else MIN_GAP_MS
+                val cap = if (fast) MAX_BACKOFF_MS else MAX_BACKOFF_MS * 2L
+                val gap = if (failStreak > 0) minOf(cap, baseGap shl minOf(failStreak, 2)) else baseGap
+                // 测试按钮仅用户明确点击才走manual：不吃生产2s限频/同帧跳过，但不改变普通轮询的节拍与退避。
+                if (!manual && now - lastShotAt < gap) {
+                    skipLog(service, "OCR跳过", "$pkg 限频")
+                    return
+                }
+                // 手动测试不写生产节流时间/同帧hash/失败退避，避免调试改变后续自动轮询。
+                if (!manual) lastShotAt = now
+                active = req
             }
-            val now = SystemClock.elapsedRealtime()
-            val baseGap = if (fast) FAST_MIN_GAP_MS else MIN_GAP_MS
-            val cap = if (fast) MAX_BACKOFF_MS else MAX_BACKOFF_MS * 2L
-            val gap = if (failStreak > 0) minOf(cap, baseGap shl minOf(failStreak, 2)) else baseGap
-            if (now - lastShotAt < gap) {
-                skipLog(service, "OCR跳过", "$pkg 限频")
-                return
-            }
-            lastShotAt = now
-            active = req
         }
+        if (busy) { onError("OCR忙"); return }
         req.timeout = Runnable { finish(req, null) }
         main.postDelayed(req.timeout, TIMEOUT_MS)
         shoot(service, req, useWindow = Build.VERSION.SDK_INT >= 34 && windowId > 0, retry = 0)
@@ -121,7 +130,8 @@ object AutoBookOcr {
         val onResult: (List<String>) -> Unit,
         val onError: (String) -> Unit,
         val isForeground: () -> Boolean,
-        val excludeRects: List<AutoBookOcrPost.Rect>
+        val excludeRects: List<AutoBookOcrPost.Rect>,
+        val manual: Boolean
     ) {
         val done = AtomicBoolean(false)
         lateinit var timeout: Runnable
@@ -143,7 +153,7 @@ object AutoBookOcr {
             return
         }
         if (bmp == null) {
-            failStreak = minOf(failStreak + 1, 3)
+            if (!req.manual) failStreak = minOf(failStreak + 1, 3)
             req.onError(req.error.ifEmpty { "截图超时" })
             return
         }
@@ -157,17 +167,19 @@ object AutoBookOcr {
             try {
                 val hash = frameHash(bmp)
                 val key = "${req.pkg}|${req.windowId}"
-                if (hash == lastHash && key == lastKey) return@execute
+                if (!req.manual && hash == lastHash && key == lastKey) return@execute
                 val task = client.process(InputImage.fromBitmap(bmp, 0))
                 task.addOnCompleteListener(ocrExec) { t ->
                     try {
                         if (t.isSuccessful) {
-                            lastHash = hash
-                            lastKey = key
-                            failStreak = 0
+                            if (!req.manual) {
+                                lastHash = hash
+                                lastKey = key
+                                failStreak = 0
+                            }
                             req.onResult(linesOf(t.result, bmp.height, req.excludeRects))
                         } else {
-                            failStreak = minOf(failStreak + 1, 3)
+                            if (!req.manual) failStreak = minOf(failStreak + 1, 3)
                             req.onError("识别失败")
                         }
                     } catch (_: Throwable) {

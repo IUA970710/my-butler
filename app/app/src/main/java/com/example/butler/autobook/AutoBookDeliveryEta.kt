@@ -75,7 +75,8 @@ object AutoBookDeliveryEta {
     /** 判断既有 merchant 是否被 OCR 噪声污染；仅用于同单 2 分钟内由可信树结果纠正。 */
     fun isOcrNoiseMerchant(merchant: String): Boolean {
         val parts = merchant.split(" · ")
-        return parts.any { s -> s.isNotBlank() && !s.first().isLetterOrDigit() } ||
+        return AutoBookMerchantQuality.isUiOrFeeNoise(merchant) ||
+            parts.any { s -> s.isNotBlank() && !s.first().isLetterOrDigit() } ||
             NON_ORDER_LEXICON.any { merchant.contains(it) } ||
             PROMO_NOISE.any { k -> parts.any { it.contains(k) } }
     }
@@ -319,6 +320,7 @@ object AutoBookDeliveryEta {
         val c = raw.trim()
         if (c == shop || c.length !in 4..70) return false
         if (DISH_BAD.any { c.contains(it) } || PROMO_NOISE.any { c.contains(it) } || SHOP_UI_NOISE.any { c.contains(it) }) return false
+        if (!AutoBookMerchantQuality.isPlausibleDishName(c)) return false
         return true
     }
 
@@ -330,8 +332,9 @@ object AutoBookDeliveryEta {
         if (s.none { it in '\u4e00'..'\u9fff' }) return false
         if (DISH_BAD.any { s.contains(it) } || PROMO_NOISE.any { s.contains(it) } || NON_ORDER_LEXICON.any { s.contains(it) }) return false
         if (SHOP_UI_NOISE.any { s == it || s.contains(it) }) return false
-        if (s.contains("人份") || s.contains("默认") || s.contains("规格") || s.contains("加料")) return false
+        if (s.contains("默认") || s.contains("加料")) return false
         if (AutoBookOcrPost.isPromoSlogan(s)) return false
+        if (!AutoBookMerchantQuality.isPlausibleDishName(s)) return false
         return true
     }
 
@@ -503,7 +506,8 @@ object AutoBookDeliveryEta {
      */
     private fun parseJdMealPortions(tail: List<String>, start: Int, stop: Int): List<MealPortion> {
         if (start < 0 || start >= stop || stop > tail.size) return emptyList()
-        val region = (start until stop).map { tidy(tail[it]) }
+        // 滑位/字号变化会让 ML Kit 把价格前缀「到手」读成「剁手/剃手」；先归一再找菜名锚点，不能把误读标签当菜。
+        val region = (start until stop).map { tidy(normalizeJdPriceLabel(tail[it])) }
         val anchors = region.indices.filter { isJdItemAnchor(region[it]) }
         if (anchors.isEmpty()) return emptyList()
         data class Picked(val anchor: Int, val rawName: String, val nameIdx: Int)
@@ -588,14 +592,21 @@ object AutoBookDeliveryEta {
      * 暗色订单页细笔画「肉」易被 ML Kit 读成「内/內」，甚至重复读出一个字。
      * 只在后续接面食/牛肉菜品词时归一，例如「牛内拉面」「牛肉内拉面」「牛內面」→「牛肉拉面/牛肉面」。
      */
-    private fun repairJdOcrMeatGlyphs(raw: String): String =
-        raw.replace('內', '内').replace(
-            Regex("""牛[肉内]+(?=拉面|面馆|面|粉|米线|汤|饭|锅|煲|饼|包|丸|腩|腱)"""), "牛肉"
-        )
+    private fun repairJdOcrMeatGlyphs(raw: String): String {
+        val normalized = raw.replace('內', '内')
+        // 暗色细笔画「肉」可误作「内」不仅发生在牛肉：羊/猪/鸡/鸭/鹅搭配面食、饭、汤、店名时同样归一。
+        // 保留真实含「肉」写法；仅在后面 0..6 字出现菜品/餐饮/门店语境时纠正，避免误改普通词。
+        val meatContext = Regex("""[牛羊猪鸡鸭鹅][肉内]+(?=.{0,6}(?:拉面|烩面|炒面|拌面|焖面|面馆|面|粉|米线|汤|饭|锅|煲|饼|包|丸|腩|腱|馆|店))""")
+        return meatContext.replace(normalized) { m -> m.value.first() + "肉" }
+    }
+
+    /** 只归一价格标签的确定性 OCR 形变；「到手」是金额前缀，绝不能成为菜名。 */
+    private fun normalizeJdPriceLabel(raw: String): String =
+        raw.replace("剁手", "到手").replace("剃手", "到手")
 
     /** 京东菜品行的通用清洗：去价格、去 OCR 误读的方括号/尖括号，去掉尾部「汤面分离」等包装规格。 */
     private fun normalizeJdDish(raw: String): String {
-        var s = tidy(raw)
+        var s = tidy(normalizeJdPriceLabel(raw))
         val price = listOf(s.indexOf("到手"), s.indexOf('¥'), s.indexOf('￥')).filter { it > 0 }.minOrNull()
         if (price != null) s = s.substring(0, price)
         // 若 OCR 把菜名括在里面（[菜名<]规格），只取闭括号前的核心，后面的包装/规格文案一律不作数，
@@ -635,6 +646,8 @@ object AutoBookDeliveryEta {
         // 「大份/小份/标准份」是规格不是菜品，避免首行菜名被过滤后拿规格行顶替。
         if (s.endsWith("份") && s.length <= 4) return false
         if (JD_DISH_NOISE.any { s.contains(it) } || NON_ORDER_LEXICON.any { s.contains(it) }) return false
+        // 费用/规格/支付控件文案（如「应付总额」）或 OCR 变形的「去使用」不是菜品。
+        if (!AutoBookMerchantQuality.isPlausibleDishName(s)) return false
         // 商品宣传图上的味觉口号（「得香」「鲜香…」）不是菜品名。
         if (AutoBookOcrPost.isPromoSlogan(s)) return false
         if (s.any { it.isDigit() || it == '×' || it == 'x' || it == 'X' }) return false

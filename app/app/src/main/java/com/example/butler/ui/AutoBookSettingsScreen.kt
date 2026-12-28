@@ -27,7 +27,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.butler.LocalAppDark
 import com.example.butler.autobook.AutoBookKeepAlive
+import com.example.butler.autobook.AutoBookMealCapture
 import com.example.butler.autobook.AutoBookRules
+import com.example.butler.autobook.MealCaptureState
 import com.example.butler.autobook.AutoBookService
 import com.example.butler.autobook.AutoBookStore
 import com.example.butler.autobook.TxKind
@@ -70,7 +72,9 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
     var overlayOn by remember { mutableStateOf(true) }
     var confirmOn by remember { mutableStateOf(false) }
     var etaIslandOn by remember { mutableStateOf(true) }
+    var mealTestOn by remember { mutableStateOf(false) }
     var batteryFree by remember { mutableStateOf(false) }
+    var manualTick by remember { mutableIntStateOf(0) }
     fun refresh() {
         revision = AutoBookStore.revision(ctx)
         val c = AutoBookStore.config(ctx)
@@ -80,11 +84,12 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
         overlayOn = AutoBookStore.overlayEnabled(ctx)
         confirmOn = AutoBookStore.confirmBeforeCommit(ctx)
         etaIslandOn = AutoBookStore.etaIslandEnabled(ctx)
+        mealTestOn = AutoBookStore.mealTestMode(ctx)
         batteryFree = AutoBookKeepAlive.ignoringBattery(ctx)
     }
     LaunchedEffect(Unit) { refresh() }
     DisposableEffect(lifecycleOwner) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) refresh() }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) { refresh(); manualTick++ } }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
@@ -104,6 +109,9 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
     var showTrace by remember { mutableStateOf(true) }
     var statMonth by remember { mutableStateOf(true) }
     var expandedCats by remember { mutableStateOf(setOf<String>()) }
+    var manualUnavailable by remember { mutableStateOf(false) }
+    @Suppress("UNUSED_VARIABLE") val manualRev = manualTick
+    val mealState = AutoBookMealCapture.state(System.currentTimeMillis())
 
     fun toggleService() {
         try {
@@ -229,6 +237,18 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 ToggleRow(t, "送达时间灵动岛（顶部常驻）", etaIslandOn) {
                     etaIslandOn = it; AutoBookStore.setEtaIslandEnabled(ctx, it); refresh()
                 }
+                Spacer(Modifier.height(8.dp))
+                ToggleRow(t, "明细识别测试模式（手动测试胶囊，默认关）", mealTestOn) {
+                    mealTestOn = it
+                    AutoBookStore.setMealTestMode(ctx, it)
+                    AutoBookService.refreshMealTestOverlay()
+                    refresh()
+                }
+                Text(when {
+                    mealTestOn && serviceOn -> "已开启：切到美团/京东外卖订单页，顶部出现黄色「识别测试 · 点我」胶囊；滑到任意位置点它，只显示本次解析的店铺、菜品、份量及来源（无障碍树/离线OCR）。再点即重测当前屏；离开外卖页或关闭本开关立即收起，正式送达灵动岛暂不显示。"
+                    mealTestOn -> "已开启但无障碍服务未连接：请先开启无障碍并回到外卖订单页，测试胶囊才会出现。"
+                    else -> "默认关。开启后仅在美团/京东外卖订单页显示可点的独立测试胶囊；每次点击只解析当前屏并展示，不新建/回滚流水、不改余额、不写营养、不回填已有明细，也不保存截图/OCR或联网。用途是滑到不同位置快速自测并回报错例；正式「识别菜品明细」的手动确认流程保持不变。"
+                }, color = if (mealTestOn) t.Acc else t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
                 Text("识别外卖订单页的「预计送达时间」，顶部居中双区胶囊常驻显示（关闭外卖 App 后仍在；解锁后任意界面可见，锁屏页受系统限制）。点击胶囊展开店铺/菜品与骑手进度，左右轻滑可主动关闭；到点提示并保留 10 分钟后自动收起；仅存本机，不监听通知栏。",
                     color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
                 Text("默认自动落账 + 3 秒回执（错过撤销可在下方流水列表撤销）；打开「先确认再落账」后需点「记一笔」才改余额。" +
@@ -285,7 +305,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
 
             val stats = AutoBookStore.expenseStats(txns, System.currentTimeMillis(), statMonth)
             Section(t, "消费支出统计") {
-                Text("仅统计自动识别且未撤销的消费支出（不含转账、资产校准与手动账）；按分类显示占比与明细金额，餐饮外卖含商户/菜品。",
+                Text("仅统计自动识别且未撤销的消费支出（不含转账、资产校准与手动账）；金额和账户仍自动记账。外卖店铺/菜品只在点下方「识别菜品明细」后更新，默认不展示不可靠明细。",
                     color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -326,34 +346,71 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                     }
                     val catItems = stats.items.filter { it.category == cat }
                     val expanded = cat in expandedCats
-                    Text(if (expanded) "收起明细 ▴" else "展开明细（${catItems.size} 笔）▾",
-                        color = t.Acc, fontSize = 10.sp, fontFamily = t.Font,
-                        modifier = Modifier.padding(start = 12.dp, top = 2.dp).clickable {
-                            expandedCats = if (expanded) expandedCats - cat else expandedCats + cat
-                        })
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (cat == "餐饮外卖") {
+                            // 默认折叠；只有用户主动点击才待命识别一次，不在支付成功/未就绪页乱写菜品。
+                            Box(
+                                Modifier.heightIn(min = 40.dp).background(t.ActionBg, RoundedCornerShape(t.BtnRadius))
+                                    .border(1.dp, t.Acc.copy(alpha = 0.55f), RoundedCornerShape(t.BtnRadius))
+                                    .clickable {
+                                        val armed = AutoBookService.armManualMealDetail()
+                                        manualUnavailable = !armed
+                                        manualTick++
+                                    }.padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("识别菜品明细", color = t.Acc, fontSize = 12.sp, fontFamily = t.Font, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Box(
+                            Modifier.heightIn(min = 40.dp).background(t.Item, RoundedCornerShape(t.BtnRadius))
+                                .border(1.dp, t.Line, RoundedCornerShape(t.BtnRadius))
+                                .clickable { expandedCats = if (expanded) expandedCats - cat else expandedCats + cat }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(if (expanded) "收起明细 ▴" else "展开全部（${catItems.size} 笔）▾",
+                                color = if (expanded) t.Txt else t.Sub, fontSize = 12.sp, fontFamily = t.Font, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    if (cat == "餐饮外卖") {
+                        Text(
+                            when {
+                                manualUnavailable -> "识别服务未连接：请先开启并确认无障碍服务及总开关。"
+                                mealState == MealCaptureState.ARMED -> "已准备：请切到美团/京东外卖的菜品明细页停留约1秒；仅识别这一次，2分钟内有效。"
+                                mealState == MealCaptureState.COMPLETED -> "已识别并更新最近一笔外卖明细；金额、账户、时间均未改动。"
+                                mealState == MealCaptureState.EXPIRED -> "上次识别请求已过期，请重新点「识别菜品明细」。"
+                                else -> "不自动写入菜品；想看已落账明细，点「展开全部」完整展开，不是只显示前几笔。"
+                            },
+                            color = if (manualUnavailable) t.Warn else t.Sub,
+                            fontSize = 10.sp, fontFamily = t.Font, lineHeight = 15.sp,
+                            modifier = Modifier.padding(start = 10.dp, end = 4.dp, bottom = 2.dp)
+                        )
+                    }
                     if (expanded) {
-                        catItems.take(4).forEach { item ->
+                        catItems.forEach { item ->
                             val fmtItem = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(item.ts))
-                            // 商户字段为「店名 · 菜品」，菜品是重点，独立成首行完整显示；店名与时间作次行。
+                            // 只展示清洗后的「店名 · 菜品」：费用标签/支付提示等不可靠 OCR 已从展示字段剔除。
                             val parts = item.merchant.split(" · ", limit = 2)
-                            val shop = parts.firstOrNull().orEmpty()
-                            val dish = parts.getOrNull(1).orEmpty()
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp)) {
+                            val shop = parts.firstOrNull().orEmpty().trim()
+                            val dish = parts.getOrNull(1).orEmpty().trim()
+                            val unknown = shop.isBlank() && dish.isBlank()
+                            val title = when { unknown -> "商户/菜品待识别"; dish.isNotBlank() -> dish; else -> shop }
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
                                 Row(verticalAlignment = Alignment.Top) {
                                     Box(Modifier.padding(top = 5.dp).size(3.dp).background(catColor, RoundedCornerShape(50)))
                                     Spacer(Modifier.width(5.dp))
-                                    Text(if (dish.isNotBlank()) dish else shop, color = t.Txt,
+                                    Text(title, color = if (unknown) t.Sub else t.Txt,
                                         fontSize = 11.sp, fontFamily = t.Font, modifier = Modifier.weight(1f))
                                     Text(t.money(item.amount), color = t.Txt, fontSize = 11.sp, fontFamily = t.Font)
                                 }
-                                Text(if (dish.isNotBlank()) "$fmtItem · ${shop.take(24)}" else fmtItem,
+                                Text(if (dish.isNotBlank() && shop.isNotBlank()) "$fmtItem · ${shop.take(24)}" else fmtItem,
                                     color = t.Sub, fontSize = 10.sp, fontFamily = t.Font,
                                     modifier = Modifier.padding(start = 8.dp))
                             }
-                        }
-                        if (catItems.size > 4) {
-                            Text("另有 ${catItems.size - 4} 笔见下方自动流水", color = t.Sub,
-                                fontSize = 10.sp, fontFamily = t.Font, modifier = Modifier.padding(start = 8.dp))
                         }
                     }
                 }
@@ -419,7 +476,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("去重时间窗：${cfg.dedupWindowMs / 1000} 秒（同来源同金额内不重复记账）", color = t.Txt, fontSize = 12.sp, fontFamily = t.Font)
+                Text("防重：同来源同金额 ${cfg.dedupWindowMs / 1000} 秒；同一支付凭证 OCR 顺序漂移或短时重访，即使键位变化也不会重复落账。", color = t.Txt, fontSize = 12.sp, fontFamily = t.Font, lineHeight = 16.sp)
             }
 
             Section(t, "自动流水（${txns.count { !it.revoked }} 条有效 / 共 ${txns.size} 条）") {
@@ -441,7 +498,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("${tx.appName} · ${tx.merchant}", color = t.Txt, fontSize = 14.sp, fontFamily = t.Font, fontWeight = FontWeight.Medium)
+                                    Text("${tx.appName}${if (tx.merchant.isNotBlank()) " · ${tx.merchant}" else ""}", color = t.Txt, fontSize = 14.sp, fontFamily = t.Font, fontWeight = FontWeight.Medium)
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Box(Modifier.size(6.dp).background(CategoryColors.of(tx.category), RoundedCornerShape(50)))
                                         Spacer(Modifier.width(4.dp))

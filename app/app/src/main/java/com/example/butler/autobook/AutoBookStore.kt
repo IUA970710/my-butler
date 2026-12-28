@@ -38,6 +38,7 @@ object AutoBookStore {
     private const val KEY_LAST_COMMIT_SIG = "last_commit_sig"
     private const val KEY_ETA = "delivery_eta"
     private const val KEY_ETA_ISLAND = "eta_island_enabled"
+    private const val KEY_MEAL_TEST_MODE = "meal_detail_test_mode"
     // 跨两个 SharedPreferences 的事务日志：先同步写下目标状态，再依次应用到
     // 资产库与流水库；任何一步崩溃，下次访问时幂等前滚。
     private const val KEY_PENDING_ITEMS = "pending_atomic_items_v1"
@@ -48,6 +49,10 @@ object AutoBookStore {
     private const val FS = "\u0002"
     private const val DS = "\u0003"
     private const val MAX_TXNS = 500
+    /** 同一高熵支付引用在短时重访/多帧重解读内只能对应一笔真实扣款；普通同额复购没有引用不走此窗。 */
+    private const val SAME_RECEIPT_REF_HOLD_MS = 30 * 60_000L
+    /** 手动识别可纠正最近一笔外卖的展示明细；付款金额、账户、时间永远不改。 */
+    private const val MANUAL_MERCHANT_LOOKBACK_MS = 30 * 60_000L
     private const val MAX_SKIPPED = 60
     private const val MAX_TRACE = 40
     private val LOCK = Any()
@@ -226,9 +231,24 @@ object AutoBookStore {
         recoverPending(ctx)
         val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
         // 历史流水迁移：OCR 补回商户后才暴露餐饮属性时，一次性纠正分类（幂等，仅写入变化的账本）。
-        val fixed = txns.map { t ->
+        // 历史 OCR 垃圾后缀（费用标签/支付提示/规格/导航）从展示备注中确定性清除，只动 merchant，不动钱。
+        val cleaned = txns.map { t ->
+            if (t.kind == TxKind.EXPENSE) {
+                val raw = AutoBookOcrPost.stripImageSlogansFromMerchant(t.merchant)
+                t.copy(merchant = AutoBookMerchantQuality.cleanStoredMerchant(raw))
+            } else t
+        }
+        val fixed = cleaned.map { t ->
             if (t.kind == TxKind.EXPENSE && !t.revoked) {
-                val merchant = AutoBookOcrPost.stripImageSlogansFromMerchant(t.merchant)
+                // 同一凭证的另一次解读若保留合法店名，仅用它补回被整段清空的店名；不复制菜品、不改金额/账户。
+                val merchant = if (t.merchant.isBlank() && t.evidence.isNotBlank()) {
+                    val proof = AutoBookRules.canonicalEvidenceOf(t.evidence)
+                    cleaned.firstOrNull { sib ->
+                        sib.merchant.isNotBlank() && sib.packageName == t.packageName &&
+                            kotlin.math.abs(sib.amount - t.amount) < 0.005 &&
+                            AutoBookRules.canonicalEvidenceOf(sib.evidence) == proof
+                    }?.merchant.orEmpty()
+                } else t.merchant
                 val cat = AutoBookRules.reclassifyWithMerchant(t, merchant)
                 if (cat != t.category || merchant != t.merchant) t.copy(merchant = merchant, category = cat) else t
             } else t
@@ -275,6 +295,14 @@ object AutoBookStore {
         prefs(ctx).edit().putString(KEY_LAST_COMMIT_SIG, sig.orEmpty()).apply()
     }
 
+    /** 手动明细识别测试模式：默认关，仅本机调试；不存截图/OCR/解析结果。 */
+    fun mealTestMode(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_MEAL_TEST_MODE, false)
+
+    fun setMealTestMode(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_MEAL_TEST_MODE, v).apply()
+        bumpRevision(ctx)
+    }
+
     /** 送达时间灵动岛：仅本机存储，服务重启后恢复展示。 */
     fun etaIslandEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ETA_ISLAND, true)
 
@@ -318,27 +346,30 @@ object AutoBookStore {
     }
 
     /**
-     * 支付成功页先落账、订单详情页随后读到店名/菜品时，把它回填到最近一笔同来源消费流水。
-     * 只改 merchant 展示字段，绝不动 evidence / dedupKey，避免影响页面防重签名。
+     * 用户点「识别菜品明细」后，把外卖菜品明细页本屏校验通过的店名/菜品写到最近一笔同来源消费流水。
+     * 只改 merchant 展示字段，绝不动 evidence / dedupKey，避免影响防重签名；普通自动读屏不再直接改流水明细。
      */
     fun attachMerchantToRecentTxn(
         ctx: Context, pkg: String, shop: String, dish: String,
-        now: Long = System.currentTimeMillis()
+        now: Long = System.currentTimeMillis(), manual: Boolean = false
     ): Boolean = synchronized(LOCK) {
-        if (shop.isBlank()) return@synchronized false
-        val merged = if (dish.isNotBlank()) "$shop · $dish" else shop
-        // 推荐流/广告元信息（月售、起送…）或重复店名作菜品的脏组合绝不进流水。
-        if (AutoBookDeliveryEta.isOcrNoiseMerchant(merged) || dish.trim() == shop.trim()) return@synchronized false
+        val cleanShop = AutoBookMerchantQuality.cleanStoredMerchant(shop)
+        val cleanDish = if (AutoBookMerchantQuality.isPlausibleDishName(dish)) dish.trim() else ""
+        if (cleanShop.isBlank() || cleanDish.isBlank() || cleanShop == cleanDish) return@synchronized false
+        val merged = "$cleanShop · $cleanDish"
+        // 推荐流/广告元信息（月售、起送…）、费用标签/规格/支付控件文案绝不进流水。
+        if (AutoBookDeliveryEta.isOcrNoiseMerchant(merged)) return@synchronized false
         val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
         val idx = txns.indexOfFirst { !it.revoked && it.packageName == pkg && it.kind == TxKind.EXPENSE }
         if (idx < 0) return@synchronized false
         val target = txns[idx]
-        // 只回填支付成功后 2 分钟内的同单；浏览别家商家页/残留 ETA 不得污染历史流水店名。
-        if (now - target.ts > 120_000L || target.ts > now + 5_000L) return@synchronized false
-        // 同单 2 分钟内若先前被噪声污染（导航卡片/推荐商户+月售），允许可信订单区结果纠正一次；
-        // 之前只看是否含「 · 」，会把「松鼠便利 · 月售9999+」这种已带分隔符的脏商户误当正常回填而锁死。
+        // 手动点击只允许更新最近一笔同来源外卖（30分钟内）；自动旧路径保留短窗但服务已不再调用。
+        val hold = if (manual) MANUAL_MERCHANT_LOOKBACK_MS else 120_000L
+        if (now - target.ts > hold || target.ts > now + 5_000L) return@synchronized false
+        if (target.merchant == merged) return@synchronized manual
         val polluted = AutoBookDeliveryEta.isOcrNoiseMerchant(target.merchant)
-        if ((target.merchant.contains(" · ") && !polluted) || target.merchant == merged) return@synchronized false
+        // 普通自动回填仍不得覆盖看似合法的旧值；只有用户在明细页主动点击触发时才允许用可信新读覆盖历史脏值。
+        if (!manual && (target.merchant.contains(" · ") && !polluted)) return@synchronized false
         val next = txns.mapIndexed { i, t ->
             if (i == idx) t.copy(merchant = merged, category = AutoBookRules.reclassifyWithMerchant(t, merged, fromDeliveryOrder = true)) else t
         }
@@ -398,7 +429,30 @@ object AutoBookStore {
         val now = System.currentTimeMillis()
         val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
         val window = cfg.dedupWindowMs
+        // 旧流水 dedupKey 由有序 evidence 计算；新键用顺序无关 canonical，二者都认，升级后能拦住历史重解读。
         if (txns.any { !it.revoked && it.dedupKey == txn.dedupKey && now - it.ts <= window }) {
+            return CommitResult(false, "证据去重命中")
+        }
+        // OCR 行序漂移：同来源、同方向、同金额、同账户、同凭证多重集合即同一笔；无需等待用户重新支付。
+        val proof = AutoBookRules.canonicalEvidenceOf(txn.evidence)
+        if (txns.any { old ->
+                !old.revoked && old.packageName == txn.packageName && old.kind == txn.kind &&
+                    kotlin.math.abs(old.amount - txn.amount) < 0.005 &&
+                    old.fromAccount == txn.fromAccount && old.toAccount == txn.toAccount &&
+                    now - old.ts <= window && AutoBookRules.canonicalEvidenceOf(old.evidence) == proof
+            }) {
+            return CommitResult(false, "证据去重命中")
+        }
+        // 真机美团支付结果页多次重访：OCR 抖动会改变部分促销节点，但同一支付引用不变。
+        // 只有在回执携带高熵支付引用且同源/同额/同账户时才延长到 30 分钟；无引用的普通同额复购仍按用户时间窗放行。
+        val receiptRefs = AutoBookRules.receiptReferences(txn.evidence)
+        if (receiptRefs.isNotEmpty() && txns.any { old ->
+                !old.revoked && old.packageName == txn.packageName && old.kind == txn.kind &&
+                    kotlin.math.abs(old.amount - txn.amount) < 0.005 &&
+                    old.fromAccount == txn.fromAccount && old.toAccount == txn.toAccount &&
+                    now - old.ts <= SAME_RECEIPT_REF_HOLD_MS &&
+                    AutoBookRules.receiptReferences(old.evidence).any { it in receiptRefs }
+            }) {
             return CommitResult(false, "证据去重命中")
         }
         if (txns.any { !it.revoked && it.packageName == txn.packageName &&
@@ -436,7 +490,7 @@ object AutoBookStore {
         // 收益快照不动余额/截止日，但仍与流水一起走同一可恢复路径。
         val targetAsOf = if (txn.kind != TxKind.PROFIT_SNAPSHOT) AssetStore.today() else AssetStore.asOf(ctx)
         if (!stagePending(ctx, AssetStore.serialize(updatedItems), targetAsOf,
-                serializeTxns(next), txn.evidence.hashCode().toString())) {
+                serializeTxns(next), AutoBookRules.canonicalEvidenceOf(txn.evidence).hashCode().toString())) {
             return CommitResult(false, "落账暂存失败")
         }
         if (!recoverPending(ctx)) return CommitResult(false, "落账写入未完成，已保留恢复日志")

@@ -501,5 +501,152 @@ class AutoBookDeliveryEtaTest {
         val merged = AutoBookDeliveryEta.mergePartial(saved, AutoBookDeliveryEta.JD_PKG, weak, 2L)
         assertEquals(rich, merged.mealPortions.single())
     }
+
+    @Test
+    fun feeLabelsPlatformPromptsAndModifierStringsNeverBecomeDishes() {
+        for (bad in listOf(
+            "应付总额", "收录6年", "已计入【美团月付】账单，点击查看详情", "一人份,微微辣、已减",
+            "去使便用", "去使用", "今日下单奖励", "支付优惠", "已减", "微微辣", "合计", "查看详情"
+        )) assertFalse("垃圾文案误当菜品: $bad", AutoBookMerchantQuality.isPlausibleDishName(bad))
+        for (good in listOf("香煎鸡排饭", "肥西老母鸡汤、米饭", "五谷麻辣鱼粉、煎蛋", "重庆小面", "麻辣香锅")) {
+            assertTrue("真实菜名被误杀: $good", AutoBookMerchantQuality.isPlausibleDishName(good))
+        }
+        for (good in listOf("三津汤包", "示例面馆·招牌烩面示例店", "做不好渔粉就回成都")) {
+            assertFalse("合法店名被误杀: $good", AutoBookMerchantQuality.isUiOrFeeNoise(good))
+        }
+        assertEquals("示例面馆", AutoBookMerchantQuality.cleanStoredMerchant("示例面馆 · 应付总额"))
+        assertEquals("示例汤包", AutoBookMerchantQuality.cleanStoredMerchant("示例汤包 · 收录6年"))
+        assertEquals("", AutoBookMerchantQuality.cleanStoredMerchant("已计入【美团月付】账单，点击查看详情"))
+        assertEquals("示例餐厅 · 招牌炒饭", AutoBookMerchantQuality.cleanStoredMerchant("示例餐厅 · 招牌炒饭"))
+    }
+
+    @Test
+    fun jdOrderPageFeeAndNavigationLinesAreNeverAcceptedAsDishes() {
+        val lines = listOf(
+            "今天18:55预计送达", "示例面馆(示例店)", "进店 >",
+            "应付总额", "收录6年", "一人份,微微辣、已减", "去使便用", "已计入【美团月付】账单，点击查看详情",
+            "商品总价", "¥28.80", "打包费", "¥1.00"
+        )
+        val p = AutoBookDeliveryEta.parseOrder(lines, beijingNow(18, 20), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("示例面馆", p.shop)
+        assertEquals("", p.dish)
+        assertTrue(p.mealPortions.isEmpty())
+        for (bad in listOf("应付总额", "收录6年", "一人份,微微辣、已减")) {
+            assertTrue(AutoBookDeliveryEta.isOcrNoiseMerchant("示例面馆 · $bad"))
+        }
+        assertFalse(AutoBookDeliveryEta.isOcrNoiseMerchant("示例面馆 · 香煎鸡排饭"))
+    }
+
+    @Test
+    fun manualMealCaptureIsOneShotAndExpiresWithoutArmingItself() {
+        AutoBookMealCapture.clear()
+        try {
+            assertEquals(MealCaptureState.IDLE, AutoBookMealCapture.state(1000L))
+            val until = AutoBookMealCapture.arm(1000L)
+            assertEquals(1000L + AutoBookMealCapture.WINDOW_MS, until)
+            assertEquals(MealCaptureState.ARMED, AutoBookMealCapture.state(1001L))
+            assertTrue(AutoBookMealCapture.isArmed(1001L))
+            // 普通自动读屏只观察；没有用户点击时绝不消费成功。
+            assertFalse(AutoBookMealCapture.finish(1000L + AutoBookMealCapture.WINDOW_MS + 1))
+            assertEquals(MealCaptureState.EXPIRED, AutoBookMealCapture.state(1000L + AutoBookMealCapture.WINDOW_MS + 1))
+            AutoBookMealCapture.arm(2000L)
+            assertTrue(AutoBookMealCapture.finish(2500L))
+            assertEquals(MealCaptureState.COMPLETED, AutoBookMealCapture.state(2501L))
+            assertFalse("一次点击只能成功识别一次", AutoBookMealCapture.isArmed(2501L))
+            assertFalse(AutoBookMealCapture.finish(2600L))
+            AutoBookMealCapture.clear()
+            assertEquals(MealCaptureState.IDLE, AutoBookMealCapture.state(3000L))
+        } finally { AutoBookMealCapture.clear() }
+    }
+
+    @Test
+    fun jdPriceLabelReadAs剁手NeverBecomesDishWhenLayoutShiftsBelowDish() {
+        // 真机18:52下滑后：价格前缀「到手」形近误读成「剁手」；真实菜名「番茄鸡蛋炒面」在上一行。
+        assertFalse("剁手/到手是价格前缀，绝不是菜名", AutoBookMerchantQuality.isPlausibleDishName("剁手"))
+        val lines = listOf(
+            "今天18:56预计送达", "外卖", "示例羊内烩面馆(示例店)", "进店 >", "示例街道米粉汤面第8名",
+            "番茄鸡蛋炒面", "剁手¥19.80", "小份（1人份）", "数量×1",
+            "麻油", "到手¥0.60", "3克（3克）", "数量×1",
+            "商品总价", "¥31.00", "打包费", "¥1.00", "运费", "¥2.00", "合计", "¥23.40"
+        )
+        val a = AutoBookDeliveryEta.parseOrder(lines, beijingNow(18, 50), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("羊内→羊肉确定性字形修复", "示例羊肉烩面馆", a.shop)
+        assertEquals("只保留主菜品，误读价格标签/调味麻油不进展示", "番茄鸡蛋炒面", a.dish)
+        assertEquals("麻油按用户校准不作为主菜品份量", 1, a.mealPortions.size)
+        assertFalse(a.dish.contains("剁手") || a.dish.contains("到手") || a.dish.contains("麻油"))
+    }
+
+    @Test
+    fun jdPriceLabelMisreadRemainsSafeWhenDishLineComesAfterPrice() {
+        // 同一屏轻微滑动后OCR按y/x重排，可能出现价格行在前；仍只取真实菜名而非误读标签。
+        val lines = listOf(
+            "今天18:56预计送达", "示例羊内烩面馆(示例店)", "进店 >",
+            "剁手¥19.80", "番茄鸡蛋炒面", "小份（1人份）", "数量×1",
+            "剃手¥0.60", "麻油", "3克（3克）", "数量×1",
+            "商品总价", "¥31.00", "打包费", "¥1.00", "合计", "¥23.40"
+        )
+        val p = AutoBookDeliveryEta.parseOrder(lines, beijingNow(18, 50), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("示例羊肉烩面馆", p.shop)
+        assertEquals("番茄鸡蛋炒面", p.dish)
+        assertTrue(p.mealPortions.none { it.name in listOf("剁手", "到手", "剃手", "麻油") })
+    }
+
+    @Test
+    fun obviousMeatGlyphVariantsRepairAcrossCommonMeatsOnlyInFoodContext() {
+        val cases = mapOf(
+            "示例羊内烩面店" to "示例羊肉烩面店",
+            "猪内炒饭示例馆" to "猪肉炒饭示例馆",
+            "鸡内米线示例店" to "鸡肉米线示例店",
+            "鸭肉粉示例店" to "鸭肉粉示例店",
+            "牛肉拉面示例馆" to "牛肉拉面示例馆",
+            "示例文具内胆店" to "示例文具内胆店"
+        )
+        for ((raw, expected) in cases) {
+            val p = AutoBookDeliveryEta.parseOrder(
+                listOf("今天18:56预计送达", raw, "进店 >", "番茄鸡蛋炒面", "到手¥19.80", "商品总价", "¥31.00", "打包费", "¥1.00"),
+                beijingNow(18, 50), AutoBookDeliveryEta.JD_PKG
+            )!!
+            assertEquals("店名字形不应明显误读: $raw", expected, p.shop)
+        }
+    }
+
+    @Test
+    fun manualTestReportShowsCurrentTrustedShopDishPortionsWithoutRawOcrAndIgnoresOwnTestPill() {
+        val lines = listOf("备餐", "骑手配送中", "收餐", "预计11:24送达", "1笔返利", "联系骑手", "联系商家", "申请退款",
+            "骑手正在送货", "距你", "316m", "|", "3分钟", "示例汤粉店（测试店）", "【招牌双拼】示例汤粉（猪肉丸｜卤蛋）",
+            "拼单价", "¥10.5", "默认+河粉+猪肉丸+卤蛋", "x", "1", "实付", "¥10.5")
+        val report = AutoBookMealProbe.inspect(listOf("识别测试 · 外卖点我") + lines, "com.sankuai.meituan.takeoutnew", beijingNow(11, 15), "无障碍树")
+        assertTrue(report.recognized)
+        assertEquals("示例汤粉店（测试店）", report.shop)
+        assertEquals("【招牌双拼】示例汤粉（猪肉丸｜卤蛋）", report.dish)
+        assertTrue("美团旧版式未提取结构化份量时不臆造", report.portions.isEmpty())
+        val text = report.text()
+        assertTrue(text.contains("识别测试（不记账）"))
+        assertTrue(text.contains("店铺：示例汤粉店（测试店）"))
+        assertTrue(text.contains("菜品：【招牌双拼】示例汤粉（猪肉丸｜卤蛋）"))
+        assertFalse("没有结构化份量时不显示份量行", text.contains("份量："))
+        assertFalse("只展示结构化字段，不回传完整OCR/金额行", text.contains("实付"))
+        assertFalse("不得把测试胶囊自身当菜品或店铺", text.contains("识别测试 · 外卖点我"))
+
+        // 京东自绘页：测试胶囊显示解析出的份量、数量与规格，不只给一个菜名。
+        val jd = listOf("外卖", "示例粥铺·小笼包", "进店 >", "示例街道小吃第1名", "五香茶叶蛋", "到手¥3.00", "¥3.00", "30克（60克）", "数量×2", "前腿肉鲜肉小笼包（6个）", "到手¥8.00", "¥8.00", "200克", "数量×1", "商品总价", "¥11.00", "打包费", "¥1.00")
+        val jdReport = AutoBookMealProbe.inspect(jd, AutoBookDeliveryEta.JD_PKG, beijingNow(19, 20), "离线OCR")
+        assertTrue(jdReport.recognized)
+        assertEquals("示例粥铺·小笼包", jdReport.shop)
+        assertEquals("五香茶叶蛋、前腿肉小笼包", jdReport.dish)
+        assertEquals(2, jdReport.portions.size)
+        assertTrue(jdReport.portions.any { it.contains("五香茶叶蛋") && it.contains("×2") && it.contains("30克") })
+        assertTrue(jdReport.text().contains("份量：五香茶叶蛋×2（30克（60克））；前腿肉小笼包×1（6个 / 200克）"))
+    }
+
+    @Test
+    fun manualTestReportRejectsNonOrderAndDoesNotEchoAnythingLedgerLike() {
+        val report = AutoBookMealProbe.inspect(listOf("微信支付", "应付总额", "去使用"), "com.tencent.mm", beijingNow(12, 0), "离线OCR")
+        assertFalse(report.recognized)
+        assertEquals(3, report.rawLineCount)
+        assertTrue(report.text().contains("未识别到店铺/菜品"))
+        assertTrue(report.text().contains("不记账"))
+        assertFalse(report.text().contains("应付总额"))
+    }
 }
 

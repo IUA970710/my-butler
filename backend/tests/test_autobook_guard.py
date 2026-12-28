@@ -496,6 +496,135 @@ def test_self_drawn_page_ocr_fallback_is_on_device_and_memory_only():
 
 
 
+
+def test_duplicate_receipt_ocr_reorder_is_deduped_and_delivery_detail_requires_manual_trust():
+    """真机美团午餐同单被记三次：OCR重排使有序hash不同，default60秒窗又被短时重访越过。
+
+    根治要求：证据展示保序但去重键/同页签名用顺序无关多重集合；同源/同向/同额/同账户且带高熵回执ref相同，
+    30分钟内即使促销节点抖动也拦截；不同ref真实复购、无ref普通同额超时窗仍放行。错误菜名文案由共享质量闸门拒绝，
+    历史只清merchant展示字段；菜品明细只允许点击后的短时一次性请求写入，自动读屏不再动财务明细。
+    """
+    rules = _s(AB / "AutoBookRules.kt")
+    store = _s(AB / "AutoBookStore.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    eta = _s(AB / "AutoBookDeliveryEta.kt")
+    capture = _s(AB / "AutoBookMealCapture.kt")
+    quality = _s(AB / "AutoBookMerchantQuality.kt")
+    screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    persist = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookPersistenceTest.kt")
+    eta_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
+    rules_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookRulesTest.kt")
+    assert 'fun canonicalEvidenceOf(evidence: String)' in rules
+    assert 'distinct().sorted().joinToString' in rules
+    assert 'private val RECEIPT_REFERENCE_RX' in rules and '[0-9a-f]{24,}' in rules
+    assert 'val raw = listOf(packageName, kind.name, String.format(Locale.US, "%.2f", amount), from, to, evidence)' not in rules
+    assert 'from, to, canonicalEvidenceOf(evidence)' in rules
+    assert 'canonicalEvidenceOf(AutoBookRules.evidenceOf(lines)).hashCode().toString()' in svc
+    assert 'SAME_RECEIPT_REF_HOLD_MS = 30 * 60_000L' in store
+    assert 'AutoBookRules.canonicalEvidenceOf(old.evidence) == proof' in store
+    assert 'AutoBookRules.receiptReferences(old.evidence).any { it in receiptRefs }' in store
+    assert 'now - old.ts <= SAME_RECEIPT_REF_HOLD_MS' in store
+    assert 'old.fromAccount == txn.fromAccount && old.toAccount == txn.toAccount' in store
+    assert 'AutoBookRules.canonicalEvidenceOf(txn.evidence).hashCode().toString()' in store
+    for name in ('ocrTokenReorderAndSameHighEntropyReceiptRefNeverCommitTwice', 'sameAmountWithoutStableReceiptReferenceStillAllowedAfterConfiguredWindow'):
+        assert name in persist
+    for name in ('orderOnlyOcrDriftKeepsSamePaymentDedupKeyButDifferentReceiptRefDoesNot',):
+        assert name in rules_test
+    # 共享文本质量：同一词表同时管规则摘要、美团和京东；只清洗展示备注，不动钱。
+    assert 'object AutoBookMerchantQuality' in quality and 'fun isPlausibleDishName(' in quality and 'fun cleanStoredMerchant(' in quality
+    for bad in ('"应付"', '"总额"', '"已计入"', '"查看详情"', '"收录"', '"人份"', '"微微辣"', '"剁手"', '"剃手"', '"到手"'):
+        assert bad in quality
+    assert 'NAVIGATION_BUTTON_RX = Regex' in quality and '^去.{0,3}用$' in quality
+    # 滑位后价格标签到手→剁手形变先归一，不可变成菜名；店名肉→内形变跨常见肉类在餐饮语境确定性修复。
+    assert 'private fun normalizeJdPriceLabel(raw: String)' in eta and 'raw.replace("剁手", "到手").replace("剃手", "到手")' in eta
+    assert 'val region = (start until stop).map { tidy(normalizeJdPriceLabel(tail[it])) }' in eta
+    assert 'var s = tidy(normalizeJdPriceLabel(raw))' in eta
+    assert 'val meatContext = Regex' in eta and 'm.value.first() + "肉"' in eta and '牛羊肉' not in eta
+    assert '[牛羊猪鸡鸭鹅][肉内]+' in eta
+    assert 'if (!AutoBookMerchantQuality.isPlausibleDishName(v)) continue' in rules
+    assert 'AutoBookMerchantQuality.isUiOrFeeNoise(merchant)' in eta
+    assert eta.count('AutoBookMerchantQuality.isPlausibleDishName') >= 3
+    assert 'AutoBookMerchantQuality.cleanStoredMerchant(raw)' in store
+    assert 'AutoBookMerchantQuality.cleanStoredMerchant(shop)' in store
+    assert 'AutoBookMerchantQuality.isPlausibleDishName(dish)' in store
+    assert 'sib.packageName == t.packageName' in store and 'AutoBookRules.canonicalEvidenceOf(sib.evidence) == proof' in store
+    clean_block = store[store.find('val cleaned = txns.map'):store.find('val fixed = cleaned.map')]
+    assert 't.copy(merchant = AutoBookMerchantQuality.cleanStoredMerchant(raw))' in clean_block
+    assert 'amount' not in clean_block and 'deltas' not in clean_block and 'evidence' not in clean_block and 'dedupKey' not in clean_block
+    # 手动请求是一次性、进程内、两分钟过期；服务收尾/中断清除；按钮唯一入口需服务已连接且系统启用。
+    assert 'const val WINDOW_MS = 120_000L' in capture and '@Synchronized fun arm(' in capture and '@Synchronized fun finish(' in capture
+    assert 'armedUntilMs > 0L && now <= armedUntilMs -> MealCaptureState.ARMED' in capture and 'armedUntilMs = 0L' in capture
+    assert 'AutoBookMealCapture.clear()' in svc and 'activeScreenshotService ?: return false' in svc
+    assert '识别菜品明细' in screen and '仅识别这一次，2分钟内有效。' in screen and '已准备：请切到美团/京东外卖的菜品明细页' in screen
+    for name in ('feeLabelsPlatformPromptsAndModifierStringsNeverBecomeDishes', 'jdOrderPageFeeAndNavigationLinesAreNeverAcceptedAsDishes', 'manualMealCaptureIsOneShotAndExpiresWithoutArmingItself', 'jdPriceLabelReadAs剁手NeverBecomesDishWhenLayoutShiftsBelowDish', 'jdPriceLabelMisreadRemainsSafeWhenDishLineComesAfterPrice', 'obviousMeatGlyphVariantsRepairAcrossCommonMeatsOnlyInFoodContext'):
+        assert name in eta_test
+    for name in ('legacyDirtyDishTextIsCleanedOnLoadWithoutTouchingMoneyOrProof', 'retainedRealPaymentRecoversOnlyValidShopFromSameProofAndRevokedGarbageIsCleaned', 'manualDetailOverwriteNeedsExplicitClickRejectsJunkAndNeverChangesMoneyOrProof'):
+        assert name in persist
+
+
+def test_builtin_meal_test_island_is_default_off_memory_only_and_never_writes_ledger():
+    """用户要求内置手动测试开关：滑位点一次只展示当前解析的店铺/菜品/份量，方便回报错例。
+
+    默认关；只有用户显式开启且当前是支持的外卖页才出现独立胶囊。点击走manual离线OCR，
+    不吞同帧/不吃生产节流，也不修改生产节流/同帧hash/失败退避；测试路径绝不落账、回滚、
+    回填、写营养/ETA/截图/OCR，结果只保存在当前悬浮层内存。关闭/离页/销毁立即清除。
+    """
+    store = _s(AB / "AutoBookStore.kt")
+    screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    probe = _s(AB / "AutoBookMealProbe.kt")
+    overlay = _s(AB / "AutoBookMealTestIsland.kt")
+    ocr = _s(AB / "AutoBookOcr.kt")
+    persist = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookPersistenceTest.kt")
+    eta_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
+    assert 'KEY_MEAL_TEST_MODE = "meal_detail_test_mode"' in store
+    assert 'getBoolean(KEY_MEAL_TEST_MODE, false)' in store and 'fun setMealTestMode(' in store
+    assert 'mealTestOn = AutoBookStore.mealTestMode(ctx)' in screen
+    assert 'AutoBookStore.setMealTestMode(ctx, it)' in screen and 'AutoBookService.refreshMealTestOverlay()' in screen
+    assert '明细识别测试模式（手动测试胶囊，默认关）' in screen and '识别测试 · 点我' in screen
+    assert 'fun inspect(' in probe and 'AutoBookDeliveryEta.parseOrder(' in probe
+    probe_code = probe[probe.find('object AutoBookMealProbe'):]
+    for forbidden in ('AutoBookStore', 'AssetStore', 'HealthStore', 'HealthHooks', 'AutoBookOcr', 'takeScreenshot', 'java.io.', 'java.net.', 'URL(', 'Socket('):
+        assert forbidden not in probe_code, f"纯测试报告不得接触落账/IO/OCR入口: {forbidden}"
+    assert 'if (eta == null) return MealTestReport(false' in probe_code
+    # 用户开启测试模式且处于支持外卖页才显示，独立于正式灵动岛；关闭或离页清空且不残留点击态。
+    assert 'private var mealTestIsland: AutoBookMealTestIsland? = null' in svc
+    assert 'val testOn = AutoBookStore.mealTestMode(this) && isEnabled(this)' in svc
+    assert 'val target = testOn && pkg != null && pkg != packageName && AutoBookDeliveryEta.supports(pkg)' in svc
+    assert 'etaIsland?.hide()' in svc and 'island.show(p)' in svc and 'mealTestIsland?.hide()' in svc
+    assert svc.count('mealTestIsland?.hide()') >= 3
+    assert 'if (!AutoBookStore.etaIslandEnabled(this) || AutoBookStore.mealTestMode(this)) return' in svc
+    assert 'AutoBookStore.etaIslandEnabled(this) && !AutoBookStore.mealTestMode(this)' in svc
+    assert 'fun refreshMealTestOverlay() { activeScreenshotService?.syncMealTestOverlay() }' in svc
+    # 点击路径逐字隔离：不调用任何财务/营养/ETA/既有明细写入，回调只产内存报告。
+    click_block = svc[svc.find('/** 用户点击测试胶囊'):svc.find('/** 观察外卖订单页')]
+    assert click_block and 'finishMealTest(AutoBookMealProbe.inspect(lines, pkg, source = "离线OCR").text(), pkg, gen)' in click_block
+    assert 'AutoBookMealProbe.inspect(lines, pkg, source = "无障碍树").text(), pkg, gen' in click_block
+    assert 'excludeRects = rects, fast = false, manual = true' in click_block
+    assert '@Volatile private var mealTestGeneration = 0L' in svc
+    assert 'if (gen != mealTestGeneration || mealTestOverlayPkg != pkg) return' in click_block
+    assert 'if (pkg != null && (gen != mealTestGeneration || mealTestOverlayPkg != pkg)) return' in click_block
+    for forbidden in ('AutoBookStore.commit', 'commitOcrPayment', 'handleResolved', 'attachMerchant', 'attachOrderDetail', 'saveEta', 'setEtaIslandEnabled', 'HealthHooks', 'HealthStore', 'AssetStore', 'setMealDetail', 'setMealPortions', '撤销', 'takeScreenshot'):
+        assert forbidden not in click_block, f"测试胶囊点击路径不得落账或写库: {forbidden}"
+    # 独立悬浮层只含UI字段，无存储/网络/文件/截图入口；结果只在内存TextView。
+    assert 'TYPE_ACCESSIBILITY_OVERLAY' in overlay and 'FLAG_NOT_FOCUSABLE' in overlay and 'FLAG_NOT_TOUCH_MODAL' in overlay
+    assert 'fun showMessage(text: String)' in overlay and 'result?.text = text' in overlay
+    for forbidden in ('AutoBookStore', 'AssetStore', 'HealthStore', 'SharedPreferences', 'java.io.', 'java.net.', 'URL(', 'Socket(', 'takeScreenshot', 'AutoBookOcr'):
+        assert forbidden not in overlay, f"测试悬浮层不得落盘/联网/绕路: {forbidden}"
+    # OCR唯一兜底模块内新增仅manual点击分支：生产在active忙时仍丢弃、仍按原gap/同帧hash跳过。
+    assert 'manual: Boolean = false' in ocr and 'val manual: Boolean' in ocr
+    assert 'if (!manual) {' in ocr and 'onError("OCR忙"); return' in ocr
+    assert 'if (!manual && now - lastShotAt < gap)' in ocr and 'if (!manual) lastShotAt = now' in ocr
+    assert 'if (!req.manual && hash == lastHash && key == lastKey) return@execute' in ocr
+    assert 'if (!req.manual) {\n                                lastHash = hash' in ocr
+    assert 'if (!req.manual) failStreak = minOf(failStreak + 1, 3)' in ocr
+    assert 'if (err == "OCR忙" && attempt < 6)' in svc and 'captureHandler.postDelayed({ requestMealTestOcr(pkg, wid, rects, attempt + 1, gen) }, 250)' in svc
+    # 持久化默认关且不动账本/余额/ETA；测试文档断言覆盖正常份量与拒绝非订单页。
+    assert 'mealTestModeDefaultsOffPersistsLocallyAndNeverTouchesLedgerAssetsOrEta' in persist
+    assert 'manualTestReportShowsCurrentTrustedShopDishPortionsWithoutRawOcrAndIgnoresOwnTestPill' in eta_test
+    assert 'manualTestReportRejectsNonOrderAndDoesNotEchoAnythingLedgerLike' in eta_test
+
+
 def test_wechat_payment_success_ocr_currency_loss_still_reaches_account_supplement():
     """2026-12-28 微信医保缴费漏记：真机OCR同形态（合成脱敏）「。支付成功 | 示例市税务局 | 368.40 | 返回商家」。
 
@@ -623,10 +752,12 @@ def test_expense_stats_color_categories_without_colored_text():
     # 分类名与明细金额仍用中性文字色，颜色不单独传意
     assert 'Text(cat, color = t.Txt' in screen
     assert 'Text("${t.money(v)} (${String.format(Locale.CHINA, "%.1f%%", pct)})",\n                            color = t.Txt' in screen
-    # 明细默认折叠，点击展开；菜品独立首行完整显示，不被长店名挤掉
-    assert 'var expandedCats by remember' in screen and '"收起明细 ▴"' in screen and '"展开明细（${catItems.size} 笔）▾"' in screen
+    # 新版契约：默认不铺开 OCR 明细；餐饮只提供显式手动识别按钮，完整列表点击才展开全部（不再截前4笔）。
+    assert 'var expandedCats by remember' in screen and '识别菜品明细' in screen and '展开全部（${catItems.size} 笔）▾' in screen and '"收起明细 ▴"' in screen
+    assert 'catItems.forEach { item ->' in screen and 'catItems.take(4)' not in screen and '另有 ${catItems.size - 4} 笔' not in screen
+    assert 'AutoBookService.armManualMealDetail()' in screen and 'AutoBookMealCapture.state(' in screen
     assert 'item.merchant.split(" · ", limit = 2)' in screen
-    assert 'Text(if (dish.isNotBlank()) dish else shop, color = t.Txt' in screen
+    assert '商户/菜品待识别' in screen and 'val unknown = shop.isBlank() && dish.isBlank()' in screen
 
 
 def test_pinduoduo_real_package_in_rules_and_ocr_whitelist():
@@ -642,9 +773,15 @@ def test_merchant_backfill_requires_fresh_same_screen_evidence():
     svc = _s(AB / "AutoBookService.kt")
     store = _s(AB / "AutoBookStore.kt")
     rules = _s(AB / "AutoBookRules.kt")
-    assert 'attachMerchantToRecentTxn(this, pkg, eta.shop, eta.dish, now)' in svc
-    assert 'now - target.ts > 120_000L' in store
-    assert 'isOcrNoiseMerchant(target.merchant)' in store
+    # 自动读屏不再直接改流水明细；只有用户点击后的ARMED状态才允许 manual=true 回填，收尾/中断清一次请求。
+    assert 'attachMerchantToRecentTxn(this, pkg, eta.shop, eta.dish, now)' not in svc
+    assert 'AutoBookMealCapture.isArmed(now) && eta.shop.isNotBlank() && eta.dish.isNotBlank()' in svc
+    assert 'attachMerchantToRecentTxn(this, pkg, eta.shop, eta.dish, now, manual = true)' in svc
+    assert 'AutoBookMealCapture.finish(now)' in svc and 'AutoBookMealCapture.clear()' in svc
+    assert 'fun armManualMealDetail(' in svc and 'val svc = activeScreenshotService ?: return false' in svc and 'if (!isEnabled(svc)) return false' in svc
+    assert 'now - target.ts > hold' in store and 'MANUAL_MERCHANT_LOOKBACK_MS = 30 * 60_000L' in store
+    assert 'AutoBookDeliveryEta.isOcrNoiseMerchant(merged)' in store and 'cleanShop == cleanDish' in store
+    assert 'if (!manual && (target.merchant.contains(" · ") && !polluted))' in store
     assert '"万抽"' in rules and '"抽¥"' in rules
     eta = _s(AB / "AutoBookDeliveryEta.kt")
     assert 'val jdFood = hit != null || joined.contains("打包费")' in eta
@@ -700,7 +837,12 @@ def test_no_ocr_bypass_path_anywhere_in_autobook():
                 assert name == ("AutoBookService.kt" if token == "AutoBookOcr.request(" else "AutoBookOcr.kt"), \
                     f"{name} 出现绕过无障碍树的 OCR/截图旁路: {token}"
     svc = files["AutoBookService.kt"]
-    assert svc.count("AutoBookOcr.request(") == 1
+    # 第二处是用户显式点击的测试胶囊；仅它传 manual=true，自动/支付OCR仍保持原生产入口与默认manual=false。
+    assert svc.count("AutoBookOcr.request(") == 2
+    prod = svc[svc.find("private fun requestOcrFallback("):svc.find("private fun requestMealTestOcr(")]
+    manual = svc[svc.find("private fun requestMealTestOcr("):svc.find("private fun finishMealTest(")]
+    assert "AutoBookOcr.request(" in prod and "manual = true" not in prod
+    assert "AutoBookOcr.request(" in manual and "manual = true" in manual
     assert svc.index("val captureLines = capture.lines") < svc.index("captureLines.size < 3")
 
 
@@ -868,7 +1010,7 @@ def test_meituan_order_anchor_and_recommendation_cards_never_pollute_eta_or_merc
     assert 'parsePaidItems(' in eta and 'isPaidItemName(' in eta, '菜品须按已付价格成对提取，¥0 赠品/规格/月售不算菜品'
     assert 'PROMO_NOISE' in eta and 'fun isPollutedEta(' in eta
     assert 'saved.etaAtMs != partial.etaAtMs' in eta, '预计送达时刻变化视为新订单，不继承上一单店名菜品'
-    assert 'AutoBookDeliveryEta.isOcrNoiseMerchant(merged)' in store and 'dish.trim() == shop.trim()' in store
+    assert 'AutoBookDeliveryEta.isOcrNoiseMerchant(merged)' in store and 'cleanShop == cleanDish' in store
     assert 'isPollutedEta(savedEta)' in svc and 'isPollutedEta(eta)' in svc, '启动恢复与观察入口都要拒绝/清除污染 ETA'
     test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
     assert 'meituanBareShopNameAfterGoodsHeadingAndPaidDishesOnly' in test
@@ -885,7 +1027,7 @@ def test_jd_ocr_badge_artifact_and_bracketed_dish_never_pollute_final_fields():
     assert 'fun normalizeJdDish(' in eta and 'normalizeJdDish(raw)' in eta
     assert 'JD_SHOP_BADGE_NOISE_PREFIX' in eta and '[aAeE]' in eta and '外到' in eta, "外卖角标 OCR 的单字母(e/a/A)或外到噪声前缀须清洗，不能只处理旧版 e"
     assert "replace('｜', '|')" in eta and "trim('|', ' ', '\\u3000')" in eta, "去掉同行外卖标签后残留的竖线/空格须清洗，不能因此拒掉整间店"
-    assert 'fun repairJdOcrMeatGlyphs(' in eta and "牛[肉内]+" in eta and "replace('內', '内')" in eta, "暗色订单页肉/内字形混淆及重复字须归一为牛肉，不能污染最终店名菜品"
+    assert 'fun repairJdOcrMeatGlyphs(' in eta and "[牛羊猪鸡鸭鹅][肉内]+" in eta and "replace('內', '内')" in eta and 'm.value.first() + "肉"' in eta, "暗色订单页肉/内字形混淆及重复字须归一到所有常见肉类，不能污染最终店名菜品"
     assert 'repairJdOcrMeatGlyphs(s)' in eta and 'repairJdOcrMeatGlyphs(tidy(s))' in eta, "店名与菜品清洗出口都要经过字形修复"
     assert '汤面分离' in eta and '汤粉分离' in eta and 'endsWith("份")' in eta, "汤面分离等包装选项和大小份规格不得进入菜品"
     assert 'closing > 0' in eta and 's.substring(0, closing)' in eta, "带括注菜品须先取核心菜名，不信任其后的规格文案"

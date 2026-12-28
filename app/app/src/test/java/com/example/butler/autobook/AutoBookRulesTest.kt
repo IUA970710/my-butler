@@ -1016,6 +1016,31 @@ class AutoBookRulesTest {
         assertEquals("生活缴费", tx.category)
     }
 
+
+    @Test
+    fun orderOnlyOcrDriftKeepsSamePaymentDedupKeyButDifferentReceiptRefDoesNot() {
+        val myAccounts = accounts + AccountRef("美团月付", -100.0, "信用账户（负债）")
+        val ref = "0123456789abcdef0123456789abcdef"
+        val a = listOf(
+            "支付成功", "交易成功", "¥28.80", "已计入【美团月付】账单，点击查看详情", "支付优惠", "-¥0.01", "支付方式", ref,
+            "美团月付", "今日下单奖励", "领取", "完成"
+        )
+        val reordered = listOf(
+            "支付成功", "交易成功", "¥28.80", "已计入【美团月付】账单，点击查看详情", "-¥0.01", "支付优惠", "支付方式", ref,
+            "美团月付", "今日下单奖励", "完成", "领取"
+        )
+        val r1 = AutoBookRules.analyze(a, "com.sankuai.meituan.takeoutnew", myAccounts, now = 1000L)!!
+        val r2 = AutoBookRules.analyze(reordered, "com.sankuai.meituan.takeoutnew", myAccounts, now = 2000L)!!
+        assertTrue(r1.ok && r2.ok)
+        assertNotEquals("证据展示保留原顺序便于审计", r1.txn!!.evidence, r2.txn!!.evidence)
+        assertEquals("同一支付凭证的OCR节点顺序漂移不得改变去重键", r1.txn!!.dedupKey, r2.txn!!.dedupKey)
+        // 另一笔同额同账户真实付款的回执引用不同，必须生成不同去重键，不能被当作上一单。
+        val fresh = AutoBookRules.analyze(a.map { if (it == ref) "fedcba9876543210fedcba9876543210" else it },
+            "com.sankuai.meituan.takeoutnew", myAccounts, now = 3000L)!!
+        assertTrue(fresh.ok)
+        assertNotEquals(r1.txn!!.dedupKey, fresh.txn!!.dedupKey)
+    }
+
     @Test
     fun bareResultAmountOnlyTrustedOnUniqueResultPage() {
         // 非结果页裸数字不提升为金额。

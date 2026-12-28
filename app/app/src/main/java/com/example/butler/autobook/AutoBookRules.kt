@@ -178,9 +178,19 @@ object AutoBookRules {
         "退款收入" to listOf("退款", "退货", "收款", "工资", "报销", "到账")
     )
 
-    /** 页面文本指纹（与流水 evidence 同源，供「同一结果页防重复落账」使用）。 */
+    /** 页面文本指纹（与流水 evidence 同源，供「同一结果页防重复落账」使用）；保留原始顺序供审计。 */
     fun evidenceOf(lines: List<String>): String =
         lines.map { normalize(it) }.filter { it.isNotEmpty() }.distinct().joinToString(" | ").take(600)
+
+    /** 防重比较用顺序无关的多重集合：同一帧仅 OCR 节点返回顺序不同，不得视为另一笔支付。 */
+    fun canonicalEvidenceOf(evidence: String): String =
+        evidence.split(" | ").map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted().joinToString(" | ")
+
+    /** 支付凭证页上的高熵十六进制引用（如交易/会话锚点）；仅用于本机同单防重，不落日志、不上传。 */
+    private val RECEIPT_REFERENCE_RX = Regex("""(?i)(?<![0-9a-f])[0-9a-f]{24,}(?![0-9a-f])""")
+
+    fun receiptReferences(evidence: String): Set<String> =
+        RECEIPT_REFERENCE_RX.findAll(evidence).map { it.value.lowercase(Locale.ROOT) }.toSet()
 
     fun profileFor(packageName: String): AppProfile? =
         DEFAULT_PROFILES.firstOrNull { it.packageName == packageName }
@@ -574,6 +584,7 @@ object AutoBookRules {
             val v = m.groupValues[1].trim().trim('"', '「', '」', '，', ',', '、').take(40)
             if (v.isBlank() || v.all { it.isDigit() }) continue
             if (DISH_NOISE.any { v.contains(it, true) }) continue
+            if (!AutoBookMerchantQuality.isPlausibleDishName(v)) continue
             if (v !in out) out.add(v)
             if (out.size >= 2) break
         }
@@ -607,7 +618,7 @@ object AutoBookRules {
         packageName: String, kind: TxKind, amount: Double,
         from: String, to: String, evidence: String
     ): String {
-        val raw = listOf(packageName, kind.name, String.format(Locale.US, "%.2f", amount), from, to, evidence)
+        val raw = listOf(packageName, kind.name, String.format(Locale.US, "%.2f", amount), from, to, canonicalEvidenceOf(evidence))
             .joinToString("\u0002")
         val md = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
         return md.take(16).joinToString("") { "%02x".format(it) }

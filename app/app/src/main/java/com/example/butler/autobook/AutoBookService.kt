@@ -75,6 +75,11 @@ class AutoBookService : AccessibilityService() {
     }
     private var overlay: AutoBookOverlay? = null
     private var etaIsland: AutoBookEtaIsland? = null
+    // 测试模式独立悬浮胶囊：默认关，只展示当前帧纯解析结果，绝不写账本/营养/既有明细。
+    private var mealTestIsland: AutoBookMealTestIsland? = null
+    private var mealTestOverlayPkg: String? = null
+    @Volatile private var mealTestBusy = false
+    @Volatile private var mealTestGeneration = 0L
     // 双击主动关闭后，抑制同一订单页读屏把胶囊重新弹出来；新订单自动解除。
     @Volatile private var dismissedEtaKey: String? = null
     @Volatile private var pendingKey: String = ""
@@ -165,6 +170,15 @@ class AutoBookService : AccessibilityService() {
         /** 手势投送模块只读桥接：不参与无障碍事件流，仅提供系统截图入口与前台包名。 */
         @Volatile var activeScreenshotService: AutoBookService? = null
         @Volatile var foregroundPackage: String? = null
+        /** 设置页「识别菜品明细」唯一入口：仅已连接且启用的服务可接受一次性请求；不读后台 App。 */
+        fun armManualMealDetail(now: Long = System.currentTimeMillis()): Boolean {
+            val svc = activeScreenshotService ?: return false
+            if (!isEnabled(svc)) return false
+            AutoBookMealCapture.arm(now)
+            return true
+        }
+        /** 设置页测试开关即时生效；真正显示仍由服务核对当前前台是否为支持的外卖订单页。 */
+        fun refreshMealTestOverlay() { activeScreenshotService?.syncMealTestOverlay() }
         private fun etaKey(eta: DeliveryEta): String = "${eta.etaAtMs}|${eta.shop}"
 
         fun isEnabled(ctx: android.content.Context): Boolean {
@@ -195,7 +209,7 @@ class AutoBookService : AccessibilityService() {
         }
         // 服务重启/开机后恢复仍在有效期内的送达胶囊，不依赖美团前台。
         val savedEta = AutoBookStore.loadEta(this)
-        if (AutoBookStore.etaIslandEnabled(this) && savedEta != null &&
+        if (AutoBookStore.etaIslandEnabled(this) && !AutoBookStore.mealTestMode(this) && savedEta != null &&
             AutoBookDeliveryEta.isVisible(savedEta) && !AutoBookDeliveryEta.isPollutedEta(savedEta)) {
             etaIsland?.show(savedEta)
         } else if (savedEta != null) {
@@ -214,7 +228,13 @@ class AutoBookService : AccessibilityService() {
         overlay = null
         etaIsland?.hide()
         etaIsland = null
+        mealTestGeneration++
+        mealTestIsland?.hide()
+        mealTestIsland = null
+        mealTestOverlayPkg = null
+        mealTestBusy = false
         AutoBookStore.setServiceConnected(this, false)
+        AutoBookMealCapture.clear()
         worker.shutdownNow()
         guard.shutdownNow()
         ipcPool.shutdownNow()
@@ -223,7 +243,12 @@ class AutoBookService : AccessibilityService() {
 
     override fun onInterrupt() {
         overlay?.dismiss()
+        mealTestGeneration++
+        mealTestIsland?.hide()
+        mealTestOverlayPkg = null
+        mealTestBusy = false
         AutoBookStore.setServiceConnected(this, false)
+        AutoBookMealCapture.clear()
     }
 
     /**
@@ -355,6 +380,7 @@ class AutoBookService : AccessibilityService() {
             }
         }
         if (pkg.isBlank() || pkg == packageName || !enabled || pkg !in cfg.packages) {
+            syncMealTestOverlay(pkg)
             if (fastPaySpentPkg.isNotBlank() && pkg != fastPaySpentPkg) fastPaySpentPkg = ""
             if (fastPayUntilMs > 0L && !isFastPay(pkg)) disarmFastPay("前台已离开加速页")
             lastPollPkg = pkg
@@ -368,6 +394,7 @@ class AutoBookService : AccessibilityService() {
         lastPollPkg = pkg
         lastPollWindowId = wid
         lastPollAt = now
+        syncMealTestOverlay(pkg)
         trace("前台轮询", "$pkg w=$wid changed=$changed")
         val probe = WindowProbe(pkg, wid, 0, cfg.minConfidence, root)
         handleCapture(pickRicherRoot(pkg, root, root), probe, pkg)
@@ -385,6 +412,7 @@ class AutoBookService : AccessibilityService() {
             !AutoBookWindowGate.isNoisePackage(pkg)) {
             foregroundPackage = pkg
         }
+        syncMealTestOverlay()
         val enabled = AutoBookStore.isEnabled(this)
         val cfg = AutoBookStore.config(this)
         // 入口留轨迹：即使总开关关 / 不在白名单 / 噪声包，也能一眼看出系统是否真的派发了事件。
@@ -566,7 +594,7 @@ class AutoBookService : AccessibilityService() {
             if (lines.any { it.contains("待发货") || it.contains("订单详情") || it.contains("查看订单") }) {
                 trace("订单页树", lines.take(16).joinToString(" | ").take(120))
             }
-            val signature = AutoBookRules.evidenceOf(lines).hashCode().toString()
+            val signature = AutoBookRules.canonicalEvidenceOf(AutoBookRules.evidenceOf(lines)).hashCode().toString()
             // 防重复落账按「是否仍停在同一结果页」判定，不按金额/当日一刀切：
             // 同一支付页长时间停留，签名不变就不再重复解析；离开页面后清空记忆，
             // 一天点两次同金额外卖仍会各自真实记账。
@@ -728,6 +756,99 @@ class AutoBookService : AccessibilityService() {
         return true
     }
 
+
+    /** 测试模式独立胶囊只在当前确实位于支持的外卖订单页时显示；正式灵动岛暂让其位，数据不动。 */
+    private fun syncMealTestOverlay(pkgOverride: String? = null) {
+        val pkg = pkgOverride ?: foregroundPackage
+        val testOn = AutoBookStore.mealTestMode(this) && isEnabled(this)
+        val target = testOn && pkg != null && pkg != packageName && AutoBookDeliveryEta.supports(pkg)
+        if (target) {
+            val p = pkg!!
+            if (mealTestOverlayPkg != p) {
+                mealTestGeneration++
+                val island = mealTestIsland ?: AutoBookMealTestIsland(this) { requestMealTestCapture() }.also { mealTestIsland = it }
+                etaIsland?.hide()
+                island.show(p)
+                mealTestOverlayPkg = p
+                mealTestBusy = false
+            }
+        } else if (mealTestOverlayPkg != null) {
+            mealTestGeneration++
+            mealTestIsland?.hide()
+            mealTestOverlayPkg = null
+            mealTestBusy = false
+        }
+    }
+
+    /** 用户点击测试胶囊：对当前外卖页做一次只读解析并展示，绝不进入commit/回填/营养钩子。 */
+    private fun requestMealTestCapture() {
+        if (!AutoBookStore.mealTestMode(this) || !isEnabled(this)) {
+            finishMealTest("测试模式已关闭或无障碍未连接")
+            return
+        }
+        val pkg = foregroundPackage
+        if (pkg.isNullOrBlank() || pkg == packageName || !AutoBookDeliveryEta.supports(pkg)) {
+            finishMealTest("请切到美团/京东外卖订单明细页再点（不会记账）")
+            return
+        }
+        if (mealTestBusy) return
+        mealTestBusy = true
+        val gen = mealTestGeneration
+        mealTestIsland?.setBusy()
+        runIpcGuarded(IPC_TIMEOUT_MS, task = { captureMealTest(pkg, gen) }, onFailure = {
+            finishMealTest("读取超时，请停在当前页再点一次（未记账）", pkg, gen)
+        })
+    }
+
+    private fun captureMealTest(pkg: String, gen: Long) {
+        if (gen != mealTestGeneration || mealTestOverlayPkg != pkg) return
+        if (foregroundPackage != pkg) { finishMealTest("前台已切换，请回到订单页再点（未记账）", pkg, gen); return }
+        if (Build.VERSION.SDK_INT >= 33) clearCache()
+        val capture = pickRicherRoot(pkg, null)
+        val lines = capture.lines.map { it.text }
+        val wid = try { capture.root?.windowId ?: -1 } catch (_: Exception) { -1 }
+        if (AutoBookOcr.isSupported(pkg) && (lines.size < 3 || AutoBookOrderDetail.needsOcr(lines))) {
+            requestMealTestOcr(pkg, wid, capture.imageRects, 0, gen)
+        } else {
+            worker.execute {
+                if (gen != mealTestGeneration || mealTestOverlayPkg != pkg) return@execute
+                if (foregroundPackage != pkg) { finishMealTest("前台已切换，请回到订单页再点（未记账）", pkg, gen); return@execute }
+                finishMealTest(AutoBookMealProbe.inspect(lines, pkg, source = "无障碍树").text(), pkg, gen)
+            }
+        }
+    }
+
+    private fun requestMealTestOcr(pkg: String, wid: Int, rects: List<AutoBookOcrPost.Rect>, attempt: Int, gen: Long) {
+        if (gen != mealTestGeneration || mealTestOverlayPkg != pkg) return
+        if (!AutoBookStore.mealTestMode(this) || foregroundPackage != pkg) {
+            finishMealTest("已离开测试页或关闭测试模式（未记账）", pkg, gen)
+            return
+        }
+        AutoBookOcr.request(this, pkg, wid, onResult = { lines ->
+            worker.execute {
+                if (gen != mealTestGeneration || mealTestOverlayPkg != pkg) return@execute
+                if (foregroundPackage != pkg || !AutoBookStore.mealTestMode(this)) {
+                    finishMealTest("前台已切换，测试结果已丢弃（未记账）", pkg, gen)
+                } else {
+                    finishMealTest(AutoBookMealProbe.inspect(lines, pkg, source = "离线OCR").text(), pkg, gen)
+                }
+            }
+        }, onError = { err ->
+            if (err == "OCR忙" && attempt < 6) {
+                try { captureHandler.postDelayed({ requestMealTestOcr(pkg, wid, rects, attempt + 1, gen) }, 250) } catch (_: Exception) { finishMealTest("识别忙，请再点一次（未记账）", pkg, gen) }
+            } else {
+                finishMealTest("识别未完成：$err（未记账）", pkg, gen)
+            }
+        }, isForeground = { gen == mealTestGeneration && foregroundPackage == pkg && AutoBookStore.mealTestMode(this) }, excludeRects = rects, fast = false, manual = true)
+    }
+
+    /** 代次校验：离页/切包/关闭/重建后迟到的旧OCR或超时回调不得覆盖新测试态或清掉新请求的忙碌标记。 */
+    private fun finishMealTest(text: String, pkg: String? = null, gen: Long? = null) {
+        if (pkg != null && (gen != mealTestGeneration || mealTestOverlayPkg != pkg)) return
+        mealTestBusy = false
+        mealTestIsland?.showMessage(text)
+    }
+
     /** 观察外卖订单页：记录预计送达时间到本机并常驻胶囊，同时把店名/菜品回填到最近一笔消费流水。 */
     private fun observeDeliveryEta(pkg: String, lines: List<String>) {
         if (!AutoBookDeliveryEta.supports(pkg)) return
@@ -745,9 +866,14 @@ class AutoBookService : AccessibilityService() {
         }
         if (eta.shop.isNotBlank() || eta.dish.isNotBlank()) {
             if (eta.etaAtMs > 0L) HealthHooks.onMealDetected(eta.shop, eta.dish, eta.etaAtMs, pkg, eta.mealPortions)
-            // 合并后的同单有效 ETA 可纠正此前被 OCR 噪声污染的 merchant；
-            // 2 分钟窗口 + 非噪声已回填拒绝保证不会反复污染历史流水。
-            AutoBookStore.attachMerchantToRecentTxn(this, pkg, eta.shop, eta.dish, now)
+            // 用户明确点「识别菜品明细」后，才允许用本屏校验通过的店名/菜品更新最近一笔外卖流水；
+            // 自动轮询只更新送达时间胶囊/营养钩子，绝不把支付成功页或未就绪详情页的 OCR 文案写进财务明细。
+            if (AutoBookMealCapture.isArmed(now) && eta.shop.isNotBlank() && eta.dish.isNotBlank() &&
+                AutoBookStore.attachMerchantToRecentTxn(this, pkg, eta.shop, eta.dish, now, manual = true)) {
+                AutoBookMealCapture.finish(now)
+                trace("手动菜品明细已更新", "$pkg ${eta.shop} · ${eta.dish}".take(100))
+                hint("菜品明细已更新：${eta.dish.take(24)}")
+            }
             // 营养份量独立存 butler_health_v1，仅关联刚支付的交易 ID；绝不改财务流水或展示菜名。
             if (eta.shop.isNotBlank() && eta.mealPortions.isNotEmpty()) {
                 HealthStore.recordDetectedMeal(
@@ -763,7 +889,7 @@ class AutoBookService : AccessibilityService() {
         val key = etaKey(eta)
         if (dismissedEtaKey == key) return
         dismissedEtaKey = null
-        if (!AutoBookStore.etaIslandEnabled(this)) return
+        if (!AutoBookStore.etaIslandEnabled(this) || AutoBookStore.mealTestMode(this)) return
         val prev = AutoBookStore.loadEta(this)
         val changed = prev == null || prev.etaAtMs != eta.etaAtMs || prev.shop != eta.shop ||
             prev.dish != eta.dish || prev.riderInfo != eta.riderInfo || now - prev.capturedAtMs > 60_000L

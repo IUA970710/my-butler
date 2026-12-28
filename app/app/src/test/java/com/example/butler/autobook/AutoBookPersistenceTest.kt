@@ -6,6 +6,7 @@ import com.example.butler.data.AssetStore
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -19,12 +20,15 @@ class AutoBookPersistenceTest {
     private lateinit var ctx: Context
     private val account = "微信钱包"
 
-    private fun txn(id: String, amount: Double, dedup: String) = AutoTxn(
-        id = id, ts = System.currentTimeMillis(), packageName = "com.tencent.mm",
+    private fun txn(
+        id: String, amount: Double, dedup: String,
+        evidence: String = "evidence-$id", ts: Long = System.currentTimeMillis()
+    ) = AutoTxn(
+        id = id, ts = ts, packageName = "com.tencent.mm",
         appName = "微信", screen = "支付成功", kind = TxKind.EXPENSE, amount = amount,
         merchant = "测试商户", category = "餐饮外卖", fromAccount = account, toAccount = "",
         deltas = listOf(BalanceDelta(account, -amount)), confidence = 90,
-        dedupKey = dedup, evidence = "evidence-$id"
+        dedupKey = dedup, evidence = evidence
     )
 
     private fun reset() {
@@ -78,4 +82,124 @@ class AutoBookPersistenceTest {
         assertEquals(1, AutoBookStore.loadTxns(ctx).size)
         assertFalse(p.contains("pending_atomic_items_v1"))
     }
+
+    @Test fun ocrTokenReorderAndSameHighEntropyReceiptRefNeverCommitTwice() {
+        // 真机同单11分钟三连的脱敏模型：优惠/奖励节点顺序漂移，但支付凭证中的长十六进制引用相同。
+        val ref = "0123456789abcdef0123456789abcdef"
+        val evidenceA = "支付成功 | 交易成功 | ¥28.80 | 已计入【美团月付】账单，点击查看详情 | 支付优惠 | -¥0.01 | 支付方式 | $ref | 美团月付 | 今日下单奖励 | 领取 | 完成"
+        val evidenceB = "支付成功 | 交易成功 | ¥28.80 | 已计入【美团月付】账单，点击查看详情 | -¥0.01 | 支付优惠 | 支付方式 | $ref | 美团月付 | 今日下单奖励 | 完成 | 领取"
+        val now = System.currentTimeMillis()
+        val first = txn("lunch", 28.80, "legacy-order-sensitive-a", evidenceA, now - 240_000L)
+        assertTrue(AutoBookStore.commit(ctx, first).committed)
+        // 沿用旧版有序证据算出的另一个 dedupKey；超过用户配置60秒、不同OCR顺序，仍必须认作同一凭证。
+        val retry = txn("retry", 28.80, "legacy-order-sensitive-b", evidenceB, now - 10_000L)
+        val blocked = AutoBookStore.commit(ctx, retry)
+        assertFalse("同单OCR顺序漂移后再次扣款", blocked.committed)
+        assertEquals("证据去重命中", blocked.reason)
+        assertEquals(71.20, AssetStore.load(ctx).single().amount, 0.001)
+        assertEquals(1, AutoBookStore.loadTxns(ctx).size)
+        // 新真实订单即使同额同账户，只要支付凭证引用不同且已离开旧时间窗，仍允许各记一笔。
+        val fresh = txn("dinner", 28.80, "fresh-ref", evidenceA.replace(ref, "fedcba9876543210fedcba9876543210"), now - 120_000L)
+        val freshResult = AutoBookStore.commit(ctx, fresh)
+        assertTrue("真实复购不得被误杀: ${freshResult.reason}", freshResult.committed)
+        assertEquals(42.40, AssetStore.load(ctx).single().amount, 0.001)
+        assertEquals(2, AutoBookStore.loadTxns(ctx).size)
+    }
+
+    @Test fun sameAmountWithoutStableReceiptReferenceStillAllowedAfterConfiguredWindow() {
+        val now = System.currentTimeMillis()
+        val proof = "支付成功 | ¥12.00 | 付款方式：零钱"
+        val first = txn("old-order", 12.0, "different-a", proof, now - 180_000L)
+        assertTrue(AutoBookStore.commit(ctx, first).committed)
+        val second = txn("new-order", 12.0, "different-b", proof, now - 10_000L)
+        // 没有可证明同单的高熵引用时，不把普通同额页面永久封锁；仍走配置时间窗和规范化证据去重。
+        val again = AutoBookStore.commit(ctx, second)
+        assertTrue("reason=${again.reason}", again.committed)
+        assertEquals(76.0, AssetStore.load(ctx).single().amount, 0.001)
+        // 但同一凭证在同窗内即使去重键不同也不能再扣。
+        val dup = txn("dup", 12.0, "different-c", proof, now - 5_000L)
+        assertEquals("证据去重命中", AutoBookStore.commit(ctx, dup).reason)
+        assertEquals(76.0, AssetStore.load(ctx).single().amount, 0.001)
+    }
+
+    @Test fun legacyDirtyDishTextIsCleanedOnLoadWithoutTouchingMoneyOrProof() {
+        val now = System.currentTimeMillis()
+        val evidence = "支付成功 | ¥28.80 | 示例面馆"
+        val c = AutoBookStore.commit(ctx, txn("latest", 28.80, "legacy-key-original", evidence, now - 120_000L)
+            .copy(merchant = "示例面馆 · 应付总额"))
+        assertTrue(c.reason, c.committed)
+        val loaded = AutoBookStore.loadTxns(ctx).single()
+        assertEquals("示例面馆", loaded.merchant)
+        assertEquals(28.80, loaded.amount, 0.001)
+        assertEquals(account, loaded.fromAccount)
+        assertEquals(evidence, loaded.evidence)
+        assertEquals("legacy-key-original", loaded.dedupKey)
+        assertEquals(71.20, AssetStore.load(ctx).single().amount, 0.001)
+        // 二次读取幂等，不重复清洗/扣款。
+        assertEquals(loaded, AutoBookStore.loadTxns(ctx).single())
+        assertEquals(71.20, AssetStore.load(ctx).single().amount, 0.001)
+    }
+
+    @Test fun retainedRealPaymentRecoversOnlyValidShopFromSameProofAndRevokedGarbageIsCleaned() {
+        val now = System.currentTimeMillis()
+        val proof = "支付成功 | 示例支付凭证 | ¥10.00 | 示例汤包"
+        val foodPkg = "com.sankuai.meituan.takeoutnew"
+        // 先落一笔带垃圾菜品的旧解读供撤销留痕；同凭证另一帧只认到平台提示，作为保留的真实付款。
+        val sibling = txn("revoked-duplicate", 10.0, "legacy-ordered-a", proof, now - 240_000L)
+            .copy(packageName = foodPkg, appName = "美团外卖", merchant = "示例汤包 · 收录6年")
+        assertTrue(AutoBookStore.commit(ctx, sibling).committed)
+        assertTrue(AutoBookStore.revoke(ctx, sibling.id))
+        assertEquals(100.0, AssetStore.load(ctx).single().amount, 0.001)
+        val retained = txn("real-lunch", 10.0, "legacy-ordered-b", proof, now - 120_000L)
+            .copy(packageName = foodPkg, appName = "美团外卖", merchant = "已计入【美团月付】账单，点击查看详情")
+        val kept = AutoBookStore.commit(ctx, retained)
+        assertTrue(kept.reason, kept.committed)
+        assertEquals(90.0, AssetStore.load(ctx).single().amount, 0.001)
+        val loaded = AutoBookStore.loadTxns(ctx)
+        val real = loaded.single { it.id == "real-lunch" }
+        assertEquals("示例汤包", real.merchant)
+        assertEquals("餐饮外卖", real.category)
+        assertEquals(10.0, real.amount, 0.001)
+        assertEquals("legacy-ordered-b", real.dedupKey)
+        assertEquals(proof, real.evidence)
+        assertEquals("示例汤包", loaded.single { it.id == "revoked-duplicate" }.merchant)
+        assertEquals(90.0, AssetStore.load(ctx).single().amount, 0.001)
+    }
+
+    @Test fun manualDetailOverwriteNeedsExplicitClickRejectsJunkAndNeverChangesMoneyOrProof() {
+        val now = System.currentTimeMillis()
+        val evidence = "支付成功 | ¥28.80 | 示例外卖"
+        val original = txn("meal", 28.80, "proof-key", evidence).copy(merchant = "示例面馆 · 旧菜品")
+        assertTrue(AutoBookStore.commit(ctx, original).committed)
+        assertFalse("自动轮询不得越过用户已有有效明细", AutoBookStore.attachMerchantToRecentTxn(ctx, "com.tencent.mm", "示例面馆", "番茄鸡蛋炒面", now + 1_000L, manual = false))
+        assertEquals("示例面馆 · 旧菜品", AutoBookStore.loadTxns(ctx).single().merchant)
+        assertFalse("费用标签仍必须被质量闸门拒绝", AutoBookStore.attachMerchantToRecentTxn(ctx, "com.tencent.mm", "示例面馆", "应付总额", now + 1_000L, manual = true))
+        assertEquals("示例面馆 · 旧菜品", AutoBookStore.loadTxns(ctx).single().merchant)
+        assertFalse("超30分钟旧单不得被手滑覆盖", AutoBookStore.attachMerchantToRecentTxn(ctx, "com.tencent.mm", "示例面馆", "番茄鸡蛋炒面", now + 31 * 60_000L, manual = true))
+        assertTrue("用户点击后可信明细允许纠正", AutoBookStore.attachMerchantToRecentTxn(ctx, "com.tencent.mm", "示例面馆", "番茄鸡蛋炒面", now + 2_000L, manual = true))
+        val updated = AutoBookStore.loadTxns(ctx).single()
+        assertEquals("示例面馆 · 番茄鸡蛋炒面", updated.merchant)
+        assertEquals(28.80, updated.amount, 0.001)
+        assertEquals(account, updated.fromAccount)
+        assertEquals("proof-key", updated.dedupKey)
+        assertEquals(evidence, updated.evidence)
+        assertEquals(71.20, AssetStore.load(ctx).single().amount, 0.001)
+    }
+
+    @Test fun mealTestModeDefaultsOffPersistsLocallyAndNeverTouchesLedgerAssetsOrEta() {
+        assertFalse("测试模式默认关闭，普通用户不会看到测试胶囊", AutoBookStore.mealTestMode(ctx))
+        val txn = txn("real", 12.30, "receipt-manual-test")
+        assertTrue(AutoBookStore.commit(ctx, txn).committed)
+        val before = AutoBookStore.loadTxns(ctx)
+        val balance = AssetStore.load(ctx).single().amount
+        AutoBookStore.setMealTestMode(ctx, true)
+        assertTrue(AutoBookStore.mealTestMode(ctx))
+        assertEquals(before, AutoBookStore.loadTxns(ctx))
+        assertEquals(balance, AssetStore.load(ctx).single().amount, 0.001)
+        assertNull(AutoBookStore.loadEta(ctx))
+        AutoBookStore.setMealTestMode(ctx, false)
+        assertFalse(AutoBookStore.mealTestMode(ctx))
+        assertEquals(before, AutoBookStore.loadTxns(ctx))
+    }
 }
+

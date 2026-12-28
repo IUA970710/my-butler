@@ -92,6 +92,35 @@ def test_timer_rows_are_thread_safe_and_measure_real_overlap(monkeypatch):
     assert wall < sum(x[1] for x in timer.rows) * 0.85, "线程安全计时不得把并行时间相加"
 
 
+def test_timer_retry_contract_does_not_rerun_success_and_still_retries_failure(monkeypatch):
+    """A362真实发布抓到的回归：加rows线程锁时不得改变Timer.run原有提前返回/失败退避语义。"""
+    calls = []
+    outcomes = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd[0])
+        return SimpleNamespace(returncode=outcomes.pop(0))
+
+    monkeypatch.setattr(r.subprocess, "run", fake_run)
+    timer = r.Timer()
+    outcomes.extend([0])
+    assert timer.run("first-success", ["stage"], retries=1, backoff=0.02) == 0
+    assert calls == ["stage"], "成功必须立刻返回，不能因重试参数/线程锁再跑第二次"
+    assert len(timer.rows) == 1
+    calls.clear()
+    outcomes.extend([1, 0])
+    t0 = time.perf_counter()
+    assert timer.run("fail-then-ok", ["retry-stage"], retries=2, backoff=0.035) == 0
+    dt = time.perf_counter() - t0
+    assert calls == ["retry-stage", "retry-stage"], "只有非零退出才允许下一轮"
+    assert dt >= 0.03
+    assert [label for label, _ in timer.rows] == ["first-success", "fail-then-ok", "fail-then-ok"]
+    calls.clear()
+    outcomes.extend([7, 8, 9])
+    assert timer.run("always-fail", ["bad-stage"], retries=2, backoff=0.01) == 9
+    assert len(calls) == 3, "用尽既有重试次数后返回最后rc，不能少跑或无限重试"
+
+
 def test_success_uploads_parallel_and_verify_overlaps_push_without_skipping_gates(tmp_path, monkeypatch):
     root, mpath, original, apk, sha, timer, events = _publish_fixture(tmp_path, monkeypatch)
     t0 = time.perf_counter()

@@ -82,8 +82,8 @@ class Timer:
                 e.update(env)
             rc = subprocess.run([str(x) for x in cmd], cwd=str(cwd or ROOT), env=e).returncode
             dt = time.time() - t
-        with self._rows_lock:
-            self.rows.append((label, dt))
+            with self._rows_lock:
+                self.rows.append((label, dt))
             print("[local-release] %s %s 耗时 %.1fs" % (label, "OK" if rc == 0 else "FAIL", dt),
                   flush=True)
             if rc == 0:

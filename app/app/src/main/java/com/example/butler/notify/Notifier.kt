@@ -26,11 +26,13 @@ object Notifier {
     const val EXTRA_BODY = "notice_body"
     const val EXTRA_CREATED_AT = "notice_created_at"
     const val EXTRA_TARGET = "notice_target"   // 目标报告标签：weather/etf/flight
+    // A366：非报告类通用提醒（本地医保/房租等）的落地标识，只开全屏只读详情，不映射报告。
+    const val TARGET_NOTICE = "__notice_detail__"
 
     /**
      * 标题 → 报告标签的唯一映射（单一真源）。
      * PollWorker 真实通知、测试弹窗、首页通知卡三处共用，避免映射散落导致入口漏传 target。
-     * 未知标题返回空串 → APP 只弹"知道了"，不跳报告（兜底）。
+     * 未知标题返回空串 = 不是报告提醒；show() 会归一为 TARGET_NOTICE 打开通用详情页。
      */
     fun targetForTitle(title: String): String = when {
         title.contains("返程机票") -> "flight_return"   // A77：返程票优先匹配，避免被下面"机票"截走
@@ -154,7 +156,7 @@ object Notifier {
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_BODY, body)
             putExtra(EXTRA_CREATED_AT, createdAt)
-            putExtra(EXTRA_TARGET, target)
+            putExtra(EXTRA_TARGET, target.ifBlank { TARGET_NOTICE })
         }
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0

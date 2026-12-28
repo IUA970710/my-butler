@@ -55,6 +55,7 @@ import com.example.butler.ui.CloudTaskEditScreen
 import com.example.butler.ui.FinanceScreen
 import com.example.butler.ui.GoldScreen
 import com.example.butler.ui.HomeScreen
+import com.example.butler.ui.NoticeDetailScreen
 import com.example.butler.ui.PushGuideDialog
 import com.example.butler.ui.ResultsScreen
 import com.example.butler.ui.TaskEditScreen
@@ -62,7 +63,6 @@ import com.example.butler.ui.UpdateScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
 class MainActivity : ComponentActivity() {
     // 首启引导链（权限+精确闹钟）走完标记；Compose 弹窗等它，避免多框叠加。
     private val startupFlowDone = mutableStateOf(false)
@@ -84,8 +84,9 @@ class MainActivity : ComponentActivity() {
         val body = intent.getStringExtra(Notifier.EXTRA_BODY).orEmpty()
         // A316：历史残留通知栏的噪音（回执/窗口复核/巡检/测试串）点进来不弹详情框
         if ((title.isBlank() && body.isBlank()) || NoticeFilter.shouldHide(title, body)) return null
+        // A366：升级前已发出的通用通知PendingIntent没有target，点开也归一成只读详情，不再吞掉。
         return IncomingNotice(title, body, intent.getStringExtra(Notifier.EXTRA_CREATED_AT).orEmpty(),
-            intent.getStringExtra(Notifier.EXTRA_TARGET).orEmpty())
+            intent.getStringExtra(Notifier.EXTRA_TARGET).orEmpty().ifBlank { Notifier.TARGET_NOTICE })
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -240,7 +241,7 @@ class MainActivity : ComponentActivity() {
         // A324：通知点进仅 target 非空直跳报告页；无 target 一律消费清空，不弹任何详情窗。
         LaunchedEffect(incomingNotice.value) {
             incomingNotice.value?.let { d ->
-                if (d.target.isNotBlank()) {
+                if (d.target.isNotBlank() && d.target != Notifier.TARGET_NOTICE) {
                     // A79：返程通知跳到「机票监控」同一页（index 2），不再有独立第 4 页。
                     // 该页按任务启用状态自动显示去程/返程报告。
                     // reportKey 用于下面强制重拉：返程通知必须重拉 flight_return.html，
@@ -273,12 +274,11 @@ class MainActivity : ComponentActivity() {
                         }
                         if (fresh.isNotBlank()) reports = reports + (reportKey to fresh)
                     }
-                } else {
+                } else if (d.target.isBlank()) {
                     incomingNotice.value = null   // A324：无 target 一律消费，不弹详情窗
                 }
             }
         }
-
         // 启动即加载（不等进结果页）：本地缓存秒开、后台刷新，首页统计从冷启动就有值，杜绝"卡 0"。
         LaunchedEffect(Unit) {
             val gen = sync.gen
@@ -290,7 +290,6 @@ class MainActivity : ComponentActivity() {
             // 保活引导不再一上来就弹：等系统引导链走完、且没有通知详情 occupied 时，
             // 由下面的串行 LaunchedEffect 决定，避免"权限框 + 设置页 + 引导框"叠加。
         }
-
         // A34：回前台重算本地部分（剔旧 local-* 再并最新，云端内存态不动），修通知弹了列表不刷新。
         LaunchedEffect(resumeSignal.value) {
             if (resumeSignal.value == 0) return@LaunchedEffect
@@ -365,6 +364,7 @@ class MainActivity : ComponentActivity() {
         }
         Box(Modifier.fillMaxSize()) {
         when {
+            incomingNotice.value?.target == Notifier.TARGET_NOTICE -> incomingNotice.value?.let { d -> NoticeDetailScreen(d, onBack = { incomingNotice.value = null }) }
             showGold -> GoldScreen(onBack = { showGold = false }); showLocalConfig -> com.example.butler.ui.LocalConfigScreen({ showLocalConfig = false })
             showFinance -> FinanceScreen(onBack = { showFinance = false }, hoistedWebPool = reportWebHost.pool, hoistedFirstFrame = reportWebHost.financeFirstFrame)
             // A331：覆盖层排在 categoryRoute 前，否则大类页点新建/编辑/更新「没反应」；关闭后回原分类页。
@@ -558,7 +558,7 @@ class MainActivity : ComponentActivity() {
                 loading = loading,
                 latestNotice = latestNotice,
                 onOpenNotice = { n ->
-                    val target = Notifier.targetForNotice(n.task_id, n.title)
+                    val target = Notifier.targetForNotice(n.task_id, n.title).ifBlank { Notifier.TARGET_NOTICE }
                     if (target.isNotBlank()) {
                         incomingNotice.value = IncomingNotice(n.title, n.body, n.created_at, target = target)
                     }

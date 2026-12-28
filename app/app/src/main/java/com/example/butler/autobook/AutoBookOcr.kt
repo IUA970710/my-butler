@@ -36,9 +36,10 @@ object AutoBookOcr {
         "com.tencent.mm", "com.xunmeng.pinduoduo", "com.larus.nova"
     )
 
-    // 支付结果态近实时：树<3行时 OCR 兜底间隔压到 300ms（原 2000ms 会把结果渲染后的首帧再拖 2s）；
+    // 普通页面保持原已验证 2000ms 节拍；仅支付加速态把树<3行 OCR 兜底压到 300ms，
     // 连续失败有界退避，且仍受 active 忙 / 前台一致性 / 同帧静默跳过 / TIMEOUT_MS 保护。
-    private const val MIN_GAP_MS = 300L
+    private const val MIN_GAP_MS = 2000L
+    private const val FAST_MIN_GAP_MS = 300L
     private const val MAX_BACKOFF_MS = 1_000L
     private const val TIMEOUT_MS = 2600L
     private const val RETRY_GAP_MS = 500L
@@ -73,7 +74,8 @@ object AutoBookOcr {
         onResult: (List<String>) -> Unit,
         onError: (String) -> Unit = {},
         isForeground: () -> Boolean = { true },
-        excludeRects: List<AutoBookOcrPost.Rect> = emptyList()
+        excludeRects: List<AutoBookOcrPost.Rect> = emptyList(),
+        fast: Boolean = false
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isSupported(pkg)) {
             skipLog(service, "OCR跳过", "$pkg 不支持")
@@ -91,7 +93,9 @@ object AutoBookOcr {
                 return
             }
             val now = SystemClock.elapsedRealtime()
-            val gap = if (failStreak > 0) minOf(MAX_BACKOFF_MS, MIN_GAP_MS shl minOf(failStreak, 2)) else MIN_GAP_MS
+            val baseGap = if (fast) FAST_MIN_GAP_MS else MIN_GAP_MS
+            val cap = if (fast) MAX_BACKOFF_MS else MAX_BACKOFF_MS * 2L
+            val gap = if (failStreak > 0) minOf(cap, baseGap shl minOf(failStreak, 2)) else baseGap
             if (now - lastShotAt < gap) {
                 skipLog(service, "OCR跳过", "$pkg 限频")
                 return

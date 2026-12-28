@@ -89,6 +89,7 @@ class AutoBookService : AccessibilityService() {
     // 支付结果态近实时加速窗：仅在白名单支付页且尚未落账时增量启用，落账/离页/20s 即停。
     @Volatile private var fastPayPkg = ""
     @Volatile private var fastPayUntilMs = 0L
+    @Volatile private var fastPaySpentPkg = ""
 
     private fun hint(msg: String) {
         if (!AutoBookStore.toastEnabled(this)) return
@@ -136,6 +137,27 @@ class AutoBookService : AccessibilityService() {
         // 加速子循环只增量调度，不修改上面既有轮询常量；结果态可见后 ≤120ms 捕获。
         private const val FAST_PAY_POLL_MS = 120L
         private const val FAST_PAY_WINDOW_MS = 20_000L
+        // 可验证的支付流程阶段信号（收银台/付款方式/结果态），排除聊天、商品详情、普通点餐等非支付上下文。
+        private val PAY_CONTEXT_TOKENS = listOf(
+            "收银台", "确认支付", "立即支付", "待支付", "未支付", "待付款", "付款方式", "支付方式",
+            "支付密码", "使用密码", "支付渠道说明", "选择支付方式", "信贷分期付款", "付款码",
+            "应付金额", "实付金额", "订单支付", "支付金额", "支付成功", "交易成功", "付款成功",
+            "支付完成", "已支付", "订单已支付", "订单支付成功"
+        )
+
+        fun isPaymentContext(lines: List<String>): Boolean =
+            lines.any { line -> PAY_CONTEXT_TOKENS.any { token -> line.contains(token, true) } }
+
+        /** 纯决策供行为测试：仅支付上下文且本轮预算未耗尽、未在加速窗内时允许 arm，绝不续期。 */
+        fun shouldArmFastPay(
+            pkg: String, lines: List<String>, now: Long,
+            fastUntilMs: Long, currentPkg: String, spentPkg: String
+        ): Boolean {
+            if (!AutoBookOcr.isSupported(pkg)) return false
+            if (now < fastUntilMs && currentPkg == pkg) return false
+            if (spentPkg == pkg) return false
+            return isPaymentContext(lines)
+        }
         private const val WECHAT_PENDING_MS = 180_000L
         private const val IPC_TIMEOUT_MS = 1_500L
         private const val STALE_CAPTURE_MS = 10_000L
@@ -227,24 +249,24 @@ class AutoBookService : AccessibilityService() {
     private fun isFastPay(pkg: String, now: Long = System.currentTimeMillis()): Boolean =
         fastPayUntilMs > now && fastPayPkg == pkg
 
-    /** 进入白名单支付页且尚未落账时开启有界加速；仍走完整树优先 + 规则 + 去重链路。 */
-    private fun armFastPay(pkg: String) {
-        if (!AutoBookOcr.isSupported(pkg)) return
+    /** 仅支付上下文首次进入时开启固定 20s 加速，绝不续期；仍走完整树优先 + 规则 + 去重链路。 */
+    private fun armFastPay(pkg: String, lines: List<String>) {
         val now = System.currentTimeMillis()
-        val starting = now >= fastPayUntilMs || fastPayPkg != pkg
+        if (!shouldArmFastPay(pkg, lines, now, fastPayUntilMs, fastPayPkg, fastPaySpentPkg)) return
         fastPayPkg = pkg
         fastPayUntilMs = now + FAST_PAY_WINDOW_MS
-        if (starting) {
-            trace("支付态加速开始", pkg)
-            captureHandler.removeCallbacks(fastPayTick)
-            try { captureHandler.postDelayed(fastPayTick, FAST_PAY_POLL_MS) } catch (_: Exception) { }
-        }
+        fastPaySpentPkg = pkg
+        trace("支付态加速开始", pkg)
+        captureHandler.removeCallbacks(fastPayTick)
+        try { captureHandler.postDelayed(fastPayTick, FAST_PAY_POLL_MS) } catch (_: Exception) { }
     }
 
     private fun disarmFastPay(reason: String) {
         if (fastPayUntilMs == 0L) return
         fastPayUntilMs = 0L
         fastPayPkg = ""
+        // 只有真正落账才释放本轮预算，让下一单可重新加速；超时/离页仍保留预算标记，防止同页被普通轮询重启。
+        if (reason == "已落账") fastPaySpentPkg = ""
         captureHandler.removeCallbacks(fastPayTick)
         trace("支付态加速结束", reason)
     }
@@ -333,6 +355,7 @@ class AutoBookService : AccessibilityService() {
             }
         }
         if (pkg.isBlank() || pkg == packageName || !enabled || pkg !in cfg.packages) {
+            if (fastPaySpentPkg.isNotBlank() && pkg != fastPaySpentPkg) fastPaySpentPkg = ""
             if (fastPayUntilMs > 0L && !isFastPay(pkg)) disarmFastPay("前台已离开加速页")
             lastPollPkg = pkg
             lastPollWindowId = -1
@@ -536,9 +559,9 @@ class AutoBookService : AccessibilityService() {
                 return@execute
             }
             val lines = captureLines.map { it.text }
-            // 白名单支付页尚未落账时开启有界 120ms 加速子循环；仍走树优先 + AutoBookRules + 去重，
-            // 真正落账由 commitNow 立即停止加速，绝不因加速放宽安全门槛或常驻高频扫描。
-            if (AutoBookOcr.isSupported(probe.pkg) && lines.isNotEmpty()) armFastPay(probe.pkg)
+            // 仅真实支付上下文首次进入时开启固定 20s 加速；普通聊天/商品/点餐不 arm，
+            // 加速窗内不续期，真正落账由 commitNow 立即停止并释放预算。
+            armFastPay(probe.pkg, lines)
             // 订单详情页顶部有效区诊断（不上传，仅本机轨迹）：用于通用阶段2回填取证。
             if (lines.any { it.contains("待发货") || it.contains("订单详情") || it.contains("查看订单") }) {
                 trace("订单页树", lines.take(16).joinToString(" | ").take(120))
@@ -647,7 +670,7 @@ class AutoBookService : AccessibilityService() {
             }
         }, onError = { err ->
             trace("OCR未完成", "$pkg $err")
-        }, isForeground = { foregroundPkg() == pkg })
+        }, isForeground = { foregroundPkg() == pkg }, fast = isFastPay(pkg))
     }
 
     /** OCR 读到的支付结果页走同一套规则与账户过滤，失败则静默交回外卖 ETA 观察。 */

@@ -316,6 +316,21 @@ def _gitee_env() -> dict | None:
     return {"GITEE_TOKEN": tok} if tok else None
 
 
+def check_publish_credentials(dry: bool) -> None:
+    """A359：非 dry-run 在跑门禁/完整构建之前先确认两处发布凭据存在。
+
+    2026-12-28 A358 实证：便携 Git 未入 PATH 导致 Gitee 凭据取不到，旧流程仍先跑完全部门禁并
+    构建85.7s，最后才在 publish_and_deliver 报 GITEE_TOKEN 为空。这里只做快速、只读的存在性检查；
+    publish_and_deliver 的原校验完整保留作第二层防线，不改变 dry-run 与真实发布门禁。
+    """
+    if dry:
+        return
+    if not github_token():
+        raise RuntimeError("GitHub 发布令牌为空：请配置环境变量或本机凭据库 github.com（绝不写入 APK/仓库）")
+    if not gitee_token():
+        raise RuntimeError("GITEE_TOKEN 为空：环境变量及本机凭据库 gitee.com 均无令牌（绝不写入 APK/仓库）")
+
+
 def publish_and_deliver(timer: Timer, apk: Path, notes: str, dry: bool, files: list[str]) -> int:
     vc, vn = read_version()
 
@@ -408,6 +423,7 @@ def main(argv=None) -> int:
 
     timer = Timer()
     try:
+        check_publish_credentials(a.dry_run)
         run_gates(timer, a.dry_run)
         apk = build_apk(timer)
         return publish_and_deliver(timer, apk, notes, a.dry_run, a.files)

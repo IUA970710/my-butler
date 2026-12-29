@@ -80,11 +80,14 @@ object AutoBookOcr {
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isSupported(pkg)) {
             skipLog(service, "OCR跳过", "$pkg 不支持")
+            // 未进入请求也必须给明确终态：手动按钮/测试胶囊依赖回调复位，不能永久停在忙碌态。
+            onError("当前系统或页面不支持OCR")
             return
         }
         // 全屏截图可能抓到桌面/其他 App：只有前台仍属于目标包时才允许 OCR。
         if (!isForeground()) {
             skipLog(service, "OCR前台不一致", pkg)
+            onError("已离开目标页面")
             return
         }
         val req = Request(pkg, windowId, onResult, onError, isForeground, excludeRects, manual)
@@ -150,6 +153,8 @@ object AutoBookOcr {
         // 截图/识别期间用户切到桌面：丢弃整帧，绝不让桌面图标进入记账或菜品。
         if (!req.isForeground()) {
             bmp?.recycle()
+            // 截图/超时期间离页：释放占位后同样通知调用方终态，避免只处理onResult/onError的手动通路卡在识别中。
+            req.onError("识别期间已离开目标页面")
             return
         }
         if (bmp == null) {

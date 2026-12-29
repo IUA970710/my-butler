@@ -362,14 +362,145 @@ def test_delivery_eta_island_persistent_and_shop_dish_backfill():
     assert "cornerRadii" in island and "progressFill" in island and "cardDetails" in island
     # 无按钮关闭：横向轻滑主动关闭 + 单击展开/收起，关闭后抑制同订单读屏复活
     assert "attachGesture(" in island and "dismissCurrent()" in island
-    assert "MotionEvent.ACTION_MOVE" in island and "view.translationX" in island
+    assert "MotionEvent.ACTION_MOVE" in island and "dragTarget.translationX" in island
     svc = _s(AB / "AutoBookService.kt")
-    assert "etaIsland = AutoBookEtaIsland(this)" in svc and "observeDeliveryEta(" in svc
+    assert "etaIsland = AutoBookEtaIsland(" in svc and "onRecognize = { requestIslandMealRecognition() }" in svc
+    assert "observeDeliveryEta(" in svc
     assert "dismissedEtaKey" in svc and "private fun etaKey(eta: DeliveryEta)" in svc
     store = _s(AB / "AutoBookStore.kt")
     assert "KEY_ETA" in store and "attachMerchantToRecentTxn" in store
     screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
     assert "送达时间灵动岛（顶部常驻）" in screen
+
+
+def test_formal_island_scan_button_is_manual_only_trusted_and_never_touches_money():
+    """正式灵动岛：自动ETA只画进度；金色按钮仅触发当前屏手动识别，可信才回填，不写金额余额，不猜不假绿。"""
+    island = _s(AB / "AutoBookEtaIsland.kt")
+    ui = _s(AB / "AutoBookIslandMealUi.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    probe = _s(AB / "AutoBookMealProbe.kt")
+    own_filter = _s(AB / "AutoBookOwnUiFilter.kt")
+    quality = _s(AB / "AutoBookMerchantQuality.kt")
+    ocr = _s(AB / "AutoBookOcr.kt")
+    screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    assert "pillB" not in island and "eta.shop.take" not in island, "收起态右区旧店名/截断文案必须彻底移除"
+    render = island[island.find("private fun render(eta"):island.find("@SuppressLint(\"ClickableViewAccessibility\")", island.find("private fun render(eta"))]
+    assert render and "eta.shop" not in render and "eta.dish" not in render, "正常渲染绝不读取自动ETA店菜"
+    assert "mealUi.detailsText" in render and "mealUi.status" in render and "renderButton()" in render
+    assert "button.text = mealUi.buttonLabel" in island, "渲染段通过同一个状态机刷新按钮文案"
+    assert "card?.visibility = if (mealUi.detailsExpanded)" in render
+    assert 'roundBg("#FFE7C44A", 12)' in island and 'text("识别明细", 12, "#FF211A06", true)' in island
+    assert 'setCompoundDrawablesWithIntrinsicBounds(ScanGlyphDrawable()' in island and "private inner class ScanGlyphDrawable : Drawable()" in island
+    assert 'setOnClickListener {' in island and 'if (!mealUi.isBusy) onRecognize()' in island
+    assert "attachGesture(tb, dragTarget = pill, tapButton = true)" in island and "attachGesture(pill)" in island, "按钮独立消费点击，横滑仍拖动整个胶囊关闭"
+    assert "v.performClick()" in island and "dragTarget.translationX = dx * 0.55f" in island
+    assert "mealUi.toggleDetails()" in island and "dismissCurrent()" in island
+    assert "fun beginRecognition(): String?" in island and "fun showRecognitionSuccess(" in island and "fun showRecognitionFailure(" in island
+    assert "main.postDelayed(reset, 1_800L)" in island and "mealUi.failureExpired(key, next.buttonLabel)" in island
+    assert "val next = mealUi.recognitionSucceeded(key, shop, dish, updated) ?: return@post" in island
+    assert "val next = mealUi.recognitionFailed(key, label) ?: return@post" in island
+
+    # 纯JVM状态机边界：未点击/空结果/旧代次不能推进；失败保留旧成功值；无流水不得写成已更新。
+    assert "enum class IslandScanButtonState { READY, BUSY, FAILED }" in ui
+    assert 'IslandScanButtonState.BUSY -> "识别中…"' in ui and 'const val EMPTY_DETAILS_HINT = "点上方「识别明细」查看店铺与菜品"' in ui
+    assert 'status = if (updated) "已识别，明细已更新" else "已识别，本次未更新流水"' in ui, "无更新不得推断成不存在流水，统一诚实说明本次未更新"
+    assert "if (buttonState != IslandScanButtonState.BUSY || key != orderKey || s.isBlank() || d.isBlank()) return null" in ui
+    assert "if (buttonState != IslandScanButtonState.BUSY || key != orderKey || clean.isBlank()) return null" in ui
+    assert "if (key == orderKey) this else AutoBookIslandMealUi(orderKey = key)" in ui
+    assert 'status: String = ""' in ui
+    assert "detailsExpanded: Boolean = false" in ui and "detailsExpanded = true" in ui
+    assert 'shop = "", dish = ""' not in ui.split("fun recognitionSucceeded")[1].split("fun recognitionFailed")[0], "失败转移绝不能清空或改写有效店菜"
+    for test_file in ("AutoBookIslandMealUiTest.kt", "AutoBookEtaIslandTest.kt", "AutoBookOcrTerminalCallbackTest.kt", "AutoBookManualTrustTest.kt", "AutoBookDeliveryEtaTest.kt"):
+        jvm_test = ROOT / "app/app/src/test/java/com/example/butler/autobook" / test_file
+        assert jvm_test.exists(), f"正式交互行为测试必须存在: {test_file}"
+    assert "normalDeliveryRendersOnlyGoldScanButtonAndProgressPromptNeverAutoShopDish" in _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookEtaIslandTest.kt")
+
+    # 正式回调与测试模式完全独立；只有显式点击进入本通路，手动OCR请求逐条声明。
+    assert "onRecognize = { requestIslandMealRecognition() }," in svc
+    assert "@Volatile private var islandMealBusy = false" in svc and "@Volatile private var islandMealGeneration = 0L" in svc
+    formal_start = svc.find("/** 正式灵动岛右侧点击唯一入口")
+    observe_start = svc.find("/** 观察外卖订单页：记录预计送达时间")
+    assert 0 < formal_start < observe_start
+    formal = svc[formal_start:observe_start]
+    inspect_pos = formal.find('val report = AutoBookMealProbe.inspect(lines, pkg, now, source = "当前屏", ownUiLines = ownUiLines)')
+    reject_pos = formal.find('if (trusted == null) {')
+    attach_pos = formal.find('val applied = AutoBookStore.attachMerchantToRecentTxn(this, pkg, trustedShop, trustedDish, now, manual = true)')
+    assert 'val updated = synchronized(islandMealLock) {' in formal and 'if (!isIslandMealActive(key, gen)) return' in formal, "最终代次校验与唯一回填原子化，防取消后的迟到写"
+    success_pos = formal.find('etaIsland?.showRecognitionSuccess(key, trustedShop, trustedDish, updated)')
+    assert 0 < inspect_pos < reject_pos < attach_pos < success_pos, "先真实渲染上下文过滤与质量校验，再唯一回填调用，再用真实返回值展示"
+    assert 'val trusted = if (report.recognized) AutoBookMerchantQuality.trustedMealDetail(report.shop, report.dish) else null' in formal[inspect_pos:reject_pos]
+    assert 'val (trustedShop, trustedDish) = trusted' in formal[reject_pos:attach_pos]
+    assert "probe.recognized" not in formal[reject_pos:attach_pos], "报告recognized不算可信，质量闸门拒绝时不得展示/写入"
+    assert 'AutoBookStore.attachMerchantToRecentTxn(this, pkg, trustedShop, trustedDish, now, manual = true)' in formal[attach_pos:success_pos]
+    assert "trustedMealDetail" in quality and 'cleanShop = cleanStoredMerchant(shop)' in quality and 'cleanShop to cleanDish' in quality
+    assert "DECORATIVE_LEADERS" in quality and "trimStart(*DECORATIVE_LEADERS)" in quality, "合法【】套餐装饰只在校验探针忽略前导，不被首字符噪声规则误杀"
+    assert 'val trusted = AutoBookMerchantQuality.trustedMealDetail(shop, dish) ?: return@synchronized false' in _s(AB / "AutoBookStore.kt"), "Store与正式展示共用可信规范化，不能展示已识别却不回填"
+    trust_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookManualTrustTest.kt")
+    assert "【招牌双拼】示例汤粉（猪肉丸｜卤蛋）" in trust_test and "【应付总额】" in trust_test
+    assert "manualBracketedComboDishIsTrustedDisplayedAndBackfilledWithoutChangingMoneyOrProof" in _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookPersistenceTest.kt")
+    assert 'val report = AutoBookMealProbe.inspect(lines, pkg, now, source = "当前屏", ownUiLines = ownUiLines)' in formal
+    reject_branch = formal[reject_pos:attach_pos]
+    assert 'finishIslandMealFailure(key, gen, "未识别")' in reject_branch and "return" in reject_branch and "attachMerchant" not in reject_branch
+    assert 'if (updated) trace("手动菜品明细已更新"' in formal and 'else trace("手动明细已识别未更新"' in formal
+    assert "val expectedPkg = key.substringBefore('|')" in formal and "pkg != expectedPkg" in formal
+    assert "foregroundPackage != pkg" in formal and "AutoBookStore.mealTestMode(this)" in formal
+    for forbidden in ("commit(", "commitOcrPayment", "handleResolved", "AssetStore", "HealthStore", "HealthHooks", "saveEta", "hint(", "撤销", "finishMealTest", "mealTestIsland", "requestMealTest"):
+        assert forbidden not in formal, f"正式手动识别只能回填展示明细，不得走测试/金额/营养/通知旁路: {forbidden}"
+    assert formal.count("AutoBookStore.attachMerchantToRecentTxn(") == 1
+    assert "if (gen != mealTestGeneration || mealTestOverlayPkg != pkg) return" not in formal, "正式通路不得复用只读测试代次"
+    # 自动ETA观察仍走原进度/内部营养与旧显式确认能力，但不能直接推进正式UI成功态。
+    observe = svc[observe_start:svc.find("/** 购物阶段2")]
+    assert "etaIsland?.show(eta)" in observe
+    for forbidden in ("showRecognitionSuccess", "showRecognitionFailure", "beginRecognition", "requestIslandMealRecognition", "requestIslandMealOcr"):
+        assert forbidden not in observe, "自动轮询不得冒充用户点击/识别成功"
+    assert 'private fun etaKey(eta: DeliveryEta): String = "${eta.pkg}|${eta.etaAtMs}"' in svc
+    assert "if (islandMealBusy && islandMealActiveKey != key) invalidateIslandMealRecognition()" in observe
+    assert "invalidateIslandMealRecognition()" in svc[svc.find("override fun onDestroy"):svc.find("override fun onInterrupt")]
+    assert "etaIsland?.cancelRecognition()" in svc[svc.find("override fun onInterrupt"):svc.find("private val pollTick")]
+    # 自身文案（含上次成功卡的完整标题/骑手副标题/送达/标签）在统一识别入口剔除，不能自回读旧店菜或把推荐流当订单。
+    assert "fun withoutOwnIslandUi(input: List<String>, ownUiLines: Collection<String> = emptyList())" in probe
+    assert "AutoBookOwnUiFilter.withoutOwnIslandUi(input, ownUiLines)" in probe and "val lines = withoutOwnIslandUi(input, ownUiLines)" in probe
+    assert 'fun withoutOwnIslandUi(input: List<String>, ownUiLines: Collection<String> = emptyList()): List<String>' in own_filter
+    for own_token in ('"识别中…"', '"未识别"', '"请重试"', '"未开启"', '"已识别，明细已更新"', '"本次未更新流水"', '"店铺："', '"菜品："', '"份量："'):
+        assert own_token in own_filter, f"自身UI固定反馈/标签未纳入剔除: {own_token}"
+    assert 'line == "骑手正在送货"' in own_filter and 'COUNTDOWN.matches(line) || CLOCK_DELIVERY.matches(line)' in own_filter
+    assert "val hasOwnSurface = input.any" in own_filter and "if (!hasOwnSurface) return input" in own_filter, "动态行必须有自身标记/真实渲染上下文才剔除，不无差别删真实页面"
+    delivery_eta = _s(AB / "AutoBookDeliveryEta.kt")
+    assert "AutoBookOwnUiFilter.withoutOwnIslandUi(lines, ownUiLines)" in delivery_eta, "所有parseOrder调用（含自动观察）都经过同一过滤入口"
+    assert "val rawJoined = lines.joinToString" in delivery_eta and 'if (rawJoined.contains("预计送达·还剩")' in delivery_eta, "旧UI整帧拒绝保护保留"
+    assert "@Volatile private var ownUiContext: Set<String> = emptySet()" in island and "fun ownUiLines(): Set<String> = ownUiContext" in island
+    assert "listOf(headline, subText, pillText)" in island and "ownUiContext = emptySet()" in island, "真实渲染标题/骑手/胶囊时间作为上下文，关闭释放"
+    # OCR兜底可能读回自身：自动支付/ETA/明细与正式手动识别都在入口用当前渲染上下文剔除，真实行继续走原规则。
+    assert "val pageLines = AutoBookOwnUiFilter.withoutOwnIslandUi(lines, etaIsland?.ownUiLines().orEmpty())" in svc
+    assert "processIslandMealLines(lines, pkg, key, gen, etaIsland?.ownUiLines().orEmpty())" in formal
+    assert "private fun processIslandMealLines(" in formal and "ownUiLines: Collection<String> = emptyList()" in formal
+    jvm_eta_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
+    assert "formalIslandOwnButtonCardAndSuccessFeedbackNeverFeedRecognitionBackAsOrderData" in jvm_eta_test
+    assert "formalExpandedIslandWithJdRecommendationsOrDesktopIconsNeverFeedsBackAsTrustedMeal" in jvm_eta_test
+    assert 'assertEquals("示例汤粉店（测试店）", real!!.shop)' in jvm_eta_test
+    assert "assertFalse(\"悬浮层旧倒计时不得抢作真实订单的预计时间\"" in jvm_eta_test
+    # OCR拒绝/离页必须回调终态，正式通路另有独立8秒看门狗与代次，不依赖永不触发的onError。
+    for terminal in ('onError("当前系统或页面不支持OCR")', 'onError("已离开目标页面")', 'req.onError("识别期间已离开目标页面")'):
+        assert terminal in ocr, f"OCR静默返回会卡死手动按钮: {terminal}"
+    assert "ISLAND_MEAL_WATCHDOG_MS = 8_000L" in svc
+    assert 'captureHandler.postDelayed({ finishIslandMealFailure(key, gen, "请重试") }, ISLAND_MEAL_WATCHDOG_MS)' in formal
+    jvm_ocr_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookOcrTerminalCallbackTest.kt")
+    assert "unsupportedPreAndroid11ReturnsTerminalErrorInsteadOfSilentReturn" in jvm_ocr_test and "foregroundAlreadyChangedReturnsTerminalErrorAndDoesNotStartRequest" in jvm_ocr_test
+    # 同包返回首页/列表或窗口ID变化也作废在途代次，不再把“包名没变”误当仍在原页；中断可复位按钮而不清旧成功结果。
+    assert "private fun cancelIslandMealRecognitionForPageChange()" in svc
+    event_block = svc[svc.find("override fun onAccessibilityEvent"):svc.find("private fun verifyAndCapture")]
+    assert "pkg != packageName" in event_block and "if (islandMealBusy) cancelIslandMealRecognitionForPageChange()" in event_block
+    poll_block = svc[svc.find("private val pollTick"):svc.find("override fun onAccessibilityEvent")]
+    assert "if (islandMealBusy && lastPollWindowId != -1 && wid != lastPollWindowId) cancelIslandMealRecognitionForPageChange()" in poll_block
+    assert "if (islandMealBusy) cancelIslandMealRecognitionForPageChange()" in poll_block
+    cancel_helper = svc[svc.find("private fun cancelIslandMealRecognitionForPageChange()"):formal_start]
+    assert "if (!islandMealBusy) false else {" in cancel_helper and "islandMealGeneration++" in cancel_helper
+    assert "islandMealBusy = false" in cancel_helper and "islandMealActiveKey = \"\"" in cancel_helper
+    assert "if (wasBusy) etaIsland?.cancelRecognition()" in cancel_helper, "同包离页只杀代次并复位按钮，不写数据/不清旧有效结果"
+    # 设置页文案与行为一致：顶部正式入口与下方备用都说清，不再声称只点下方才更新。
+    assert "不自动展示店名、菜品" in screen and "未识别不写、不猜" in screen and "金额和余额始终不变" in screen
+    assert "只在用户主动点击顶部灵动岛金色「识别明细」或下方备用「识别菜品明细」后更新" in screen
+    assert "只在点下方「识别菜品明细」后更新" not in screen
 
 
 def test_health_contracts_prewired_local_only_and_noop():
@@ -525,7 +656,9 @@ def test_self_drawn_page_ocr_fallback_is_on_device_and_memory_only():
     assert 'AutoBookOrderDetail.needsOcr(' in svc
     assert 'requestOcrFallback(probe.pkg' in svc
     assert 'AutoBookOcr.request(' in svc
-    assert 'commitOcrPayment(lines, pkg)' in svc and 'AutoBookRules.analyze(lines, pkg, refs, cfg.minConfidence)' in svc
+    assert 'commitOcrPayment(pageLines, pkg)' in svc and 'AutoBookRules.analyze(lines, pkg, refs, cfg.minConfidence)' in svc
+    # 支付/ETA/明细共用已剔除本应用浮层的OCR行；真实页面行原样交给原规则，不改金额识别。
+    assert 'AutoBookOwnUiFilter.withoutOwnIslandUi(lines, etaIsland?.ownUiLines().orEmpty())' in svc
     assert '"com.tencent.mm"' in ocr, "微信自绘支付页未纳入 OCR 兜底"
 
 
@@ -579,8 +712,10 @@ def test_duplicate_receipt_ocr_reorder_is_deduped_and_delivery_detail_requires_m
     assert 'AutoBookMerchantQuality.isUiOrFeeNoise(merchant)' in eta
     assert eta.count('AutoBookMerchantQuality.isPlausibleDishName') >= 3
     assert 'AutoBookMerchantQuality.cleanStoredMerchant(raw)' in store
-    assert 'AutoBookMerchantQuality.cleanStoredMerchant(shop)' in store
-    assert 'AutoBookMerchantQuality.isPlausibleDishName(dish)' in store
+    assert 'val trusted = AutoBookMerchantQuality.trustedMealDetail(shop, dish) ?: return@synchronized false' in store
+    # Store统一复用纯规范化：清洗/可信菜名与合并污染词典原要求不弱化；legit【】装饰仅校验探针忽略。
+    assert 'val cleanShop = cleanStoredMerchant(shop)' in quality and 'val cleanDish = if (isPlausibleDishName(dish)) dish.trim() else ""' in quality
+    assert 'AutoBookDeliveryEta.isOcrNoiseMerchant("$shopProbe · $dishProbe")' in quality
     assert 'sib.packageName == t.packageName' in store and 'AutoBookRules.canonicalEvidenceOf(sib.evidence) == proof' in store
     clean_block = store[store.find('val cleaned = txns.map'):store.find('val fixed = cleaned.map')]
     assert 't.copy(merchant = AutoBookMerchantQuality.cleanStoredMerchant(raw))' in clean_block
@@ -631,7 +766,11 @@ def test_builtin_meal_test_island_is_default_off_memory_only_and_never_writes_le
     assert 'AutoBookStore.etaIslandEnabled(this) && !AutoBookStore.mealTestMode(this)' in svc
     assert 'fun refreshMealTestOverlay() { activeScreenshotService?.syncMealTestOverlay() }' in svc
     # 点击路径逐字隔离：不调用任何财务/营养/ETA/既有明细写入，回调只产内存报告。
-    click_block = svc[svc.find('/** 用户点击测试胶囊'):svc.find('/** 观察外卖订单页')]
+    test_marker = svc.find('/** 用户点击测试胶囊')
+    formal_marker = svc.find('/** 正式灵动岛右侧点击唯一入口')
+    assert 0 < test_marker < formal_marker
+    # 新正式入口紧邻测试区之后；测试点击路径边界只到正式通路的显式分隔注释，保证隔离检查不混入生产写路径。
+    click_block = svc[test_marker:formal_marker]
     assert click_block and 'finishMealTest(AutoBookMealProbe.inspect(lines, pkg, source = "离线OCR").text(), pkg, gen)' in click_block
     assert 'AutoBookMealProbe.inspect(lines, pkg, source = "无障碍树").text(), pkg, gen' in click_block
     assert 'excludeRects = rects, fast = false, manual = true' in click_block
@@ -814,7 +953,9 @@ def test_merchant_backfill_requires_fresh_same_screen_evidence():
     assert 'AutoBookMealCapture.finish(now)' in svc and 'AutoBookMealCapture.clear()' in svc
     assert 'fun armManualMealDetail(' in svc and 'val svc = activeScreenshotService ?: return false' in svc and 'if (!isEnabled(svc)) return false' in svc
     assert 'now - target.ts > hold' in store and 'MANUAL_MERCHANT_LOOKBACK_MS = 30 * 60_000L' in store
-    assert 'AutoBookDeliveryEta.isOcrNoiseMerchant(merged)' in store and 'cleanShop == cleanDish' in store
+    quality = _s(AB / "AutoBookMerchantQuality.kt")
+    assert 'val trusted = AutoBookMerchantQuality.trustedMealDetail(shop, dish) ?: return@synchronized false' in store
+    assert 'cleanShop.isBlank() || cleanDish.isBlank() || cleanShop == cleanDish' in quality and 'AutoBookDeliveryEta.isOcrNoiseMerchant("$shopProbe · $dishProbe")' in quality
     assert 'if (!manual && (target.merchant.contains(" · ") && !polluted))' in store
     assert '"万抽"' in rules and '"抽¥"' in rules
     eta = _s(AB / "AutoBookDeliveryEta.kt")
@@ -871,12 +1012,22 @@ def test_no_ocr_bypass_path_anywhere_in_autobook():
                 assert name == ("AutoBookService.kt" if token == "AutoBookOcr.request(" else "AutoBookOcr.kt"), \
                     f"{name} 出现绕过无障碍树的 OCR/截图旁路: {token}"
     svc = files["AutoBookService.kt"]
-    # 第二处是用户显式点击的测试胶囊；仅它传 manual=true，自动/支付OCR仍保持原生产入口与默认manual=false。
-    assert svc.count("AutoBookOcr.request(") == 2
+    # 用户显式点击的两条独立通路：只读测试胶囊 + 正式灵动岛手动识别，二者传 manual=true；自动/支付OCR仍走原生产入口且默认manual=false。
+    assert svc.count("AutoBookOcr.request(") == 3
     prod = svc[svc.find("private fun requestOcrFallback("):svc.find("private fun requestMealTestOcr(")]
     manual = svc[svc.find("private fun requestMealTestOcr("):svc.find("private fun finishMealTest(")]
+    formal_start = svc.find("/** 正式灵动岛右侧点击唯一入口")
+    formal = svc[svc.find("private fun requestIslandMealOcr("):svc.find("private fun processIslandMealLines(")]
     assert "AutoBookOcr.request(" in prod and "manual = true" not in prod
     assert "AutoBookOcr.request(" in manual and "manual = true" in manual
+    assert formal_start > 0 and "AutoBookOcr.request(" in formal and "manual = true" in formal
+    # 两条手动入口都先取无障碍树，只有树缺行或订单明细需要兜底时才请求离线OCR。
+    test_capture = svc[svc.find("private fun captureMealTest("):svc.find("private fun requestMealTestOcr(")]
+    formal_capture = svc[svc.find("private fun captureIslandMeal("):svc.find("private fun requestIslandMealOcr(")]
+    for block in (test_capture, formal_capture):
+        assert "val capture = pickRicherRoot(pkg, null)" in block and "AutoBookOrderDetail.needsOcr(lines)" in block
+    for block in (manual, formal):
+        assert "excludeRects = rects" in block and "manual = true" in block
     assert svc.index("val captureLines = capture.lines") < svc.index("captureLines.size < 3")
 
 
@@ -1015,7 +1166,9 @@ def test_eta_island_and_receipt_overlay_never_cover_top_bar_buttons():
     assert 'COLLAPSED_HEIGHT_DP = 26' in island, '收起态高度须小于状态栏高度'
     assert '(statusBarTop() - px(COLLAPSED_HEIGHT_DP)) / 2' in island, '灵动岛垂直居中于状态栏内，不压应用顶栏'
     assert 'LinearLayout.LayoutParams(px(MAX_ISLAND_WIDTH_DP)' in island, '展开态同样受安全宽度约束'
-    assert 'maxWidth = px(64)' in island and 'maxWidth = px(56)' in island
+    assert 'maxWidth = px(64)' in island, "左侧送达时间仍限宽，不挤占识别按钮"
+    assert island.count('layoutParams = LinearLayout.LayoutParams(px(MAX_ISLAND_WIDTH_DP)') >= 2, "收起胶囊与展开卡均固定受188dp安全宽度约束"
+    assert 'roundBg("#FFE7C44A", 12)' in island and 'setCompoundDrawablesWithIntrinsicBounds(ScanGlyphDrawable()' in island, "右侧为金色圆角扫描框识别按钮，不是被截断的店名文字"
     assert 'private fun shortEta(' in island, '收起态只保留 HH:mm 送达，避免撑宽胶囊'
     overlay = _s(AB / "AutoBookOverlay.kt")
     assert 'y = statusBarTop() + px(56)' in overlay, '记账回执卡下移到顶栏按键区之下'
@@ -1044,7 +1197,9 @@ def test_meituan_order_anchor_and_recommendation_cards_never_pollute_eta_or_merc
     assert 'parsePaidItems(' in eta and 'isPaidItemName(' in eta, '菜品须按已付价格成对提取，¥0 赠品/规格/月售不算菜品'
     assert 'PROMO_NOISE' in eta and 'fun isPollutedEta(' in eta
     assert 'saved.etaAtMs != partial.etaAtMs' in eta, '预计送达时刻变化视为新订单，不继承上一单店名菜品'
-    assert 'AutoBookDeliveryEta.isOcrNoiseMerchant(merged)' in store and 'cleanShop == cleanDish' in store
+    quality = _s(AB / "AutoBookMerchantQuality.kt")
+    assert 'val trusted = AutoBookMerchantQuality.trustedMealDetail(shop, dish) ?: return@synchronized false' in store
+    assert 'cleanShop.isBlank() || cleanDish.isBlank() || cleanShop == cleanDish' in quality and 'AutoBookDeliveryEta.isOcrNoiseMerchant("$shopProbe · $dishProbe")' in quality
     assert 'isPollutedEta(savedEta)' in svc and 'isPollutedEta(eta)' in svc, '启动恢复与观察入口都要拒绝/清除污染 ETA'
     test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
     assert 'meituanBareShopNameAfterGoodsHeadingAndPaidDishesOnly' in test

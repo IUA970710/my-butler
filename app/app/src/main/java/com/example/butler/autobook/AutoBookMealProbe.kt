@@ -23,9 +23,16 @@ data class MealTestReport(
 
 /** 测试模式只调用纯规则解析；绝不创建流水、改余额、写营养、回填商户或保存截图/OCR。 */
 object AutoBookMealProbe {
-    fun inspect(input: List<String>, pkg: String, now: Long = System.currentTimeMillis(), source: String): MealTestReport {
-        // 全屏降级截图可能把测试胶囊自身读进OCR；它不是订单内容，先剔除且保留原始行数供诊断。
-        val lines = input.filterNot { it.contains("识别测试") || it.contains("不记账") || it.trim() == "识别中…" }
+    /** 共享纯过滤器：固定反馈直剔，动态标题/骑手/送达行必须由强标记或真实渲染上下文确认，避免误删真实订单行。 */
+    fun withoutOwnIslandUi(input: List<String>, ownUiLines: Collection<String> = emptyList()): List<String> =
+        AutoBookOwnUiFilter.withoutOwnIslandUi(input, ownUiLines)
+
+    fun inspect(
+        input: List<String>, pkg: String, now: Long = System.currentTimeMillis(), source: String,
+        ownUiLines: Collection<String> = emptyList()
+    ): MealTestReport {
+        // 先剔除自身浮层且保留原始行数供诊断；只展示当前页真实解析值。
+        val lines = withoutOwnIslandUi(input, ownUiLines)
         val eta = AutoBookDeliveryEta.parseOrder(lines, now, pkg)
         // isPollutedEta 用于拦截历史已落库值；其中首字符标点规则会误伤合法带【】菜名，不应用到当前帧新解析结果。
         if (eta == null) return MealTestReport(false, source, rawLineCount = input.size)

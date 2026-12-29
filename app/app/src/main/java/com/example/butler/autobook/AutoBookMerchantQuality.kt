@@ -39,6 +39,25 @@ object AutoBookMerchantQuality {
         return true
     }
 
+    // 套餐/团购菜名常以【】「」等包裹，属于合法装饰；仅首字符规则校验时忽略这些确定的前导装饰符。
+    private val DECORATIVE_LEADERS = charArrayOf('【', '［', '[', '（', '(', '「', '『', '《', '〈', '{', '〔')
+
+    /**
+     * 正式手动识别的展示/回填共同信任标准：清洗并验证店名、菜品与合并文案，与 Store 手动回填判定保持一致。
+     * 返回规范化后的原始 (店名, 菜品)；垃圾、费用/规格/营销、过短/数字或同词仍拒绝，仅不因合法的前导包裹符误杀。
+     */
+    fun trustedMealDetail(shop: String, dish: String): Pair<String, String>? {
+        val cleanShop = cleanStoredMerchant(shop)
+        val cleanDish = if (isPlausibleDishName(dish)) dish.trim() else ""
+        if (cleanShop.isBlank() || cleanDish.isBlank() || cleanShop == cleanDish) return null
+        val shopProbe = cleanShop.trimStart(*DECORATIVE_LEADERS).trim()
+        val dishProbe = cleanDish.trimStart(*DECORATIVE_LEADERS).trim()
+        if (shopProbe.isBlank() || dishProbe.isBlank()) return null
+        // 复用同一污染词典，只对校验收窄首字符装饰误伤；保存/展示仍保留用户实际看到的店菜原文。
+        if (AutoBookDeliveryEta.isOcrNoiseMerchant("$shopProbe · $dishProbe")) return null
+        return cleanShop to cleanDish
+    }
+
     /**
      * 清洗已落库的「店名 · 菜品」备注：只去除确定性非菜品后缀；合法店名保留，若整段都是平台提示则返回空串。
      * 不改财务字段。典型脏值：「应付总额」「收录6年」「已计入【…】账单…」「一人份，微微辣、已减」「去使用」。

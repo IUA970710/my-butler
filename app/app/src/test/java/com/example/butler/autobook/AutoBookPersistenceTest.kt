@@ -186,6 +186,28 @@ class AutoBookPersistenceTest {
         assertEquals(71.20, AssetStore.load(ctx).single().amount, 0.001)
     }
 
+    @Test fun manualBracketedComboDishIsTrustedDisplayedAndBackfilledWithoutChangingMoneyOrProof() {
+        val now = System.currentTimeMillis()
+        val evidence = "支付成功 | ¥10.50 | 示例外卖"
+        val foodPkg = "com.sankuai.meituan.takeoutnew"
+        val original = txn("meal-combo", 10.50, "proof-combo", evidence).copy(
+            packageName = foodPkg, appName = "美团外卖", merchant = "示例汤粉店 · 应付总额"
+        )
+        assertTrue(AutoBookStore.commit(ctx, original).committed)
+        val dish = "【招牌双拼】示例汤粉（猪肉丸｜卤蛋）"
+        val trusted = AutoBookMerchantQuality.trustedMealDetail("示例汤粉店", dish)
+        assertEquals("示例汤粉店" to dish, trusted)
+        assertTrue("与正式灵动岛展示同口径的可信套餐菜名必须实际回填", AutoBookStore.attachMerchantToRecentTxn(ctx, foodPkg, "示例汤粉店", dish, now + 2_000L, manual = true))
+        val updated = AutoBookStore.loadTxns(ctx).single()
+        assertEquals("示例汤粉店 · $dish", updated.merchant)
+        assertEquals("餐饮外卖", updated.category)
+        assertEquals(10.50, updated.amount, 0.001)
+        assertEquals(account, updated.fromAccount)
+        assertEquals("proof-combo", updated.dedupKey)
+        assertEquals(evidence, updated.evidence)
+        assertEquals(89.50, AssetStore.load(ctx).single().amount, 0.001)
+    }
+
     @Test fun mealTestModeDefaultsOffPersistsLocallyAndNeverTouchesLedgerAssetsOrEta() {
         assertFalse("测试模式默认关闭，普通用户不会看到测试胶囊", AutoBookStore.mealTestMode(ctx))
         val txn = txn("real", 12.30, "receipt-manual-test")

@@ -640,6 +640,57 @@ class AutoBookDeliveryEtaTest {
     }
 
     @Test
+    fun formalIslandOwnButtonCardAndSuccessFeedbackNeverFeedRecognitionBackAsOrderData() {
+        val ownUi = listOf(
+            "18:30 送达", "识别明细", "识别中…", "未识别", "请重试", "未开启", "已识别，明细已更新",
+            "已识别，本次未更新流水", "点上方「识别明细」查看店铺与菜品",
+            "预计18:30送达 · 还剩 10 分钟", "骑手正在送货",
+            "店铺：幽灵示例店", "菜品：幽灵示例菜"
+        )
+        assertEquals("自身悬浮UI行全部剔除，不能由旧卡文字续命", emptyList<String>(), AutoBookMealProbe.withoutOwnIslandUi(ownUi))
+        val real = listOf("示例汤粉店（测试店）", "【招牌双拼】示例汤粉（猪肉丸｜卤蛋）", "实付", "¥10.5")
+        assertEquals(real, AutoBookMealProbe.withoutOwnIslandUi(ownUi + real))
+        val report = AutoBookMealProbe.inspect(ownUi + listOf("备餐", "预计11:24送达", "示例汤粉店（测试店）", "【招牌双拼】示例汤粉（猪肉丸｜卤蛋）", "实付", "¥10.5"), "com.sankuai.meituan.takeoutnew", beijingNow(11, 15), "离线OCR")
+        assertTrue(report.recognized)
+        assertEquals("示例汤粉店（测试店）", report.shop)
+        assertEquals("【招牌双拼】示例汤粉（猪肉丸｜卤蛋）", report.dish)
+        assertFalse("不能把图标浮层的旧店铺/菜品当成当前屏结果", report.shop.contains("幽灵") || report.dish.contains("幽灵"))
+    }
+
+    @Test
+    fun formalExpandedIslandWithJdRecommendationsOrDesktopIconsNeverFeedsBackAsTrustedMeal() {
+        // 按 AutoBookEtaIsland.render 真实输出合成：胶囊时间、标题/倒计时、骑手行、店菜行、状态与按钮都在场。
+        val ownUi = listOf(
+            "18:30 送达", "识别明细", "预计18:30送达 · 还剩 10 分钟", "骑手正在送货", "骑手距你300米",
+            "店铺：幽灵示例店", "菜品：幽灵示例菜", "已识别，明细已更新"
+        )
+        val jdRecs = listOf("秒送外卖", "推荐商家", "示例麻辣烫(示例广场店)", "进店 >", "周边晚餐粉面第6名")
+        assertNull("悬浮卡自身不能作订单锚点/状态从而把京东首页推荐写回", AutoBookDeliveryEta.parseOrder(ownUi + jdRecs, beijingNow(18, 30), AutoBookDeliveryEta.JD_PKG))
+        val report = AutoBookMealProbe.inspect(ownUi + jdRecs, AutoBookDeliveryEta.JD_PKG, beijingNow(18, 30), "离线OCR")
+        assertFalse("有按钮/成功反馈也不能把自身卡+推荐页当真订单", report.recognized)
+        assertFalse(report.shop.contains("幽灵") || report.shop.contains("示例麻辣烫") || report.dish.contains("幽灵"))
+
+        // 即使按钮文字根本未被OCR读到，页面渲染上下文明确标记的标题/骑手行也必须剔除。
+        val dynamicOwn = listOf("预计18:30送达 · 还剩 10 分钟", "骑手距你300米")
+        val contextReport = AutoBookMealProbe.inspect(dynamicOwn + jdRecs, AutoBookDeliveryEta.JD_PKG, beijingNow(18, 30), "离线OCR", ownUiLines = dynamicOwn)
+        assertFalse(contextReport.recognized)
+        assertNull(AutoBookDeliveryEta.parseOrder(dynamicOwn + jdRecs, beijingNow(18, 30), AutoBookDeliveryEta.JD_PKG, ownUiLines = dynamicOwn))
+
+        val desktop = listOf("相册", "计算器", "系统应用", "手机管家", "京东", "微信", "美团外卖")
+        assertNull("自身新文案+桌面图标不是订单", AutoBookDeliveryEta.parseOrder(ownUi + desktop, beijingNow(18, 30), AutoBookDeliveryEta.JD_PKG))
+        val realOrder = listOf("备餐", "预计11:24送达", "示例汤粉店（测试店）", "【招牌双拼】示例汤粉（猪肉丸｜卤蛋）", "拼单价", "¥10.5", "实付", "¥10.5")
+        val real = AutoBookDeliveryEta.parseOrder(ownUi + realOrder, beijingNow(11, 15), AutoBookDeliveryEta.MEITUAN_PKG)
+        assertNotNull("真实订单与悬浮层同帧时仍应取真实行", real)
+        assertEquals("示例汤粉店（测试店）", real!!.shop)
+        assertEquals("【招牌双拼】示例汤粉（猪肉丸｜卤蛋）", real.dish)
+        assertFalse("悬浮层旧倒计时不得抢作真实订单的预计时间", real.etaText.contains("18:30"))
+        val realReport = AutoBookMealProbe.inspect(ownUi + realOrder, AutoBookDeliveryEta.MEITUAN_PKG, beijingNow(11, 15), "离线OCR")
+        assertTrue(realReport.recognized)
+        assertEquals("示例汤粉店（测试店）", realReport.shop)
+        assertEquals("【招牌双拼】示例汤粉（猪肉丸｜卤蛋）", realReport.dish)
+    }
+
+    @Test
     fun manualTestReportRejectsNonOrderAndDoesNotEchoAnythingLedgerLike() {
         val report = AutoBookMealProbe.inspect(listOf("微信支付", "应付总额", "去使用"), "com.tencent.mm", beijingNow(12, 0), "离线OCR")
         assertFalse(report.recognized)

@@ -75,6 +75,11 @@ class AutoBookService : AccessibilityService() {
     }
     private var overlay: AutoBookOverlay? = null
     private var etaIsland: AutoBookEtaIsland? = null
+    // 正式灵动岛右侧「识别明细」的独立手动通路：用户点击才读当前屏；代次阻止离页/换单后的迟到OCR回写展示。
+    @Volatile private var islandMealBusy = false
+    @Volatile private var islandMealGeneration = 0L
+    @Volatile private var islandMealActiveKey = ""
+    private val islandMealLock = Any()
     // 测试模式独立悬浮胶囊：默认关，只展示当前帧纯解析结果，绝不写账本/营养/既有明细。
     private var mealTestIsland: AutoBookMealTestIsland? = null
     private var mealTestOverlayPkg: String? = null
@@ -142,6 +147,8 @@ class AutoBookService : AccessibilityService() {
         // 加速子循环只增量调度，不修改上面既有轮询常量；结果态可见后 ≤120ms 捕获。
         private const val FAST_PAY_POLL_MS = 120L
         private const val FAST_PAY_WINDOW_MS = 20_000L
+        // 正式手动识别独立看门狗：覆盖截图/OCR静默或异常迟到，超时只轻失败并杀代次，绝不卡死按钮。
+        private const val ISLAND_MEAL_WATCHDOG_MS = 8_000L
         // 可验证的支付流程阶段信号（收银台/付款方式/结果态），排除聊天、商品详情、普通点餐等非支付上下文。
         private val PAY_CONTEXT_TOKENS = listOf(
             "收银台", "确认支付", "立即支付", "待支付", "未支付", "待付款", "付款方式", "支付方式",
@@ -179,7 +186,8 @@ class AutoBookService : AccessibilityService() {
         }
         /** 设置页测试开关即时生效；真正显示仍由服务核对当前前台是否为支持的外卖订单页。 */
         fun refreshMealTestOverlay() { activeScreenshotService?.syncMealTestOverlay() }
-        private fun etaKey(eta: DeliveryEta): String = "${eta.etaAtMs}|${eta.shop}"
+        /** 订单/预计时间确定同一单；自动读屏的店名噪声不再影响滑动关闭的抑制键与正式识别展示键。 */
+        private fun etaKey(eta: DeliveryEta): String = "${eta.pkg}|${eta.etaAtMs}"
 
         fun isEnabled(ctx: android.content.Context): Boolean {
             // 覆盖安装/ROM 强停可能只清空全局开关或只摘除组件列表，两者必须同时校验。
@@ -203,10 +211,15 @@ class AutoBookService : AccessibilityService() {
         activeScreenshotService = this
         AutoBookStore.setServiceConnected(this, true)
         overlay = AutoBookOverlay(this)
-        etaIsland = AutoBookEtaIsland(this) { dismissed ->
-            dismissedEtaKey = etaKey(dismissed)
-            AutoBookStore.clearEta(this)
-        }
+        etaIsland = AutoBookEtaIsland(
+            this,
+            onRecognize = { requestIslandMealRecognition() },
+            onDismiss = { dismissed ->
+                invalidateIslandMealRecognition()
+                dismissedEtaKey = etaKey(dismissed)
+                AutoBookStore.clearEta(this)
+            }
+        )
         // 服务重启/开机后恢复仍在有效期内的送达胶囊，不依赖美团前台。
         val savedEta = AutoBookStore.loadEta(this)
         if (AutoBookStore.etaIslandEnabled(this) && !AutoBookStore.mealTestMode(this) && savedEta != null &&
@@ -223,6 +236,7 @@ class AutoBookService : AccessibilityService() {
         activeScreenshotService = null
         foregroundPackage = null
         pollActive = false
+        invalidateIslandMealRecognition()
         captureHandler.removeCallbacksAndMessages(null)
         overlay?.dismiss()
         overlay = null
@@ -243,6 +257,8 @@ class AutoBookService : AccessibilityService() {
 
     override fun onInterrupt() {
         overlay?.dismiss()
+        invalidateIslandMealRecognition()
+        etaIsland?.cancelRecognition()
         mealTestGeneration++
         mealTestIsland?.hide()
         mealTestOverlayPkg = null
@@ -380,6 +396,7 @@ class AutoBookService : AccessibilityService() {
             }
         }
         if (pkg.isBlank() || pkg == packageName || !enabled || pkg !in cfg.packages) {
+            if (islandMealBusy) cancelIslandMealRecognitionForPageChange()
             syncMealTestOverlay(pkg)
             if (fastPaySpentPkg.isNotBlank() && pkg != fastPaySpentPkg) fastPaySpentPkg = ""
             if (fastPayUntilMs > 0L && !isFastPay(pkg)) disarmFastPay("前台已离开加速页")
@@ -388,6 +405,8 @@ class AutoBookService : AccessibilityService() {
             return
         }
         val wid = try { root?.windowId ?: -1 } catch (_: Exception) { -1 }
+        // 同一小程序/外卖包内换 Activity/返回首页时窗口ID变化；在途手动识别必须作废，不能只比包名。
+        if (islandMealBusy && lastPollWindowId != -1 && wid != lastPollWindowId) cancelIslandMealRecognitionForPageChange()
         val now = System.currentTimeMillis()
         val changed = pkg != lastPollPkg || wid != lastPollWindowId
         if (!changed && !isFastPay(pkg, now) && now - lastPollAt < POLL_RECHECK_MS) return
@@ -409,8 +428,10 @@ class AutoBookService : AccessibilityService() {
         val pkg = event.packageName?.toString().orEmpty()
         // 只读前台包名桥接：仅窗口状态切换且非噪声包才更新，避免 SystemUI/输入法事件覆盖真实前台
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg.isNotBlank() &&
-            !AutoBookWindowGate.isNoisePackage(pkg)) {
+            pkg != packageName && !AutoBookWindowGate.isNoisePackage(pkg)) {
             foregroundPackage = pkg
+            // 返回同包首页/列表或切到其他 App 都是新窗口状态：立即杀在途正式代次，迟到OCR不可写回。
+            if (islandMealBusy) cancelIslandMealRecognitionForPageChange()
         }
         syncMealTestOverlay()
         val enabled = AutoBookStore.isEnabled(this)
@@ -680,7 +701,9 @@ class AutoBookService : AccessibilityService() {
         }
         trace("OCR请求", "$pkg w=$windowId")
         AutoBookOcr.request(this, pkg, windowId, excludeRects = imageRects, onResult = { lines ->
-            if (lines.isEmpty()) return@request
+            // OCR是全屏兜底时唯一可能读回本应用悬浮层的入口：支付/配送/订单明细共用剔除后的真实页面行。
+            val pageLines = AutoBookOwnUiFilter.withoutOwnIslandUi(lines, etaIsland?.ownUiLines().orEmpty())
+            if (pageLines.isEmpty()) return@request
             if (foregroundPkg() != pkg) {
                 trace("OCR前台已切换丢弃", pkg)
                 return@request
@@ -690,10 +713,10 @@ class AutoBookService : AccessibilityService() {
                     trace("OCR前台已切换丢弃", pkg)
                     return@execute
                 }
-                trace("OCR文本", lines.joinToString(" | ").take(120))
-                if (!commitOcrPayment(lines, pkg)) {
-                    observeDeliveryEta(pkg, lines)
-                    observeOrderDetail(pkg, lines)
+                trace("OCR文本", pageLines.joinToString(" | ").take(120))
+                if (!commitOcrPayment(pageLines, pkg)) {
+                    observeDeliveryEta(pkg, pageLines)
+                    observeOrderDetail(pkg, pageLines)
                 }
             }
         }, onError = { err ->
@@ -766,6 +789,7 @@ class AutoBookService : AccessibilityService() {
             val p = pkg!!
             if (mealTestOverlayPkg != p) {
                 mealTestGeneration++
+                invalidateIslandMealRecognition()
                 val island = mealTestIsland ?: AutoBookMealTestIsland(this) { requestMealTestCapture() }.also { mealTestIsland = it }
                 etaIsland?.hide()
                 island.show(p)
@@ -849,6 +873,158 @@ class AutoBookService : AccessibilityService() {
         mealTestIsland?.showMessage(text)
     }
 
+
+    private fun invalidateIslandMealRecognition() {
+        synchronized(islandMealLock) {
+            islandMealGeneration++
+            islandMealBusy = false
+            islandMealActiveKey = ""
+        }
+    }
+
+    private fun isIslandMealActive(key: String, gen: Long): Boolean = synchronized(islandMealLock) {
+        gen == islandMealGeneration && islandMealBusy && islandMealActiveKey == key
+    }
+
+    /** 同包换页/切换前台时立即作废在途正式识别并复位按钮；不猜新页面内容、不写任何数据。 */
+    private fun cancelIslandMealRecognitionForPageChange() {
+        val wasBusy = synchronized(islandMealLock) {
+            if (!islandMealBusy) false else {
+                islandMealGeneration++
+                islandMealBusy = false
+                islandMealActiveKey = ""
+                true
+            }
+        }
+        if (wasBusy) etaIsland?.cancelRecognition()
+    }
+
+    /** 正式灵动岛右侧点击唯一入口：只对当前外卖页发起一次手动采集，不经过自动支付/测试回调。 */
+    private fun requestIslandMealRecognition() {
+        if (islandMealBusy) return
+        val key = etaIsland?.beginRecognition() ?: return
+        if (!isEnabled(this) || !AutoBookStore.isEnabled(this) || AutoBookStore.mealTestMode(this)) {
+            etaIsland?.showRecognitionFailure(key, "未开启")
+            trace("手动明细未启动", "自动记账/无障碍未启用或处于只读测试模式")
+            return
+        }
+        if (!AutoBookStore.etaIslandEnabled(this)) {
+            etaIsland?.showRecognitionFailure(key, "未开启")
+            return
+        }
+        val pkg = foregroundPackage
+        val expectedPkg = key.substringBefore('|')
+        if (pkg.isNullOrBlank() || pkg != expectedPkg || pkg == packageName || !AutoBookDeliveryEta.supports(pkg)) {
+            etaIsland?.showRecognitionFailure(key, "未识别")
+            trace("手动明细未识别", "当前不在该订单的外卖页")
+            return
+        }
+        val gen = synchronized(islandMealLock) {
+            islandMealGeneration++
+            islandMealBusy = true
+            islandMealActiveKey = key
+            islandMealGeneration
+        }
+        runIpcGuarded(IPC_TIMEOUT_MS, task = { captureIslandMeal(pkg, key, gen) }, onFailure = {
+            finishIslandMealFailure(key, gen, "请重试")
+        })
+        captureHandler.postDelayed({ finishIslandMealFailure(key, gen, "请重试") }, ISLAND_MEAL_WATCHDOG_MS)
+    }
+
+    private fun captureIslandMeal(pkg: String, key: String, gen: Long) {
+        if (!isIslandMealActive(key, gen)) return
+        if (foregroundPackage != pkg || AutoBookStore.mealTestMode(this) || !AutoBookStore.etaIslandEnabled(this)) {
+            finishIslandMealFailure(key, gen, "未识别")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33) clearCache()
+        val capture = pickRicherRoot(pkg, null)
+        val lines = capture.lines.map { it.text }
+        val wid = try { capture.root?.windowId ?: -1 } catch (_: Exception) { -1 }
+        if (AutoBookOcr.isSupported(pkg) && (lines.size < 3 || AutoBookOrderDetail.needsOcr(lines))) {
+            requestIslandMealOcr(pkg, wid, capture.imageRects, 0, key, gen)
+        } else {
+            worker.execute {
+                if (!isIslandMealActive(key, gen)) return@execute
+                if (foregroundPackage != pkg || AutoBookStore.mealTestMode(this)) {
+                    finishIslandMealFailure(key, gen, "未识别")
+                    return@execute
+                }
+                processIslandMealLines(lines, pkg, key, gen)
+            }
+        }
+    }
+
+    private fun requestIslandMealOcr(pkg: String, wid: Int, rects: List<AutoBookOcrPost.Rect>, attempt: Int, key: String, gen: Long) {
+        if (!isIslandMealActive(key, gen)) return
+        if (foregroundPackage != pkg || AutoBookStore.mealTestMode(this) || !AutoBookStore.etaIslandEnabled(this)) {
+            finishIslandMealFailure(key, gen, "未识别")
+            return
+        }
+        AutoBookOcr.request(this, pkg, wid, onResult = { lines ->
+            worker.execute {
+                if (!isIslandMealActive(key, gen)) return@execute
+                if (foregroundPackage != pkg || AutoBookStore.mealTestMode(this)) {
+                    finishIslandMealFailure(key, gen, "未识别")
+                } else {
+                    processIslandMealLines(lines, pkg, key, gen, etaIsland?.ownUiLines().orEmpty())
+                }
+            }
+        }, onError = { err ->
+            if (err == "OCR忙" && attempt < 6) {
+                try {
+                    captureHandler.postDelayed({ requestIslandMealOcr(pkg, wid, rects, attempt + 1, key, gen) }, 250)
+                } catch (_: Exception) {
+                    finishIslandMealFailure(key, gen, "请重试")
+                }
+            } else {
+                finishIslandMealFailure(key, gen, "请重试")
+            }
+        }, isForeground = {
+            isIslandMealActive(key, gen) && foregroundPackage == pkg && AutoBookStore.etaIslandEnabled(this) && !AutoBookStore.mealTestMode(this)
+        }, excludeRects = rects, fast = false, manual = true)
+    }
+
+    /** 仅当前点击代次且本屏仍可信时回填最近一笔同来源流水；未识别/无流水绝不猜也不宣称已更新。 */
+    private fun processIslandMealLines(
+        lines: List<String>, pkg: String, key: String, gen: Long,
+        ownUiLines: Collection<String> = emptyList()
+    ) {
+        if (!isIslandMealActive(key, gen)) return
+        if (foregroundPackage != pkg || AutoBookStore.mealTestMode(this) || !AutoBookStore.etaIslandEnabled(this)) {
+            finishIslandMealFailure(key, gen, "未识别")
+            return
+        }
+        val now = System.currentTimeMillis()
+        val report = AutoBookMealProbe.inspect(lines, pkg, now, source = "当前屏", ownUiLines = ownUiLines)
+        val trusted = if (report.recognized) AutoBookMerchantQuality.trustedMealDetail(report.shop, report.dish) else null
+        if (trusted == null) {
+            finishIslandMealFailure(key, gen, "未识别")
+            trace("手动明细未识别", "$pkg 当前屏无完整可信店铺与菜品/未过质量闸门")
+            return
+        }
+        val (trustedShop, trustedDish) = trusted
+        // 最终代次校验与唯一回填在同一临界区：关闭/换单/切换只读测试后，迟到的识别结果连账本也不得触碰。
+        val updated = synchronized(islandMealLock) {
+            if (!isIslandMealActive(key, gen)) return
+            val applied = AutoBookStore.attachMerchantToRecentTxn(this, pkg, trustedShop, trustedDish, now, manual = true)
+            islandMealBusy = false
+            islandMealActiveKey = ""
+            applied
+        }
+        etaIsland?.showRecognitionSuccess(key, trustedShop, trustedDish, updated)
+        if (updated) trace("手动菜品明细已更新", "$pkg $trustedShop · $trustedDish".take(100))
+        else trace("手动明细已识别未更新", "$pkg 无可更新的同来源流水")
+    }
+
+    private fun finishIslandMealFailure(key: String, gen: Long, label: String) {
+        synchronized(islandMealLock) {
+            if (!isIslandMealActive(key, gen)) return
+            islandMealBusy = false
+            islandMealActiveKey = ""
+        }
+        etaIsland?.showRecognitionFailure(key, label)
+    }
     /** 观察外卖订单页：记录预计送达时间到本机并常驻胶囊，同时把店名/菜品回填到最近一笔消费流水。 */
     private fun observeDeliveryEta(pkg: String, lines: List<String>) {
         if (!AutoBookDeliveryEta.supports(pkg)) return
@@ -894,6 +1070,8 @@ class AutoBookService : AccessibilityService() {
         val changed = prev == null || prev.etaAtMs != eta.etaAtMs || prev.shop != eta.shop ||
             prev.dish != eta.dish || prev.riderInfo != eta.riderInfo || now - prev.capturedAtMs > 60_000L
         if (changed) {
+            // 自动进度只驱动配送卡；换到新订单键时作废上一单尚未返回的正式识别，防止迟到结果串单。
+            if (islandMealBusy && islandMealActiveKey != key) invalidateIslandMealRecognition()
             AutoBookStore.saveEta(this, eta)
             etaIsland?.show(eta)
             trace("送达时间已识别", pkg)

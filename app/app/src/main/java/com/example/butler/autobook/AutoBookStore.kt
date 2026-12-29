@@ -353,12 +353,11 @@ object AutoBookStore {
         ctx: Context, pkg: String, shop: String, dish: String,
         now: Long = System.currentTimeMillis(), manual: Boolean = false
     ): Boolean = synchronized(LOCK) {
-        val cleanShop = AutoBookMerchantQuality.cleanStoredMerchant(shop)
-        val cleanDish = if (AutoBookMerchantQuality.isPlausibleDishName(dish)) dish.trim() else ""
-        if (cleanShop.isBlank() || cleanDish.isBlank() || cleanShop == cleanDish) return@synchronized false
+        // 推荐流/广告元信息（月售、起送…）、费用标签/规格/支付控件文案绝不进流水；合法套餐【】前导装饰不误杀。
+        // 与正式灵动岛展示共用同一纯可信规范化，避免界面显示已识别而Store因两套判定拒绝。
+        val trusted = AutoBookMerchantQuality.trustedMealDetail(shop, dish) ?: return@synchronized false
+        val (cleanShop, cleanDish) = trusted
         val merged = "$cleanShop · $cleanDish"
-        // 推荐流/广告元信息（月售、起送…）、费用标签/规格/支付控件文案绝不进流水。
-        if (AutoBookDeliveryEta.isOcrNoiseMerchant(merged)) return@synchronized false
         val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
         val idx = txns.indexOfFirst { !it.revoked && it.packageName == pkg && it.kind == TxKind.EXPENSE }
         if (idx < 0) return@synchronized false

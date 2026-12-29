@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Shader
@@ -32,14 +33,15 @@ import kotlin.math.abs
  * 送达时间灵动岛：顶部居中常驻胶囊，关闭外卖 App 后仍由无障碍悬浮通道显示。
  *
  * UI 对齐成熟案例：
- * - 收起态参考小米超级岛 A/B 双区与 dynamicSpot 深色药丸：状态 + 店铺，品牌色只作小圆点；
- * - 展开态参考小米超级岛深色大卡与美团配送态：圆形平台图标 + 品牌色进度条 + 店铺/菜品；
+ * - 收起态参考小米超级岛 A/B 双区与 dynamicSpot 深色药丸：平台图标 + 送达时间 + 金色「识别明细」；
+ * - 展开态参考小米超级岛深色大卡与美团配送态：平台图标 + 品牌色进度条；店名/菜品只在用户点击并可信识别后出现；
  * - 数据源仅来自本机无障碍读屏，不监听通知栏、不联网、不上传、不模拟点击。
  * 到点后显示「预计时间已到」并保留 10 分钟，随后自动收起。
- * 交互：单击胶囊/卡片展开或收起，左右轻滑主动关闭（不占用额外按钮空间）。
+ * 交互：轻点左侧/卡片展开或收起配送进度，右侧按钮只触发当前屏识别；左右轻滑主动关闭。
  */
 class AutoBookEtaIsland(
     private val service: AccessibilityService,
+    private val onRecognize: () -> Unit = {},
     private val onDismiss: (DeliveryEta) -> Unit = {}
 ) {
 
@@ -50,17 +52,20 @@ class AutoBookEtaIsland(
 
     private var root: LinearLayout? = null
     private var pillA: TextView? = null
-    private var pillB: TextView? = null
+    private var scanButton: TextView? = null
     private var dot: View? = null
     private var card: LinearLayout? = null
     private var cardTitle: TextView? = null
     private var cardSub: TextView? = null
     private var progressFill: View? = null
     private var cardDetails: TextView? = null
+    private var statusView: TextView? = null
     private var avatar: TextView? = null
-    private var expanded = false
+    @Volatile private var ownUiContext: Set<String> = emptySet()
+    private var mealUi = AutoBookIslandMealUi()
     private var current: DeliveryEta? = null
     private var tick: Runnable? = null
+    private var buttonReset: Runnable? = null
 
     // 收起态完整落在状态栏安全区内、宽度避开应用顶栏左右按键（返回键 / 更多 / 客服）。
     companion object {
@@ -85,6 +90,39 @@ class AutoBookEtaIsland(
             else if (rightOnly) cornerRadii = floatArrayOf(0f, 0f, rr, rr, rr, rr, 0f, 0f)
             else cornerRadius = rr
         }
+
+    /** 金色按钮内的扫描框：自绘描边，不依赖系统字体是否有对应 emoji。 */
+    private inner class ScanGlyphDrawable : Drawable() {
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FF211A06")
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = maxOf(1.4f, dp * 1.15f)
+        }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            fun x(v: Float) = b.left + v * b.width() / 16f
+            fun y(v: Float) = b.top + v * b.height() / 16f
+            fun seg(x1: Float, y1: Float, x2: Float, y2: Float) {
+                canvas.drawLine(x(x1), y(y1), x(x2), y(y2), stroke)
+            }
+            seg(2f, 5f, 2f, 2f); seg(2f, 2f, 5f, 2f)
+            seg(11f, 2f, 14f, 2f); seg(14f, 2f, 14f, 5f)
+            seg(14f, 11f, 14f, 14f); seg(14f, 14f, 11f, 14f)
+            seg(5f, 14f, 2f, 14f); seg(2f, 14f, 2f, 11f)
+            seg(5.2f, 6.2f, 10.8f, 6.2f)
+            seg(5.2f, 8f, 10.8f, 8f)
+            seg(5.2f, 9.8f, 10.8f, 9.8f)
+        }
+
+        override fun setAlpha(alpha: Int) { stroke.alpha = alpha }
+        override fun setColorFilter(colorFilter: ColorFilter?) { stroke.colorFilter = colorFilter }
+        @Deprecated("Deprecated in Drawable") override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+        override fun getIntrinsicWidth(): Int = px(12)
+        override fun getIntrinsicHeight(): Int = px(12)
+    }
 
     /** 取对应外卖 App 的真实图标并裁成圆形（小米超级岛 / dynamicSpot 同口径）。 */
     private fun circularAppIcon(pkg: String, sizeDp: Int): Drawable? {
@@ -216,18 +254,39 @@ class AutoBookEtaIsland(
     private fun detach() {
         tick?.let { main.removeCallbacks(it) }
         tick = null
+        cancelButtonReset()
         try { root?.let { wm.removeView(it) } } catch (_: Exception) { }
         root = null
         pillA = null
-        pillB = null
+        scanButton = null
         dot = null
         card = null
         cardTitle = null
         cardSub = null
         progressFill = null
         cardDetails = null
+        statusView = null
         avatar = null
-        expanded = false
+        ownUiContext = emptySet()
+        mealUi = AutoBookIslandMealUi()
+    }
+
+    /** 当前真实渲染的动态行（标题/骑手副标题/胶囊时间），供OCR兜底只剔除自身回读，不猜页面内容。 */
+    fun ownUiLines(): Set<String> = ownUiContext
+
+    private fun cancelButtonReset() {
+        buttonReset?.let { main.removeCallbacks(it) }
+        buttonReset = null
+    }
+
+    private fun renderButton() {
+        val button = scanButton ?: return
+        button.text = mealUi.buttonLabel
+        button.contentDescription = when {
+            mealUi.isBusy -> "正在识别当前屏的店铺和菜品"
+            mealUi.hasRecognizedDetails -> "再次识别明细，当前结果保留到新识别成功"
+            else -> "识别明细，读取当前屏店铺和菜品"
+        }
     }
 
     /** 收起态只保留 HH:mm 送达，避免长文案把胶囊撑宽到应用顶栏按键上。 */
@@ -243,13 +302,17 @@ class AutoBookEtaIsland(
         val mins = ((eta.etaAtMs - now) / 60_000L).coerceAtLeast(0L)
         val b = brand(eta.pkg)
         val headline = if (arrived) "预计时间已到 · 记得取餐" else "${eta.etaText} · 还剩 ${mins} 分钟"
-        pillA?.text = if (arrived) "已到 · 取餐" else shortEta(eta)
-        pillB?.text = eta.shop.take(6).ifBlank { b.label }
+        val subText = if (arrived) "预计时间已到，请留意取餐" else eta.riderInfo.ifBlank { "骑手正在送货" }
+        val pillText = if (arrived) "已到 · 取餐" else shortEta(eta)
+        ownUiContext = listOf(headline, subText, pillText).map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        pillA?.text = pillText
+        // 按钮/店名/菜品只由 mealUi 提供；DeliveryEta 的自动解析字段绝不直接上卡。
+        renderButton()
         val smallIcon = circularAppIcon(eta.pkg, 16) ?: letterIcon(eta.pkg, 16)
         dot?.background = smallIcon ?: roundBg(b.bg, 7)
         if (dot is TextView) (dot as TextView).text = ""
         cardTitle?.text = headline
-        cardSub?.text = if (arrived) "预计时间已到，请留意取餐" else eta.riderInfo.ifBlank { "骑手正在送货" }
+        cardSub?.text = subText
         val bigIcon = circularAppIcon(eta.pkg, 44) ?: letterIcon(eta.pkg, 44)
         avatar?.background = bigIcon ?: roundBg(b.bg, 22)
         avatar?.text = if (bigIcon == null) b.short else ""
@@ -265,17 +328,22 @@ class AutoBookEtaIsland(
             }
             v.background = roundBg(b.bg, 2)
         }
-        val lines = mutableListOf<String>()
-        if (eta.shop.isNotBlank()) lines.add("店铺：${eta.shop}")
-        if (eta.dish.isNotBlank()) lines.add("菜品：${eta.dish}")
-        cardDetails?.text = lines.joinToString("\n")
-        card?.visibility = if (expanded) View.VISIBLE else View.GONE
+        cardDetails?.text = mealUi.detailsText
+        cardDetails?.setTextColor(Color.parseColor(if (mealUi.hasRecognizedDetails) "#FFDCE2E6" else "#FFAEB7BC"))
+        statusView?.text = mealUi.status
+        statusView?.visibility = if (mealUi.status.isBlank()) View.GONE else View.VISIBLE
+        card?.visibility = if (mealUi.detailsExpanded) View.VISIBLE else View.GONE
     }
 
     @SuppressLint("ClickableViewAccessibility")
     fun show(eta: DeliveryEta) {
         main.post {
             current = eta
+            val nextUi = mealUi.forOrder(eta.pkg, eta.etaAtMs)
+            if (nextUi.orderKey != mealUi.orderKey) {
+                cancelButtonReset()
+                mealUi = nextUi
+            }
             if (root == null) {
                 val shell = LinearLayout(service).apply {
                     orientation = LinearLayout.VERTICAL
@@ -285,16 +353,18 @@ class AutoBookEtaIsland(
                         setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
                     }
                 }
-                // 收起态：深色 A/B 双区药丸
+                // 收起态：深色胶囊固定安全宽度，左侧配送进度自适应，右侧金色按钮按内容宽。
                 val pill = LinearLayout(service).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(px(MAX_ISLAND_WIDTH_DP), LinearLayout.LayoutParams.WRAP_CONTENT)
                     background = roundBg("#F40B0D0F", 22)
                     setPadding(px(1), px(1), px(1), px(1))
                 }
                 val a = LinearLayout(service).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     setPadding(px(8), px(4), px(6), px(4))
                 }
                 val d = View(service).apply { layoutParams = LinearLayout.LayoutParams(px(16), px(16)) }
@@ -306,12 +376,22 @@ class AutoBookEtaIsland(
                 }
                 a.addView(d)
                 a.addView(ta)
-                val tb = text("", 11, "#FFBCC4C9").apply {
-                    setPadding(px(8), px(4), px(9), px(4))
-                    background = roundBg("#FF1B1F23", 22, rightOnly = true)
-                    maxWidth = px(56)
+                val tb = text("识别明细", 12, "#FF211A06", true).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    setPadding(px(8), 0, px(9), 0)
+                    minHeight = px(24)
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                    compoundDrawablePadding = px(4)
+                    setCompoundDrawablesWithIntrinsicBounds(ScanGlyphDrawable(), null, null, null)
+                    background = roundBg("#FFE7C44A", 12)
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
+                    isClickable = true
+                    setOnClickListener {
+                        // 只触发识别；不经过胶囊的展开/收起手势，更不改账本。
+                        if (!mealUi.isBusy) onRecognize()
+                    }
                 }
                 pill.addView(a)
                 pill.addView(tb)
@@ -361,9 +441,15 @@ class AutoBookEtaIsland(
                 cardView.addView(bar)
                 val details = text("", 11, "#FFDCE2E6").apply { setLineSpacing(px(2).toFloat(), 1f) }
                 cardView.addView(details)
+                val status = text("", 10, "#FFE7C44A").apply {
+                    setPadding(0, px(6), 0, 0)
+                    maxLines = 2
+                }
+                cardView.addView(status)
                 shell.addView(cardView)
 
                 attachGesture(pill)
+                attachGesture(tb, dragTarget = pill, tapButton = true)
                 attachGesture(cardView)
                 if (!attach(shell)) {
                     detach()
@@ -372,13 +458,14 @@ class AutoBookEtaIsland(
                 }
                 root = shell
                 pillA = ta
-                pillB = tb
+                scanButton = tb
                 dot = d
                 card = cardView
                 cardTitle = t1
                 cardSub = t2
                 progressFill = fill
                 cardDetails = details
+                statusView = status
                 avatar = av
             }
             render(eta)
@@ -386,9 +473,9 @@ class AutoBookEtaIsland(
         }
     }
 
-    /** 轻点展开/收起；横向轻滑超过阈值即主动关闭，滑动时给跟随位移与淡出反馈。 */
+    /** 左区/卡片轻点展开收起，按钮轻点只识别；从任一处横向轻滑超过阈值均主动关闭。 */
     @SuppressLint("ClickableViewAccessibility")
-    private fun attachGesture(v: View) {
+    private fun attachGesture(v: View, dragTarget: View = v, tapButton: Boolean = false) {
         var downX = 0f
         var downY = 0f
         var dx = 0f
@@ -409,31 +496,88 @@ class AutoBookEtaIsland(
                     val dy = ev.y - downY
                     if (!dragging && abs(dx) > startSlop && abs(dx) > abs(dy) * 1.2f) dragging = true
                     if (dragging) {
-                        view.translationX = dx * 0.55f
-                        view.alpha = (1f - abs(dx) / px(150).toFloat()).coerceIn(0.3f, 1f)
+                        dragTarget.translationX = dx * 0.55f
+                        dragTarget.alpha = (1f - abs(dx) / px(150).toFloat()).coerceIn(0.3f, 1f)
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     val dy = ev.y - downY
                     val dismiss = dragging && abs(dx) >= threshold
-                    view.translationX = 0f
-                    view.alpha = 1f
+                    dragTarget.translationX = 0f
+                    dragTarget.alpha = 1f
                     if (dismiss) {
                         dismissCurrent()
                     } else if (!dragging && abs(dx) < startSlop && abs(dy) < px(10).toFloat()) {
-                        expanded = !expanded
-                        current?.let { render(it) }
+                        if (tapButton) {
+                            // 走标准点击路径保留可访问性语义；滑动距离超阈值时不触发识别。
+                            v.performClick()
+                        } else {
+                            val next = mealUi.toggleDetails()
+                            if (next != mealUi) {
+                                mealUi = next
+                                current?.let { render(it) }
+                            }
+                        }
                     }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    view.translationX = 0f
-                    view.alpha = 1f
+                    dragTarget.translationX = 0f
+                    dragTarget.alpha = 1f
                     true
                 }
                 else -> true
             }
+        }
+    }
+
+    /** 由右侧按钮在主线程调用：进入短暂忙碌并返回本次订单键；重复点击/未挂载/无有效订单拒绝。 */
+    fun beginRecognition(): String? {
+        if (root == null || current == null) return null
+        val next = mealUi.beginRecognition() ?: return null
+        cancelButtonReset()
+        mealUi = next
+        renderButton()
+        return next.orderKey
+    }
+
+    /** 服务中断/失效时清除在途忙碌外观；不清除之前已成功展示的可信结果。 */
+    fun cancelRecognition() {
+        main.post {
+            val next = mealUi.cancelBusy()
+            if (next == mealUi) return@post
+            cancelButtonReset()
+            mealUi = next
+            renderButton()
+        }
+    }
+
+    /** 正式识别成功（含未找到可更新流水）：仅接受本次忙碌代次，自动展开并展示可信当前屏结果。 */
+    fun showRecognitionSuccess(key: String, shop: String, dish: String, updated: Boolean) {
+        main.post {
+            val next = mealUi.recognitionSucceeded(key, shop, dish, updated) ?: return@post
+            cancelButtonReset()
+            mealUi = next
+            current?.let { render(it) }
+        }
+    }
+
+    /** 未识别/超时/前台已切换等：只让按钮短暂反馈，绝不写店名菜品/改旧 status/强制展开。 */
+    fun showRecognitionFailure(key: String, label: String = "未识别") {
+        main.post {
+            val next = mealUi.recognitionFailed(key, label) ?: return@post
+            mealUi = next
+            renderButton()
+            cancelButtonReset()
+            val reset = Runnable {
+                val ready = mealUi.failureExpired(key, next.buttonLabel) ?: return@Runnable
+                mealUi = ready
+                buttonReset = null
+                renderButton()
+            }
+            buttonReset = reset
+            main.postDelayed(reset, 1_800L)
         }
     }
 

@@ -15,10 +15,12 @@ object AutoBookMerchantQuality {
         "免单", "待领取", "今日下单", "达标", "商品总价", "商品费用", "商品清单", "打包费", "配送费", "运费",
         "餐盒费", "订单号", "交易成功", "支付成功", "支付优惠", "备注", "发票", "申请退款", "联系",
         "规格", "口味", "份量", "人份", "微辣", "微微辣", "中辣", "特辣", "变态辣", "不辣", "免辣",
-        "加辣", "少辣", "多辣", "少冰", "去冰", "加冰", "常温", "不要", "多放", "少放",
+        "少冰", "去冰", "加冰", "常温", "不要", "多放", "少放",
         "月售", "起送", "人均", "好评", "销量", "已售", "热销", "排行", "推荐", "商家", "商家推荐"
     )
     private val NAVIGATION_BUTTON_RX = Regex("""^去.{0,3}用$""")
+    /** 口味调节项须整项匹配；不能把“加辣椒油/少辣酱”等真实食材误认成子串“加辣/少辣”。 */
+    private val FLAVOR_OPTION_ONLY_RX = Regex("""^(?:加辣|少辣|多辣|多加辣|少放辣|多放辣)$""")
 
     /** 页面/费用/规格/支付控件文案或 OCR 形变的「去使用」导航按钮。 */
     fun isUiOrFeeNoise(raw: String): Boolean {
@@ -26,7 +28,7 @@ object AutoBookMerchantQuality {
         if (s.isEmpty()) return true
         if (s.any { it == '¥' || it == '￥' || it == '×' || it == '✕' }) return true
         if (NON_DISH_MARKERS.any { s.contains(it) }) return true
-        if (NAVIGATION_BUTTON_RX.matches(s)) return true
+        if (NAVIGATION_BUTTON_RX.matches(s) || FLAVOR_OPTION_ONLY_RX.matches(s)) return true
         return false
     }
 

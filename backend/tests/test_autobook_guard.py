@@ -704,8 +704,9 @@ def test_duplicate_receipt_ocr_reorder_is_deduped_and_delivery_detail_requires_m
     assert 'NAVIGATION_BUTTON_RX = Regex' in quality and '^去.{0,3}用$' in quality
     # 滑位后价格标签到手→剁手形变先归一，不可变成菜名；店名肉→内形变跨常见肉类在餐饮语境确定性修复。
     assert 'private fun normalizeJdPriceLabel(raw: String)' in eta and 'raw.replace("剁手", "到手").replace("剃手", "到手")' in eta
-    assert 'val region = (start until stop).map { tidy(normalizeJdPriceLabel(tail[it])) }' in eta
-    assert 'var s = tidy(normalizeJdPriceLabel(raw))' in eta
+    assert 'val region = (start until stop).map { normalizeJdPriceLabel(tail[it]).trim(' in eta and 'tidy(normalizeJdPriceLabel' not in eta, '解析前不能tidy剥掉方括号结构信号，否则[菜名]大份退化成硬拼并被误拒/丢名'
+    assert 'var s = normalizeJdPriceLabel(raw).trim(' in eta
+    assert 'FLAVOR_OPTION_ONLY_RX' in quality and '"加辣", "少辣", "多辣"' not in quality, '口味调节须整项拒收，真实配料加辣椒油不得被加辣子串误杀'
     assert 'val meatContext = Regex' in eta and 'm.value.first() + "肉"' in eta and '牛羊肉' not in eta
     assert '[牛羊猪鸡鸭鹅][肉内]+' in eta
     assert 'if (!AutoBookMerchantQuality.isPlausibleDishName(v)) continue' in rules
@@ -1133,11 +1134,27 @@ def test_ocr_never_admits_text_baked_into_delivery_images():
     assert 'AutoBookOcrPost.stripImageSlogansFromMerchant(t.merchant)' in _s(AB / "AutoBookStore.kt")
     assert 'AutoBookOcrPost.dropInsideImages(' in ocr
     assert 'AutoBookOcrPost.dropImagePromo(' in ocr
+    enh = _s(AB / "AutoBookOcrImageEnhance.kt")
+    assert 'AutoBookOcrImageEnhance.prepareForOcr(bmp)' in ocr and 'InputImage.fromBitmap(prepared ?: bmp, 0)' in ocr, '离线OCR必须实际接入暗底反色/弱对比增强，浅底no-op仍原图'
+    assert 'prepared?.recycle()' in ocr and 'bmp.recycle()' in ocr, '增强位图及原图在成功/异常路径都要回收'
+    assert 'darkCount * 100L >= total * 85L' in enh and 'brightCount * 100L >= total * 80L' in enh and 'darkest > 150' in enh, '暗底须85%绝对多数、弱对比须亮底多数且全图无深色像素；正常/混合浅底不得改写'
+    assert '!= 255' in enh and 'return null' in enh, '非不透明或异常输入回退原图，不能猜底色或强制不透明'
+    assert 'Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)' in enh and 'catch (_: Throwable)' in enh, '像素增强失败必须降级原图'
+    assert 'AutoBookOcrImageEnhanceTest' in _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookOcrImageEnhanceTest.kt")
     assert 'excludeRects' in ocr and 'excludeRects' in svc
     assert 'cls.contains("Image", true)' in svc
     eta = _s(AB / "AutoBookDeliveryEta.kt")
     assert 'AutoBookOcrPost.isPromoSlogan(s)' in eta
-    assert 'MAX_JD_DISH_LEN = 8' in eta, '菜品名超过 8 字一律拒绝，防止图片文案混入'
+    assert 'MAX_JD_DISH_LEN = 32' in eta, '菜名不再按 8 字误杀；仅保留防整段文案的宽上界'
+    assert 'JD_LEADING_BRACKET_TAG' in eta and 'JD_BRACKET_GROUP' in eta and 'JD_SIZE_WORD' in eta and 'JD_MARKETING_TAIL' in eta, '括号按对逐组判断：纯规格/营销才剥，真实配料与正文保留'
+    assert 'JD_SIZE_ONLY_PAREN' in eta and 'if (rel >= 0) rel + 1 else -1' in eta, '前导括号先看闭括号后的正文/包装，不能凡含餐品字就吞正文'
+    assert 'startsWith("国")' not in eta and 'JD_GENUINE_GUO_PREFIXES' not in eta, '禁止白名单式盲删真品牌首字；无独立角标证据保留歧义'
+    assert "it == '…'" in eta and "it == '.'" in eta, 'UI 省略号截断不能冒充完整菜名入账'
+    assert 'SLOGAN_FILLER' in post and 'han.length < 2' in post and '!DISH_WORD.containsMatchIn(han)' in post, '只过滤去掉营销词/语气词后无实质正文的纯口号；不用长度/词数/有限食材表拒绝真实长名与未知食材'
+    assert 'hits >= 4' not in post and 's.length >= 10' not in post, '撤回会误杀4–5修饰词真实菜名及未知食材的宣传密度/长度硬阈值'
+    assert 'bestPenalty' not in eta and 'promoStrength' not in eta and 'hasFoodEvidence' not in eta, '撤回会误选广告/误拒真实菜的营销分与食材字证据打分'
+    assert 'for (j in maxOf(prev + 1, 0) until anchor)' in eta and 'for (j in next - 1 downTo anchor + 1)' in eta and 'if (candidate.isNotEmpty() && isJdDishName(candidate)) { firstDish = candidate; break }' in eta, '菜名候选按页面结构顺序：价格前取标题最先、重排价格后取块尾，无价格回退只取首个，不让更近/低分广告反超'
+    assert '四溢|流油' in post and '锅气|十足|鲜美|可口|即化|留香|香气|軟糯|香甜|舒心|悦目' in post and 'SLOGAN_FILLER' in post, '纯口号过滤需覆盖体验/口感补语；含真实菜名残字者仍保留，不靠固定长度或词数'
     assert '店铺名后括号内的门店地址/分店信息对记账无意义，一律剥离。' in eta
     assert 'replace(Regex("""[（(][^）)]*[）)]?"""), "").trim()' in post
     assert 'replace(Regex("""[（(][^）)]*[）)]?"""), "").trim()' in eta
@@ -1217,11 +1234,33 @@ def test_jd_ocr_badge_artifact_and_bracketed_dish_never_pollute_final_fields():
     assert 'JD_SHOP_BADGE_NOISE_PREFIX' in eta and '[aAeE]' in eta and '外到' in eta, "外卖角标 OCR 的单字母(e/a/A)或外到噪声前缀须清洗，不能只处理旧版 e"
     assert "replace('｜', '|')" in eta and "trim('|', ' ', '\\u3000')" in eta, "去掉同行外卖标签后残留的竖线/空格须清洗，不能因此拒掉整间店"
     assert 'fun repairJdOcrMeatGlyphs(' in eta and "[牛羊猪鸡鸭鹅][肉内]+" in eta and "replace('內', '内')" in eta and 'm.value.first() + "肉"' in eta, "暗色订单页肉/内字形混淆及重复字须归一到所有常见肉类，不能污染最终店名菜品"
-    assert 'repairJdOcrMeatGlyphs(s)' in eta and 'repairJdOcrMeatGlyphs(tidy(s))' in eta, "店名与菜品清洗出口都要经过字形修复"
+    assert 'repairJdOcrMeatGlyphs(s)' in eta and 'repairJdOcrDishGlyphs(tidy(s))' in eta, "店名与菜品清洗出口都要经过字形修复"
+    assert 'return repairJdOcrMeatGlyphs(fixedGrain)' in eta and 'groupValues[2] + "米"' not in eta, "菜品域形近修复须经肉类归一保护，但不无差别全局替换来/妙"
+    assert 'grain.replace(raw) { m -> m.groupValues[1] + "米" }' in eta and '(?![金蒙脏部衣裤膜])' in eta, "仅强食材/烹饪锚点米来归一，并保护鸡内金/内蒙/内脏等真实词"
     assert '汤面分离' in eta and '汤粉分离' in eta and 'endsWith("份")' in eta, "汤面分离等包装选项和大小份规格不得进入菜品"
-    assert 'closing > 0' in eta and 's.substring(0, closing)' in eta, "带括注菜品须先取核心菜名，不信任其后的规格文案"
+    assert 'val tag = JD_LEADING_BRACKET_TAG.find(s)' in eta and 'JD_BRACKET_GROUP.replace(s)' in eta and 'val after = s.substring(leadClose + 1)' in eta, "前导/中置/尾随括号须结合剩余正文与成对内容判断，不能见字就吞或删"
+    assert 'if (after.isEmpty() || isJdPackagingTail(after)) s = inner' in eta and 'JD_MARKETING_TAIL.matches(inner)' in eta, "只有整道菜被括住才取内文，只有纯营销才整组剥，真实加料保留"
+    assert 'replace("前腿肉鲜肉", "前腿肉")' in eta and 'replace("肉鲜肉", "肉")' not in eta, "冗余鲜肉清理不得泛化吞掉牛肉鲜肉包的真实鲜肉"
+    assert 'JD_TRAILING_BRACKET_GROUP' not in eta and 'cooked.replace' not in eta, "撤回会吞多组/真实词的旧写法"
     test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
     for marker in (
+        "jdScreenshotDishMatrixStripsTasteTagsRepairsGlyphsAndNeverInventsEllipsizedTail",
+        "jdDishNormalizationGeneralizesToUnseenLongNamesTagsAndContextualGlyphRepair",
+        "jdPriceBoundNamePrefersRealDishOverCloserSloganWithMarketingWords",
+        '"鸡内金炒饭" to "鸡内金炒饭"',
+        '"牛肉鲜肉包" to "牛肉鲜肉包"',
+        '"国华大饭店(中山路店)" to "国华大饭店"',
+        '"羊内蒙涮肉馆(示例店)" to "羊内蒙涮肉馆"',
+        '"猪内脏汤馆(示例店)" to "猪内脏汤馆"',
+        '"香辣木耳" to "香辣木耳"',
+        '"香辣蛙" to "香辣蛙"',
+        '"A佳餐厅(示例店)" to "A佳餐厅"',
+        '"到味餐厅(示例店)" to "到味餐厅"',
+        '"牛肉面（加2片牛肉）" to "牛肉面加牛肉"',
+        '"酸辣粉（加2勺辣椒油）" to "酸辣粉加辣椒油"',
+        '"正宗招牌秘制香辣牛肉盖浇饭" to "正宗招牌秘制香辣牛肉盖浇饭"',
+        '"牛内脏汤" to "牛内脏汤"',
+        '"【麻辣牛肉面】大碗" to "麻辣牛肉面"',
         "jdRealOcrBadgeNoiseAndBracketedDishWithSoupSeparateOption",
         "jdDishSizeTokensNeverBecomeDishWhenNoRealDishIsVisible",
         "jdV253RealOcrBadgeNoiseAndMeatGlyphVariantsAllEndAtExactFinalFields",

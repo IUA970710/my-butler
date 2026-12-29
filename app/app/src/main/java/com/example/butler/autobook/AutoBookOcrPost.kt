@@ -58,11 +58,28 @@ object AutoBookOcrPost {
 
     /** 菜品/商品宣传图上的味觉口号（如「得香」「鲜香…」），不含餐品字时不是真实菜品名。 */
     private val PROMO_SLOGAN = Regex(
-        "得香|[鲜鮮]香|[咸鹹]香|香辣|飘[香飄]|回味|美味|好吃|地道|正宗|秘[制製]|现炒|現炒|招牌|入口|唇[齿齒]"
+        "得香|[鲜鮮]香|[咸鹹]香|香辣|飘[香飄]|回味|美味|好吃|地道|正宗|秘[制製]|现炒|現炒|招牌|入口|唇[齿齒]|新鲜|鮮嫩|鲜嫩|多汁|嫩滑|爽口|软糯|酥脆|香脆|浓香|扑鼻|四溢|流油|爆汁|拉丝|香浓|浓郁|醇厚|爽滑|筋道|弹牙|诱人|馋人|过瘾|解馋|停不下来|欲罢不能|回味无穷|唇齿留香|锅气|十足|鲜美|可口|即化|留香|香气|軟糯|香甜|舒心|悦目|赏心"
     )
-    private val DISH_WORD = Regex("[粉面米饭粥饼汤菜肉锅煲串包饺卷条盒杯份蛋鱼鸡牛猪虾豆腐馄饨披萨汉堡]")
+    /** 识别菜名用常见餐品/食材字，不再把单独的「份」当菜名，也不只限鸡牛猪鱼而漏羊鸭鹅蟹等。 */
+    private val DISH_WORD = Regex("粉|面|米|饭|粥|饼|汤|菜|肉|锅|煲|串|包|饺|卷|条|盒|杯|蛋|鱼|鸡|牛|猪|虾|羊|鸭|鹅|蟹|蝎|蛙|鸽|螺|贝|蛤|蚝|蛏|蚬|鱿|鳗|鳖|龟|兔|驴|鹿|肠|肚|筋|蹄|爪|翅|脖|胗|肝|腰|肺|舌|掌|藕|茄|椒|菇|菌|笋|豆|馄饨|披萨|汉堡|西兰花")
 
-    fun isPromoSlogan(s: String): Boolean =
+    private val SLOGAN_FILLER = Regex("每一份|一份|停不下来|停不|下来|无穷|满口|满嘴|无比|非常|十分|特别|每一|每|超|很|太|好吃到|了|啊|呀|的|绝了|爆赞|爱了")
+
+    /**
+     * 只过滤「纯口号」：把营销词和常见语气连接词去掉后，没有剩下两个及以上汉字（真实食材/菜名通常还有至少两字）。
+     * 不用字符数、营销词种数或有限食材表硬拒含正文的整行；合法长菜名即使堆多个修饰词也保留，
+     * 由解析器在价格候选间比较 promoStrength，避免更近的广告抢走真实菜名，同时不永久删掉真实菜名。
+     */
+    fun isPromoSlogan(s: String): Boolean {
+        if (!PROMO_SLOGAN.containsMatchIn(s)) return false
+        val residual = SLOGAN_FILLER.replace(PROMO_SLOGAN.replace(s, ""), "")
+        val han = residual.filter { it in '\u4e00'..'\u9fff' }
+        // 剩≥2汉字通常是实质菜名/食材；仅剩0–1字时，单字若本身是餐品字（如“香辣虾”的虾）仍判真实菜名。
+        return han.length < 2 && !DISH_WORD.containsMatchIn(han)
+    }
+
+    /** 仅用于清洗历史已落盘商户尾部：兼容旧版“短、含营销词、无餐品字”的OCR口号，绝不用来拒绝当前真实菜名。 */
+    private fun isLegacyMerchantSlogan(s: String): Boolean =
         s.length <= 10 && PROMO_SLOGAN.containsMatchIn(s) && !DISH_WORD.containsMatchIn(s)
 
     fun dropImagePromo(lines: List<String>): List<String> =
@@ -78,7 +95,7 @@ object AutoBookOcrPost {
         if (i < 0) return merchant
         var shop = merchant.substring(0, i).replace(Regex("""[（(][^）)]*[）)]?"""), "").trim()
         val keep = merchant.substring(i + sep.length).split("、")
-            .filterNot { isPromoSlogan(it.trim()) || IMAGE_PROMO.containsMatchIn(it) }
+            .filterNot { isPromoSlogan(it.trim()) || isLegacyMerchantSlogan(it.trim()) || IMAGE_PROMO.containsMatchIn(it) }
         // 页面把菜品尾段粘到店名后（如「XX炒米粉」+「麻辣香锅炒米粉」）：折叠掉重复的烹饪动词。
         val tail = COOK_TAIL.find(shop)?.value
         if (tail != null && keep.any { it.endsWith(tail) }) {

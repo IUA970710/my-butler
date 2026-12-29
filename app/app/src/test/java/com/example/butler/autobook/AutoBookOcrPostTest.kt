@@ -66,4 +66,44 @@ class AutoBookOcrPostTest {
             )
         )
     }
+
+    @Test
+    fun promoClassifierOnlyDropsPureSlogansNotNamedDishes() {
+        // 只删「去掉营销词/语气词后几乎没有实质汉字」的纯口号；长度、营销词个数、有限食材表都不再直接判死刑。
+        assertTrue(AutoBookOcrPost.isPromoSlogan("鲜香扑鼻回味无穷超好吃"))
+        assertTrue(AutoBookOcrPost.isPromoSlogan("鲜香扑鼻回味无穷好吃到停不下来"))
+        assertTrue(AutoBookOcrPost.isPromoSlogan("鲜香每一份"))
+        assertTrue(AutoBookOcrPost.isPromoSlogan("鹽得香"))
+        assertTrue(AutoBookOcrPost.isPromoSlogan("鲜香四溢满嘴流油"))
+        assertTrue(AutoBookOcrPost.isPromoSlogan("锅气十足鲜香扑鼻"))
+        assertTrue(AutoBookOcrPost.isPromoSlogan("鲜香舒心悦目"))
+        for (pure in listOf("入口即化", "唇齿留香", "飘香四溢", "香脆可口", "香气扑鼻", "軟糯香甜", "鲜美多汁")) {
+            assertTrue("纯口号必须过滤: $pure", AutoBookOcrPost.isPromoSlogan(pure))
+        }
+        assertFalse("含菜名残字，保留为候选，由页面顺序防广告顶替", AutoBookOcrPost.isPromoSlogan("新鲜现炒秘制招牌香辣炒米粉"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("新鲜现炒鲜嫩多汁鸡翅"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("香辣鸡腿堡"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("现炒黄牛肉"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("秘制香辣牛肉面"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("秘制羊蝎子"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("现炒西兰花"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("香辣蟹"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("香辣木耳"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("香辣海带丝"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("现炒时蔬"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("香辣芋头"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("香辣蛙"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("招牌鸽"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("现炒螺"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("黑椒牛柳芝士焗番茄牛肉盖浇饭"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("招牌秘制香辣牛肉盖浇饭"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("正宗招牌秘制香辣牛肉盖浇饭"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("新鲜现炒招牌秘制香辣虾"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("现炒香辣牛肉双拼盖浇饭"))
+        assertFalse(AutoBookOcrPost.isPromoSlogan("正宗现炒香辣牛肉盖浇饭"))
+        assertEquals(
+            listOf("麻辣香锅炒米粉", "招牌秘制香辣红烧牛肉盖浇饭", "香辣木耳", "香辣蛙"),
+            AutoBookOcrPost.dropImagePromo(listOf("鲜香扑鼻回味无穷好吃到停不下来", "锅气十足鲜香扑鼻", "入口即化", "麻辣香锅炒米粉", "招牌秘制香辣红烧牛肉盖浇饭", "香辣木耳", "香辣蛙"))
+        )
+    }
 }

@@ -169,11 +169,14 @@ object AutoBookOcr {
         }
         ocrExec.execute {
             var handedOff = false
+            var prepared: Bitmap? = null
             try {
                 val hash = frameHash(bmp)
                 val key = "${req.pkg}|${req.windowId}"
                 if (!req.manual && hash == lastHash && key == lastKey) return@execute
-                val task = client.process(InputImage.fromBitmap(bmp, 0))
+                // 先矫正输入极性/弱对比再送 ML Kit；浅底正常页返回 null，原彩色位图直通。仅内存处理，不保存像素。
+                prepared = AutoBookOcrImageEnhance.prepareForOcr(bmp)
+                val task = client.process(InputImage.fromBitmap(prepared ?: bmp, 0))
                 task.addOnCompleteListener(ocrExec) { t ->
                     try {
                         if (t.isSuccessful) {
@@ -190,6 +193,7 @@ object AutoBookOcr {
                     } catch (_: Throwable) {
                         req.onError("识别异常")
                     } finally {
+                        prepared?.recycle()
                         bmp.recycle()
                         ocrBusy.set(false)
                     }
@@ -199,6 +203,7 @@ object AutoBookOcr {
                 req.onError("处理异常")
             } finally {
                 if (!handedOff) {
+                    prepared?.recycle()
                     bmp.recycle()
                     ocrBusy.set(false)
                 }

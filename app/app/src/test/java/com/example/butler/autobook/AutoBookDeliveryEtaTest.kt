@@ -426,7 +426,12 @@ class AutoBookDeliveryEtaTest {
 
     @Test
     fun jdRealBrandNamesAreNotMangledByBadgeNoiseCleanup() {
-        for ((raw, expected) in listOf("KFC炸鸡(示例店)" to "KFC炸鸡", "外婆家(示例店)" to "外婆家")) {
+        for ((raw, expected) in listOf(
+            "KFC炸鸡(示例店)" to "KFC炸鸡", "外婆家(示例店)" to "外婆家",
+            "国际饭店(示例店)" to "国际饭店", "国贸餐厅(示例店)" to "国贸餐厅",
+            "国华大饭店(中山路店)" to "国华大饭店", "国珍餐饮店（示例店）" to "国珍餐饮店", "国味轩饭店(分店)" to "国味轩饭店",
+            "国缘饭店(分店)" to "国缘饭店", "羊内蒙涮肉馆(示例店)" to "羊内蒙涮肉馆", "猪内脏汤馆(示例店)" to "猪内脏汤馆", "A佳餐厅(示例店)" to "A佳餐厅", "E家餐厅(示例店)" to "E家餐厅", "到味餐厅(示例店)" to "到味餐厅"
+        )) {
             val lines = listOf("今天12:10预计送达", raw, "进店 >", "示例配料", "到手¥12.00", "商品总价", "¥12")
             val p = AutoBookDeliveryEta.parseOrder(lines, beijingNow(12, 0), AutoBookDeliveryEta.JD_PKG)!!
             assertEquals("raw shop=$raw", expected, p.shop)
@@ -688,6 +693,192 @@ class AutoBookDeliveryEtaTest {
         assertTrue(realReport.recognized)
         assertEquals("示例汤粉店（测试店）", realReport.shop)
         assertEquals("【招牌双拼】示例汤粉（猪肉丸｜卤蛋）", realReport.dish)
+    }
+
+    @Test
+    fun jdScreenshotDishMatrixStripsTasteTagsRepairsGlyphsAndNeverInventsEllipsizedTail() {
+        // 仅保留用户反馈里可由本屏复核的店名/菜品形态；价格、地址、订单号全部用合成值，不保存真机截图。
+        fun page(title: String, inlinePrice: Boolean = false, rawShop: String = "黄大妈超级木桶饭（示例店）"): List<String> {
+            val item = if (inlinePrice) "$title 到手¥12.34" else title
+            val price = if (inlinePrice) emptyList() else listOf("到手¥12.34")
+            return listOf("外卖", rawShop, "进店 >", "示例街道快餐便当第1名", item) + price +
+                listOf("¥12.34", "一人份，微辣", "数量×1", "商品总价", "¥13.00", "打包费", "¥1.00", "合计", "¥12.34")
+        }
+
+        // 图1/4：真实菜名 9 个汉字，旧 MAX_JD_DISH_LEN=8 在成对取价前就丢弃；合并到手价/独立价格两种滑位都须保留完整原文。
+        for (inline in listOf(true, false)) {
+            val p = AutoBookDeliveryEta.parseOrder(page("黄大妈土豆片炒肉饭", inline), beijingNow(13, 0), AutoBookDeliveryEta.JD_PKG)!!
+            assertEquals("图1/4 店名", "黄大妈超级木桶饭", p.shop)
+            assertEquals("图1/4 inline=$inline 菜品必须完整显示屏上真实 9 字，不能截成 8 字", "黄大妈土豆片炒肉饭", p.dish)
+            assertEquals(listOf("黄大妈土豆片炒肉饭"), p.mealPortions.map { it.name })
+            assertEquals(1, p.mealPortions.single().quantity)
+        }
+
+        // 图2：前缀【嫩滑爽口】是宣传标签，不是菜名；若本屏完整可读则只保留实质菜名。
+        val fullTitle = "【嫩滑爽口】腐竹炒鲜切牛肉饭"
+        val full = AutoBookDeliveryEta.parseOrder(page(fullTitle, rawShop = "大头家爆炒牛肉饭（示例店）"), beijingNow(12, 59), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("大头家爆炒牛肉饭", full.shop)
+        assertEquals("去掉前缀味觉标签后的完整菜品", "腐竹炒鲜切牛肉饭", full.dish)
+        assertEquals(listOf("腐竹炒鲜切牛肉饭"), full.mealPortions.map { it.name })
+        // 用户截图本身标题被UI省略成「腐竹炒鲜切…」，像素里没有隐藏的“牛肉饭”；不可把标签/半截名当可信完整结果，更不可语言模型式猜全名。
+        val clipped = AutoBookDeliveryEta.parseOrder(page("【嫩滑爽口】腐竹炒鲜切...", rawShop = "大头家爆炒牛肉饭（示例店）"), beijingNow(12, 59), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("截断屏只能诚实未识别，不能输出嫩滑爽口或半截菜品去写账", "", clipped.dish)
+        assertTrue(clipped.mealPortions.isEmpty())
+
+        // 图5/7：末尾括号能完全由口味/宣传词素解释时才剥；真实店名用可复核的洁净输入，不用会误删国字品牌的盲规则。
+        val beef = AutoBookDeliveryEta.parseOrder(page("牛腩土豆饭|（软糯鲜美）"), beijingNow(13, 1), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("图5 正常店名", "黄大妈超级木桶饭", beef.shop)
+        assertEquals("图5 菜品去尾随口味标签", "牛腩土豆饭", beef.dish)
+        assertEquals(listOf("牛腩土豆饭"), beef.mealPortions.map { it.name })
+        val eggRice = AutoBookDeliveryEta.parseOrder(page("外婆菜炒蛋饭|(湘西经典)"), beijingNow(13, 1), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("图7 正常店名", "黄大妈超级木桶饭", eggRice.shop)
+        assertEquals("图7 菜品去平台口味标签并保留实质六字", "外婆菜炒蛋饭", eggRice.dish)
+        assertEquals(listOf("外婆菜炒蛋饭"), eggRice.mealPortions.map { it.name })
+
+        // 图6：暗底「米」被读成「来」；仅明确烹饪/食材搭配的来粉/来线还原，展示与结构化份量同名。
+        val noodle = AutoBookDeliveryEta.parseOrder(page("麻辣香锅炒来粉", rawShop = "花小小新疆炒米粉（示例店）"), beijingNow(13, 1), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("花小小新疆炒米粉", noodle.shop)
+        assertEquals("麻辣香锅炒米粉", noodle.dish)
+        assertEquals(listOf("麻辣香锅炒米粉"), noodle.mealPortions.map { it.name })
+    }
+
+    @Test
+    fun jdDishNormalizationGeneralizesToUnseenLongNamesTagsAndContextualGlyphRepair() {
+        fun parse(title: String, rawShop: String = "示例餐饮店（测试店）"): DeliveryEta {
+            val lines = listOf(
+                "外卖", rawShop, "进店 >", "示例街道快餐便当第1名", title, "到手¥12.34", "¥12.34", "大份", "数量×1",
+                "商品总价", "¥13.00", "打包费", "¥1.00", "合计", "¥12.34"
+            )
+            return AutoBookDeliveryEta.parseOrder(lines, beijingNow(13, 5), AutoBookDeliveryEta.JD_PKG)!!
+        }
+        // 不包含上面七图里的店/菜专名：验证规则按长度语义、括号结构和餐饮搭配工作，而不是背样例。
+        val cases = listOf(
+            // 真实长菜名/品牌式营销修饰是合法菜名，不能因营销词数量或旧短上限误拒。
+            "黑椒牛柳芝士焗番茄牛肉盖浇饭" to "黑椒牛柳芝士焗番茄牛肉盖浇饭",
+            "黑椒牛柳芝士焗番茄牛肉盖浇饭套餐配卤蛋例汤时蔬米饭" to "黑椒牛柳芝士焗番茄牛肉盖浇饭套餐配卤蛋例汤时蔬米饭",
+            "招牌秘制香辣牛肉盖浇饭" to "招牌秘制香辣牛肉盖浇饭",
+            "正宗四川香辣红烧牛肉面" to "正宗四川香辣红烧牛肉面",
+            "长沙现炒香辣肥肠盖浇饭" to "长沙现炒香辣肥肠盖浇饭",
+            "现炒香辣牛肉双拼盖浇饭" to "现炒香辣牛肉双拼盖浇饭",
+            "正宗现炒香辣牛肉盖浇饭" to "正宗现炒香辣牛肉盖浇饭",
+            "正宗招牌秘制香辣牛肉盖浇饭" to "正宗招牌秘制香辣牛肉盖浇饭",
+            "新鲜现炒招牌秘制香辣虾" to "新鲜现炒招牌秘制香辣虾",
+            "香辣木耳" to "香辣木耳",
+            "香辣海带丝" to "香辣海带丝",
+            "现炒时蔬" to "现炒时蔬",
+            "香辣芋头" to "香辣芋头",
+            "香辣蛙" to "香辣蛙",
+            "招牌鸽" to "招牌鸽",
+            "现炒螺" to "现炒螺",
+            // 括号身份由整段位置/剩余正文/纯营销词素决定，不能见食物字就当核心，也不能把加料当广告删。
+            "【新品】酸汤肥牛米线" to "酸汤肥牛米线",
+            "【招牌牛肉】酸汤肥牛面" to "酸汤肥牛面",
+            "【现熬骨汤】酸汤肥牛面" to "酸汤肥牛面",
+            "【现炒黄牛肉】小炒黄牛肉盖码饭" to "小炒黄牛肉盖码饭",
+            "【秘制牛肉】石锅拌饭" to "石锅拌饭",
+            "（配卤蛋）烤鸡腿饭" to "烤鸡腿饭",
+            "（1人份）五香卤肉饭" to "五香卤肉饭",
+            "黑椒牛柳焗饭｜（经典必点）" to "黑椒牛柳焗饭",
+            "酸辣粉（加肥肠）" to "酸辣粉加肥肠",
+            "米线（加木耳）" to "米线加木耳",
+            "手抓饼（加烤肠）" to "手抓饼加烤肠",
+            "肠粉（加叉烧）" to "肠粉加叉烧",
+            "烤鸡腿饭（配卤蛋2个）" to "烤鸡腿饭配卤蛋",
+            "红烧牛肉面【大份】" to "红烧牛肉面",
+            "【大份】红烧牛肉面" to "红烧牛肉面",
+            "黄焖鸡（微辣）米饭" to "黄焖鸡米饭",
+            "酸汤肥牛面（招牌推荐）（配米饭）" to "酸汤肥牛面配米饭",
+            "【麻辣牛肉面】大碗" to "麻辣牛肉面",
+            "【牛肉面】超大份" to "牛肉面",
+            "【牛肉面】汤面分开" to "牛肉面",
+            "【牛肉面】加煎蛋" to "牛肉面加煎蛋",
+            "牛肉面（加2片牛肉）" to "牛肉面加牛肉",
+            "酸辣粉（加2勺辣椒油）" to "酸辣粉加辣椒油",
+            "米线（加2块牛肉）" to "米线加牛肉",
+            "【酸菜鱼】两人份" to "酸菜鱼",
+            "【酸菜鱼】双人套餐" to "酸菜鱼",
+            "【黑椒牛柳】铁板饭" to "黑椒牛柳铁板饭",
+            "[佛跳墙]大份" to "佛跳墙",
+            "[酸菜鱼]两人份" to "酸菜鱼",
+            // 米/来只在强搭配下还原；不把真实词或未必误读的妙字全局改掉；鸡内金/鲜肉不得被肉字修复吞掉。
+            "酸辣来粉" to "酸辣米粉",
+            "虾仁未线" to "虾仁米线",
+            "妙香牛肉粒" to "妙香牛肉粒",
+            "鸡蛋妙手擀面" to "鸡蛋妙手擀面",
+            "未来粉" to "未来粉",
+            "木粉" to "木粉",
+            "奇妙饭" to "奇妙饭",
+            "妙米线" to "妙米线",
+            "鸡内金炒饭" to "鸡内金炒饭",
+            "鸡内金粉" to "鸡内金粉",
+            "牛内脏汤" to "牛内脏汤",
+            "猪内脏汤" to "猪内脏汤",
+            "鸡内脏炒面" to "鸡内脏炒面",
+            "鸭内脏汤" to "鸭内脏汤",
+            "牛肉鲜肉包" to "牛肉鲜肉包"
+        )
+        for ((raw, expected) in cases) {
+            val p = parse(raw)
+            assertEquals("raw=$raw 展示菜品", expected, p.dish)
+            assertEquals("raw=$raw 结构化份量同名，防营养记录绕过展示清洗", listOf(expected), p.mealPortions.map { it.name })
+        }
+        // 带真实配料的后缀不是营销噪声，不能被“去括号”误删吃法信息；展示去计数但原始rawName里的个数仍进结构化份量。
+        assertEquals("烤鸡腿饭配卤蛋", parse("烤鸡腿饭（配卤蛋）").dish)
+        val eggAddOn = parse("烤鸡腿饭（配卤蛋2个）")
+        assertEquals("烤鸡腿饭配卤蛋", eggAddOn.dish)
+        assertEquals("加料个数只从展示名拿掉，结构化营养不得丢失", 2, eggAddOn.mealPortions.single().pieces)
+        for (option in listOf("加辣", "少辣", "多辣")) assertTrue("单独口味项仍拒收: $option", AutoBookMerchantQuality.isUiOrFeeNoise(option))
+        assertFalse("真实配料名不能被口味子串误杀", AutoBookMerchantQuality.isUiOrFeeNoise("加辣椒油"))
+        for ((raw, shown, count) in listOf(
+            Triple("牛肉面（加2片牛肉）", "牛肉面加牛肉", 2),
+            Triple("酸辣粉（加2勺辣椒油）", "酸辣粉加辣椒油", 2),
+            Triple("米线（加2块牛肉）", "米线加牛肉", 2)
+        )) {
+            val addOn = parse(raw)
+            assertEquals("raw=$raw 展示不夹计数", shown, addOn.dish)
+            assertEquals("raw=$raw 片/块/勺计数进结构化份量", count, addOn.mealPortions.single().pieces)
+        }
+    }
+
+    @Test
+    fun jdPriceBoundNamePrefersRealDishOverCloserSloganWithMarketingWords() {
+        // 广告行更靠近价格也不能顶掉真实菜名；选候选先看营销强度，同分才看最近行。
+        val lines = listOf(
+            "外卖", "示例餐饮店（测试店）", "进店 >", "示例街道快餐第1名",
+            "麻辣香锅炒米粉", "新鲜现炒鲜嫩多汁鸡翅", "到手¥12.34", "¥12.34", "大份", "数量×1",
+            "商品总价", "¥13.00", "打包费", "¥1.00", "合计", "¥12.34"
+        )
+        val p = AutoBookDeliveryEta.parseOrder(lines, beijingNow(13, 10), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("麻辣香锅炒米粉", p.dish)
+        assertTrue(p.mealPortions.none { it.name.contains("鸡翅") })
+        // 同理价格在菜名之前（排版重排）也只取真实菜名。
+        val reordered = listOf(
+            "外卖", "示例餐饮店（测试店）", "进店 >", "示例街道快餐第1名",
+            "到手¥12.34", "新鲜现炒鲜嫩多汁鸡翅", "麻辣香锅炒米粉", "¥12.34", "大份", "数量×1",
+            "商品总价", "¥13.00", "打包费", "¥1.00", "合计", "¥12.34"
+        )
+        assertEquals("麻辣香锅炒米粉", AutoBookDeliveryEta.parseOrder(reordered, beijingNow(13, 10), AutoBookDeliveryEta.JD_PKG)!!.dish)
+
+        // R1：不再把营销词更少当“更真”。页面自上而下第一个合格标题才是菜名，后面的体验/口感宣传不能倒超。
+        for (ad in listOf("鲜香舒心悦目", "锅气十足鲜香扑鼻")) {
+            assertTrue("纯感官广告应先过滤: $ad", AutoBookOcrPost.isPromoSlogan(ad))
+        }
+        val chickenAd = "鲜美多汁鸡翅"
+        assertFalse("含鸡翅两字不能仅凭词表硬删；由顺序保证不顶替", AutoBookOcrPost.isPromoSlogan(chickenAd))
+        fun r1Page(withPrice: Boolean, ad: String = chickenAd, adAfterReal: Boolean = true): List<String> {
+            val core = if (adAfterReal) listOf("招牌香辣鸡腿饭", ad) else listOf(ad, "招牌香辣鸡腿饭")
+            return listOf("外卖", "示例餐饮店（测试店）", "进店 >", "示例街道快餐第1名") + core +
+                (if (withPrice) listOf("到手¥12.34") else emptyList()) +
+                listOf("¥12.34", "大份", "数量×1", "商品总价", "¥13.00", "打包费", "¥1.00", "合计", "¥12.34")
+        }
+        val withPrice = AutoBookDeliveryEta.parseOrder(r1Page(true), beijingNow(13, 10), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("更近价格的宣传鸡翅不能挤掉前面的真实招牌鸡腿饭", "招牌香辣鸡腿饭", withPrice.dish)
+        assertTrue(withPrice.mealPortions.none { it.name.contains("鸡翅") })
+        // 纯口号即使排在真实菜之前也会先被过滤。
+        val pureBefore = AutoBookDeliveryEta.parseOrder(r1Page(true, ad = "锅气十足鲜香扑鼻", adAfterReal = false), beijingNow(13, 10), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("招牌香辣鸡腿饭", pureBefore.dish)
+        val noPrice = AutoBookDeliveryEta.parseOrder(r1Page(false), beijingNow(13, 10), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("无价格时同样只取页面第一个真实菜名", "招牌香辣鸡腿饭", noPrice.dish)
     }
 
     @Test

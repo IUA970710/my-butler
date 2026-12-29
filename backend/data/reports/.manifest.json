@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-30T06:00:00+08:00",
+  "generated_at": "2026-12-30T06:31:40+08:00",
   "files": {
     "weather.html": {
       "sha256": "19e1d269d9b277ca8aa2625d77119f38f88f10feca27f5f0d0da3c8abc4631ff",
@@ -43,8 +43,8 @@
       "theme_tracked": true
     },
     "flight.html": {
-      "sha256": "2084ed6f7aeae5ed58645cb2e58f375a9e9b2d2d7c2c3174345547e7fb686623",
-      "bytes": 108683,
+      "sha256": "2453a73495ace0ee9a4d4287623ca4a0599a1037c3edae07d6563b801023453a",
+      "bytes": 106223,
       "data_date": "2027-01-08",
       "generators": {
         "backend/scripts/rebuild/flight/check.py": "d2cb335bb801c8e9977564843fca57c8f4b9939ecc855824d7eb24ab8701b592",

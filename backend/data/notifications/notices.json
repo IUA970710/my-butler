@@ -2356,5 +2356,17 @@
     "consumed": false,
     "opportunity_score": 29.2,
     "opportunity_level": "warn"
+  },
+  {
+    "id": "flight-hit-20261229233203",
+    "decision_id": "20261229233203-flighthit",
+    "task_id": "flight_hit",
+    "title": "含税 ¥800（龙江航空） 共 12 天达标",
+    "body": "23:30档比价：【机会分 39 · 常规】机会分 39 · 距除夕 28 天；\n首选 01-08 含税 ¥800（龙江航空），\n距除夕 28 天；\n最低含税 ¥800（龙江航空 01-08）。\n已达出手基准，建议查看。",
+    "level": "warn",
+    "created_at": "2026-12-29T23:32:03+08:00",
+    "consumed": false,
+    "opportunity_score": 38.9,
+    "opportunity_level": "warn"
   }
 ]

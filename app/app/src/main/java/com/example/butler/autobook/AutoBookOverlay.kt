@@ -198,7 +198,7 @@ class AutoBookOverlay(private val service: AccessibilityService) {
     }, 3_000L, "$title · $detail", toastAlways = true)
 
     /** 先确认再落账：10 秒无操作自动忽略。 */
-    fun showConfirm(title: String, detail: String, evidence: String, txn: AutoTxn) = show({ root ->
+    fun showConfirm(title: String, detail: String, evidence: String, txn: AutoTxn, onSettled: (() -> Unit)? = null) = show({ root ->
         root.addView(text(title, 14, "#FFE4E8EA", true))
         root.addView(text(detail, 11, "#FF969FA5").apply {
             setPadding(0, px(3), 0, px(4))
@@ -219,11 +219,14 @@ class AutoBookOverlay(private val service: AccessibilityService) {
         row.addView(action("记一笔", true) {
             val res = AutoBookStore.commit(service, txn)
             if (res.committed) {
+                onSettled?.invoke()
                 val d = txn.deltas.joinToString("，") { d ->
                     "${d.account} ${if (d.delta >= 0) "+" else ""}${String.format(java.util.Locale.CHINA, "%.2f", kotlin.math.abs(d.delta))}"
                 }
                 showReceipt("✓ 衡序已记账 ${String.format(java.util.Locale.CHINA, "%.2f", txn.amount)}", d, txn.id)
             } else {
+                // 确认模式同样走Service驻留合同：命中已有流水也是一次已结算OCR页，须锁同交易，不能超窗再弹再记。
+                if (AutoBookRules.isOcrPageDedupReason(res.reason)) onSettled?.invoke()
                 showDiagnosis(txn.appName, res.reason)
             }
         })

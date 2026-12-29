@@ -464,12 +464,23 @@ def test_formal_island_scan_button_is_manual_only_trusted_and_never_touches_mone
     for own_token in ('"识别中…"', '"未识别"', '"请重试"', '"未开启"', '"已识别，明细已更新"', '"本次未更新流水"', '"店铺："', '"菜品："', '"份量："'):
         assert own_token in own_filter, f"自身UI固定反馈/标签未纳入剔除: {own_token}"
     assert 'line == "骑手正在送货"' in own_filter and 'COUNTDOWN.matches(line) || CLOCK_DELIVERY.matches(line)' in own_filter
-    assert "val hasOwnSurface = input.any" in own_filter and "if (!hasOwnSurface) return input" in own_filter, "动态行必须有自身标记/真实渲染上下文才剔除，不无差别删真实页面"
+    for variant in ('"店辅："', '"店辅:"', '"莱品："', '"莱品:"'):
+        assert variant in own_filter, "真机自身卡OCR形变标签必须识别为固定自身文案"
+    assert 'OCR_COUNTDOWN' not in own_filter and 'OCR_HEADLINE_PIECES' not in own_filter, '不得无上下文地删任何真实预计送达/倒计时行'
+    assert 'flatMap { it.split("·", "|").map(::norm) }' in own_filter and 'echoOfContext(line, compactContext, ownMarkerSeen)' in own_filter
+    # 自审新增：时间/倒计时数字不同绝不按形近删真实新单ETA；只有原始强自身标记或完整旧倒计时精确命中才可清自身动态回读。
+    assert 'if (c.length != t.length) return@any false' in own_filter and 'c.indices.filter { c[it] != t[it] }.all { !c[it].isDigit() && !t[it].isDigit() }' in own_filter
+    assert 'if (isTimeLikeOwnLine(line) && !ownMarkerSeen) return false' in own_filter
+    assert 'if (!input.any(::isSurfaceEvidence)) return input' in own_filter and 'isExactCountdownContext(line)' in own_filter
+    assert '"18:31送达"' in _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
+    assert 'val max = if (minOf(c.length, t.length) >= 10) 2 else 1' in own_filter and 'withinEdits(c, t, max)' in own_filter, '形变容错只对真实渲染上下文长行有界编辑距离匹配，不猜外部页面'
+    assert 'if (!input.any(::isSurfaceEvidence)) return input' in own_filter, '无自身表面证据时仍不改真实页面文字'
+    assert "val ownMarkerSeen = input.any { isStrongOwnUi(it) }" in own_filter and "fun isSurfaceEvidence(raw: String): Boolean" in own_filter, "动态行必须有自身标记/真实渲染上下文才剔除，不无差别删真实页面"
     delivery_eta = _s(AB / "AutoBookDeliveryEta.kt")
     assert "AutoBookOwnUiFilter.withoutOwnIslandUi(lines, ownUiLines)" in delivery_eta, "所有parseOrder调用（含自动观察）都经过同一过滤入口"
     assert "val rawJoined = lines.joinToString" in delivery_eta and 'if (rawJoined.contains("预计送达·还剩")' in delivery_eta, "旧UI整帧拒绝保护保留"
     assert "@Volatile private var ownUiContext: Set<String> = emptySet()" in island and "fun ownUiLines(): Set<String> = ownUiContext" in island
-    assert "listOf(headline, subText, pillText)" in island and "ownUiContext = emptySet()" in island, "真实渲染标题/骑手/胶囊时间作为上下文，关闭释放"
+    assert "own += listOf(headline, subText, pillText, mealUi.buttonLabel, mealUi.status)" in island and "own += mealUi.detailsText.split(" in island and "ownUiContext = emptySet()" in island, "真实渲染标题/骑手/胶囊/详情/状态作为上下文，关闭释放；形变自身回读不能变成流水"
     # OCR兜底可能读回自身：自动支付/ETA/明细与正式手动识别都在入口用当前渲染上下文剔除，真实行继续走原规则。
     assert "val pageLines = AutoBookOwnUiFilter.withoutOwnIslandUi(lines, etaIsland?.ownUiLines().orEmpty())" in svc
     assert "processIslandMealLines(lines, pkg, key, gen, etaIsland?.ownUiLines().orEmpty())" in formal
@@ -979,12 +990,19 @@ def test_accessibility_tree_first_ocr_only_fallback_is_iron_rule():
     """铁律（用户 2026-12-25 拍板）：自动记账永远优先读无障碍树，拿不到文本才降级离线 OCR。"""
     svc = _s(AB / "AutoBookService.kt")
     ocr = _s(AB / "AutoBookOcr.kt")
-    # OCR 入口唯一，且位于无障碍树解析之后、触发条件为树文本不足 3 行
-    assert svc.count('requestOcrFallback(') == 2  # 定义 + 唯一调用点
-    tree_at = svc.index('val lines = captureLines.map { it.text }')
-    ocr_at = svc.index('if (AutoBookOcr.isSupported(probe.pkg) &&')
-    assert ocr_at < tree_at, "OCR 必须在无障碍树解析之后才触发"
-    assert 'captureLines.size < 3' in svc
+    # OCR 入口唯一：树<3行/订单详情文本不足时先走树；树完整解析后仍缺结果金额/账户才允许同帧受控补读，不重排为先OCR后树。
+    assert svc.count('requestOcrFallback(') == 4  # 定义 + 入口兜底1 + 树解析失败的两处返回分支
+    tree_at = svc.index('val treeTexts = captureLines.map { it.text }')
+    ocr_at = svc.index('val ocrAtEntry = AutoBookOcr.isSupported(probe.pkg)')
+    assert tree_at < ocr_at, "先采集树文本，再决定是否OCR兜底"
+    assert 'captureLines.size < 3 || AutoBookOrderDetail.needsOcr(treeTexts)' in svc
+    assert 'val result = AutoBookRules.analyze(lines, probe.pkg, refs, cfg.minConfidence)' in svc
+    assert 'val supplementalOcr = AutoBookRules.needsSupplementalOcr(' in svc
+    assert 'lines, probe.pkg, result.reason, ocrAtEntry, AutoBookOcr.isSupported(probe.pkg)' in svc
+    assert 'needsOcrAfterTreeMiss' in _s(AB / "AutoBookRules.kt") and '!ocrAtEntry && ocrSupported && needsOcrAfterTreeMiss' in _s(AB / "AutoBookRules.kt")
+    assert svc.count('if (supplementalOcr) requestOcrFallback(probe.pkg, probe.windowId, capture.imageRects, lines)') == 2
+    parse_at = svc.index('val result = AutoBookRules.analyze(lines, probe.pkg, refs, cfg.minConfidence)')
+    assert parse_at < svc.rindex('if (supplementalOcr) requestOcrFallback(probe.pkg, probe.windowId, capture.imageRects, lines)'), "只有无障碍树已先被解析并失败后才允许补读"
     assert '仅当无障碍树读不到文本（<3 行）才走截图 OCR' in ocr
 
 
@@ -1277,3 +1295,102 @@ def test_jd_ocr_badge_artifact_and_bracketed_dish_never_pollute_final_fields():
     ):
         assert marker in test, f"缺少真机形态回归断言: {marker}"
 
+
+def test_tree_payment_result_missing_fields_supplements_ocr_and_wechat_images_never_book():
+    """12-29 17:50 真机事故：美团支付结果未落账，随后微信发送该截图却被整图OCR误记为微信支付并污染商户。"""
+    svc = _s(AB / "AutoBookService.kt")
+    rules = _s(AB / "AutoBookRules.kt")
+    hint = _s(AB / "AutoBookWechatHint.kt")
+    own = _s(AB / "AutoBookOwnUiFilter.kt")
+    island = _s(AB / "AutoBookEtaIsland.kt")
+    # 钱不能被改成微信；图片里的另一笔支付截图不是微信支付凭证。门控必须在请求前和OCR回调两处生效。
+    assert 'fun needsOcrAfterTreeMiss(lines: List<String>, packageName: String, reason: String): Boolean' in rules
+    assert 'reason != "未提取到唯一金额" && !reason.startsWith("付款账户无法唯一匹配")' in rules
+    # 补读只认树内独立支付结果标题；普通已完成订单详情的通用锚点不得触发旧单OCR重记，微信走既有入口不补读。
+    assert 'fun isPaymentResultSurface(lines: List<String>, packageName: String): Boolean' in rules
+    assert 'if (!clean.any { isResultHeading(it) }) return false' in rules
+    assert 'TAKEOUT_OVERLAY_HOSTS' not in rules and 'return behind >= 2' not in rules
+    assert 'if (profileFor(packageName) == null || packageName == "com.tencent.mm") return false' in rules
+    assert '普通已完成订单详情' in rules and '普通聊天气泡' in rules
+    assert 'fun isImageTransferSurface(treeLines: List<String>, ocrLines: List<String> = emptyList()): Boolean' in hint
+    assert 's.contains("正在发送")' in hint and 'SEND_BUTTON.matches(s) || PREVIEW_BUTTON.matches(s)' in hint and 's.contains("最近项目")' in hint
+    assert 'tree.all { it in VIEWER_CHROME_ONLY }' in hint and 'tree.any { it == "保存图片" }' in hint and 'tree.any { it == "转发给朋友" }' in hint
+    assert 'if (tree.any { it in MEDIA_NODES }) return true' in hint and 'AutoBookRules.isPaymentResultHeading(it)' in hint
+    assert hint.index('tree.all { it in VIEWER_CHROME_ONLY }') < hint.index('val strictHint = AutoBookWechatHint.parse(ocrLines)')
+    assert hint.index('if (tree.any { it in MEDIA_NODES }) return true') < hint.index('val strictHint = AutoBookWechatHint.parse(ocrLines)')
+    assert 'if (strictHint.isChatList && strictHint.payAmount != null && strictHint.banks.isNotEmpty()) return false' in hint
+    assert '交易成功!¥27.36' in _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookWechatHintTest.kt")
+    assert 'RESULT_HEADING_RX' in rules and '[!！:：,，、·\\-—]?' in rules, "结果标题允许OCR装饰/金额间标点，微信媒体门复用同一归一"
+    assert 'if (pkg == "com.tencent.mm" && AutoBookWechatHint.isImageTransferSurface(treeLines))' in svc
+    assert 'if (pkg == "com.tencent.mm" && AutoBookWechatHint.isImageTransferSurface(treeLines, lines))' in svc
+    cb = svc.index('AutoBookOcr.request(this, pkg, windowId, excludeRects = imageRects')
+    gate_at = svc.index('AutoBookWechatHint.isImageTransferSurface(treeLines, lines)', cb)
+    filter_at = svc.index('AutoBookOwnUiFilter.withoutOwnIslandUi(lines, etaIsland?.ownUiLines().orEmpty())', cb)
+    assert gate_at < filter_at, "微信图片表面门控必须看原始OCR行，不能被自身UI过滤先抹去查看器控件"
+    assert 'if (pageLines.isEmpty()) return@request' in svc
+    # 门控不可绕过树优先/旧规则：支付结果OCR解析后仍走同一commitOcrPayment与金额/账户/去重门禁。
+    assert 'if (!commitOcrPayment(pageLines, pkg))' in svc
+    assert 'AutoBookOcr.request(this, pkg, windowId, excludeRects = imageRects' in svc
+    # 截图发送后仍可自动记账的前提是原生支付页成功，而不是把截图OCR转成新流水。
+    assert 'observeDeliveryEta(pkg, pageLines)' in svc and 'observeOrderDetail(pkg, pageLines)' in svc
+    # 自身展开卡真实渲染上下文包含详情；形变只做有界上下文匹配，绝不全局改商户/菜品字。
+    assert 'own += mealUi.detailsText.split' in island
+    assert 'val max = if (minOf(c.length, t.length) >= 10) 2 else 1' in own and 'withinEdits(c, t, max)' in own
+    assert 'OCR_COUNTDOWN' not in own and 'OCR_HEADLINE_PIECES' not in own
+    assert 'flatMap { it.split("·", "|").map(::norm) }' in own, "仅与真实渲染上下文片段近似匹配，不无差别过滤真实新订单送达行"
+    quality = _s(AB / "AutoBookMerchantQuality.kt")
+    assert 'private val OWN_CARD_LABEL_PREFIX' in quality and '店[铺辅舖]' in quality and '莱品' in quality
+    assert 'if (OWN_CARD_LABEL_PREFIX.containsMatchIn(s)) return true' in quality
+    assert 'raw.trim().replaceFirst(OWN_CARD_SHOP_PREFIX, "").trim()' in quality, "历史只剥商户前缀；菜品/份量标签整体作废，不剥成商户，不改钱/来源/证据"
+    assert 'if (OWN_CARD_LABEL_PREFIX.containsMatchIn(shop.trim()) || OWN_CARD_LABEL_PREFIX.containsMatchIn(dish.trim())) return null' in quality, "可信闸须先拒原始标签，不能先洗再放行"
+    assert 'OWN_CARD_SHOP_PREFIX = Regex("""^店[铺辅舖]' in quality
+    # 同页驻留防重：绑定具体交易语义指纹而非整包/树hash；动态促销仍同笔，新金额/账户或完整树新结果必须放行。
+    assert 'data class OcrPageHold(val pkg: String, val txnIdentity: String)' in rules and 'enum class OcrHoldVerdict { NONE, SAME_PAGE_DUPLICATE, NEW_TRANSACTION }' in rules
+    assert 'fun ocrTxnIdentity(txn: AutoTxn): String' in rules and 'receiptReferences(txn.evidence).sorted().joinToString(",")' in rules
+    assert 'hold.txnIdentity == ocrTxnIdentity(txn) -> OcrHoldVerdict.SAME_PAGE_DUPLICATE' in rules and 'else -> OcrHoldVerdict.NEW_TRANSACTION' in rules
+    assert 'fun retainedOcrHold(held: OcrPageHold?, packageName: String, lines: List<String>): OcrPageHold?' in rules
+    assert 'fun isOcrPageDedupReason(reason: String): Boolean' in rules and 'reason == "证据去重命中" || reason == "同来源同金额时间窗去重"' in rules
+    assert 'retainedOcrPage' not in svc and 'supplementalOcrHandledPkg' not in svc and 'pageSignature' not in svc
+    assert 'private var ocrPageHold: AutoBookRules.OcrPageHold? = null' in svc
+    assert 'ocrPageHold = AutoBookRules.retainedOcrHold(ocrPageHold, probe.pkg, lines)' in svc
+    # 取得驻留后绝不能早退：同包完整树解析结果必须清旧OCR锁并正常落账，不能吞掉同包新单。
+    retain_at = svc.index('ocrPageHold = AutoBookRules.retainedOcrHold(ocrPageHold, probe.pkg, lines)')
+    next_guard = svc.find('if (ocrPageHold', retain_at)
+    complete_at = svc.find('ocrPageHold = null\n                    handleResolved(result.txn)', retain_at)
+    assert 0 < retain_at < complete_at and (next_guard < 0 or next_guard > complete_at), "驻留不能在新树结果前return"
+    assert 'if (result.ok && result.txn != null) {' in svc
+    # OCR返回按交易身份判定：同笔复读抑制、不同笔先清旧锁再提交；不只认res.committed，历史流水判重也要登记。
+    assert 'when (AutoBookRules.ocrHoldVerdict(ocrPageHold, pkg, txn)) {' in svc
+    assert 'AutoBookRules.OcrHoldVerdict.SAME_PAGE_DUPLICATE -> {' in svc and 'AutoBookRules.OcrHoldVerdict.NEW_TRANSACTION -> ocrPageHold = null' in svc
+    assert 'private fun markOcrPageCommitted(txn: AutoTxn, holdOcrPkg: String?)' in svc
+    assert 'AutoBookRules.OcrPageHold(holdOcrPkg, AutoBookRules.ocrTxnIdentity(txn))' in svc
+    assert 'if (res.committed) {\n            markOcrPageCommitted(txn, holdOcrPkg)' in svc
+    assert 'if (holdOcrPkg != null && AutoBookRules.isOcrPageDedupReason(res.reason)) {' in svc
+    assert svc.count('markOcrPageCommitted(txn, holdOcrPkg)') >= 3
+    assert 'onSettled = { markOcrPageCommitted(txn, holdOcrPkg) }' in svc and 'holdForTree' not in svc and 'sourcePageSig' not in svc
+    # 正式OCR一律可登记（包括树为空的自绘页），不需要非空树；确认弹层命中已有流水也须回调结算锁页。
+    assert 'requestOcrFallback(probe.pkg, probe.windowId, capture.imageRects, treeTexts)' in svc and 'if (captureLines.isEmpty()) {' in svc
+    assert 'handleResolved(txn, pkg)' in svc and 'AutoBookRules.OcrPageHold(holdOcrPkg, AutoBookRules.ocrTxnIdentity(txn))' in svc
+    overlay_src = _s(AB / "AutoBookOverlay.kt")
+    assert 'fun showConfirm(title: String, detail: String, evidence: String, txn: AutoTxn, onSettled: (() -> Unit)? = null)' in overlay_src
+    assert 'if (res.committed) {\n                onSettled?.invoke()' in overlay_src
+    assert 'if (AutoBookRules.isOcrPageDedupReason(res.reason)) onSettled?.invoke()' in overlay_src
+    assert 'setLastCommitSig(this, sourcePageSig)' not in svc and 'markOcrSourceCommitted' not in svc
+    assert svc.count('ocrPageHold = null') >= 4, "新窗口事件、销毁、完整树新结果、不同交易都必须能解除/替换驻留"
+    assert 'if (supplementalOcrHandledPkg' not in svc
+    assert 'onSettled?.invoke()' in overlay_src and 'onCommitted' not in overlay_src
+    assert 'if (!ocrAtEntry && ocrSupported && needsOcrAfterTreeMiss' not in _s(AB / "AutoBookRules.kt")
+    rules_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookRulesTest.kt")
+    assert 'OcrHoldVerdict.NEW_TRANSACTION' in rules_test and 'assertEquals("同包新单新金额必须放行' in rules_test
+    assert 'assertEquals("同一OCR交易重读' in rules_test and 'AutoBookRules.isOcrPageDedupReason("同来源同金额时间窗去重")' in rules_test
+    assert 'treeResultWithoutAcceptedAmountOrAccountRequestsVisualFallbackOnlyOnPaymentResult' in rules_test
+    assert '交易成功 ¥27.36' in rules_test and 'recovered.txn!!.fromAccount' in rules_test
+    hint_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookWechatHintTest.kt")
+    assert 'sentOrViewedScreenshotIsNotAWechatPaymentSurfaceButRealPayResultRemainsEligible' in hint_test
+    eta_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
+    assert 'AutoBookMerchantQuality.cleanStoredMerchant("菜品：番茄牛肉面")' in eta_test and 'trustedMealDetail("店辅:幽灵示例店", "番茄牛肉面")' in eta_test
+    assert '"18:31送达"' in eta_test and '旧倒计时而删' in eta_test
+    assert 'val garbledOwn = listOf("预计18:30送达", "还利 10分钟", "店辅:幽灵示例店", "莱品:幽灵示例菜")' in eta_test
+    assert '旧自身标题不能把新订单的真实预计送达行一并删掉' in eta_test
+    island_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookEtaIslandTest.kt")
+    assert 'renderedContext = island.ownUiLines()' in island_test

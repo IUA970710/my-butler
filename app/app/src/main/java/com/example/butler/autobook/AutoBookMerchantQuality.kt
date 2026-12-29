@@ -18,6 +18,10 @@ object AutoBookMerchantQuality {
         "少冰", "去冰", "加冰", "常温", "不要", "多放", "少放",
         "月售", "起送", "人均", "好评", "销量", "已售", "热销", "排行", "推荐", "商家", "商家推荐"
     )
+    /** 仅本应用展开卡会用的行首标签；OCR形近字也不得作为店铺/菜品进入可信字段或历史展示。 */
+    private val OWN_CARD_LABEL_PREFIX = Regex("""^(?:店[铺辅舖]|菜[品莱]|莱品|份量)\s*[:：]\s*""")
+    /** 历史展示只剥“店铺/店辅”商户标签；菜品/份量标签属于自身卡回读，不能剥成看似合法商户。 */
+    private val OWN_CARD_SHOP_PREFIX = Regex("""^店[铺辅舖]\s*[:：]\s*""")
     private val NAVIGATION_BUTTON_RX = Regex("""^去.{0,3}用$""")
     /** 口味调节项须整项匹配；不能把“加辣椒油/少辣酱”等真实食材误认成子串“加辣/少辣”。 */
     private val FLAVOR_OPTION_ONLY_RX = Regex("""^(?:加辣|少辣|多辣|多加辣|少放辣|多放辣)$""")
@@ -29,6 +33,7 @@ object AutoBookMerchantQuality {
         if (s.any { it == '¥' || it == '￥' || it == '×' || it == '✕' }) return true
         if (NON_DISH_MARKERS.any { s.contains(it) }) return true
         if (NAVIGATION_BUTTON_RX.matches(s) || FLAVOR_OPTION_ONLY_RX.matches(s)) return true
+        if (OWN_CARD_LABEL_PREFIX.containsMatchIn(s)) return true
         return false
     }
 
@@ -49,6 +54,8 @@ object AutoBookMerchantQuality {
      * 返回规范化后的原始 (店名, 菜品)；垃圾、费用/规格/营销、过短/数字或同词仍拒绝，仅不因合法的前导包裹符误杀。
      */
     fun trustedMealDetail(shop: String, dish: String): Pair<String, String>? {
+        // 先在原始输入拒绝自身卡标签，不能先剥前缀再把回读文案当真实订单/菜品接受。
+        if (OWN_CARD_LABEL_PREFIX.containsMatchIn(shop.trim()) || OWN_CARD_LABEL_PREFIX.containsMatchIn(dish.trim())) return null
         val cleanShop = cleanStoredMerchant(shop)
         val cleanDish = if (isPlausibleDishName(dish)) dish.trim() else ""
         if (cleanShop.isBlank() || cleanDish.isBlank() || cleanShop == cleanDish) return null
@@ -65,7 +72,8 @@ object AutoBookMerchantQuality {
      * 不改财务字段。典型脏值：「应付总额」「收录6年」「已计入【…】账单…」「一人份，微微辣、已减」「去使用」。
      */
     fun cleanStoredMerchant(raw: String): String {
-        val value = raw.trim()
+        // 历史版本可能把自身展开卡的误读标签写进展示商户；只剥固定行首标签，不碰真实店名/菜品/钱。
+        val value = raw.trim().replaceFirst(OWN_CARD_SHOP_PREFIX, "").trim()
         if (value.isEmpty()) return ""
         val parts = value.split(" · ").map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.size <= 1) return if (isUiOrFeeNoise(value)) "" else value

@@ -511,7 +511,8 @@ class AutoBookDeliveryEtaTest {
     fun feeLabelsPlatformPromptsAndModifierStringsNeverBecomeDishes() {
         for (bad in listOf(
             "应付总额", "收录6年", "已计入【美团月付】账单，点击查看详情", "一人份,微微辣、已减",
-            "去使便用", "去使用", "今日下单奖励", "支付优惠", "已减", "微微辣", "合计", "查看详情"
+            "去使便用", "去使用", "今日下单奖励", "支付优惠", "已减", "微微辣", "合计", "查看详情",
+            "店铺：幽灵示例店", "店辅:幽灵示例店", "菜品：幽灵示例菜", "莱品:幽灵示例菜"
         )) assertFalse("垃圾文案误当菜品: $bad", AutoBookMerchantQuality.isPlausibleDishName(bad))
         for (good in listOf("香煎鸡排饭", "肥西老母鸡汤、米饭", "五谷麻辣鱼粉、煎蛋", "重庆小面", "麻辣香锅")) {
             assertTrue("真实菜名被误杀: $good", AutoBookMerchantQuality.isPlausibleDishName(good))
@@ -523,6 +524,18 @@ class AutoBookDeliveryEtaTest {
         assertEquals("示例汤包", AutoBookMerchantQuality.cleanStoredMerchant("示例汤包 · 收录6年"))
         assertEquals("", AutoBookMerchantQuality.cleanStoredMerchant("已计入【美团月付】账单，点击查看详情"))
         assertEquals("示例餐厅 · 招牌炒饭", AutoBookMerchantQuality.cleanStoredMerchant("示例餐厅 · 招牌炒饭"))
+        assertEquals("示例面馆", AutoBookMerchantQuality.cleanStoredMerchant("店铺：示例面馆"))
+        assertEquals("示例面馆", AutoBookMerchantQuality.cleanStoredMerchant("店辅:示例面馆"))
+        assertEquals("示例面馆", AutoBookMerchantQuality.cleanStoredMerchant("示例面馆 · 莱品:幽灵示例菜"))
+        assertEquals("菜品标签不能被剥成商户", "", AutoBookMerchantQuality.cleanStoredMerchant("菜品：番茄牛肉面"))
+        assertEquals("形近菜品标签不能被剥成商户", "", AutoBookMerchantQuality.cleanStoredMerchant("莱品:番茄牛肉面"))
+        assertEquals("份量标签不是商户", "", AutoBookMerchantQuality.cleanStoredMerchant("份量：番茄牛肉面"))
+        // 两个字段分别验证，防止一个坏字段拒绝另一路掩盖假绿。
+        assertNull("原始商户标签必须单独拒绝", AutoBookMerchantQuality.trustedMealDetail("店辅:幽灵示例店", "番茄牛肉面"))
+        assertNull("原始合法店铺名带自身标签也拒绝", AutoBookMerchantQuality.trustedMealDetail("店铺：示例面馆", "番茄牛肉面"))
+        assertNull("带标签菜品必须单独拒绝", AutoBookMerchantQuality.trustedMealDetail("示例面馆", "菜品：幽灵示例菜"))
+        assertNull("自身卡标签不得经可信闸写进商户", AutoBookMerchantQuality.trustedMealDetail("店辅:幽灵示例店", "菜品：幽灵示例菜"))
+        assertEquals("正常真实店菜仍可信", "示例面馆" to "番茄牛肉面", AutoBookMerchantQuality.trustedMealDetail("示例面馆", "番茄牛肉面"))
     }
 
     @Test
@@ -655,6 +668,24 @@ class AutoBookDeliveryEtaTest {
         assertEquals("自身悬浮UI行全部剔除，不能由旧卡文字续命", emptyList<String>(), AutoBookMealProbe.withoutOwnIslandUi(ownUi))
         val real = listOf("示例汤粉店（测试店）", "【招牌双拼】示例汤粉（猪肉丸｜卤蛋）", "实付", "¥10.5")
         assertEquals(real, AutoBookMealProbe.withoutOwnIslandUi(ownUi + real))
+        // 真机 OCR 会把自身展开卡的店/菜标签读成形近字并把“还剩”读成“还利”；上下文来自真实渲染，不用页面硬编码词猜删。
+        val garbledOwn = listOf("预计18:30送达", "还利 10分钟", "店辅:幽灵示例店", "莱品:幽灵示例菜")
+        val filteredGarbled = AutoBookMealProbe.withoutOwnIslandUi(garbledOwn + real, ownUi)
+        assertEquals("自身渲染行的形近OCR变体剔除，真实订单原样留下", real, filteredGarbled)
+        // 独立复审误删反例：没有读到任何强自身标记，只有旧渲染上下文和下一分钟的真实新ETA；数字不同绝不能容错删除。
+        assertEquals("下一分钟真实ETA不能因旧上下文而删", listOf("18:31送达"), AutoBookMealProbe.withoutOwnIslandUi(listOf("18:31送达"), listOf("18:30 送达", "识别明细")))
+        assertEquals("真实新订单预计时间不能因旧倒计时而删", listOf("预计18:31送达"), AutoBookMealProbe.withoutOwnIslandUi(listOf("预计18:31送达"), listOf("预计18:30送达 · 还剩 24 分钟", "识别明细")))
+        assertEquals("同值时间在无强自身标记时也不能仅凭上下文删", listOf("18:30 送达"), AutoBookMealProbe.withoutOwnIslandUi(listOf("18:30 送达"), listOf("18:30 送达", "识别明细")))
+        // 独立复审反例：详情上下文有“菜品：”前缀，真实订单同名行无前缀；不能把少两个标签字的真实行当自身回读删掉。
+        val longOwn = listOf("识别明细", "店铺：特制番茄牛肉面旗舰店", "菜品：特制番茄牛肉面加煎蛋")
+        val realUnlabelledCore = listOf("特制番茄牛肉面旗舰店", "特制番茄牛肉面加煎蛋", "实付", "¥12.80")
+        assertEquals("真实页面无标签的同值店菜必须保留", realUnlabelledCore, AutoBookMealProbe.withoutOwnIslandUi(longOwn + realUnlabelledCore, longOwn))
+        assertEquals("带形近标签的自身回读仍剔除", realUnlabelledCore, AutoBookMealProbe.withoutOwnIslandUi(listOf("店辅:特制番茄牛肉面旗舰店", "莱品:特制番茄牛肉面加煎蛋") + realUnlabelledCore, longOwn))
+        assertNull("自身店菜噪声不能单独凑出订单识别", AutoBookDeliveryEta.parseOrder(garbledOwn, beijingNow(11, 15), AutoBookDeliveryEta.MEITUAN_PKG, ownUiLines = ownUi))
+        val newOrderClock = listOf("备餐", "预计11:24送达", "示例新单冒菜（测试店）", "示例单人份冒菜", "实付", "¥12.80")
+        val nextOrder = AutoBookDeliveryEta.parseOrder(garbledOwn + newOrderClock, beijingNow(11, 15), AutoBookDeliveryEta.MEITUAN_PKG, ownUiLines = ownUi)
+        assertNotNull("旧自身标题不能把新订单的真实预计送达行一并删掉", nextOrder)
+        assertEquals("预计11:24送达", nextOrder!!.etaText)
         val report = AutoBookMealProbe.inspect(ownUi + listOf("备餐", "预计11:24送达", "示例汤粉店（测试店）", "【招牌双拼】示例汤粉（猪肉丸｜卤蛋）", "实付", "¥10.5"), "com.sankuai.meituan.takeoutnew", beijingNow(11, 15), "离线OCR")
         assertTrue(report.recognized)
         assertEquals("示例汤粉店（测试店）", report.shop)

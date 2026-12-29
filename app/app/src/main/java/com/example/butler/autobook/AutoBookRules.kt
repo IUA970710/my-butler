@@ -50,11 +50,11 @@ object AutoBookRules {
 
     /** 独立结果态标题行（可同行带实付金额），如「支付成功」「支付成功￥9.92」。 */
     private val RESULT_HEADING_RX = Regex(
-        """^(支付成功|交易成功|付款成功|支付完成|已支付|购买成功|还款成功|转账成功|收款成功|退款成功|订单支付成功)(?:\s*[¥￥]?\s*[\d,]+(?:\.\d{1,2})?)?$"""
+        """^(支付成功|交易成功|付款成功|支付完成|已支付|购买成功|还款成功|转账成功|收款成功|退款成功|订单支付成功)(?:\s*[!！:：,，、·\-—]?\s*[¥￥]?\s*[\d,]+(?:\.\d{1,2})?)?$"""
     )
 
     /** OCR 常把结果标题前的勾选图标识别成「。」等装饰标点，仅剥离标题边缘装饰，不动金额/文字。 */
-    private val RESULT_HEADING_DECORATIONS = "。．.，,、·•✓✔√ "
+    private val RESULT_HEADING_DECORATIONS = "。．.，,、·•✓✔√!！ "
 
     private fun cleanResultHeading(line: String): String =
         line.trim().trim { it in RESULT_HEADING_DECORATIONS }
@@ -65,6 +65,9 @@ object AutoBookRules {
     }
 
     private fun isPromisedResult(line: String): Boolean = PROMISE_RESULT_RX.containsMatchIn(line)
+
+    /** 供微信媒体门等调用方复用同一标题归一：前导装饰（。✓）、同行实付、支付完成/已支付/退款成功等不能各维护一份字面表。 */
+    fun isPaymentResultHeading(line: String): Boolean = isResultHeading(line)
 
     /** 最高优先级：实际支付口径（主流记账工具共识：实付优先于订单金额）。 */
     private val ACTUAL_PAY_LABELS = listOf(
@@ -295,6 +298,68 @@ object AutoBookRules {
         )
         return ParseResult(true, "ok", txn, confidence)
     }
+
+    /**
+     * 无障碍树已先被完整解析但仍缺少金额/账户时才允许对同帧做一次离线OCR补充：
+     * 命中支付结果标题且失败原因是可见字段缺失，排除付款前、负向结果与普通聊天。
+     * 只返回“可补读”决策；调用方仍须在AutoBookOcr支持范围内，OCR像素仍必须经过原有账号、金额、方向、去重与质量规则，不直接改账。
+     */
+    /** 已由OCR页面识别出的同一笔交易；身份是语义字段，不含随机id/时间/会抖动的OCR展示串。 */
+    data class OcrPageHold(val pkg: String, val txnIdentity: String)
+
+    enum class OcrHoldVerdict { NONE, SAME_PAGE_DUPLICATE, NEW_TRANSACTION }
+
+    /** 同源同向同额同账户；携带回执引用时必须以同一引用为证，不同引用/新金额/新账户均是新交易。 */
+    fun ocrTxnIdentity(txn: AutoTxn): String = listOf(
+        txn.packageName, txn.kind.name, String.format(Locale.US, "%.2f", txn.amount),
+        txn.fromAccount, txn.toAccount, receiptReferences(txn.evidence).sorted().joinToString(",")
+    ).joinToString("|")
+
+    /**
+     * 纯驻留状态机：OCR页成功后只按具体交易身份判同页，不再“同包就拦”。
+     * 驻留本身可跨过默认去重窗/树签名抖动而续存；新金额、新账户或新回执引用必须放行并替换旧驻留。
+     */
+    fun ocrHoldVerdict(hold: OcrPageHold?, packageName: String, txn: AutoTxn): OcrHoldVerdict = when {
+        hold == null || hold.pkg != packageName -> OcrHoldVerdict.NONE
+        hold.txnIdentity == ocrTxnIdentity(txn) -> OcrHoldVerdict.SAME_PAGE_DUPLICATE
+        else -> OcrHoldVerdict.NEW_TRANSACTION
+    }
+
+    /** 页面切换信号：同包但已不再呈支付结果表面时解除；同包仍驻留时由具体交易身份决定放行/去重。 */
+    fun retainedOcrHold(held: OcrPageHold?, packageName: String, lines: List<String>): OcrPageHold? =
+        held?.takeIf { it.pkg == packageName && isPaymentResultSurface(lines, packageName) }
+
+    /** Store返回这两种原因都说明同一笔已经在账：首次OCR恰逢历史流水也要登记驻留，否则超窗后会重复落账。 */
+    fun isOcrPageDedupReason(reason: String): Boolean =
+        reason == "证据去重命中" || reason == "同来源同金额时间窗去重"
+
+    /**
+     * 只有树自己出现独立支付结果标题才是补读表面。普通已完成订单详情（订单详情+商品总价+完成）不是支付弹层证据：
+     * 对旧单OCR会读到旧实付/付款方式，超窗后再记一次；不能用通用订单锚点推断。
+     * 微信补读明确不做（其真实结果仍走树<3的既有OCR入口），普通聊天气泡“支付成功”也不算。
+     */
+    fun isPaymentResultSurface(lines: List<String>, packageName: String): Boolean {
+        if (profileFor(packageName) == null) return false
+        val clean = lines.map { normalize(it) }.filter { it.isNotEmpty() }.distinct()
+        if (clean.isEmpty()) return false
+        val joined = clean.joinToString(" | ")
+        if (NEGATIVE_SCREEN.any { joined.contains(it) }) return false
+        if (!clean.any { isResultHeading(it) }) return false
+        // 付款前/承诺型语句不得做补读表面（NEGATIVE/PROMISE已在标题判定内，付款信号兜底防标题混排）。
+        return !(clean.any { it.trim() in PRE_PAYMENT_SIGNALS } ||
+            listOf("支付渠道说明", "使用密码", "信贷分期付款").any { joined.contains(it) })
+    }
+
+    fun needsOcrAfterTreeMiss(lines: List<String>, packageName: String, reason: String): Boolean {
+        if (profileFor(packageName) == null || packageName == "com.tencent.mm") return false
+        if (reason != "未提取到唯一金额" && !reason.startsWith("付款账户无法唯一匹配")) return false
+        return isPaymentResultSurface(lines, packageName)
+    }
+
+    /** 纯决策：入口树不足/订单详情已走OCR时绝不再补读；仅未走入口OCR且树解析缺字段时补一次。 */
+    fun needsSupplementalOcr(
+        lines: List<String>, packageName: String, reason: String, ocrAtEntry: Boolean, ocrSupported: Boolean
+    ): Boolean = !ocrAtEntry && ocrSupported && needsOcrAfterTreeMiss(lines, packageName, reason)
 
     /** 优惠/减免行拆成独立节点时的负号金额，如「支付优惠」+「-¥0.01」。 */
     private val NEGATIVE_AMOUNT_RX = Regex("""[-−–—]\s*[¥￥$]""")

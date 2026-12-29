@@ -1110,4 +1110,102 @@ class AutoBookRulesTest {
         assertEquals(18.50, r.txn!!.amount, 0.001)
         assertEquals("微信零钱", r.txn!!.fromAccount)
     }
+
+    @Test
+    fun treeResultWithoutAcceptedAmountOrAccountRequestsVisualFallbackOnlyOnPaymentResult() {
+        val meituan = "com.sankuai.meituan.takeoutnew"
+        val withCredit = accounts + AccountRef("美团月付", -100.0, "信用账户（负债）")
+        // 真机形态：树已有多行含可见支付结果标题与推荐流，却未给出可见支付弹层的金额；不能因为树行数多就放弃可见OCR。
+        // 不含订单态“订单详情/交易成功”等，确保旧 AutoBookOrderDetail.needsOcr 入口为 false，由新补读决策真实接管。
+        val treeWithoutAmount = listOf(
+            "支付成功", "完成", "支付成功", "预计18:05-18:20送达", "商家已接单",
+            "新人福利红包", "立享惊喜特惠", "点我领取", "示例推荐烤鸭店（测试店）", "月售500+", "人均40"
+        )
+        // 必须真实绕过旧入口：行数>=3 且旧订单详情入口为false，否则证明不了新补读分支接管了这类事故帧。
+        assertTrue(treeWithoutAmount.size >= 3)
+        assertFalse("夹具若让旧入口已OCR，新补读测试就是假绿", AutoBookOrderDetail.needsOcr(treeWithoutAmount))
+        val missingAmount = AutoBookRules.analyze(treeWithoutAmount, meituan, withCredit)
+        assertFalse(missingAmount.ok)
+        assertEquals("未提取到唯一金额", missingAmount.reason)
+        assertTrue(AutoBookRules.needsOcrAfterTreeMiss(treeWithoutAmount, meituan, missingAmount.reason))
+        assertTrue(AutoBookRules.needsSupplementalOcr(treeWithoutAmount, meituan, missingAmount.reason, ocrAtEntry = false, ocrSupported = true))
+        assertFalse("入口OCR已发生时不得重复请求", AutoBookRules.needsSupplementalOcr(treeWithoutAmount, meituan, missingAmount.reason, ocrAtEntry = true, ocrSupported = true))
+        assertFalse("离线OCR不支持时不得请求", AutoBookRules.needsSupplementalOcr(treeWithoutAmount, meituan, missingAmount.reason, ocrAtEntry = false, ocrSupported = false))
+
+        val noBoundAccount = listOf("支付成功", "完成", "支付成功", "实付 ¥27.36", "支付方式", "美团月付", "完成", "满38减18")
+        assertFalse(AutoBookOrderDetail.needsOcr(noBoundAccount))
+        val missingAccount = AutoBookRules.analyze(noBoundAccount, meituan, accounts)
+        assertFalse(missingAccount.ok)
+        assertTrue(missingAccount.reason.startsWith("付款账户无法唯一匹配"))
+        assertTrue(AutoBookRules.needsOcrAfterTreeMiss(noBoundAccount, meituan, missingAccount.reason))
+        assertTrue(AutoBookRules.needsSupplementalOcr(noBoundAccount, meituan, missingAccount.reason, ocrAtEntry = false, ocrSupported = true))
+
+        // 同一批树文本现在由真实可见像素补全：金额与付款方式来自本机离线OCR，仍走原有账户/方向/分类规则。
+        val visible = listOf(
+            "17:50", "外卖配送", "到店自取(减2元)", "交易成功 ¥27.36",
+            "已计入【美团月付】账单，点击查看详情", "支付优惠", "-¥0.01", "支付方式", "月付 美团月付", "完成"
+        )
+        val recovered = AutoBookRules.analyze(visible, meituan, withCredit)
+        assertTrue("reason=${recovered.reason}", recovered.ok)
+        assertEquals(27.36, recovered.txn!!.amount, 0.001)
+        assertEquals("美团月付", recovered.txn!!.fromAccount)
+        assertEquals(TxKind.EXPENSE, recovered.txn!!.kind)
+        assertEquals("餐饮外卖", recovered.txn!!.category)
+        assertEquals(listOf(BalanceDelta("美团月付", -27.36)), recovered.txn!!.deltas)
+
+        // 付款前收银台、评论/聊天、普通订单页不得因一句“支付成功”就扩大OCR频率或无据补账。
+        val cashier = listOf("收银台", "待支付", "支付方式", "美团月付", "确认支付")
+        val chat = listOf("聊天", "张三", "昨天说支付成功了", "晚上吃什么", "输入框")
+        val delivered = listOf("订单已完成", "免配送费", "示例肠粉店（测试店）", "月售400+")
+        for ((badPkg, badLines) in listOf(meituan to cashier, meituan to chat, "com.tencent.mm" to chat, meituan to delivered)) {
+            val rr = AutoBookRules.analyze(badLines, badPkg, withCredit)
+            assertFalse(rr.ok)
+            assertFalse("非支付结果或非目标App不得触发补偿OCR: ${rr.reason}", AutoBookRules.needsOcrAfterTreeMiss(badLines, badPkg, rr.reason))
+        }
+        assertFalse(AutoBookRules.needsOcrAfterTreeMiss(treeWithoutAmount, "com.other.app", missingAmount.reason))
+        // 复审反例：普通已完成订单详情不是支付弹层。没有独立结果态标题时不得补读，否则整页OCR会把旧单实付/账户再记一遍。
+        val completedOldOrder = listOf("订单详情", "商品总价", "优惠", "完成", "示例麻辣鱼粉")
+        val old = AutoBookRules.analyze(completedOldOrder, meituan, withCredit)
+        assertFalse(old.ok)
+        assertFalse("普通订单页缺独立结果标题", AutoBookRules.isPaymentResultSurface(completedOldOrder, meituan))
+        assertFalse("旧单详情不得补读OCR", AutoBookRules.needsOcrAfterTreeMiss(completedOldOrder, meituan, old.reason))
+        // 微信普通聊天气泡里的独立标题也不补读；真实微信结果只保留旧树<3的OCR入口及其补账户路径。
+        val chatReceipt = listOf("微信", "好友", "支付成功", "图片")
+        val chatRes = AutoBookRules.analyze(chatReceipt, "com.tencent.mm", accounts)
+        assertFalse(chatRes.ok)
+        assertFalse("微信聊天不补读OCR", AutoBookRules.needsOcrAfterTreeMiss(chatReceipt, "com.tencent.mm", chatRes.reason))
+        assertFalse(AutoBookRules.needsSupplementalOcr(chatReceipt, "com.tencent.mm", chatRes.reason, ocrAtEntry = false, ocrSupported = true))
+        // 支付结果标题（含同行实付）才是补读依据，付款前信号仍否决。
+        assertTrue(AutoBookRules.isPaymentResultSurface(listOf("订单详情", "支付成功", "完成"), meituan))
+        assertFalse(AutoBookRules.isPaymentResultSurface(listOf("收银台", "待支付", "支付成功", "确认支付"), meituan))
+        assertFalse(AutoBookRules.isPaymentResultSurface(listOf("支付成功得2积分"), meituan))
+
+        // OCR落账后的驻留绑定具体交易语义，不是“同包一律拦”：动态促销变化仍同笔，同包新金额必须是新交易。
+        val ocrMutatedTree = treeWithoutAmount + listOf("限时红包已到账", "猜你喜欢", "示例推荐饮品第二杯半价")
+        val first = recovered.txn!!
+        val hold = AutoBookRules.OcrPageHold(meituan, AutoBookRules.ocrTxnIdentity(first))
+        assertEquals("同包同支付表面且动态变化仍保留交易驻留", hold, AutoBookRules.retainedOcrHold(hold, meituan, ocrMutatedTree))
+        assertEquals("原树帧仍保留交易驻留", hold, AutoBookRules.retainedOcrHold(hold, meituan, treeWithoutAmount))
+        assertNull("离开支付表面后解除", AutoBookRules.retainedOcrHold(hold, meituan, cashier))
+        assertNull("切到别的包解除", AutoBookRules.retainedOcrHold(hold, "com.jingdong.app.mall", ocrMutatedTree))
+        assertNull("进程初始无驻留状态", AutoBookRules.retainedOcrHold(null, meituan, treeWithoutAmount))
+        assertEquals("同一OCR交易重读（即使换id/时间/证据噪声）仍判同页重复",
+            AutoBookRules.OcrHoldVerdict.SAME_PAGE_DUPLICATE,
+            AutoBookRules.ocrHoldVerdict(hold, meituan, first.copy(id = "rescan", ts = first.ts + 120_000L, evidence = first.evidence + " | 推荐刷新")))
+        // 纯自绘/Canvas页可能没有任何树文本：驻留只需包名+交易身份，不依赖树存在或表面判定。
+        val emptyTreeHold = AutoBookRules.OcrPageHold(meituan, AutoBookRules.ocrTxnIdentity(first))
+        assertEquals("空树OCR落账后的同交易复读同样抑制", AutoBookRules.OcrHoldVerdict.SAME_PAGE_DUPLICATE,
+            AutoBookRules.ocrHoldVerdict(emptyTreeHold, meituan, first.copy(id = "empty-tree-rescan", ts = first.ts + 120_000L)))
+        val newOrderSamePkg = first.copy(id = "new-order", ts = first.ts + 120_000L, amount = 99.00, deltas = listOf(BalanceDelta("美团月付", -99.00)))
+        assertEquals("同包新单新金额必须放行，绝不能被旧OCR锁吞掉",
+            AutoBookRules.OcrHoldVerdict.NEW_TRANSACTION, AutoBookRules.ocrHoldVerdict(hold, meituan, newOrderSamePkg))
+        assertEquals("另一账户同额是新交易", AutoBookRules.OcrHoldVerdict.NEW_TRANSACTION,
+            AutoBookRules.ocrHoldVerdict(hold, meituan, first.copy(id = "other-account", fromAccount = "微信零钱")))
+        assertEquals("首次无驻留状态正常处理", AutoBookRules.OcrHoldVerdict.NONE, AutoBookRules.ocrHoldVerdict(null, meituan, first))
+        // Store判重返回false时也须登记驻留（只在OCR路径，由Service接线）；非去重拒绝不得误锁页。
+        assertTrue(AutoBookRules.isOcrPageDedupReason("证据去重命中"))
+        assertTrue(AutoBookRules.isOcrPageDedupReason("同来源同金额时间窗去重"))
+        assertFalse(AutoBookRules.isOcrPageDedupReason("目标账户不在自动记账范围"))
+        assertTrue("仍缺字段时新帧本应可补读，只有该交易登记驻留后才抑制复读", AutoBookRules.needsOcrAfterTreeMiss(ocrMutatedTree, meituan, missingAmount.reason))
+    }
 }

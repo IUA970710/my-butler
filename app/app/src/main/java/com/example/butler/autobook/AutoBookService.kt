@@ -100,6 +100,8 @@ class AutoBookService : AccessibilityService() {
     @Volatile private var fastPayPkg = ""
     @Volatile private var fastPayUntilMs = 0L
     @Volatile private var fastPaySpentPkg = ""
+    // 仅本次进程内：记录OCR页已处理的具体交易身份（不是整包），仅同交易复读才抑制；新单/完整树结果始终放行。
+    @Volatile private var ocrPageHold: AutoBookRules.OcrPageHold? = null
 
     private fun hint(msg: String) {
         if (!AutoBookStore.toastEnabled(this)) return
@@ -235,6 +237,7 @@ class AutoBookService : AccessibilityService() {
     override fun onDestroy() {
         activeScreenshotService = null
         foregroundPackage = null
+        ocrPageHold = null
         pollActive = false
         invalidateIslandMealRecognition()
         captureHandler.removeCallbacksAndMessages(null)
@@ -430,6 +433,8 @@ class AutoBookService : AccessibilityService() {
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg.isNotBlank() &&
             pkg != packageName && !AutoBookWindowGate.isNoisePackage(pkg)) {
             foregroundPackage = pkg
+            // 新窗口/回桌面/切App都是新页面会话：清OCR驻留锁，避免锁到随后直接打开的同包新单；纯动态文字刷新不产生该事件。
+            ocrPageHold = null
             // 返回同包首页/列表或切到其他 App 都是新窗口状态：立即杀在途正式代次，迟到OCR不可写回。
             if (islandMealBusy) cancelIslandMealRecognitionForPageChange()
         }
@@ -587,6 +592,9 @@ class AutoBookService : AccessibilityService() {
         }
         // 节点遍历在调用方的受看门狗保护 IPC 线程完成；解析/落账走串行 worker，主线程始终空闲可收事件。
         val captureLines = capture.lines
+        val treeTexts = captureLines.map { it.text }
+        val ocrAtEntry = AutoBookOcr.isSupported(probe.pkg) &&
+            (captureLines.size < 3 || AutoBookOrderDetail.needsOcr(treeTexts))
         worker.execute {
             if (System.currentTimeMillis() - probe.createdAt > STALE_CAPTURE_MS) {
                 trace("过期抓取丢弃", "${probe.pkg} parse")
@@ -594,11 +602,7 @@ class AutoBookService : AccessibilityService() {
             }
             // 自绘支付/外卖页（Taro 或小程序容器把文字画在 View 上）：无障碍树不足 3 行时并行走本机截图 OCR，
             // 按通用规则解析支付结果或店名/菜品/预计送达，不绑定具体商家、订单或金额。
-            if (AutoBookOcr.isSupported(probe.pkg) &&
-                (captureLines.size < 3 || AutoBookOrderDetail.needsOcr(captureLines.map { it.text }))
-            ) {
-                requestOcrFallback(probe.pkg, probe.windowId, capture.imageRects)
-            }
+            if (ocrAtEntry) requestOcrFallback(probe.pkg, probe.windowId, capture.imageRects, treeTexts)
             if (captureLines.isEmpty()) {
                 val diag = try { " cls=${root?.className} kids=${root?.childCount}" } catch (_: Exception) { "" }
                 trace("窗口无节点", "${probe.pkg} root=$rootPkg$diag")
@@ -607,7 +611,9 @@ class AutoBookService : AccessibilityService() {
                 }
                 return@execute
             }
-            val lines = captureLines.map { it.text }
+            val lines = treeTexts
+            // 只有同包且树仍呈支付结果表面才保驻留；此处绝不提前return，完整树解析出的新结果必须正常放行。
+            ocrPageHold = AutoBookRules.retainedOcrHold(ocrPageHold, probe.pkg, lines)
             // 仅真实支付上下文首次进入时开启固定 20s 加速；普通聊天/商品/点餐不 arm，
             // 加速窗内不续期，真正落账由 commitNow 立即停止并释放预算。
             armFastPay(probe.pkg, lines)
@@ -657,15 +663,23 @@ class AutoBookService : AccessibilityService() {
             try {
                 val result = AutoBookRules.analyze(lines, probe.pkg, refs, cfg.minConfidence)
                 if (result.ok && result.txn != null) {
+                    // 完整树结果优先于OCR驻留：新单正常落账，同包旧OCR锁不得吞掉它。
+                    ocrPageHold = null
                     handleResolved(result.txn)
                     return@execute
                 }
                 // 六类高频金融页快照（资产 / 收益 / 全部待还），仅锚点命中且金额唯一，遮蔽/歧义一律拒绝。
+                // 树先行解析失败但页面已出现独立支付结果标题、仅缺金额/账户：同帧允许一次受控离线OCR补读可见弹层。
+                // 仅对原本不会走OCR的树路径补救；已请求过的绝不重复，付款前/负向页/非白名单包决策为否。
+                val supplementalOcr = AutoBookRules.needsSupplementalOcr(
+                    lines, probe.pkg, result.reason, ocrAtEntry, AutoBookOcr.isSupported(probe.pkg)
+                )
                 val snapRule = AutoBookSnapshot.ruleFor(probe.pkg)
                 if (snapRule == null) {
                     // 非目标页静默：只留本机诊断，不弹「未落账」提示。
                     val evidence = lines.joinToString(" | ").take(240)
                     recordSkippedOnce(probe.pkg, result.reason, evidence)
+                    if (supplementalOcr) requestOcrFallback(probe.pkg, probe.windowId, capture.imageRects, lines)
                     return@execute
                 }
                 val snaps = AutoBookSnapshot.analyzeCapture(captureLines, probe.pkg, refs)
@@ -681,6 +695,7 @@ class AutoBookService : AccessibilityService() {
                         val evidence = captureLines.joinToString(" | ") { it.text }.take(240)
                         recordSkippedOnce(probe.pkg, reason, evidence)
                     }
+                    if (supplementalOcr) requestOcrFallback(probe.pkg, probe.windowId, capture.imageRects, lines)
                     return@execute
                 }
                 for (txn in valid) handleResolved(txn)
@@ -692,15 +707,27 @@ class AutoBookService : AccessibilityService() {
 
     /** 自绘页面无无障碍文本时的离线 OCR 兜底：通用规则落账 + 外卖订单信息，截图与文字均不落盘。 */
     private fun requestOcrFallback(
-        pkg: String, windowId: Int, imageRects: List<AutoBookOcrPost.Rect> = emptyList()
+        pkg: String, windowId: Int, imageRects: List<AutoBookOcrPost.Rect> = emptyList(),
+        treeLines: List<String> = emptyList()
     ) {
         val fg = foregroundPkg()
         if (fg != pkg) {
             trace("OCR前台不一致丢弃", "$pkg fg=$fg")
             return
         }
+        // 微信图片发送/查看页的树可能只有一个发送进度；整屏OCR会把图片里的另一笔支付截图读成微信支付，必须在请求前拦住。
+        if (pkg == "com.tencent.mm" && AutoBookWechatHint.isImageTransferSurface(treeLines)) {
+            trace("OCR跳过", "$pkg 图片发送/查看非支付界面")
+            return
+        }
         trace("OCR请求", "$pkg w=$windowId")
         AutoBookOcr.request(this, pkg, windowId, excludeRects = imageRects, onResult = { lines ->
+            // 发送进度可能瞬时消失；若原始OCR像素仍明确含图片发送预览/原图查看控件，整帧不进入支付/订单解析。
+            // 必须先于自身UI剔除判断：剔除可能清掉叠在图片上的自身文案，但不可顺带删掉证明“这是图片查看器”的控件。
+            if (pkg == "com.tencent.mm" && AutoBookWechatHint.isImageTransferSurface(treeLines, lines)) {
+                trace("OCR跳过", "$pkg 图片内嵌文字非支付凭证")
+                return@request
+            }
             // OCR是全屏兜底时唯一可能读回本应用悬浮层的入口：支付/配送/订单明细共用剔除后的真实页面行。
             val pageLines = AutoBookOwnUiFilter.withoutOwnIslandUi(lines, etaIsland?.ownUiLines().orEmpty())
             if (pageLines.isEmpty()) return@request
@@ -745,7 +772,17 @@ class AutoBookService : AccessibilityService() {
             }
             val txn = if (result.ok) result.txn else null
             if (txn == null) return false
-            handleResolved(txn)
+            // 驻留只拦同一笔OCR复读，不按整包/粗金额拦截：不同金额、账户或回执引用是真正新单，先解除旧驻留再正常提交。
+            when (AutoBookRules.ocrHoldVerdict(ocrPageHold, pkg, txn)) {
+                AutoBookRules.OcrHoldVerdict.SAME_PAGE_DUPLICATE -> {
+                    trace("同页已记账", "$pkg OCR同一交易复读，不重复提交")
+                    return true
+                }
+                AutoBookRules.OcrHoldVerdict.NEW_TRANSACTION -> ocrPageHold = null
+                AutoBookRules.OcrHoldVerdict.NONE -> Unit
+            }
+            // 正式OCR支付一律登记驻留（含树为空的纯自绘/小程序页）：只按具体交易去重，不依赖树文本存在。
+            handleResolved(txn, pkg)
             trace("OCR支付已解析", pkg)
             true
         } catch (e: Exception) {
@@ -1086,8 +1123,13 @@ class AutoBookService : AccessibilityService() {
         }
     }
 
+    /** 当前OCR页对应的具体交易已真实在账：记录语义身份供同页复读去重；不改Store默认证据签名。 */
+    private fun markOcrPageCommitted(txn: AutoTxn, holdOcrPkg: String?) {
+        if (holdOcrPkg != null) ocrPageHold = AutoBookRules.OcrPageHold(holdOcrPkg, AutoBookRules.ocrTxnIdentity(txn))
+    }
+
     /** 落账或先确认：默认自动无感落账 + 悬浮回执；测试开关打开时弹确认卡片。 */
-    private fun handleResolved(txn: AutoTxn) {
+    private fun handleResolved(txn: AutoTxn, holdOcrPkg: String? = null) {
         val useOverlay = AutoBookStore.overlayEnabled(this)
         val dText = deltaText(txn)
         if (AutoBookStore.confirmBeforeCommit(this) && useOverlay) {
@@ -1095,16 +1137,18 @@ class AutoBookService : AccessibilityService() {
             if (txn.dedupKey == pendingKey && now - pendingTs < 8_000L) return
             pendingKey = txn.dedupKey
             pendingTs = now
-            overlay?.showConfirm("确认记账？ ¥${money(txn.amount)}", "$dText · ${txn.category}", txn.evidence, txn)
-                ?: commitNow(txn, dText, useOverlay)
+            overlay?.showConfirm("确认记账？ ¥${money(txn.amount)}", "$dText · ${txn.category}", txn.evidence, txn,
+                onSettled = { markOcrPageCommitted(txn, holdOcrPkg) })
+                ?: commitNow(txn, dText, useOverlay, holdOcrPkg)
             return
         }
-        commitNow(txn, dText, useOverlay)
+        commitNow(txn, dText, useOverlay, holdOcrPkg)
     }
 
-    private fun commitNow(txn: AutoTxn, dText: String, useOverlay: Boolean) {
+    private fun commitNow(txn: AutoTxn, dText: String, useOverlay: Boolean, holdOcrPkg: String? = null) {
         val res = AutoBookStore.commit(this, txn)
         if (res.committed) {
+            markOcrPageCommitted(txn, holdOcrPkg)
             disarmFastPay("已落账")
             HealthHooks.onExpenseCommitted(txn.id, txn.packageName, txn.amount, txn.merchant)
             // 若份量先于落账被读到，此时补上交易关联；只写健康本机存储，不改财务记录。
@@ -1117,6 +1161,11 @@ class AutoBookService : AccessibilityService() {
                 hint("已校准 ${txn.appName}：¥${money(txn.amount)}")
             }
         } else {
+            // 历史流水已含同一笔时首次OCR的commit返回false；仍要登记当前页交易身份，否则超过去重窗同页会再记一次。
+            if (holdOcrPkg != null && AutoBookRules.isOcrPageDedupReason(res.reason)) {
+                markOcrPageCommitted(txn, holdOcrPkg)
+                trace("同页已记账", "${txn.packageName} OCR命中已有流水，登记驻留")
+            }
             recordSkippedOnce(txn.packageName, res.reason, txn.evidence)
             // 命中目标页但只是重复扫描/收益未变，同样静默；只提示真正的配置异常。
             if (res.reason !in SILENT_COMMIT_REASONS) showDiagnosis(txn.appName, res.reason)

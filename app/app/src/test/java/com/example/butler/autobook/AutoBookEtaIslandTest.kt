@@ -105,6 +105,9 @@ class AutoBookEtaIslandTest {
             assertEquals("店铺：示例面馆\n菜品：番茄牛肉面", details.text.toString())
             assertEquals("已识别，明细已更新", status.text.toString())
             assertEquals(View.VISIBLE, status.visibility)
+            val renderedContext = island.ownUiLines()
+            assertTrue("已真实渲染的店菜行必须进入自回读上下文，OCR 形变近似才可剔除", renderedContext.any { it.contains("示例面馆") })
+            assertTrue("已真实渲染的菜品行必须进入自回读上下文", renderedContext.any { it.contains("番茄牛肉面") })
 
             val retryKey = island.beginRecognition()!!
             island.showRecognitionFailure(retryKey, "未识别")

@@ -304,7 +304,11 @@ class AutoBookEtaIsland(
         val headline = if (arrived) "预计时间已到 · 记得取餐" else "${eta.etaText} · 还剩 ${mins} 分钟"
         val subText = if (arrived) "预计时间已到，请留意取餐" else eta.riderInfo.ifBlank { "骑手正在送货" }
         val pillText = if (arrived) "已到 · 取餐" else shortEta(eta)
-        ownUiContext = listOf(headline, subText, pillText).map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        // 上下文只能取自实际渲染值：详情行/标签/状态可能被OCR读成形近字，由过滤器对这几行做有界近似匹配，不猜外部页面。
+        val own = ArrayList<String>(8)
+        own += listOf(headline, subText, pillText, mealUi.buttonLabel, mealUi.status)
+        own += mealUi.detailsText.split('\n')
+        ownUiContext = own.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         pillA?.text = pillText
         // 按钮/店名/菜品只由 mealUi 提供；DeliveryEta 的自动解析字段绝不直接上卡。
         renderButton()

@@ -27,7 +27,13 @@ object AutoBookSnapshot {
         /** 同行金额最大水平距离（超过则归入右对齐候选）；默认 320px。 */
         val rightAlignMaxPx: Int = 320,
         /** 命中这些锚点时只取锚点正下方同列金额，避免同行右侧其他指标（如「我的账单」旁的「总额度」）造成歧义。 */
-        val belowOnlyAnchors: List<String> = emptyList()
+        val belowOnlyAnchors: List<String> = emptyList(),
+        /**
+         * 多行多列资产表：只认表头正下方最近一行、且与本表头横向范围重叠的金额。
+         * 用于东方财富「我的资产」明细：当日盈亏/市值并列，右侧市值与表头顶部 y 很近，但绝不属于收益列；
+         * 盈亏列下证券汇总为第一行，股票/场内基金是更下方明细，也不属于另一个收益值或歧义候选。
+         */
+        val nearestBelowOnlyAnchors: List<String> = emptyList()
     )
 
     val RULES: List<SnapshotRule> = listOf(
@@ -72,7 +78,8 @@ object AutoBookSnapshot {
             listOf("总资产(元)", "总资产（元）", "总资产"),
             listOf("当日盈亏"),
             1,
-            listOf("当日盈亏", "持仓盈亏", "证券市值", "可用", "可取", "理财资产", "理财昨日收益", "仓位")
+            listOf("当日盈亏", "持仓盈亏", "证券市值", "可用", "可取", "理财资产", "理财昨日收益", "仓位"),
+            nearestBelowOnlyAnchors = listOf("当日盈亏")
         ),
         SnapshotRule(
             "com.chinamworld.bocmbci", "中国银行", "中国银行储蓄卡",
@@ -246,7 +253,9 @@ object AutoBookSnapshot {
                 !isCountUnit(c, lines)
         }
         // 部分锚点（如京东「我的账单」）同一行右侧是「总额度 32,100.00」等其他指标，只认正下方同列金额。
-        val belowOnly = rule.belowOnlyAnchors.any { anchor.text.contains(it, true) }
+        // 表格锚点（东方财富新资产明细的当日盈亏）还必须按真实节点宽度判列、只取表头下最近一行。
+        val nearestBelowOnly = rule.nearestBelowOnlyAnchors.any { anchor.text.contains(it, true) }
+        val belowOnly = nearestBelowOnly || rule.belowOnlyAnchors.any { anchor.text.contains(it, true) }
         // 同行右侧：必须靠近锚点，禁止把远端另一列（如「家庭保障 2 份」）当成本项金额。
         val sameRow = if (belowOnly) emptyList() else eligible.filter { c ->
             abs(c.y - anchor.y) <= 45 && c.x > anchor.x + 20 && c.x - anchor.x <= rule.rightAlignMaxPx
@@ -263,18 +272,37 @@ object AutoBookSnapshot {
 
         // 坐标全为 0 的纯文本调用：退化为锚点之后 1~3 行
         val textOnly = lines.all { it.x == 0 && it.y >= 0 }
-        val below = eligible.filter { c ->
+        val belowRegion = eligible.filter { c ->
             val inColumn = if (textOnly) c.y > anchor.y && c.y - anchor.y <= 300
             else c.y >= anchor.y + 40 && c.y - anchor.y <= 180 && abs(c.x - anchor.x) <= 180
             // 锚点与候选之间若夹着别的指标标签（如「证券市值」），该金额属于下一组指标，不能配对给当前锚点。
             inColumn && !hasInterveningLabel(anchor, c, lines, rule)
-        }.mapNotNull { parseAmount(it.text, allowSigned) }.distinct()
+        }
+        val belowCells = if (nearestBelowOnly && belowRegion.isNotEmpty()) {
+            // 表头实际节点范围决定它属于哪一列：右侧市值列即使顶边只差45px也不是同行/同列收益。
+            val ownColumn = belowRegion.filter { sharesColumnSpan(anchor, it) }
+            // 先确定紧挨表头的第一行（包括 --/0.00 等非数值单元格），再解析该行金额；
+            // 若该行本身是占位符或无值，不能跳到股票/基金等更下方明细行拿另一个数。
+            val firstRowY = ownColumn.minOfOrNull { it.y }
+            if (firstRowY == null) emptyList() else ownColumn.filter { it.y == firstRowY }
+        } else belowRegion
+        val below = belowCells.mapNotNull { parseAmount(it.text, allowSigned) }.distinct()
 
         // 同行与下一行同列合并判歧义：两个方向都出现金额且不同则一律拒绝，绝不猜。
         val candidates = (sameRow + below).distinct()
         val resolved = (candidates + rightAligned).distinct()
         if (hasMask && resolved.isEmpty()) return null
         return if (resolved.size == 1) resolved.first() else null
+    }
+
+    /** left/top 来自节点 bounds；right 为旧简化夹具缺省时退化为点坐标，真实采集始终带节点右边界。 */
+    private fun rightEdge(line: CaptureLine): Int = if (line.right > line.x) line.right else line.x
+
+    /** 金额节点与表头锚点横向范围有交集才属于同一列；跨到右侧「市值」列的点坐标/数值一律不算。 */
+    private fun sharesColumnSpan(anchor: CaptureLine, candidate: CaptureLine): Boolean {
+        val anchorRight = rightEdge(anchor)
+        val candidateRight = rightEdge(candidate)
+        return candidate.x <= anchorRight && candidateRight >= anchor.x
     }
 
     /** 锚点与下方同列金额之间夹着别的指标标签时，该金额归属于下一组指标，不可配对给当前锚点。 */

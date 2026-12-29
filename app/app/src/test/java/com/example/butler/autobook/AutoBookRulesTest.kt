@@ -177,6 +177,19 @@ class AutoBookRulesTest {
 
     private fun cl(vararg pairs: Triple<String, Int, Int>) = pairs.map { CaptureLine(it.first, it.second, it.third) }
     private fun c(text: String, x: Int, y: Int) = Triple(text, x, y)
+    private fun cb(text: String, x: Int, y: Int, right: Int) = CaptureLine(text, x, y, right)
+
+    /** 合成值的东方财富「我的资产」明细表：表头与首行紧邻，右侧市值列与当日盈亏列同 y；不含真实账户金额。 */
+    private fun eastmoneyAssetTable(profitTop: String, profitLeft: Int, stockProfit: String = "-30.00", fundProfit: String = "+47.20"): List<CaptureLine> = listOf(
+        cb("我的资产", 449, 131, 625), cb("总资产(元)", 41, 272, 207), cb("230,000.00", 41, 327, 1039),
+        cb("银证转账", 66, 464, 198), cb("可用资金", 44, 614, 212), cb("30,000.00", 814, 612, 998),
+        cb("可取现金", 77, 748, 233), cb("0.00", 915, 749, 998),
+        cb("昨日收益", 473, 837, 605), cb("天天宝", 77, 858, 194), cb("+0.83", 486, 882, 605), cb("30,000.00", 829, 859, 998),
+        cb("当日盈亏", 473, 985, 605), cb("市值", 937, 985, 1003), cb("证券", 44, 1010, 128),
+        cb(profitTop, profitLeft, 1030, 605), cb("200,000.00", 736, 1030, 998),
+        cb("股票", 77, 1144, 155), cb(stockProfit, 469, 1145, 605), cb("197,000.00", 806, 1145, 998),
+        cb("场内基金", 77, 1254, 233), cb(fundProfit, 481, 1255, 605), cb("3,000.00", 837, 1255, 998)
+    )
 
     @Test
     fun eastmoneyHomeTotalAssetAndProfitSync() {
@@ -507,6 +520,45 @@ class AutoBookRulesTest {
         assertNotNull(profit)
         assertEquals(-1125.85, profit!!.amount, 0.001)
         assertTrue(profit.deltas.isEmpty())
+    }
+
+    @Test
+    fun eastmoneyNewAssetTablePlaceholderProfitNeverBecomesMarketValue() {
+        // 盘前「当日盈亏」列显示 --，右侧「市值」列首行有数；旧解析把相距263px的市值当成表头同行收益。
+        val accs = accounts + AccountRef("东方财富", 200000.0, "投资账户")
+        val lines = eastmoneyAssetTable("--", 571, stockProfit = "--", fundProfit = "--")
+        val txns = AutoBookSnapshot.analyzeCapture(lines, "com.eastmoney.android.berlin", accs).mapNotNull { it.txn }
+        val balance = txns.singleOrNull { it.kind == TxKind.BALANCE_SYNC }
+        assertNotNull("总资产仍应正常校准", balance)
+        assertEquals(230000.0, balance!!.amount, 0.001)
+        assertTrue("占位符 -- 不得用市值列生成收益流水: " + txns.joinToString { it.kind.name + ":" + it.amount }, txns.none { it.kind == TxKind.PROFIT_SNAPSHOT })
+    }
+
+    @Test
+    fun eastmoneyNewAssetTableProfitReadsOwnColumnNearestSummaryRow() {
+        // 交易时段同列：表头下第一行是证券汇总，再下才是股票/基金明细；右侧市值列同时有数字，不得抢占。
+        val accs = accounts + AccountRef("东方财富", 200000.0, "投资账户")
+        val cases = listOf(Triple("+17.20", 481, 17.20), Triple("-30.00", 469, -30.00))
+        for ((cell, left, expected) in cases) {
+            val lines = eastmoneyAssetTable(cell, left, stockProfit = if (expected > 0) "-30.00" else "-80.00", fundProfit = if (expected > 0) "+47.20" else "+50.00")
+            val txns = AutoBookSnapshot.analyzeCapture(lines, "com.eastmoney.android.berlin", accs).mapNotNull { it.txn }
+            val profit = txns.singleOrNull { it.kind == TxKind.PROFIT_SNAPSHOT }
+            assertNotNull("应读到当日盈亏列首行汇总 $cell", profit)
+            assertEquals(expected, profit!!.amount, 0.001)
+            assertEquals("当日盈亏", profit.screen.removePrefix("收益抓屏 · "))
+            assertTrue("盈亏仅记录不改余额", profit.deltas.isEmpty())
+            val balance = txns.single { it.kind == TxKind.BALANCE_SYNC }
+            assertEquals(230000.0, balance.amount, 0.001)
+        }
+    }
+
+    @Test
+    fun eastmoneyNewAssetTableZeroProfitDoesNotFallThroughToMarketOrDetailRows() {
+        val accs = accounts + AccountRef("东方财富", 200000.0, "投资账户")
+        val lines = eastmoneyAssetTable("0.00", 550)
+        val txns = AutoBookSnapshot.analyzeCapture(lines, "com.eastmoney.android.berlin", accs).mapNotNull { it.txn }
+        assertEquals(230000.0, txns.single { it.kind == TxKind.BALANCE_SYNC }.amount, 0.001)
+        assertTrue("当日盈亏为0不得记市值或下钻明细的盈亏", txns.none { it.kind == TxKind.PROFIT_SNAPSHOT })
     }
 
     @Test

@@ -1018,7 +1018,8 @@ class AutoBookService : AccessibilityService() {
                 val desc = node.contentDescription?.toString()?.trim().orEmpty()
                 val line = text.ifBlank { desc }
                 if (line.isNotEmpty() && line.length <= 200) {
-                    out.add(CaptureLine(line, rect.left, rect.top))
+                    // 同时保留节点右边界：多列资产表格需按表头实际横向归属配对，不能只靠左侧 x 或放大距离阈值。
+                    out.add(CaptureLine(line, rect.left, rect.top, rect.right))
                 }
                 if (depth < MAX_DEPTH && node.childCount > 0) {
                     for (i in 0 until node.childCount) {

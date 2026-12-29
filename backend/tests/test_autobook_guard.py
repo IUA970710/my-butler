@@ -467,6 +467,40 @@ def test_eastmoney_total_asset_guard_against_securities_value():
     assert "eastmoneyTotalAssetAcceptedWhenConsistentWithComponents" in test
 
 
+def test_eastmoney_daily_profit_uses_its_own_bounded_column_not_market_value():
+    """东方财富「我的资产」明细：当日盈亏与市值是并列列，不得用右侧市值充当收益。
+
+    真机盘前当日盈亏列是 --，旧 sameRow 只看左上角 y差<=45、x右距<=320，正好命中右侧市值列；
+    交易时段同列还有证券汇总/股票/场内基金多行，不能把明细当歧义或任取一值。
+    锁死：采集带真实节点右边界；当日盈亏按表头横向范围判列、只认紧邻首行（占位符不跳行）；
+    原旧首页/其他金融页同行收益规则保留；正/负/零/占位符/多行矩阵必须回归。
+    """
+    models = _s(AB / "AutoBookModels.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    snap = _s(AB / "AutoBookSnapshot.kt")
+    test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookRulesTest.kt")
+    assert "data class CaptureLine(val text: String, val x: Int, val y: Int, val right: Int = 0)" in models
+    assert "out.add(CaptureLine(line, rect.left, rect.top, rect.right))" in svc
+    assert "val nearestBelowOnlyAnchors: List<String> = emptyList()" in snap
+    assert "nearestBelowOnlyAnchors = listOf(\"当日盈亏\")" in snap
+    assert "val nearestBelowOnly = rule.nearestBelowOnlyAnchors.any { anchor.text.contains(it, true) }" in snap
+    assert "val belowOnly = nearestBelowOnly || rule.belowOnlyAnchors.any { anchor.text.contains(it, true) }" in snap
+    assert "private fun sharesColumnSpan(anchor: CaptureLine, candidate: CaptureLine): Boolean" in snap
+    assert "return candidate.x <= anchorRight && candidateRight >= anchor.x" in snap
+    assert "val ownColumn = belowRegion.filter { sharesColumnSpan(anchor, it) }" in snap
+    assert "val firstRowY = ownColumn.minOfOrNull { it.y }" in snap
+    assert "if (firstRowY == null) emptyList() else ownColumn.filter { it.y == firstRowY }" in snap
+    assert "val below = belowCells.mapNotNull { parseAmount(it.text, allowSigned) }.distinct()" in snap
+    # 防止修新表时放宽旧保护：原市值/可用等排除、遮挡歧义、跨列检查与账面恒等式仍在；旧test keep.
+    for keep in ("eastmoneyHomeTotalAssetAndProfitSync", "eastmoneyTotalAssetAndDailyProfitAreParsed", "snapshotRejectsHiddenMaskedAmount", "eastmoneyTransientLayoutDoesNotPairSecuritiesValueWithTotalAssetLabel", "eastmoneyTotalAssetRejectedWhenInconsistentWithComponents", "eastmoneyTotalAssetAcceptedWhenConsistentWithComponents"):
+        assert keep in test
+    for name in ("eastmoneyNewAssetTablePlaceholderProfitNeverBecomesMarketValue", "eastmoneyNewAssetTableProfitReadsOwnColumnNearestSummaryRow", "eastmoneyNewAssetTableZeroProfitDoesNotFallThroughToMarketOrDetailRows"):
+        assert name in test
+    # 只用合成金额：真实市值/真实总资产数值不得出现在仓库夹具。
+    for sensitive in ("209188", "209,188", "234372.03", "234,372.03", "209205.20", "209,205.20"):
+        assert sensitive not in snap and sensitive not in test
+
+
 def test_self_drawn_page_ocr_fallback_is_on_device_and_memory_only():
     """Taro 自绘页无无障碍文本时：仅无障碍截图 + 本机离线 OCR，不落盘、不录屏、不联网。"""
     xml = _s(ROOT / "app/app/src/main/res/xml/auto_book_service.xml")

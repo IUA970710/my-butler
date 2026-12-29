@@ -5,8 +5,8 @@ import java.security.MessageDigest
 /** 账目方向：支出 / 收入 / 退款 / 转账（含还款）/ 资产快照校准 / 收益快照（后两者不计入消费统计）。 */
 enum class TxKind { EXPENSE, INCOME, REFUND, TRANSFER, BALANCE_SYNC, PROFIT_SNAPSHOT }
 
-/** 带屏幕坐标的只读文本行，用于锚点与金额的同行/同列精确配对。 */
-data class CaptureLine(val text: String, val x: Int, val y: Int)
+/** 带屏幕坐标与右边界（节点 bounds.right）的只读文本行，用于锚点与金额的同行/同列精确配对；坐标缺省仅供简化单测。 */
+data class CaptureLine(val text: String, val x: Int, val y: Int, val right: Int = 0)
 
 /**
  * 归一化 H5/无障碍把小数点读成「点」并逐位拆开的金额文本。

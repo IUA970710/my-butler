@@ -129,6 +129,8 @@ def recompute(date, offline=False):
     else:
         _am, _ap, _ah = br.aqi_stats(ride_h, date)
         aqi = _ap
+    vent_block = br.vent_block_code(hpts, aqi)
+    dry_block = br.dry_block_code(hpts, aqi)
 
     def rw(w):
         if not w:
@@ -144,10 +146,10 @@ def recompute(date, offline=False):
         "ride": {"ok": bool(radv["ride_ok"] and best), "best": rw(best),
                  "second": rw(second), "nmod_max": radv.get("nmod_max"),
                  "day_pop": radv.get("day_pop")},
-        "vent": {"ok": bool(adv["vents"]),
+        "vent": {"ok": bool(adv["vents"]) and vent_block is None,
                  "windows": [{"start": round(a, 2), "end": round(b, 2)} for a, b in adv["vents"]],
                  "day_rh": round(adv["day_rh"], 1) if adv["day_rh"] is not None else None},
-        "dry": {"ok": bool(adv["drys"]),
+        "dry": {"ok": bool(adv["drys"]) and dry_block is None,
                 "windows": [{"start": round(a, 2), "end": round(b, 2)} for a, b in adv["drys"]],
                 "sunny": adv["sunny"]},
     }

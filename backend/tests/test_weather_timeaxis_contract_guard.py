@@ -232,7 +232,12 @@ def test_both_sources_code3_with_high_uv():
     html = rh.build_html(TODAY, ride_h, home_h, {"temp": -1.0, "wind": 1.0}, "test")
     assert "全天阴天，无直射日照" not in html, "文案层未用 UV 否决阴天文案"
     assert "云量偏多，日照不足" not in html, "文案层未用 UV 否决日照不足"
-    assert "湿度偏高，不易晾干" in html, "高 UV 时应走湿度文案"
+    # 2026-12-29 用户纠正：本夹具 RH=60%、AQI=82，远未触发75%湿度门槛；高 UV/阴码
+    # 真正未过的是连续晴码，旧“湿度偏高”是错误默认归因。保留A314核心（不得否认高UV），
+    # 改断言为真实阻塞原因，并明确禁止再把60%误报成湿度高（不是删守卫/放宽UV约束）。
+    assert "云量条件不满足连续晾晒要求，暂不建议晾晒" in html, \
+        "高UV但晴码不足时须说明云量条件，不得否认直射，也不得误报湿度"
+    assert "湿度偏高" not in html, "RH=60%未达75%门槛，不得再输出湿度偏高"
 
     # 计划层：save_plan 写死 overcast = adv.overcast and uv<2
     src = (ROOT / "backend/scripts/weather/build_report.py").read_text(encoding="utf-8")
@@ -295,7 +300,7 @@ def test_artifact_no_overcast_uv_conflict():
         "产物出现「全天阴天」与 UV>=2 冲突——云端未按 A314 重算（A314 复发）"
     # A347 故障注入：把真实 HTML 的晾晒副文案改成事故文案，同时把摘要区精确 UV
     # 抬到 2.4（真实 A314 冲突必须同时具备高 UV 真值；仅把 1.9 的柱值舍入成 2 不算）。
-    broken = re.sub(r'有日照、湿度[^<]*|云量偏多，日照不足|湿度偏高，不易晾干|白天有降水，容易返潮',
+    broken = re.sub(r'有日照、湿度[^<]*|云量偏多，日照不足|湿度偏高，不易晾干|白天有降水，容易返潮|云量条件不满足连续晾晒要求，暂不建议晾晒|空气污染（AQI[^<]*，污染物易附着被褥',
                     '全天阴天，无直射日照', html, count=1)
     broken = re.sub(r'(紫外线<br><b[^>]*>)([0-9.]+)(</b>)',
                     lambda m: m.group(1) + "2.4" + m.group(3), broken, count=1)

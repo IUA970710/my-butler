@@ -13,7 +13,7 @@ from weather_data import (WMO, DIRS, ROUTE_OUT, ROUTE_BACK, WIND_AXIS_COS,
                           VENT_DZ_TEMP, VENT_DZ, DZ_TEMP, HOME_DZ)
 from window_score import (day_stats, build_advice, pick_windows, cma_for,
                           is_source_conflict, model_precip_mm, avg_range, fmt,
-                          rain_runs, ride_thermal)
+                          rain_runs, ride_thermal, vent_block_code, dry_block_code, _col_aqi)
 from chart_parts import bar_chart, _contrast_text  # noqa: F401
 
 # ---------- 图表 ----------
@@ -445,9 +445,15 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
             ride_ok, night = False, False
         else:
             ride_main = f"{fmt(bs)}–{fmt(be)}"
-            ride_ok = "warn" if (risk["level"] != "low" or conflict
+            observed_pollution = aqi_mean is not None and aqi_mean > 150
+            ride_ok = "warn" if (risk["level"] != "low" or conflict or observed_pollution
                                  or (thermal and thermal["level"] == 1)) else True
             parts = [pop_text(risk)]
+            # 卡上写谨慎/风险高时须说清真实原因：AQI>150时湿度51%不是风险来源。
+            if observed_pollution:
+                parts.append(f"空气污染（AQI {aqi_mean:.0f}），建议改室内或降低强度")
+            elif risk.get("aqi") is not None and risk["aqi"] > 150:
+                parts.append(f"空气污染（AQI {risk['aqi']:.0f}），建议改室内或降低强度")
             if conflict:
                 parts.append(f"台站报{cma['day']}，模式偏干")
             if second:
@@ -470,8 +476,9 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         ride_main, ride_sub, ride_ok, night = "不建议骑行", "多雨或风况差", False, False
         b_feel = b_temp = b_wind = None
 
-    # 开窗通风
-    if adv["vents"]:
+    # 开窗通风：原因取真实阻塞码；实况AQI>=150也否决，不能再落回“湿度偏高”。
+    open_block = vent_block_code(hpts, aqi_mean)
+    if open_block is None and adv["vents"]:
         v = adv["vents"]
         vr = avg_range(hpts, v[0][0], v[0][1], 2) or 0
         vw = avg_range(hpts, v[0][0], v[0][1], 6) or 0
@@ -481,20 +488,30 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
         open_ok = True
     else:
         open_ok = False
-        if adv["rain_hours"] > 0 or (adv["day_pop"] or 0) >= 40:
+        if open_block in ("rain", "rain_risk"):
             open_main, open_sub = "不建议开窗", "有降水，通风意义不大"
-        else:
+        elif open_block == "pollution":
             open_main = "不建议开窗"
-            open_sub = f"湿度偏高（{adv['day_rh']:.0f}%），开窗易返潮" if adv["day_rh"] else "湿度偏高"
+            if aqi_mean is not None and aqi_mean >= 150:
+                open_sub = f"空气污染（AQI {aqi_mean:.0f}），开窗引入污染"
+            else:
+                hour_aqi = [a for a in (_col_aqi(h) for h in hpts if 7 <= h[0] <= 23) if a is not None]
+                val = max(hour_aqi) if hour_aqi else 0
+                open_sub = f"逐时空气污染（AQI 峰值 {val:.0f}），开窗引入污染"
+        elif open_block == "humidity":
+            open_main = "不建议开窗"
+            open_sub = (f"室外湿度偏高（{adv['day_rh']:.0f}%），暂不建议开窗"
+                        if adv["day_rh"] is not None else "室外湿度偏高，暂不建议开窗")
+        elif open_block == "wind":
+            open_main, open_sub = "不建议开窗", "室外风力过大，通风有安全风险"
+        elif open_block == "data":
+            open_main, open_sub = "不建议开窗", "逐时通风条件数据不足，暂不建议开窗"
+        else:
+            open_main, open_sub = "不建议开窗", "湿度、空气或风力等条件未同时达标，暂不建议开窗"
 
-    # 空气污染时压过湿度判断：开窗只会把污染引进来
-    if open_ok and aqi_mean is not None and aqi_mean >= 150:
-        open_ok = False
-        open_main = "不建议开窗"
-        open_sub = f"空气污染（AQI 均值 {aqi_mean:.0f}），开窗引入污染"
-
-    # 晾晒被子
-    if adv["drys"]:
+    # 晾晒被子：只有实际湿度>=75才可写湿度原因，实况AQI>150不得继续推荐晾晒。
+    dry_block = dry_block_code(hpts, aqi_mean)
+    if dry_block is None and adv["drys"]:
         r = adv["drys"][0]
         drh = avg_range(hpts, r[0], r[1], 2) or 0
         dpop = avg_range(hpts, r[0], r[1], 4) or 0
@@ -522,8 +539,28 @@ def build_html(date, ride_h, home_h, bias, bias_note, gd=None):
             dry_sub = "白天有降水，容易返潮"
         elif not adv["sunny"] and not uv_sun:
             dry_sub = "云量偏多，日照不足"
+        elif dry_block == "pollution":
+            dry_main = "不建议晾晒"
+            if aqi_mean is not None and aqi_mean > 150:
+                dry_sub = f"空气污染（AQI {aqi_mean:.0f}），污染物易附着被褥"
+            else:
+                hour_aqi = [a for a in (_col_aqi(h) for h in hpts if 10 <= h[0] <= 15) if a is not None]
+                dry_sub = f"逐时空气污染（AQI 峰值 {max(hour_aqi or [0]):.0f}），污染物易附着被褥"
+        elif dry_block == "humidity":
+            dry_sub = (f"室外湿度偏高（{adv['day_rh']:.0f}%），不易晾干"
+                       if adv["day_rh"] is not None else "室外湿度偏高，不易晾干")
+        elif dry_block == "rain_risk":
+            dry_sub = "降水概率偏高，暂不建议晾晒"
+        elif dry_block == "rain":
+            dry_sub = "白天有降水，容易返潮"
+        elif dry_block == "sun":
+            dry_sub = "云量条件不满足连续晾晒要求，暂不建议晾晒"
+        elif dry_block == "persistence":
+            dry_sub = "适宜时段不连续，未形成连续晾晒窗口"
+        elif dry_block == "data":
+            dry_sub = "逐时晾晒条件数据不足，暂不建议晾晒"
         else:
-            dry_sub = "湿度偏高，不易晾干"
+            dry_sub = "日照、湿度或空气条件未同时达标，暂不建议晾晒"
 
     # 现场要点（用户 12-21 反馈：置顶一句话结论与下方三张建议卡完全重复，已删）
     ride_rain = rain_text(pts)        # 骑行点

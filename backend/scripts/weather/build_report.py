@@ -59,6 +59,7 @@ from window_score import (
     day_stats, avg_range, hour_runs, _trim_run, _pick_segments,
     _vent_hour_ok, _vent_hour_score, _dry_hour_ok, _dry_hour_score,
     vent_runs, dry_runs, rain_runs, build_advice, ride_thermal,
+    vent_block_code, dry_block_code,
 )
 from weather_report_html import (
     _lerp, _hex, temp_color, rh_color, uv_color, wind_color, pop_color,
@@ -89,6 +90,9 @@ def save_plan(date, ride_h, home_h, gd=None):
         else:
             _am, _ap, _ah = aqi_stats(ride_h, date)
             aqi = _ap
+        # 计划/报告/提醒同一真源：实况 AQI 高或逐时门槛全失败时必须写真实原因码。
+        vent_block = vent_block_code(hpts, aqi)
+        dry_block = dry_block_code(hpts, aqi)
 
         def ride_win(w):
             if not w:
@@ -142,13 +146,13 @@ def save_plan(date, ride_h, home_h, gd=None):
                 "reason": ("低温，骑行体感差" if cold_bad else "多雨或风况差") if not ride_ok_final else "",
             },
             "vent": {
-                "ok": bool(adv["vents"]),
+                "ok": bool(adv["vents"]) and vent_block is None,
                 "windows": [{"start": round(a, 2), "end": round(b, 2)} for a, b in adv["vents"]],
                 "day_rh": round(adv["day_rh"], 1) if adv["day_rh"] is not None else None,
-                "reason": ("降水/湿度偏高/污染/大风等条件不宜开窗" if not adv["vents"] else ""),
+                "reason": "" if (adv["vents"] and vent_block is None) else (vent_block or "mixed"),
             },
             "dry": {
-                "ok": bool(adv["drys"]),
+                "ok": bool(adv["drys"]) and dry_block is None,
                 "windows": [{"start": round(a, 2), "end": round(b, 2)} for a, b in adv["drys"]],
                 "sunny": adv["sunny"],
                 # A314：计划快照显式登记阴天判定与 UV 峰值，供产物守卫做交叉一致性校验。
@@ -157,7 +161,7 @@ def save_plan(date, ride_h, home_h, gd=None):
                 # 判定层/文案层遗漏让冲突快照上云（写死的不变量，不依赖调用方）。
                 "overcast": bool(adv["overcast"]) and (adv.get("uv_max") or 0) < 2.0,
                 "uv_max": round(adv["uv_max"], 1) if adv["uv_max"] is not None else None,
-                "reason": ("全天阴天或湿度高" if not adv["drys"] else ""),
+                "reason": "" if (adv["drys"] and dry_block is None) else (dry_block or "mixed"),
             },
             "outlook": outlook,
         }

@@ -493,6 +493,110 @@ def _dry_hour_score(p):
     return (60 - rh) + 4.0 * min(uv, 9)
 
 
+# ---- 不建议原因必须取真实未达标门槛，不得把任意失败一律写成“湿度偏高” ----
+# 2026-12-29 实报：AQI 161、日均 RH 51.1%、白天 10–16 时 RH 46–50%，卡片却写
+# “湿度偏高（51%）返潮 / 湿度偏高不易晾干”。51% 在骑行/运动理想 40–60% 内，
+# 也远低于既有 75% 通风/晾晒上限。评分门槛不改，只把说明改成实际失败项。
+def _vent_hour_blockers(p):
+    """开窗单小时未过哪些硬门槛；代码与 _vent_hour_ok 一一对应。"""
+    out = set()
+    rh = p[2] if len(p) > 2 else None
+    if rh is None:
+        out.add("data")
+    elif rh > 75:
+        out.add("humidity")
+    code = p[5] if len(p) > 5 else None
+    if code is not None and code >= RAIN_CODE:
+        out.add("rain")
+    if (p[4] or 0) >= 40:
+        out.add("rain_risk")
+    if not 7 <= p[0] <= 23:
+        out.add("time")
+    aqi = _col_aqi(p)
+    if aqi is not None and aqi > 150:
+        out.add("pollution")
+    wind = p[6] if len(p) > 6 else None
+    if wind is not None and wind > 39.0:
+        out.add("wind")
+    return out
+
+
+def vent_block_code(pts, observed_aqi=None):
+    """返回不建议开窗的首个真实阻塞码；有可用小时且无实况污染时返回 None。
+
+    展示基准的实况 AQI>=150 与原有报告覆写一致，优先于逐时模型（避免报告顶部
+    已写161中度污染，却仍说可开窗）。其余只读逐时门槛，不改评分/权重/门槛。
+    """
+    if observed_aqi is not None and observed_aqi >= 150:
+        return "pollution"
+    cand = [p for p in pts if 7 <= p[0] <= 23]
+    if not cand:
+        return "data"
+    blocked = []
+    for p in cand:
+        why = _vent_hour_blockers(p)
+        if not why:
+            return None
+        blocked.append(why)
+    common = set.intersection(*blocked)
+    for key, label in (("rain", "rain"), ("rain_risk", "rain_risk"), ("pollution", "pollution"),
+                       ("humidity", "humidity"), ("wind", "wind"), ("time", "time"), ("data", "data")):
+        if key in common:
+            return label
+    if all(rs & {"rain", "rain_risk"} for rs in blocked):
+        return "rain"
+    if all(rs == {"data"} for rs in blocked):
+        return "data"
+    return "mixed"
+
+
+def _dry_hour_blockers(p):
+    """晾晒单小时未过哪些硬门槛；代码与 _dry_hour_ok 一一对应。"""
+    out = set()
+    if not 10 <= p[0] <= 15:
+        out.add("time")
+    code = p[5] if len(p) > 5 else None
+    if code is None or code not in SUNNY_CODES:
+        out.add("sun")
+    rh = p[2] if len(p) > 2 else None
+    if rh is None:
+        out.add("data")
+    elif rh >= 75:
+        out.add("humidity")
+    if (p[4] or 0) >= 30:
+        out.add("rain_risk")
+    aqi = _col_aqi(p)
+    if aqi is not None and aqi > 150:
+        out.add("pollution")
+    return out
+
+
+def dry_block_code(pts, observed_aqi=None):
+    """返回不建议晾晒的首个真实阻塞码；有连续3小时合格窗口时返回 None。"""
+    if observed_aqi is not None and observed_aqi > 150:
+        return "pollution"
+    cand = [p for p in pts if 10 <= p[0] <= 15]
+    if not cand:
+        return "data"
+    ok_hours, blocked = set(), []
+    for p in cand:
+        why = _dry_hour_blockers(p)
+        if why:
+            blocked.append(why)
+        else:
+            ok_hours.add(p[0])
+    if any({h, h + 1, h + 2} <= ok_hours for h in range(10, 14)):
+        return None
+    if ok_hours and blocked:
+        return "persistence"
+    common = set.intersection(*blocked)
+    for key, label in (("rain_risk", "rain_risk"), ("rain", "rain"), ("pollution", "pollution"),
+                       ("humidity", "humidity"), ("sun", "sun"), ("time", "time"), ("data", "data")):
+        if key in common:
+            return label
+    return "mixed"
+
+
 def vent_runs(pts):
     """开窗通风：A305 五因子加权取最高分的 1 小时（A10 时长 1h 不变）。
 
@@ -590,5 +694,4 @@ def build_advice(pts):
             "day_rh": day_rh, "day_pop": day_pop, "rh_noon": rh_noon,
             "rain_hours": rain_hours, "dark_wet": dark_wet, "nmod_max": nmod_max,
             "vents": vents, "drys": drys, "rain_runs": rain_runs(pts)}
-
 

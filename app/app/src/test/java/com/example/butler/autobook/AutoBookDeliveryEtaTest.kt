@@ -192,6 +192,24 @@ class AutoBookDeliveryEtaTest {
             "示例滤芯专营店", "进店 >", "超级补贴券", "到手¥99", "商品总价", "合计 ¥99"
         )
         assertNull(AutoBookDeliveryEta.parseOrder(lines, beijingNow(19, 25), AutoBookDeliveryEta.JD_PKG))
+        // 独立复审反例：普通实物单也可以只有商品总价+运费+支付有礼且没有包裹/快递字样；无外卖自选餐结构证据仍须拒绝整单。
+        val genericPhysical = listOf(
+            "自营旗舰店", "进店 >", "不锈钢保温杯", "到手¥99.00", "商品总价", "¥99.00", "运费", "¥6.00",
+            "支付有礼", "-¥5.00", "合计", "¥104.00", "订单已完成"
+        )
+        assertNull("普通实物商品单不得因通用费用词被认成已完成外卖", AutoBookDeliveryEta.parseOrder(genericPhysical, beijingNow(19, 25), AutoBookDeliveryEta.JD_PKG))
+        val probe = AutoBookMealProbe.inspect(genericPhysical, AutoBookDeliveryEta.JD_PKG, beijingNow(19, 25), "离线OCR")
+        assertFalse("测试卡也不能把普通实物单识别成外卖", probe.recognized)
+        // 词法命中也不能替代最终同店外卖套餐：普通实物标题偶含「3荤10素」且无物流词时，提取结果并非麻辣烫套餐，仍须拒绝。
+        val physicalWithComboText = genericPhysical.map { if (it == "不锈钢保温杯") "不锈钢保温杯3荤10素礼盒" else it }
+        assertNull("仅标题偶含N荤M素但没有同店麻辣烫套餐，不得整单放行", AutoBookDeliveryEta.parseOrder(physicalWithComboText, beijingNow(19, 25), AutoBookDeliveryEta.JD_PKG))
+        assertFalse(AutoBookMealProbe.inspect(physicalWithComboText, AutoBookDeliveryEta.JD_PKG, beijingNow(19, 25), "离线OCR").recognized)
+        // 对照正例：仅有自选餐计数标题可作无打包费已完成单的补强证据，不能依赖真实品牌或真实订单。
+        val selfSelect = listOf("示例牌麻辣烫（测试店）", "进店 >", "【招牌】示例牌3荤10素…", "到手¥12.34", "数量×1", "商品总价", "¥13.00", "运费", "¥0.00", "支付有礼", "-¥1.00", "合计", "¥12.34", "订单已完成")
+        val meal = AutoBookDeliveryEta.parseOrder(selfSelect, beijingNow(19, 25), AutoBookDeliveryEta.JD_PKG)
+        assertNotNull("自选餐计数结构+商品费用锚点才放行", meal)
+        assertEquals("示例牌麻辣烫", meal!!.shop)
+        assertEquals("示例牌麻辣烫三荤十素", meal.dish)
     }
 
     @Test
@@ -430,7 +448,16 @@ class AutoBookDeliveryEtaTest {
             "KFC炸鸡(示例店)" to "KFC炸鸡", "外婆家(示例店)" to "外婆家",
             "国际饭店(示例店)" to "国际饭店", "国贸餐厅(示例店)" to "国贸餐厅",
             "国华大饭店(中山路店)" to "国华大饭店", "国珍餐饮店（示例店）" to "国珍餐饮店", "国味轩饭店(分店)" to "国味轩饭店",
-            "国缘饭店(分店)" to "国缘饭店", "羊内蒙涮肉馆(示例店)" to "羊内蒙涮肉馆", "猪内脏汤馆(示例店)" to "猪内脏汤馆", "A佳餐厅(示例店)" to "A佳餐厅", "E家餐厅(示例店)" to "E家餐厅", "到味餐厅(示例店)" to "到味餐厅"
+            "国缘饭店(分店)" to "国缘饭店", "羊内蒙涮肉馆(示例店)" to "羊内蒙涮肉馆", "猪内脏汤馆(示例店)" to "猪内脏汤馆", "A佳餐厅(示例店)" to "A佳餐厅", "E家餐厅(示例店)" to "E家餐厅", "到味餐厅(示例店)" to "到味餐厅",
+            // 新外/肉长名角标清理的质量反例：真实词素开头+长连锁后缀必须保真，不能为修粘连冒删真品牌首字。
+            "外婆家餐饮连锁店(示例店)" to "外婆家餐饮连锁店", "外滩壹号餐饮店(示例店)" to "外滩壹号餐饮店",
+            "外贸餐厅连锁店(示例店)" to "外贸餐厅连锁店", "肉夹馍餐饮连锁店(示例店)" to "肉夹馍餐饮连锁店",
+            "肉蟹煲餐饮连锁店(示例店)" to "肉蟹煲餐饮连锁店", "肉骨茶餐饮连锁店(示例店)" to "肉骨茶餐饮连锁店",
+            "肉联帮餐饮管理店(示例店)" to "肉联帮餐饮管理店", "肉丸餐饮连锁店(示例店)" to "肉丸餐饮连锁店",
+            // 独立复审反例：常见真实中文词素起头、长直营/口令后缀，以及到字短品牌含中点，都不得被长度启发式削首字。
+            "到味·小炒店(示例店)" to "到味·小炒店", "到家餐饮连锁店(示例店)" to "到家餐饮连锁店",
+            "肉食者炭火烤肉店(示例店)" to "肉食者炭火烤肉店", "外焦里嫩炭火烤肉店(示例店)" to "外焦里嫩炭火烤肉店",
+            "外酥里嫩炸鸡店(示例店)" to "外酥里嫩炸鸡店"
         )) {
             val lines = listOf("今天12:10预计送达", raw, "进店 >", "示例配料", "到手¥12.00", "商品总价", "¥12")
             val p = AutoBookDeliveryEta.parseOrder(lines, beijingNow(12, 0), AutoBookDeliveryEta.JD_PKG)!!
@@ -646,7 +673,7 @@ class AutoBookDeliveryEtaTest {
         assertFalse("只展示结构化字段，不回传完整OCR/金额行", text.contains("实付"))
         assertFalse("不得把测试胶囊自身当菜品或店铺", text.contains("识别测试 · 外卖点我"))
 
-        // 京东自绘页：测试胶囊显示解析出的份量、数量与规格，不只给一个菜名。
+        // 京东自绘页：用户最新口径测试卡只看店铺/菜品；底层结构化份量（数量/规格/克重）仍完整保留给既有营养链路。
         val jd = listOf("外卖", "示例粥铺·小笼包", "进店 >", "示例街道小吃第1名", "五香茶叶蛋", "到手¥3.00", "¥3.00", "30克（60克）", "数量×2", "前腿肉鲜肉小笼包（6个）", "到手¥8.00", "¥8.00", "200克", "数量×1", "商品总价", "¥11.00", "打包费", "¥1.00")
         val jdReport = AutoBookMealProbe.inspect(jd, AutoBookDeliveryEta.JD_PKG, beijingNow(19, 20), "离线OCR")
         assertTrue(jdReport.recognized)
@@ -654,7 +681,10 @@ class AutoBookDeliveryEtaTest {
         assertEquals("五香茶叶蛋、前腿肉小笼包", jdReport.dish)
         assertEquals(2, jdReport.portions.size)
         assertTrue(jdReport.portions.any { it.contains("五香茶叶蛋") && it.contains("×2") && it.contains("30克") })
-        assertTrue(jdReport.text().contains("份量：五香茶叶蛋×2（30克（60克））；前腿肉小笼包×1（6个 / 200克）"))
+        assertFalse("测试卡不再展示数量/规格份量行", jdReport.text().contains("份量："))
+        assertFalse("测试卡不重复展示数量或克重", jdReport.text().contains("×2") || jdReport.text().contains("200克"))
+        assertTrue("隐藏展示行不删结构化数据", jdReport.portions.any { it.contains("×2") && it.contains("30克") })
+        assertTrue("原有结构化份量列表仍完整", jdReport.portions.isNotEmpty())
     }
 
     @Test
@@ -751,10 +781,11 @@ class AutoBookDeliveryEtaTest {
         assertEquals("大头家爆炒牛肉饭", full.shop)
         assertEquals("去掉前缀味觉标签后的完整菜品", "腐竹炒鲜切牛肉饭", full.dish)
         assertEquals(listOf("腐竹炒鲜切牛肉饭"), full.mealPortions.map { it.name })
-        // 用户截图本身标题被UI省略成「腐竹炒鲜切…」，像素里没有隐藏的“牛肉饭”；不可把标签/半截名当可信完整结果，更不可语言模型式猜全名。
+        // 用户截图本身标题被UI省略成「腐竹炒鲜切…」。最新口径：去掉宣传标签后保留可见截断，不猜隐藏尾部，但也必须诚实展示可见部分。
         val clipped = AutoBookDeliveryEta.parseOrder(page("【嫩滑爽口】腐竹炒鲜切...", rawShop = "大头家爆炒牛肉饭（示例店）"), beijingNow(12, 59), AutoBookDeliveryEta.JD_PKG)!!
-        assertEquals("截断屏只能诚实未识别，不能输出嫩滑爽口或半截菜品去写账", "", clipped.dish)
-        assertTrue(clipped.mealPortions.isEmpty())
+        assertEquals("只保留可见截断并统一为单个省略号，不能输出嫩滑爽口或补出隐藏的牛肉饭", "腐竹炒鲜切…", clipped.dish)
+        assertFalse(clipped.dish.contains("牛肉饭") || clipped.dish.contains("嫩滑爽口"))
+        assertEquals("结构化份量名同一出口保留可见截断", listOf("腐竹炒鲜切…"), clipped.mealPortions.map { it.name })
 
         // 图5/7：末尾括号能完全由口味/宣传词素解释时才剥；真实店名用可复核的洁净输入，不用会误删国字品牌的盲规则。
         val beef = AutoBookDeliveryEta.parseOrder(page("牛腩土豆饭|（软糯鲜美）"), beijingNow(13, 1), AutoBookDeliveryEta.JD_PKG)!!
@@ -920,6 +951,71 @@ class AutoBookDeliveryEtaTest {
         assertTrue(report.text().contains("未识别到店铺/菜品"))
         assertTrue(report.text().contains("不记账"))
         assertFalse(report.text().contains("应付总额"))
+    }
+
+    @Test
+    fun jdDarkOcrCompletedOrderPatternsMatchCalibratedShopDishAndHidePortionsOnlyInTestCard() {
+        // 8类用户真机形态的脱敏合成重放：保留暗底OCR误读/行序/标题结构，商户、价格、规格均为测试值；不存截图/原始OCR/真实账单。
+        fun page(shopLines: List<String>, title: String, includePackFee: Boolean = true): List<String> = buildList {
+            add("外卖")
+            addAll(shopLines)
+            add("进店 >")
+            add("示例街道快餐便当第1名")
+            addAll(listOf(title, "默认", "到手¥12.34", "¥12.34", "一人份,微辣", "数量×1", "商品总价", "¥13.00"))
+            if (includePackFee) addAll(listOf("打包费", "¥1.00"))
+            addAll(listOf("运费", "¥0.00", "支付有礼", "-¥1.00", "合计", "¥12.34", "订单已完成"))
+        }
+        fun check(name: String, lines: List<String>, shop: String, dish: String) {
+            val report = AutoBookMealProbe.inspect(lines, AutoBookDeliveryEta.JD_PKG, beijingNow(13, 20), "离线OCR")
+            assertTrue("$name 应识别为已完成外卖单", report.recognized)
+            assertEquals("$name 店铺", shop, report.shop)
+            assertEquals("$name 菜品", dish, report.dish)
+            val shown = report.text()
+            assertTrue("$name 测试卡显示店铺", shown.contains("店铺：$shop"))
+            assertTrue("$name 测试卡显示菜品", shown.contains("菜品：$dish"))
+            assertFalse("$name 测试卡不得再显示份量/数量/规格", shown.contains("份量：") || shown.contains("×1") || shown.contains("默认"))
+            assertTrue("$name 结构化份量仍由底层解析保留", report.portions.isNotEmpty())
+            assertFalse("$name 展示菜名不能夹数量/规格", report.dish.contains("默认") || report.dish.contains("×"))
+        }
+
+        // 1 卤蛋螺蛎粉：形近字在固定「螺X粉」内还原；店名正常。
+        check("螺蛎→螺蛳", page(listOf("示例螺蛳粉（测试店）"), "卤蛋螺蛎粉"), "示例螺蛳粉", "卤蛋螺蛳粉")
+
+        // 2 该单无打包费，旧jdFood整单拒收；修复后再验数字套餐标题按中文计数并补回同品牌已知品类，不保留UI省略号。
+        check("无打包费自选套餐", page(listOf("示例牌麻辣烫（测试广场店）"), "【招牌】示例牌3荤10素…", includePackFee = false),
+            "示例牌麻辣烫", "示例牌麻辣烫三荤十素")
+        // 已识别成中文计数/已有品类主体时不重复补词，尾部UI省略号仍以该固定套餐结构还原为完整规范名。
+        check("中文计数同结构", page(listOf("示例牌麻辣烫（测试广场店）"), "【招牌】示例牌麻辣烫三荤十素…", includePackFee = false),
+            "示例牌麻辣烫", "示例牌麻辣烫三荤十素")
+        // OCR对同一标题可能把品类读在数字之后；仍归一到同店规范的「品牌+麻辣烫+中文计数」，而不是拒收或重复品类。
+        check("计数后置品类", page(listOf("示例牌麻辣烫（测试广场店）"), "【招牌】示例牌三荤十素麻辣烫…", includePackFee = false),
+            "示例牌麻辣烫", "示例牌麻辣烫三荤十素")
+
+        // 3/6 店名与按钮间夹着被OCR误认成短词的黄色角标；真实长候选在锚点窗口内必须胜过短碎片，不能取第一个合法串。
+        check("角标外录不抢店名", page(listOf("示例面馆·羊肉烩面示范店", "外录"), "示例韭菜蛋饺子"),
+            "示例面馆·羊肉烩面示范店", "示例韭菜蛋饺子")
+        check("角标外支不抢店名", page(listOf("示例面馆·羊肉烩面示范店", "外支"), "鸡蛋炒手擀面"),
+            "示例面馆·羊肉烩面示范店", "鸡蛋炒手擀面")
+
+        // 4 与店名粘连的「到」只在后续是足够长的真实店名主体时剥离；不能把到味餐厅等短真品牌吃掉。
+        check("到字粘连", page(listOf("到示例美食新疆炒米粉"), "麻辣香锅炒米粉"),
+            "示例美食新疆炒米粉", "麻辣香锅炒米粉")
+
+        // 5 截断标题必须保留可见截断；无实质的「默认」是规格，绝不再被倒序回填成菜名。ASCII三个点/单字形都归一为「…」。
+        for (ellipsis in listOf("...", "…", "......")) {
+            check("截断标题$ellipsis", page(listOf("外示例爆炒牛肉饭（测试店）"), "【嫩滑爽口】示例腐竹炒鲜切$ellipsis"),
+                "示例爆炒牛肉饭", "示例腐竹炒鲜切…")
+        }
+        val onlyDefault = AutoBookMealProbe.inspect(page(listOf("示例快餐店（测试店）"), "默认"), AutoBookDeliveryEta.JD_PKG, beijingNow(13, 20), "离线OCR")
+        assertFalse("默认规格永不作为菜品", onlyDefault.dish.contains("默认"))
+
+        // 7 暗底黄角标「肉」与长店名粘连；菜品本身保留真实「肉」字，不因修店铺伤菜名。
+        check("肉字粘连", page(listOf("肉示例超级木桶饭（测试店）"), "示例土豆片炒肉饭"),
+            "示例超级木桶饭", "示例土豆片炒肉饭")
+
+        // 8 正常店名+尾随口味营销括号：去括号，测试卡不再多出份量行。
+        check("口味括号", page(listOf("示例超级木桶饭（测试店）"), "示例牛腩土豆饭(软糯鲜美)"),
+            "示例超级木桶饭", "示例牛腩土豆饭")
     }
 }
 

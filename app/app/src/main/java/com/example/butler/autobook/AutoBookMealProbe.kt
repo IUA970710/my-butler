@@ -9,14 +9,16 @@ data class MealTestReport(
     val portions: List<String> = emptyList(),
     val rawLineCount: Int = 0
 ) {
-    /** 测试悬浮卡片文案：先声明不改账，只显示店铺/菜品/结构化份量，便于滑位快速对照。 */
+    /**
+     * 测试悬浮卡片文案：先声明不改账，只显示店铺/菜品，便于按用户口径快速核对。
+     * 结构化份量仍保留在portions供营养/持久化契约使用；测试卡不再显示数量/规格行（2026-12-29晚用户明确口径）。
+     */
     fun text(): String {
         if (!recognized) return "识别测试（不记账） · 本屏$source\n未识别到店铺/菜品（$rawLineCount 行）"
-        val out = ArrayList<String>(5)
+        val out = ArrayList<String>(3)
         out.add("识别测试（不记账） · $source")
         out.add("店铺：" + shop.ifBlank { "未识别" })
         out.add("菜品：" + dish.ifBlank { "未识别" })
-        if (portions.isNotEmpty()) out.add("份量：" + portions.joinToString("；"))
         return out.joinToString("\n")
     }
 }

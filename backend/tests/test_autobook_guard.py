@@ -971,7 +971,13 @@ def test_merchant_backfill_requires_fresh_same_screen_evidence():
     assert 'if (!manual && (target.merchant.contains(" · ") && !polluted))' in store
     assert '"万抽"' in rules and '"抽¥"' in rules
     eta = _s(AB / "AutoBookDeliveryEta.kt")
-    assert 'val jdFood = hit != null || joined.contains("打包费")' in eta
+    assert 'val jdFoodBaseline = hit != null || joined.contains("打包费")' in eta and 'val jdFood = jdFoodBaseline || jdCompletedCombo' in eta
+    assert 'joined.contains("商品总价") && (joined.contains("运费") || joined.contains("支付有礼"))' in eta
+    assert 'JD_SELF_SELECT_EVIDENCE.containsMatchIn(joined)' in eta and 'N荤M素' in eta, "已完成外卖单可能没有打包费/配送态；普通费用词旁还须同时出现外卖自选餐计数结构才能补充状态证据"
+    assert 'val jdCompletedCombo =' in eta and 'if (!jdFoodBaseline && jdCompletedCombo && !(shop.endsWith("麻辣烫") && JD_MALATANG_COMBO.matches(dish))) return null' in eta, "词法命中仅候选资格，提取后须绑定最终同店麻辣烫套餐，普通实物标题偶含N荤M素不能命中"
+    assert '不锈钢保温杯3荤10素礼盒' in _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt"), "整页词法误命中的复审核反例必须回归"
+    assert '!listOf("包裹", "快递", "配送地址", "收货地址", "签收", "发货", "售后").any { joined.contains(it) }' in eta, "实物快递/包裹/售后订单必须排除；仅商品总价+运费/支付有礼的普通实物商品单仍拒绝"
+    assert '普通实物商品单不得因通用费用词被认成已完成外卖' in _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt"), "实物商品单反例须随守卫挂门禁"
     assert 'joined.contains("外卖")' not in eta
     assert '"骑手正赶往商家"' in eta and '"骑手", "赶往"' in eta
 
@@ -1248,12 +1254,26 @@ def test_jd_ocr_badge_artifact_and_bracketed_dish_never_pollute_final_fields():
     eta = _s(AB / "AutoBookDeliveryEta.kt")
     for concrete in ("兰州牛肉拉面", "麻辣牛肉面", "e兰州", "中海店"):
         assert concrete not in eta, f"生产解析不得写死具体订单内容: {concrete}"
-    assert 'fun normalizeJdDish(' in eta and 'normalizeJdDish(raw)' in eta
+    assert 'private fun normalizeJdDish(raw: String, shopHint: String = "")' in eta
+    assert 'normalizeJdDish(raw, shop)' in eta and 'normalizeJdDish(before, shop)' in eta and 'normalizeJdDish(head, shop)' in eta, "店铺语境须贯穿标题候选与价格归一，不能漏掉某些调用导致套餐/截断规则分叉"
+    assert 'for (off in listOf(-1, -2))' in eta and 'val score = han * 10' in eta, "进店上方真实长店名须胜过夹在中间的短角标误读，不能取第一个合法串、也不能把下方菜品当店名"
+    test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
+    assert 'val suspected = (s.startsWith("到") || s.startsWith("外") || s.startsWith("肉")) && tailHan >= 6' in eta and '"到味", "到家"' in eta and '"外焦"' in eta and '"肉食"' in eta, "角标首字启发式统一只剥长中文名，短名/中点短品牌及常见真实餐饮词素保真"
+    assert '"到味·小炒店(示例店)" to "到味·小炒店"' in test and '"肉食者炭火烤肉店(示例店)" to "肉食者炭火烤肉店"' in test and '"外焦里嫩炭火烤肉店(示例店)" to "外焦里嫩炭火烤肉店"' in test, "独立复审品牌误删反例必须回归"
+    assert 'val dishStart = if (anchor >= 0) anchor + 1 else shopIdx + 1' in eta, "真实店名上移时菜品区仍从进店之后开始，角标碎片不能回填成菜"
+    assert '螺[蛎蠣]粉' in eta and 'canonicalJdEllipsis' in eta and 'canonicalJdComboDish' in eta and 'JD_MALATANG_COMBO' in eta, "八类真机根因：螺蛳粉形近、可见截断诚实展示、同店自选荤素组合计数归一"
+    assert 'if (stem.any { it == \'…\' || it == \'⋯\' || it == \'.\' }) return false' in eta and 'if (clipped && stem.length > MAX_JD_DISH_LEN) return false' in eta, "只允许末尾单个省略号；中间残片、数字规格、超长断行仍拒绝，禁止猜隐藏尾部"
+    for concrete in ("柳滋味", "刘文祥", "花小小", "大头家", "黄大妈", "示例牌"):
+        assert concrete not in eta, f"修复必须是通用结构规则，不得写死真实/合成商户: {concrete}"
+    test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
+    assert 'jdDarkOcrCompletedOrderPatternsMatchCalibratedShopDishAndHidePortionsOnlyInTestCard' in test, "八类已完成单回归必须随改前守卫挂门禁"
+    assert 'assertEquals("只保留可见截断并统一为单个省略号，不能输出嫩滑爽口或补出隐藏的牛肉饭", "腐竹炒鲜切…", clipped.dish)' in test, "截断只保留可见部分且不得补隐藏牛肉饭"
+    assert 'assertFalse("测试卡不再展示数量/规格份量行", jdReport.text().contains("份量："))' in test and 'assertTrue("隐藏展示行不删结构化数据"' in test, "测试卡只展示店铺菜品，但底层份量仍须完整保留"
     assert 'JD_SHOP_BADGE_NOISE_PREFIX' in eta and '[aAeE]' in eta and '外到' in eta, "外卖角标 OCR 的单字母(e/a/A)或外到噪声前缀须清洗，不能只处理旧版 e"
     assert "replace('｜', '|')" in eta and "trim('|', ' ', '\\u3000')" in eta, "去掉同行外卖标签后残留的竖线/空格须清洗，不能因此拒掉整间店"
     assert 'fun repairJdOcrMeatGlyphs(' in eta and "[牛羊猪鸡鸭鹅][肉内]+" in eta and "replace('內', '内')" in eta and 'm.value.first() + "肉"' in eta, "暗色订单页肉/内字形混淆及重复字须归一到所有常见肉类，不能污染最终店名菜品"
     assert 'repairJdOcrMeatGlyphs(s)' in eta and 'repairJdOcrDishGlyphs(tidy(s))' in eta, "店名与菜品清洗出口都要经过字形修复"
-    assert 'return repairJdOcrMeatGlyphs(fixedGrain)' in eta and 'groupValues[2] + "米"' not in eta, "菜品域形近修复须经肉类归一保护，但不无差别全局替换来/妙"
+    assert 'val snail = fixedGrain.replace(Regex("""螺[蛎蠣]粉"""), "螺蛳粉")' in eta and 'return repairJdOcrMeatGlyphs(snail)' in eta and 'groupValues[2] + "米"' not in eta, "菜品域形近修复须经螺蛳粉固定词保护与肉类归一，但不无差别全局替换来/妙"
     assert 'grain.replace(raw) { m -> m.groupValues[1] + "米" }' in eta and '(?![金蒙脏部衣裤膜])' in eta, "仅强食材/烹饪锚点米来归一，并保护鸡内金/内蒙/内脏等真实词"
     assert '汤面分离' in eta and '汤粉分离' in eta and 'endsWith("份")' in eta, "汤面分离等包装选项和大小份规格不得进入菜品"
     assert 'val tag = JD_LEADING_BRACKET_TAG.find(s)' in eta and 'JD_BRACKET_GROUP.replace(s)' in eta and 'val after = s.substring(leadClose + 1)' in eta, "前导/中置/尾随括号须结合剩余正文与成对内容判断，不能见字就吞或删"

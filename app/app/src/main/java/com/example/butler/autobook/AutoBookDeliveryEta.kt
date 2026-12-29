@@ -37,6 +37,8 @@ object AutoBookDeliveryEta {
     private val ETA_AFTER_LABEL = Regex("""预计送达(?:时间)?\s*[:：]?\s*(?:今天|明天|明日)?\s*(\d{1,2})\s*[:：]\s*(\d{2})""")
     private val ETA_MINUTES = Regex("""(?:约|预计)\s*(\d{1,3})\s*分钟(?:后)?(?:送达|到)""")
     private val JD_ANCHORS = listOf("商品总价", "打包费", "运费", "进店", "到手", "备注信息", "合计")
+    /** 外卖自选餐标题的明确计数语法（如3荤10素/三荤十素）；普通实物商品几乎不会出现，用来补强无打包费已完成单的状态证据。 */
+    private val JD_SELF_SELECT_EVIDENCE = Regex("""(?:[0-9]{1,2}|[一二两三四五六七八九十]{1,3})\s*荤\s*(?:[0-9]{1,2}|[一二两三四五六七八九十]{1,3})\s*素""")
     private val JD_DISH_NOISE = listOf(
         "外卖", "进店", "备注", "配送", "点击", "收起", "展开", "更多", "联系", "申请", "催单", "退款",
         "准时", "保障", "骑手", "商家", "总价", "打包", "运费", "月卡", "优惠", "合计", "数量", "规格",
@@ -177,11 +179,18 @@ object AutoBookDeliveryEta {
         }
         // 京东同一 App 里还有商超/快递订单与首页「秒送外卖」入口：只认预计送达、打包费/餐盒或配送态，
         // 泛词「外卖」不能当订单态（首页入口和推荐商家页都有「外卖」「进店」，会把浏览店铺误当已下单）。
-        val jdFood = hit != null || joined.contains("打包费") || joined.contains("餐盒") ||
+        val jdFoodBaseline = hit != null || joined.contains("打包费") || joined.contains("餐盒") ||
             joined.contains("餐具") || joined.contains("备餐") || joined.contains("取餐") ||
             joined.contains("配送费") || joined.contains("配送骑手") ||
             joined.contains("骑手已接单") || joined.contains("骑手正在送货") ||
             joined.contains("骑手配送中") || joined.contains("联系骑手")
+        // 已完成外卖自选餐可能没有打包费/配送态行：除明确排除实物包裹/快递词外，普通费用结构还须同时出现
+        // 「N荤M素」这种外卖菜单特有的计数标题。只认通用运费/支付有礼/到手会把无物流词的实物订单误认成外卖。
+        // 词法命中只是候选资格；提取后再绑定为同店麻辣烫套餐，实物标题偶含数字组合也不得成为外卖单。
+        val jdCompletedCombo = !listOf("包裹", "快递", "配送地址", "收货地址", "签收", "发货", "售后").any { joined.contains(it) } &&
+            joined.contains("商品总价") && (joined.contains("运费") || joined.contains("支付有礼")) &&
+            JD_SELF_SELECT_EVIDENCE.containsMatchIn(joined)
+        val jdFood = jdFoodBaseline || jdCompletedCombo
         val stateOk = if (isJd) jdFood else ORDER_STATE.any { joined.contains(it) }
         if (!stateOk) return null
         val etaAtMs = hit?.atMs ?: 0L
@@ -197,6 +206,8 @@ object AutoBookDeliveryEta {
             shop = found.first
             dish = found.second
             mealPortions = found.third
+            // 仅靠已完成单词法证据进来的路径，必须确实解析成同店「品牌+麻辣烫+中文计数套餐」，否则不是外卖。
+            if (!jdFoodBaseline && jdCompletedCombo && !(shop.endsWith("麻辣烫") && JD_MALATANG_COMBO.matches(dish))) return null
         } else {
             // 订单区止于「实付/合计」或「更多推荐」；推荐流里全是带（分店）+月售的广告商户，必须截断。
             val actualIdx = firstAtOrAfter(clean, bodyStart) { it == "实付" || it.startsWith("实付 ") || it.startsWith("实付¥") || it == "合计" || it.startsWith("合计 ") || it.startsWith("合计¥") }
@@ -399,18 +410,30 @@ object AutoBookDeliveryEta {
         val anchor = tail.indexOfFirst { it.contains("进店") }
         if (anchor >= 0) {
             val same = tail[anchor].replace(Regex("""\s*进店.*$"""), "")
-            val candidates = listOf(
-                anchor to same,
-                (anchor - 1) to tail.getOrNull(anchor - 1).orEmpty(),
-                (anchor - 2) to tail.getOrNull(anchor - 2).orEmpty()
-            )
+            // OCR 按 top→left 排序，黄色角标/按钮的 top 常与店名差几像素，真实店名可能在锚点前一行或前两行；
+            // 不能取第一个“合法”短串（会把角标误读「外录/外支」当店名）。只看锚点及上方候选，绝不吃进下方名次/菜品行。
+            val candidates = LinkedHashMap<Int, String>()
+            candidates[anchor] = same
+            for (off in listOf(-1, -2)) {
+                val idx = anchor + off
+                if (idx in tail.indices) candidates[idx] = tail[idx]
+            }
+            var best: Pair<Int, String>? = null
+            var bestScore = Int.MIN_VALUE
             for ((idx, raw) in candidates) {
                 val cand = normalizeShop(raw)
-                if (isJdShopName(cand)) {
-                    shop = cand
-                    shopIdx = idx
-                    break
+                if (!isJdShopName(cand)) continue
+                val han = cand.count { it in '\u4e00'..'\u9fff' }
+                // 三字以下极短串可能是角标误读；真实短品牌仍可在无更长候选时保留。长度按汉字计，错字前缀不因多一个噪声字胜出。
+                val score = han * 10 + (if (cand.contains("·")) 3 else 0) - kotlin.math.abs(idx - anchor)
+                if (score > bestScore) {
+                    bestScore = score
+                    best = idx to cand
                 }
+            }
+            if (best != null) {
+                shopIdx = best.first
+                shop = best.second
             }
         }
         if (shop.isEmpty()) {
@@ -429,8 +452,9 @@ object AutoBookDeliveryEta {
         val stop = tail.indexOfFirst {
             it.contains("商品总价") || it == "合计" || it.startsWith("合计") || it.startsWith("实付")
         }.let { if (it >= 0) it else tail.size }
-        val dishStart = shopIdx + 1
-        val portions = parseJdMealPortions(tail, dishStart, stop)
+        // 店名可能在进店按钮上方两行（中间夹黄色角标误读）；菜品区始终从按钮锚点之后开始，不能把已跳过的角标碎片收成菜品。
+        val dishStart = if (anchor >= 0) anchor + 1 else shopIdx + 1
+        val portions = parseJdMealPortions(tail, dishStart, stop, shop)
         if (portions.isNotEmpty()) {
             // 展示仍只取干净规范菜名；完整份量另由 health 本机存储保存，绝不拼进 dish/灵动岛。
             return Triple(shop, portions.map { it.name }.distinct().take(3).joinToString("、"), portions)
@@ -443,8 +467,8 @@ object AutoBookDeliveryEta {
             val candidate = if (raw.any { it.isDigit() } || raw.contains("¥") || raw.contains("￥")) {
                 // OCR 可能把「菜名」与右侧「到手¥示例价」并成一行：只取价格前的菜名部分。
                 val cut = raw.indexOf("到手").takeIf { it > 0 } ?: raw.indexOf('¥').takeIf { it > 0 } ?: -1
-                if (cut > 0) normalizeJdDish(raw.substring(0, cut)) else ""
-            } else normalizeJdDish(raw)
+                if (cut > 0) normalizeJdDish(raw.substring(0, cut), shop) else ""
+            } else normalizeJdDish(raw, shop)
             if (candidate.isNotEmpty() && isJdDishName(candidate)) { firstDish = candidate; break }
         }
         // 无价格锚的旧版式：只认页面自上而下第一个合格菜名（标题在图片/宣传行之前），不逐个收集后续广告/推荐。
@@ -470,19 +494,19 @@ object AutoBookDeliveryEta {
     )
 
     /** 京东菜品块锚点：到手价行，或「菜名 ¥价」合并行；原价/规格数字行不是新菜品。 */
-    private fun isJdItemAnchor(raw: String): Boolean {
+    private fun isJdItemAnchor(raw: String, shop: String = ""): Boolean {
         if (raw.isEmpty() || raw.none { it.isDigit() }) return false
         if (raw.contains("到手")) return true
         val price = PRICE_TOKEN_RX.find(raw) ?: return false
         val before = tidy(raw.substring(0, price.range.first))
-        return before.isNotEmpty() && isJdDishName(normalizeJdDish(before))
+        return before.isNotEmpty() && isJdDishName(normalizeJdDish(before, shop))
     }
 
-    private fun jdInlineName(raw: String): String {
+    private fun jdInlineName(raw: String, shop: String = ""): String {
         val cut = raw.indexOf("到手").takeIf { it > 0 }
             ?: PRICE_TOKEN_RX.find(raw)?.range?.first?.takeIf { it > 0 } ?: return ""
         val head = raw.substring(0, cut).trim()
-        return if (isJdDishName(normalizeJdDish(head))) head else ""
+        return if (isJdDishName(normalizeJdDish(head, shop))) head else ""
     }
 
     private fun jdSpecTokensFromName(rawName: String): List<String> =
@@ -503,12 +527,12 @@ object AutoBookDeliveryEta {
      * 真机校准例：五香茶叶蛋 数量×2、30克（60克）→ 2个/每份30克/共60克；
      * 前腿肉鲜肉小笼包（6个）数量×1、200克 → 规范名「前腿肉小笼包」、6个/200克。
      */
-    private fun parseJdMealPortions(tail: List<String>, start: Int, stop: Int): List<MealPortion> {
+    private fun parseJdMealPortions(tail: List<String>, start: Int, stop: Int, shop: String = ""): List<MealPortion> {
         if (start < 0 || start >= stop || stop > tail.size) return emptyList()
         // 滑位/字号变化会让 ML Kit 把价格前缀「到手」读成「剁手/剃手」；先归一再找菜名锚点，不能把误读标签当菜。
         // 只归一价格标签/空白边框，不提前用tidy剥掉首尾方括号；否则[菜名]大份丢失结构信息。
         val region = (start until stop).map { normalizeJdPriceLabel(tail[it]).trim(' ', '\u3000', '|', '｜') }
-        val anchors = region.indices.filter { isJdItemAnchor(region[it]) }
+        val anchors = region.indices.filter { isJdItemAnchor(region[it], shop) }
         if (anchors.isEmpty()) return emptyList()
         data class Picked(val anchor: Int, val rawName: String, val nameIdx: Int)
         val picked = ArrayList<Picked>()
@@ -516,7 +540,7 @@ object AutoBookDeliveryEta {
         for ((pos, anchor) in anchors.withIndex()) {
             val prev = if (pos > 0) anchors[pos - 1] else -1
             val next = if (pos + 1 < anchors.size) anchors[pos + 1] else region.size
-            var rawName = jdInlineName(region[anchor])
+            var rawName = jdInlineName(region[anchor], shop)
             var nameIdx = -1
             if (rawName.isEmpty()) {
                 // 价格锚之前：在上一个价格块之后按页面自上而下取第一个合格行——真实菜名标题在商品图/宣传行之前，
@@ -524,7 +548,7 @@ object AutoBookDeliveryEta {
                 for (j in maxOf(prev + 1, 0) until anchor) {
                     if (j in usedNameLines) continue
                     val raw = region[j]
-                    val norm = normalizeJdDish(raw)
+                    val norm = normalizeJdDish(raw, shop)
                     if (raw.isNotEmpty() && isJdDishName(norm)) { rawName = raw; nameIdx = j; break }
                 }
             }
@@ -533,7 +557,7 @@ object AutoBookDeliveryEta {
                 for (j in next - 1 downTo anchor + 1) {
                     if (j in usedNameLines) continue
                     val raw = region[j]
-                    val norm = normalizeJdDish(raw)
+                    val norm = normalizeJdDish(raw, shop)
                     if (raw.isNotEmpty() && isJdDishName(norm)) { rawName = raw; nameIdx = j; break }
                 }
             }
@@ -544,7 +568,7 @@ object AutoBookDeliveryEta {
         }
         val out = ArrayList<MealPortion>()
         for ((pos, p) in picked.withIndex()) {
-            val name = normalizeJdDish(p.rawName)
+            val name = normalizeJdDish(p.rawName, shop)
             if (!isJdDishName(name)) continue
             val next = if (pos + 1 < picked.size) picked[pos + 1].anchor else region.size
             val details = (p.anchor + 1 until next).filter { it !in usedNameLines }.map { region[it] }
@@ -585,10 +609,23 @@ object AutoBookDeliveryEta {
         // OCR 偶发把店名左侧的「外卖」小标签并成首字（读成「到」，暗底另见「国」），去掉后再保留完整店名。
         // 暗底另见前导「国」粘连，但真实品牌也可能以国开头（国华大饭店/国珍餐饮店等）；纯字符串无法区分，禁止盲删首字。
         // 仅在取得独立角标框/原始 symbol 置信度或可信树值证据后再结构化消歧；本轮宁可保留歧义也不改真店名。
-        // 真实品牌也可能叫到味餐厅/A佳餐厅/E家餐厅：只对括号分店前≥6汉字的长店名剥单个疑似噪声前缀，短真实品牌保留。
+        // 真实品牌也可能叫到味餐厅/A佳餐厅/E家餐厅：只对括号分店前≥6汉字的长店名剥单个疑似角标噪声前缀，短真实品牌保留。
+        // 黄色「外卖」角标与店名同行时，除 a/e 外还实际读成 到/外/肉 + 长中文店名；只清长名首字，并保护已知同形真品牌。
         val beforeBranch = s.substringBefore("（").substringBefore("(")
-        if (s.length >= 5 && s.startsWith("到") && s.contains("店") &&
-            (beforeBranch.contains("·") || beforeBranch.drop(1).count { it in '\u4e00'..'\u9fff' } >= 6)) s = s.substring(1).trim()
+        // 常见真实餐饮词本身以 外/肉 开头：即使后面带长直营/连锁后缀也不能当角标剥字；只保护词素，不写死任何具体商户。
+        val protectedBrand = listOf(
+            "到味", "到家",
+            "外婆", "外滩", "外贸", "外交", "外企", "外国", "外语", "外籍", "外观", "外形", "外表", "外焦", "外酥", "外脆", "外嫩",
+            "肉夹", "肉骨", "肉蟹", "肉丸", "肉松", "肉脯", "肉干", "肉串", "肉饼", "肉酱", "肉燕", "肉粽",
+            "肉末", "肉沫", "肉排", "肉柳", "肉粒", "肉片", "肉丝", "肉丁", "肉块", "肉屋", "肉铺", "肉祭", "肉食", "肉欲", "肉感", "肉控",
+            "肉联", "肉多多", "肉掌柜", "肉班长", "肉本", "肉米", "肉匠", "肉团", "肉球", "肉肉"
+        ).any { s.startsWith(it) }
+        if (!protectedBrand && s.length >= 5) {
+            val tailHan = beforeBranch.drop(1).count { it in '\u4e00'..'\u9fff' }
+            // 含中点并不证明是噪声（真实品牌到味·小炒店等也含）；统一要求剥后≥6汉字，短名一律保真。
+            val suspected = (s.startsWith("到") || s.startsWith("外") || s.startsWith("肉")) && tailHan >= 6
+            if (suspected) s = s.substring(1).trim()
+        }
         // 店铺名后括号内的门店地址/分店信息对记账无意义，一律剥离。
         s = s.replace(Regex("""[（(][^）)]*[）)]?"""), "").trim()
         s = s.replace(Regex("""\s*·\s*"""), "·").trim('|', '｜', ' ', '\u3000')
@@ -619,7 +656,9 @@ object AutoBookDeliveryEta {
     private fun repairJdOcrDishGlyphs(raw: String): String {
         val grain = Regex("""(酸辣|香辣|麻辣|酸汤|番茄|牛肉|肥肠|花甲|螺蛳|虾仁|鸡蛋|炒|煮|拌|蒸|烫|汤|卤|凉|烩|焖)([来未木])(?=[粉线])""")
         val fixedGrain = grain.replace(raw) { m -> m.groupValues[1] + "米" }
-        return repairJdOcrMeatGlyphs(fixedGrain)
+        // 螺蛳粉是固定餐饮词；暗底细字「蛳」易读成形近的「蛎/蠣」。只修「螺X粉」内的已见形近误字，不全局替换。
+        val snail = fixedGrain.replace(Regex("""螺[蛎蠣]粉"""), "螺蛳粉")
+        return repairJdOcrMeatGlyphs(snail)
     }
 
     /** 只归一价格标签的确定性 OCR 形变；「到手」是金额前缀，绝不能成为菜名。 */
@@ -632,7 +671,49 @@ object AutoBookDeliveryEta {
      * 3) 保留主菜名里的真实配料/主料，过长只由 [isJdDishName] 按语义密度判，不再用 8 字一刀切；
      * 4) 只做有餐饮上下文锚点的形近字修复（粗细笔画/米来等），展示和结构化份量走同一出口。
      */
-    private fun normalizeJdDish(raw: String): String {
+    private val JD_UI_ELLIPSIS_TAIL = Regex("""(?:…|⋯|\.{2,})\s*$""")
+    private val JD_MALATANG_COMBO = Regex("""^([\u4e00-\u9fff]{2,8}?)(?:麻辣烫)?([0-9]{1,2}|[一二两三四五六七八九十]{1,3})荤([0-9]{1,2}|[一二两三四五六七八九十]{1,3})素\s*(?:麻辣烫)?\s*(?:…|⋯|\.{2,})?$""")
+
+    private fun canonicalJdEllipsis(raw: String): String {
+        val m = JD_UI_ELLIPSIS_TAIL.find(raw) ?: return raw
+        val stem = raw.substring(0, m.range.first)
+        return if (stem.isBlank()) "" else stem.trimEnd() + "…"
+    }
+
+    private fun jdCountValue(token: String): Int? {
+        token.toIntOrNull()?.let { if (it in 1..99) return it }
+        val d: Map<Char, Int> = mapOf('一' to 1, '二' to 2, '两' to 2, '三' to 3, '四' to 4, '五' to 5, '六' to 6, '七' to 7, '八' to 8, '九' to 9)
+        if (token.length == 1) return d[token.single()] ?: if (token == "十") 10 else null
+        val ten = token.indexOf('十')
+        if (ten < 0) return null
+        val tens = if (ten == 0) 1 else d[token[ten - 1]] ?: return null
+        val ones = if (ten == token.lastIndex) 0 else d[token[ten + 1]] ?: return null
+        return (tens * 10 + ones).coerceIn(1, 99)
+    }
+
+    private fun jdCountChinese(n: Int): String {
+        val d = "零一二三四五六七八九"
+        if (n < 10) return d[n].toString()
+        val tens = n / 10
+        val ones = n % 10
+        return (if (tens == 1) "十" else d[tens].toString() + "十") + if (ones == 0) "" else d[ones].toString()
+    }
+
+    /**
+     * 麻辣烫自选套餐标题（如「某品牌3荤10素…」）是数量组合，不是菜名里的数字规格。
+     * 数字读法统一为中文计数；若树/OCR完整店名给出同品牌「…麻辣烫」，补回被UI省略号遮住的品类主体。
+     * 只认『品牌+N荤+M素』这一固定餐饮结构，且品牌必须与当前店铺开头一致；普通菜名数字仍由isJdDishName拒绝。
+     */
+    private fun canonicalJdComboDish(normalized: String, shopHint: String): String {
+        val m = JD_MALATANG_COMBO.matchEntire(normalized) ?: return normalized
+        val brand = m.groupValues[1]
+        val meat = jdCountValue(m.groupValues[2]) ?: return normalized
+        val veg = jdCountValue(m.groupValues[3]) ?: return normalized
+        if (!shopHint.endsWith("麻辣烫") || !shopHint.startsWith(brand)) return normalized
+        return brand + "麻辣烫" + jdCountChinese(meat) + "荤" + jdCountChinese(veg) + "素"
+    }
+
+    private fun normalizeJdDish(raw: String, shopHint: String = ""): String {
         // 这里只去空白/竖线，不提前剥首尾括号：方括号也是结构信号，提前tidy会让 [菜名]份量 退化成无法配对的硬拼串。
         var s = normalizeJdPriceLabel(raw).trim(' ', '\u3000', '|', '｜')
         val price = listOf(s.indexOf("到手"), s.indexOf('¥'), s.indexOf('￥')).filter { it > 0 }.minOrNull()
@@ -683,7 +764,8 @@ object AutoBookDeliveryEta {
             }
         }
         // 仅保留旧已校准的「前腿肉鲜肉小笼包」冗余修饰归一；不泛化成「肉鲜肉→肉」，否则牛肉鲜肉包会失真。
-        return repairJdOcrDishGlyphs(tidy(s)).replace("前腿肉鲜肉", "前腿肉")
+        val repaired = repairJdOcrDishGlyphs(tidy(s)).replace("前腿肉鲜肉", "前腿肉")
+        return canonicalJdEllipsis(canonicalJdComboDish(repaired, shopHint))
     }
 
     private val JD_OPEN_BRACKETS = setOf('【', '［', '[', '「', '『', '《', '〈', 'く', '〔', '（', '(')
@@ -741,9 +823,14 @@ object AutoBookDeliveryEta {
         if (!AutoBookMerchantQuality.isPlausibleDishName(s)) return false
         // 商品宣传图上的味觉口号（「得香」「鲜香…」）不是菜品名。
         if (AutoBookOcrPost.isPromoSlogan(s)) return false
-        if (s.any { it.isDigit() || it == '×' || it == 'x' || it == 'X' }) return false
-        // UI 的省略号说明像素中根本没有后半截；半截菜名宁可未识别，也不能冒充完整菜名写营养/流水。
-        if (s.any { it == '…' || it == '⋯' || it == '.' }) return false
+        val clipped = s.endsWith("…")
+        val stem = if (clipped) s.dropLast(1) else s
+        if (stem.length < 2) return false
+        if (stem.any { it.isDigit() || it == '×' || it == 'x' || it == 'X' }) return false
+        // 用户口径（2026-12-29晚）：页面自身省略号遮住的尾部不可见，直接保留到省略号为止，绝不猜隐藏字；
+        // 仅允许已归一化为末尾一个「…」。出现在中间/带英文句点的残片仍拒绝，避免把随机OCR断行当菜名。
+        if (stem.any { it == '…' || it == '⋯' || it == '.' }) return false
+        if (clipped && stem.length > MAX_JD_DISH_LEN) return false
         return true
     }
 

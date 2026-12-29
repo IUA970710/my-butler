@@ -1,39 +1,39 @@
 {
  "date": "2026-12-29",
- "created_at": "2026-12-29T05:54:20+08:00",
- "aqi": 164,
+ "created_at": "2026-12-29T08:36:01+08:00",
+ "aqi": 161,
  "ride": {
   "ok": true,
   "best": {
-   "start": 15.5,
-   "end": 17.0,
+   "start": 15.0,
+   "end": 16.5,
    "risk": "high",
    "pop": 0.0,
-   "feel": 17.8,
-   "temp": 18.5,
+   "feel": 18.4,
+   "temp": 18.9,
    "wind": 5.4
   },
   "second": {
-   "start": 9.5,
-   "end": 11.0,
+   "start": 9.0,
+   "end": 10.5,
    "risk": "high",
    "pop": 0.0,
-   "feel": 12.7,
-   "temp": 14.4,
-   "wind": 8.8
+   "feel": 12.3,
+   "temp": 14.1,
+   "wind": 6.0
   },
   "thermal": {
-   "effective": 17.8,
+   "effective": 18.4,
    "level": 2,
    "cool_tip": false,
-   "wind_chill": 17.8
+   "wind_chill": 18.4
   },
   "reason": ""
  },
  "vent": {
   "ok": false,
   "windows": [],
-  "day_rh": 51.0,
+  "day_rh": 51.1,
   "reason": "降水/湿度偏高/污染/大风等条件不宜开窗"
  },
  "dry": {
@@ -54,13 +54,13 @@
   {
    "date": "2026-12-31",
    "ride_ok": false,
-   "vent_ok": false,
+   "vent_ok": true,
    "dry_ok": false
   },
   {
    "date": "2027-01-01",
    "ride_ok": true,
-   "vent_ok": false,
+   "vent_ok": true,
    "dry_ok": false
   }
  ]

@@ -1518,3 +1518,80 @@ def test_autobook_dec30_misrecord_roots_and_island_state_sync_stay_guarded():
     # 不以真实财务数据作夹具；根因回归均为合成脱敏样例。
     for concrete in ('牛百烩', '银证转账 | 全部持有', '东方财富·当日盈亏'):
         assert concrete not in rules_test
+
+
+def test_autobook_dec30_asset_overview_positive_evidence_and_calibration_revoke_chain_guarded():
+    """12-30 东财持仓市值误当总资产 + 撤销旧误校准后同额补偿再记：锁通用正证据、结转持久化、合成红绿矩阵与历史不改写。"""
+    snapshot = _s(AB / "AutoBookSnapshot.kt")
+    store = _s(AB / "AutoBookStore.kt")
+    models = _s(AB / "AutoBookModels.kt")
+    settings = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    rules_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookRulesTest.kt")
+    persistence = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookPersistenceTest.kt")
+    # 1) 总资产校准须有正证据；别名/带(元)变体仍识别，列出现但值缺失/歧义不得 fail-open。
+    for keep in ('val securitiesLabels = listOf("证券市值", "市值")',
+                 'val availableLabels = listOf("可用", "可用资金")',
+                 'if (!hasSecurities && !hasAvailable && !hasWealth) return false',
+                 'if (present) return out.distinct()',
+                 'val securities = valuesFor(securitiesLabels).singleOrNull() ?: return false',
+                 'val available = valuesFor(availableLabels).singleOrNull() ?: return false',
+                 'val wealth = if (hasWealth) valuesFor(wealthLabels).singleOrNull() ?: return false else 0.0',
+                 'return abs(target - (securities + available + wealth)) <= 0.02',
+                 'return target > securities + 0.004'):
+        assert keep in snapshot, f'东财总资产正证据合同缺失: {keep}'
+    for keep in ('eastmoneyTransientLayoutDoesNotPairSecuritiesValueWithTotalAssetLabel',
+                 'eastmoneyTotalAssetRejectedWhenInconsistentWithComponents', 'eastmoneyTotalAssetAcceptedWhenConsistentWithComponents',
+                 'eastmoneyMarginHoldingsValueEqualToCandidateTotalWithoutCashProofIsRejected',
+                 'eastmoneyTotalBelowObservedSecuritiesOrWithUnreadableComponentsIsRejected',
+                 'eastmoneySecurityValueAliasesAndUnreadableAvailableCannotBypassOverviewIdentity'):
+        assert keep in rules_test
+    # 正例不删：完整显式可用=0、旧首页总资产严格大于持仓值、真正我的资产表右对齐列继续校准；合成脱敏。
+    for keep in ('val zeroCash = cl(', 'val home = cl(', 'val full = eastmoneyAssetTable('):
+        assert keep in rules_test
+    # 2) 绝对校准撤销按有效锚点/实际delta语义，旧校准未回滚额结转给最近的新有效校准并随流水持久化。
+    for keep in ('private fun effectiveCalibrationRollback(', 'if (target.kind != TxKind.BALANCE_SYNC || target.deltas.size != 1) return delta',
+                 'val newerActive = remainingNewestFirst.withIndex().any {',
+                 'if (newerActive) return 0.0', 'val recorded = target.rollbackOverride ?: delta',
+                 'if (target.rollbackOverride != null) return recorded', 'if (!legacyOlderRevoked) return recorded',
+                 'val expected = if (olderActive != null) {',
+                 'anchoredBalance(remainingNewestFirst, account, olderActive.index)',
+                 'round2(earliest.amount - balanceDeltaOf(earliest, account) +',
+                 'effectiveCalibrationRollback(next, targetIndex, target, d.account, d.delta, current)',
+                 'val newerActiveIndex = (targetIndex - 1 downTo 0).firstOrNull { i ->',
+                 'next[targetIndex] = next[targetIndex].copy(rollbackOverride = round2(applied))',
+                 'val carry = target.rollbackOverride ?: target.deltas.single().delta',
+                 'val oldOverride = carrier.rollbackOverride ?: balanceDeltaOf(carrier, account)',
+                 'next[newerActiveIndex] = carrier.copy(rollbackOverride = round2(oldOverride + carry))',
+                 'else if (newerActiveIndex == null && applied == 0.0 && target.rollbackOverride == null &&',
+                 'round2(oldOverride + target.deltas.single().delta))'):
+        assert keep in store, f'校准撤销/结转合同缺失: {keep}'
+    assert 'val rollbackOverride: Double? = null' in models
+    assert 't.rollbackOverride?.let { String.format(Locale.US, "%.2f", it) } ?: "n"' in store
+    assert 'rollbackOverride = if (f.size > 16 && f[16].isNotBlank() && f[16] != "n") f[16].toDoubleOrNull() else null' in store
+    assert 'it.copy(revoked = true)' in store and 'item.copy(amount = round2(item.amount - d))' in store
+    for marker in ('revokingSupersededOldAssetCalibrationKeepsNewerCorrectBalanceAndNeverTriggersSameAmountAgain',
+                   'revokingNewestAssetCalibrationStillRollsBackWhenNoLegacyCorrectionDependsOnIt',
+                   'revokingOldCalibrationThenNewerOneLandsOnBaselineNotSupersededTarget',
+                   'revokingSupersededMiddleOfThreeCalibrationsTransfersCarryWithoutDoubleCountingLatest',
+                   'revokingOldCalibrationAcrossRealExpenseThenNewerCalibrationPreservesExpense',
+                   'revokingSupersededCalibrationKeepsCarryAcrossManualAdjustmentAndThenNewestRollback',
+                   'revokingLegacyCompensationDuplicateNeverRecreatesDistortionAndCanCleanAllSnapshots',
+                   'revokingLegacyCompensatingLatestAlsoCarriesDeltaSoEarlierCalibrationReturnsToBaseline',
+                   'assertEquals("原+200结转t3的-300=-100", -100.0, t2.rollbackOverride!!, 0.001)',
+                   'calibrationRevocationDoesNotWipeManualBalanceAdjustment',
+                   'assertEquals("撤销旧误校准后应仍由较新的正确校准决定余额", 1000.0',
+                   'assertEquals("保留原流水原delta与证据，不改写财务历史"',
+                   'assertEquals(-300.0, saved.single { it.id == "cal-wrong" }.deltas.single().delta, 0.001)',
+                   'assertEquals("原始delta/证据永不被改写", listOf(BalanceDelta(account, 200.0)), carried.deltas)',
+                   'assertEquals("撤销两组校准后退回被校准覆盖的真实消费余额", 950.0',
+                   'assertEquals("回退后保留人工+50：1000+50", 1050.0'):
+        assert marker in persistence, f'缺少真实Store撤销先红/反向顺序/结转/人工调账回归: {marker}'
+    assert 'AssetStore.save(ctx, listOf(AssetStore.Item(account, 1000.0, "虚拟账户")))' in persistence
+    for synthetic in ('cal-legacy-compensation', 'cal-wrong', 'cal-right', 'cal-M', 'cal-T', 'cal-O'):
+        assert synthetic in persistence
+    # 3) UI 不把“只标撤回”的旧校准伪装成回滚余额。
+    assert 'AutoBookStore.calibrationRollbackPreview(txns, tx.id, single.account, current)' in settings
+    assert '撤销此记录（余额不回滚）' in settings and '撤销并回滚余额' in settings
+    # 4) 新回归仅用合成金额；不把截图账户金额/脱敏尾号/原始证据抄入仓库或守卫。
+    assert '135,790.00' in rules_test and '100,000.01' in rules_test
+

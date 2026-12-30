@@ -518,7 +518,16 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                                 Text("查看证据", color = t.Acc, fontSize = 11.sp, fontFamily = t.Font,
                                     modifier = Modifier.clickable { showEvidence = if (showEvidence == tx.id) null else tx.id })
                                 if (!tx.revoked) {
-                                    Text("撤销并回滚余额", color = t.EditorDeleteFg, fontSize = 11.sp, fontFamily = t.Font,
+                                    // 绝对校准只能按有效锚点回滚；被较新校准取代时如实告知只撤记录，不冒充回滚。
+                                    val single = tx.deltas.singleOrNull()
+                                    val effectiveRollback = if (tx.kind == TxKind.BALANCE_SYNC && single != null) {
+                                        val current = accounts.firstOrNull { it.name == single.account }?.amount ?: single.delta
+                                        AutoBookStore.calibrationRollbackPreview(txns, tx.id, single.account, current)
+                                    } else single?.delta ?: 0.0
+                                    val actionLabel = if (tx.kind == TxKind.BALANCE_SYNC && kotlin.math.abs(effectiveRollback) < 0.005) {
+                                        "撤销此记录（余额不回滚）"
+                                    } else "撤销并回滚余额"
+                                    Text(actionLabel, color = t.EditorDeleteFg, fontSize = 11.sp, fontFamily = t.Font,
                                         modifier = Modifier.clickable { AutoBookStore.revoke(ctx, tx.id); refresh() })
                                 }
                             }

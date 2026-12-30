@@ -79,7 +79,13 @@ data class AutoTxn(
     val confidence: Int,
     val dedupKey: String,
     val evidence: String,
-    val revoked: Boolean = false
+    val revoked: Boolean = false,
+    /**
+     * 绝对余额校准专用、仅本机的撤销结转（不是原始delta，不改金额/证据/去重键）。
+     * 旧校准被较新校准取代时只标撤回，其未回滚的delta结转到下一条较新有效校准；
+     * null=旧记录/从未结转，回滚按原始delta；非null=最终实际应回滚的金额（0表示只撤记录）。
+     */
+    val rollbackOverride: Double? = null
 )
 
 /** 未落账事件诊断（不修改余额，仅用于排查覆盖盲区）。 */

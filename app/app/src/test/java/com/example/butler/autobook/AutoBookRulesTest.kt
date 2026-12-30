@@ -288,7 +288,9 @@ class AutoBookRulesTest {
 
     @Test
     fun snapshotSkipsUnchangedBalance() {
-        val lines = cl(c("总资产", 20, 500), c("10000.0", 20, 560))
+        // 正证据合同：总资产=证券市值+可用，三项均同列可读；参考账户余额也恰为10000，因此无流水。
+        val lines = cl(c("总资产", 20, 500), c("10000.0", 20, 560),
+            c("证券市值", 20, 640), c("6,789.12", 20, 700), c("可用", 400, 640), c("3,210.88", 400, 700))
         val rs = AutoBookSnapshot.analyzeCapture(lines, "com.eastmoney.android.berlin", snapshotAccounts)
         assertTrue(rs.isEmpty())
     }
@@ -1234,6 +1236,96 @@ class AutoBookRulesTest {
     }
 
     @Test
+    fun eastmoneyMarginHoldingsValueEqualToCandidateTotalWithoutCashProofIsRejected() {
+        // 合成脱敏的加载瞬态：总资产锚点下方只剩与证券市值同值的候选，可用标签已出现但没有可核对的值。
+        // 旧恒等式遇到缺失可用值直接放行，会把持仓市值吞成总资产；无正证据不得校准。
+        val accs = accounts + AccountRef("东方财富", 200000.0, "投资账户")
+        val wrong = cl(
+            c("总资产", 28, 1145), c("135,790.00", 28, 1217),
+            c("证券市值", 28, 1346), c("135,790.00", 28, 1415),
+            c("可用", 748, 1346)
+        )
+        val oldError = AutoBookSnapshot.analyzeCapture(wrong, "com.eastmoney.android.berlin", accs)
+            .mapNotNull { it.txn }.filter { it.kind == TxKind.BALANCE_SYNC }
+        assertTrue("持仓市值在缺少可用证明时不得作为总资产校准: " + oldError.joinToString { it.amount.toString() }, oldError.isEmpty())
+        // 对照一：明细确曾完整读到资金，可核对 证券市值+可用=总资产 时即使数值相等也允许。
+        val zeroCash = cl(
+            c("总资产", 28, 1145), c("135,790.00", 28, 1217),
+            c("证券市值", 28, 1346), c("135,790.00", 28, 1415),
+            c("可用", 748, 1346), c("0.00", 748, 1415)
+        )
+        val verified = AutoBookSnapshot.analyzeCapture(zeroCash, "com.eastmoney.android.berlin", accs)
+            .mapNotNull { it.txn }.single { it.kind == TxKind.BALANCE_SYNC }
+        assertEquals(135790.00, verified.amount, 0.001)
+        // 对照二：旧版首页只暴露总资产与证券市值时，总资产严格大于持仓市值且有当日盈亏结构，仍按既有行为允许。
+        val home = cl(
+            c("总资产", 20, 500), c("仓位 89.2%", 120, 500), c("当日盈亏", 300, 500),
+            c("12,345.67", 20, 560), c("+128.50", 300, 560),
+            c("证券市值", 20, 640), c("10,000.00", 20, 700)
+        )
+        assertEquals(12345.67, AutoBookSnapshot.analyzeCapture(home, "com.eastmoney.android.berlin", accs)
+            .mapNotNull { it.txn }.single { it.kind == TxKind.BALANCE_SYNC }.amount, 0.001)
+    }
+
+    @Test
+    fun eastmoneyTotalBelowObservedSecuritiesOrWithUnreadableComponentsIsRejected() {
+        val accs = accounts + AccountRef("东方财富", 200000.0, "投资账户")
+        // 总资产不得小于同页可读的证券市值；小于时不是正常总览，不拿来做绝对校准。
+        val below = cl(
+            c("总资产", 28, 1145), c("120,000.00", 28, 1217),
+            c("证券市值", 28, 1346), c("135,790.00", 28, 1415),
+            c("可用", 748, 1346)
+        )
+        assertTrue(AutoBookSnapshot.analyzeCapture(below, "com.eastmoney.android.berlin", accs)
+            .mapNotNull { it.txn }.none { it.kind == TxKind.BALANCE_SYNC })
+        // 明细标签出现却读不到证券市值数值：不能用其它列/加载残帧兜底。
+        val noSecurities = cl(
+            c("总资产", 28, 1145), c("135,790.00", 28, 1217),
+            c("证券市值", 28, 1346), c("可用", 748, 1346), c("10,000.00", 748, 1415)
+        )
+        assertTrue(AutoBookSnapshot.analyzeCapture(noSecurities, "com.eastmoney.android.berlin", accs)
+            .mapNotNull { it.txn }.none { it.kind == TxKind.BALANCE_SYNC })
+    }
+
+    @Test
+    fun eastmoneySecurityValueAliasesAndUnreadableAvailableCannotBypassOverviewIdentity() {
+        val accs = accounts + AccountRef("东方财富", 200000.0, "投资账户")
+        // 复审P2：真机新表使用「市值/可用资金」等别名；只认三个精确标签会漏过与持仓同额的伪总资产。
+        val aliases = cl(
+            c("总资产", 28, 1145), c("135,790.00", 28, 1217),
+            c("市值", 28, 1346), c("135,790.00", 28, 1415), c("可用资金", 748, 1346)
+        )
+        assertTrue("市值/可用资金别名不得绕过正证据", AutoBookSnapshot.analyzeCapture(aliases, "com.eastmoney.android.berlin", accs)
+            .mapNotNull { it.txn }.none { it.kind == TxKind.BALANCE_SYNC })
+        val withYuan = cl(
+            c("总资产(元)", 28, 1145), c("135,790.00", 28, 1217),
+            c("证券市值(元)", 28, 1346), c("135,790.00", 28, 1415), c("可用(元)", 748, 1346)
+        )
+        assertTrue("带(元)后缀的分项同样须校验", AutoBookSnapshot.analyzeCapture(withYuan, "com.eastmoney.android.berlin", accs)
+            .mapNotNull { it.txn }.none { it.kind == TxKind.BALANCE_SYNC })
+        // 可用标签出现但数值未与列对齐/不可读：不得退化为只看“总资产略高于市值”就放行。
+        val unreadableCash = cl(
+            c("总资产", 28, 1145), c("100,000.01", 28, 1217),
+            c("证券市值", 28, 1346), c("100,000.00", 28, 1415),
+            c("可用", 748, 1346), c("0.00", 920, 1415)
+        )
+        assertTrue("可用数值不可对齐读取时应拒绝而非fail-open", AutoBookSnapshot.analyzeCapture(unreadableCash, "com.eastmoney.android.berlin", accs)
+            .mapNotNull { it.txn }.none { it.kind == TxKind.BALANCE_SYNC })
+        // 复审残余：持仓/资金列出现未知别名时不满足“可核对正证据”，不得因三个标签都未命中就fail-open。
+        val unknownAliases = cl(
+            c("总资产", 28, 1145), c("135,790.00", 28, 1217),
+            c("持仓市值", 28, 1346), c("135,790.00", 28, 1415), c("可取资金", 748, 1346)
+        )
+        assertTrue("无可核对分项正证据时裸总资产不校准", AutoBookSnapshot.analyzeCapture(unknownAliases, "com.eastmoney.android.berlin", accs)
+            .mapNotNull { it.txn }.none { it.kind == TxKind.BALANCE_SYNC })
+        // 对照：真正「我的资产」明细表(市值列右对齐/可用资金同行右值)满足恒等式，仍须正常校准与记收益。
+        val full = eastmoneyAssetTable("+432.10", 481)
+        val good = AutoBookSnapshot.analyzeCapture(full, "com.eastmoney.android.berlin", accs).mapNotNull { it.txn }
+        assertEquals(230000.00, good.single { it.kind == TxKind.BALANCE_SYNC }.amount, 0.001)
+        assertEquals(432.10, good.single { it.kind == TxKind.PROFIT_SNAPSHOT }.amount, 0.001)
+    }
+
+    @Test
     fun alipayFundReturnsOverviewWithoutTotalAssetNeverBecomesProfit() {
         // 合成脱敏的收益总览下钻形态：页面只有昨日收益/上周/本年等卡片，没有总资产概览；旧锚点把下方的长周期收益配给昨日收益。
         val lines = listOf(
@@ -1329,6 +1421,5 @@ class AutoBookRulesTest {
         assertFalse("没有OCR/结果凭据的去重不登记", AutoBookRules.shouldRememberPaymentReceipt(false, "证据去重命中", null, null))
     }
 }
-
 
 

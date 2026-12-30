@@ -31,6 +31,15 @@ class AutoBookPersistenceTest {
         dedupKey = dedup, evidence = evidence
     )
 
+    /** 合成脱敏的绝对余额校准：amount 是观察到的目标余额，delta 是当时相对账户余额的实际变动。 */
+    private fun balanceTxn(id: String, target: Double, delta: Double) = AutoTxn(
+        id = id, ts = System.currentTimeMillis(), packageName = "com.tencent.mm",
+        appName = "示例资产App", screen = "总资产抓屏", kind = TxKind.BALANCE_SYNC, amount = target,
+        merchant = "示例资产App", category = "资产校准", fromAccount = account, toAccount = account,
+        deltas = listOf(BalanceDelta(account, delta)), confidence = 95,
+        dedupKey = "proof-$id", evidence = "合成夹具-$id"
+    )
+
     private fun reset() {
         ctx.getSharedPreferences("butler_autobook_v1", Context.MODE_PRIVATE).edit().clear().commit()
         ctx.getSharedPreferences("butler_assets_v1", Context.MODE_PRIVATE).edit().clear().commit()
@@ -243,6 +252,184 @@ class AutoBookPersistenceTest {
         val old10 = AutoBookStore.loadEta(ctx)!!
         assertEquals("stable-ten-field", old10.orderKey); assertEquals("DemoDish", old10.dish); assertEquals("", old10.orderNo)
         assertNull("旧缓存损坏不能凭空生成ETA", ctx.getSharedPreferences("butler_autobook_v1", Context.MODE_PRIVATE).edit().putString("delivery_eta", "bad").commit().let { AutoBookStore.loadEta(ctx) })
+    }
+
+    @Test fun revokingSupersededOldAssetCalibrationKeepsNewerCorrectBalanceAndNeverTriggersSameAmountAgain() {
+        // 脱敏重现：先误校准1000→700；随后正确校准回1000；用户再手动撤销旧误记。
+        // 旧逻辑把旧delta(-300)加回当前1000→1300，下一次真实总资产1000只能再记一笔-300，即截图里的同额第三笔。
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 1000.0, "虚拟账户")))
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-wrong", 700.0, -300.0)).committed)
+        assertEquals(700.0, AssetStore.load(ctx).single().amount, 0.001)
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-right", 1000.0, 300.0)).committed)
+        assertEquals(1000.0, AssetStore.load(ctx).single().amount, 0.001)
+
+        assertTrue(AutoBookStore.revoke(ctx, "cal-wrong"))
+        assertEquals("撤销旧误校准后应仍由较新的正确校准决定余额", 1000.0, AssetStore.load(ctx).single().amount, 0.001)
+        val saved = AutoBookStore.loadTxns(ctx)
+        assertEquals(2, saved.size)
+        assertTrue(saved.single { it.id == "cal-wrong" }.revoked)
+        val right = saved.single { it.id == "cal-right" }
+        assertFalse(right.revoked)
+        assertEquals("保留原流水原delta与证据，不改写财务历史", listOf(BalanceDelta(account, 300.0)), right.deltas)
+        assertEquals(-300.0, saved.single { it.id == "cal-wrong" }.deltas.single().delta, 0.001)
+        // 参考余额已是正确1000，后续同页校准 delta=0，不再生成相同金额流水。
+        val refs = listOf(AccountRef("东方财富", AssetStore.load(ctx).single().amount, "虚拟账户"))
+        val probe = listOf("总资产", "1,000.00", "证券市值", "800.00").mapIndexed { i, s -> CaptureLine(s, 20, 100 + i * 60) }
+        assertTrue(AutoBookSnapshot.analyzeCapture(probe, "com.eastmoney.android.berlin", refs)
+            .mapNotNull { it.txn }.none { it.kind == TxKind.BALANCE_SYNC })
+    }
+
+    @Test fun revokingNewestAssetCalibrationStillRollsBackWhenNoLegacyCorrectionDependsOnIt() {
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 1000.0, "虚拟账户")))
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-wrong", 700.0, -300.0)).committed)
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-right", 1000.0, 300.0)).committed)
+        // 用户若撤销最新正确校准，且旧误校准仍有效，应正常回退到旧校准定义的700；不能把撤销一律禁成只读标记。
+        assertTrue(AutoBookStore.revoke(ctx, "cal-right"))
+        assertEquals(700.0, AssetStore.load(ctx).single().amount, 0.001)
+        assertFalse(AutoBookStore.loadTxns(ctx).single { it.id == "cal-wrong" }.revoked)
+        assertTrue(AutoBookStore.loadTxns(ctx).single { it.id == "cal-right" }.revoked)
+        // 再撤销最后一条原误校准，回到首次自动校准前的真实起点1000。
+        assertTrue(AutoBookStore.revoke(ctx, "cal-wrong"))
+        assertEquals(1000.0, AssetStore.load(ctx).single().amount, 0.001)
+    }
+
+    @Test fun calibrationRevocationDoesNotWipeManualBalanceAdjustment() {
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 1000.0, "虚拟账户")))
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-old", 700.0, -300.0)).committed)
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-new", 1000.0, 300.0)).committed)
+        // 用户在最新校准后手工把余额从1000调成1100；撤销旧校准不得重算/覆盖这100元人工修正。
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 1100.0, "虚拟账户")))
+        assertEquals(0.0, AutoBookStore.calibrationRollbackPreview(AutoBookStore.loadTxns(ctx), "cal-old", account, 1100.0), 0.001)
+        assertTrue(AutoBookStore.revoke(ctx, "cal-old"))
+        assertEquals(1100.0, AssetStore.load(ctx).single().amount, 0.001)
+        // 旧误校准已撤回后，新校准的+300仅是把700恢复为1000；结转-300抵消后其实际应回滚额为0。
+        // 再撤新校准应回到起点1000+人工修正100=1100，既不留旧校准残值，也不抹掉人工调账。
+        assertEquals(0.0, AutoBookStore.calibrationRollbackPreview(AutoBookStore.loadTxns(ctx), "cal-new", account, 1100.0), 0.001)
+        assertTrue(AutoBookStore.revoke(ctx, "cal-new"))
+        assertEquals(1100.0, AssetStore.load(ctx).single().amount, 0.001)
+    }
+
+    @Test fun revokingOldCalibrationThenNewerOneLandsOnBaselineNotSupersededTarget() {
+        // 复审反例A：1000→旧误校准700→新校准900；先撤旧(余额应仍900)，再撤新必须回1000，不能停在被撤销的700。
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 1000.0, "虚拟账户")))
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-old", 700.0, -300.0)).committed)
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-new", 900.0, 200.0)).committed)
+        assertTrue(AutoBookStore.revoke(ctx, "cal-old"))
+        assertEquals(900.0, AssetStore.load(ctx).single().amount, 0.001)
+        val carried = AutoBookStore.loadTxns(ctx).single { it.id == "cal-new" }
+        assertEquals("旧校准未回滚的-300结转到下一条新校准：+200+(-300)=-100", -100.0, carried.rollbackOverride!!, 0.001)
+        assertEquals("原始delta/证据永不被改写", listOf(BalanceDelta(account, 200.0)), carried.deltas)
+        assertEquals(0.0, AutoBookStore.loadTxns(ctx).single { it.id == "cal-old" }.rollbackOverride!!, 0.001)
+        // 重读已持久化的结转字段后仍按实际应回滚额-100执行：900-(-100)=1000，不留旧校准残值。
+        assertTrue(AutoBookStore.revoke(ctx, "cal-new"))
+        assertEquals(1000.0, AssetStore.load(ctx).single().amount, 0.001)
+        assertEquals(-100.0, AutoBookStore.loadTxns(ctx).single { it.id == "cal-new" }.rollbackOverride!!, 0.001)
+    }
+
+    @Test fun revokingSupersededMiddleOfThreeCalibrationsTransfersCarryWithoutDoubleCountingLatest() {
+        // 复审反例B：1000→O余1200→M误校准900→T950。先撤被T取代的M，再撤T应回O的1200，再撤O回起点1000。
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 1000.0, "虚拟账户")))
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-O", 1200.0, 200.0)).committed)
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-M", 900.0, -300.0)).committed)
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-T", 950.0, 50.0)).committed)
+        assertTrue(AutoBookStore.revoke(ctx, "cal-M"))
+        assertEquals(950.0, AssetStore.load(ctx).single().amount, 0.001)
+        val t = AutoBookStore.loadTxns(ctx).single { it.id == "cal-T" }
+        assertEquals("M的-300只结转到下一条T：+50-300=-250", -250.0, t.rollbackOverride!!, 0.001)
+        assertEquals("更早的O仍有效，不提前吸收M的结转", null, AutoBookStore.loadTxns(ctx).single { it.id == "cal-O" }.rollbackOverride)
+        assertTrue(AutoBookStore.revoke(ctx, "cal-T"))
+        assertEquals(1200.0, AssetStore.load(ctx).single().amount, 0.001)
+        assertTrue(AutoBookStore.revoke(ctx, "cal-O"))
+        assertEquals(1000.0, AssetStore.load(ctx).single().amount, 0.001)
+        assertTrue("不新增第四笔，原三条仅撤销", AutoBookStore.loadTxns(ctx).size == 3 && AutoBookStore.loadTxns(ctx).all { it.revoked })
+    }
+
+    @Test fun revokingOldCalibrationAcrossRealExpenseThenNewerCalibrationPreservesExpense() {
+        // 复审相对流水变体：1000→误校准700→真实支出50→新校准900(+250)；先撤旧，再撤新应回到950(=1000-50)。
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 1000.0, "虚拟账户")))
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-old", 700.0, -300.0)).committed)
+        assertTrue(AutoBookStore.commit(ctx, txn("real-spend", 50.0, "real-spend-proof")).committed)
+        assertEquals(650.0, AssetStore.load(ctx).single().amount, 0.001)
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-new", 900.0, 250.0)).committed)
+        assertTrue(AutoBookStore.revoke(ctx, "cal-old"))
+        assertEquals(900.0, AssetStore.load(ctx).single().amount, 0.001)
+        assertEquals("+250-300=-50，支出delta/原值不改", -50.0, AutoBookStore.loadTxns(ctx).single { it.id == "cal-new" }.rollbackOverride!!, 0.001)
+        assertTrue(AutoBookStore.revoke(ctx, "cal-new"))
+        assertEquals("撤销两组校准后退回被校准覆盖的真实消费余额", 950.0, AssetStore.load(ctx).single().amount, 0.001)
+        assertFalse("真实有效消费必须仍在账", AutoBookStore.loadTxns(ctx).single { it.id == "real-spend" }.revoked)
+    }
+
+    @Test fun revokingSupersededCalibrationKeepsCarryAcrossManualAdjustmentAndThenNewestRollback() {
+        // 结转取记录时实际delta，含用户人工修正；先撤旧不动当前，最新校准时连同人工修正一起正确回退。
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 1000.0, "虚拟账户")))
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-old", 700.0, -300.0)).committed)
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 750.0, "虚拟账户"))) // 人工+50
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-new", 900.0, 150.0)).committed)
+        assertTrue(AutoBookStore.revoke(ctx, "cal-old"))
+        assertEquals(900.0, AssetStore.load(ctx).single().amount, 0.001)
+        assertEquals("+150-300=-150", -150.0, AutoBookStore.loadTxns(ctx).single { it.id == "cal-new" }.rollbackOverride!!, 0.001)
+        assertTrue(AutoBookStore.revoke(ctx, "cal-new"))
+        assertEquals("回退后保留人工+50：1000+50", 1050.0, AssetStore.load(ctx).single().amount, 0.001)
+    }
+
+    @Test fun revokingLegacyCompensatingLatestAlsoCarriesDeltaSoEarlierCalibrationReturnsToBaseline() {
+        // 复审残余等额巧合：1000→t1误700(-300)→t2 900(+200)→t3 600(-300)；旧版无条件撤t1使余额900。
+        // 新版先撤最新补偿t3只标撤回，必须把其未反加的-300交给仍有效的t2；再撤t2应到起点1000，不能停700。
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 1000.0, "虚拟账户")))
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-t1", 700.0, -300.0)).committed)
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-t2", 900.0, 200.0)).committed)
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-t3", 600.0, -300.0)).committed)
+        val p = ctx.getSharedPreferences("butler_autobook_v1", Context.MODE_PRIVATE)
+        val legacy = p.getString("txns", "")!!.split('\u0001').joinToString("\u0001") { record ->
+            val f = record.split('\u0002').toMutableList()
+            if (f.size > 16) f.removeAt(16) // v270旧16字段
+            if (f[0] == "cal-t1") f[15] = "1"  // 旧版已撤回但无结转
+            f.joinToString("\u0002")
+        }
+        p.edit().putString("txns", legacy).commit()
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 900.0, "虚拟账户"))) // 旧版回加+300后的污染余额
+        assertTrue(AutoBookStore.revoke(ctx, "cal-t3"))
+        assertEquals(900.0, AssetStore.load(ctx).single().amount, 0.001)
+        val t2 = AutoBookStore.loadTxns(ctx).single { it.id == "cal-t2" }
+        assertEquals("原+200结转t3的-300=-100", -100.0, t2.rollbackOverride!!, 0.001)
+        assertTrue(AutoBookStore.revoke(ctx, "cal-t2"))
+        assertEquals("全撤回回到初始1000，不留+200或-300残差", 1000.0, AssetStore.load(ctx).single().amount, 0.001)
+        assertEquals(3, AutoBookStore.loadTxns(ctx).size)
+        assertTrue(AutoBookStore.loadTxns(ctx).all { it.revoked })
+    }
+
+    @Test fun revokingLegacyCompensationDuplicateNeverRecreatesDistortionAndCanCleanAllSnapshots() {
+        // 仅合成脱敏旧账：模拟已装v270曾在旧误校准之后生成同额补偿第三笔的既成事实，不改任何真机账本。
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 1000.0, "虚拟账户")))
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-wrong", 700.0, -300.0)).committed)
+        assertTrue(AutoBookStore.commit(ctx, balanceTxn("cal-right", 1000.0, 300.0)).committed)
+        // 还原旧版本无条件回滚后的本机持久态：旧记录标已撤销、余额被加回成1300；正确记录时间已过防重窗。
+        val p = ctx.getSharedPreferences("butler_autobook_v1", Context.MODE_PRIVATE)
+        val oldTs = (System.currentTimeMillis() - 600_000L).toString()
+        val legacy = p.getString("txns", "")!!.split('\u0001').joinToString("\u0001") { record ->
+            val fields = record.split('\u0002').toMutableList()
+            // v270只持久化16字段（第16字段是revoked）；剥离新追加的可选结转列以真实模拟旧账。
+            if (fields.size > 16) fields.removeAt(16)
+            when (fields[0]) {
+                "cal-wrong" -> { fields[1] = oldTs; fields[15] = "1" }
+                "cal-right" -> fields[1] = oldTs
+            }
+            fields.joinToString("\u0002")
+        }
+        p.edit().putString("txns", legacy).commit()
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 1300.0, "虚拟账户")))
+        assertTrue("旧版会因1300与真实1000不同再记一笔补偿", AutoBookStore.commit(ctx, balanceTxn("cal-legacy-compensation", 1000.0, -300.0)).committed)
+        assertEquals(1000.0, AssetStore.load(ctx).single().amount, 0.001)
+        // 新代码加载旧脏账：用户撤销这笔补偿重复时，只标撤回，不再反加到1300，也不新生成流水。
+        assertTrue(AutoBookStore.revoke(ctx, "cal-legacy-compensation"))
+        assertEquals(1000.0, AssetStore.load(ctx).single().amount, 0.001)
+        assertEquals(3, AutoBookStore.loadTxns(ctx).size)
+        assertFalse(AutoBookStore.loadTxns(ctx).single { it.id == "cal-right" }.revoked)
+        // 即使继续把最后的正确校准也撤掉，应恢复这组校准前的1000，而不是旧版链条里的中间错值或1300。
+        assertTrue(AutoBookStore.revoke(ctx, "cal-right"))
+        assertEquals(1000.0, AssetStore.load(ctx).single().amount, 0.001)
+        assertTrue("终态只撤回历史留痕，不自动增删任何合成历史", AutoBookStore.loadTxns(ctx).all { it.revoked })
+        assertEquals(3, AutoBookStore.loadTxns(ctx).size)
     }
 }
 

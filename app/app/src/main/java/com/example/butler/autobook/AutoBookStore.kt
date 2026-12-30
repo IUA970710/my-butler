@@ -504,17 +504,120 @@ object AutoBookStore {
         CommitResult(true, "ok", txn)
     }
 
+    private fun balanceDeltaOf(txn: AutoTxn, account: String): Double =
+        txn.deltas.firstOrNull { it.account == account }?.delta ?: 0.0
+
+    private fun isCalibrationFor(txn: AutoTxn, account: String): Boolean =
+        txn.kind == TxKind.BALANCE_SYNC && txn.deltas.any { it.account == account }
+
+    /** 某条绝对校准之后仍未撤销的收支/转账（校准和收益自身不是新的相对余额变动）。 */
+    private fun activeRelativeDeltaNewerThan(txns: List<AutoTxn>, account: String, newerThanIndex: Int): Double =
+        txns.take(newerThanIndex).filter {
+            !it.revoked && it.kind != TxKind.BALANCE_SYNC && it.kind != TxKind.PROFIT_SNAPSHOT
+        }.sumOf { balanceDeltaOf(it, account) }
+
+    private fun anchoredBalance(txns: List<AutoTxn>, account: String, calibrationIndex: Int): Double =
+        round2(txns[calibrationIndex].amount + activeRelativeDeltaNewerThan(txns, account, calibrationIndex))
+
+    /**
+     * 绝对余额校准的撤销额不等于“无条件把旧 delta 加回去”，也不能在旧校准已撤回后继续用它的残值。
+     * 校准记录当时观察到的绝对余额；旧版 revoke 对旧校准也无条件反向 delta：误校准后正确校准，
+     * 再撤旧误校准会把余额抬到偏离值，下一次真实总览又落一笔相反校准，即同额第三笔假校准。
+     *
+     * 1) 目标之后仍有有效校准：本次余额不动(返回0)；但目标的原始/已结转撤销额必须转到下一条较新校准，
+     *    因为那条新校准的delta是在目标仍生效的旧余额上算的。rollbackOverride把这份结转随流水本机持久化。
+     * 2) 目标是当前最新有效校准：按自己的 rollbackOverride（无则原始delta）回滚；元数据缺失的旧版本账本
+     *    才用剩余有效锚点/最早历史反推兼容，当前余额已与剩余账一致时不盲加旧补偿delta。
+     * 人工调账体现在记录时的实际delta/override里，正常回滚会保留，不靠整笔重算覆盖真实余额。
+     */
+    private fun effectiveCalibrationRollback(
+        remainingNewestFirst: List<AutoTxn>, targetIndex: Int, target: AutoTxn, account: String, delta: Double, current: Double
+    ): Double {
+        if (target.kind != TxKind.BALANCE_SYNC || target.deltas.size != 1) return delta
+        val newerActive = remainingNewestFirst.withIndex().any {
+            it.index < targetIndex && !it.value.revoked && isCalibrationFor(it.value, account)
+        }
+        if (newerActive) return 0.0
+        val recorded = target.rollbackOverride ?: delta
+        if (target.rollbackOverride != null) return recorded
+        // 仅兼容已装旧版留下的无结转元数据账本：有新式结转的记录不进入下面猜测。
+        val legacyOlderRevoked = remainingNewestFirst.withIndex().any {
+            it.index > targetIndex && it.value.revoked && isCalibrationFor(it.value, account) && it.value.rollbackOverride == null
+        }
+        if (!legacyOlderRevoked) return recorded
+        val proposed = round2(current - recorded)
+        val olderActive = remainingNewestFirst.withIndex().firstOrNull {
+            it.index > targetIndex && !it.value.revoked && isCalibrationFor(it.value, account)
+        }
+        val expected = if (olderActive != null) {
+            anchoredBalance(remainingNewestFirst, account, olderActive.index)
+        } else {
+            val earliestIndex = remainingNewestFirst.indices.lastOrNull { i ->
+                isCalibrationFor(remainingNewestFirst[i], account)
+            } ?: return recorded
+            val earliest = remainingNewestFirst[earliestIndex]
+            round2(earliest.amount - balanceDeltaOf(earliest, account) +
+                activeRelativeDeltaNewerThan(remainingNewestFirst, account, earliestIndex))
+        }
+        return if (kotlin.math.abs(current - expected) <= 0.005 && kotlin.math.abs(proposed - expected) > 0.005) 0.0 else recorded
+    }
+
+    internal fun calibrationRollbackPreview(txnsNewestFirst: List<AutoTxn>, txnId: String, account: String, current: Double): Double {
+        val index = txnsNewestFirst.indexOfFirst { it.id == txnId }
+        if (index < 0) return 0.0
+        val target = txnsNewestFirst[index]
+        val remaining = txnsNewestFirst.map { if (it.id == txnId) it.copy(revoked = true) else it }
+        return effectiveCalibrationRollback(remaining, index, target, account, balanceDeltaOf(target, account), current)
+    }
+
     /** 撤销一条自动流水并回滚余额增量；已撤销的不会重复回滚。 */
     fun revoke(ctx: Context, txnId: String): Boolean = synchronized(LOCK) {
         if (!recoverPending(ctx)) return false
         val txns = parseTxns(prefs(ctx).getString(KEY_TXNS, null).orEmpty())
         val target = txns.firstOrNull { it.id == txnId && !it.revoked } ?: return false
         val items = AssetStore.load(ctx)
+        val targetIndex = txns.indexOfFirst { it.id == txnId }
+        val next = txns.map { if (it.id == txnId) it.copy(revoked = true) else it }.toMutableList()
+        val currentAmounts = items.associate { it.name to it.amount }
+        val rollback = target.deltas.associate { d ->
+            val current = currentAmounts[d.account]
+            val applied = if (current != null) {
+                effectiveCalibrationRollback(next, targetIndex, target, d.account, d.delta, current)
+            } else d.delta
+            d.account to applied
+        }
+        if (target.kind == TxKind.BALANCE_SYNC && target.deltas.size == 1) {
+            val account = target.deltas.single().account
+            val applied = rollback[account] ?: target.deltas.single().delta
+            next[targetIndex] = next[targetIndex].copy(rollbackOverride = round2(applied))
+            // 被取代的旧校准只标撤回；它未回滚的实际delta结转到时间上最近的新有效校准，供以后正确回退。
+            // 列表最新在前：时间上更新的是更小索引，从targetIndex-1向0找最近一条仍有效校准。
+            val newerActiveIndex = (targetIndex - 1 downTo 0).firstOrNull { i ->
+                !next[i].revoked && isCalibrationFor(next[i], account)
+            }
+            if (newerActiveIndex != null && applied == 0.0) {
+                val carry = target.rollbackOverride ?: target.deltas.single().delta
+                val carrier = next[newerActiveIndex]
+                val oldOverride = carrier.rollbackOverride ?: balanceDeltaOf(carrier, account)
+                next[newerActiveIndex] = carrier.copy(rollbackOverride = round2(oldOverride + carry))
+            } else if (newerActiveIndex == null && applied == 0.0 && target.rollbackOverride == null &&
+                kotlin.math.abs(target.deltas.single().delta) > 0.004) {
+                // 旧版既成补偿重复：这次只标撤回，未反加的原始delta也要交给上一笔仍有效校准，
+                // 否则以后再撤它仍会把旧污染的中间值当起点（金额等额巧合链）。
+                val olderActiveIndex = ((targetIndex + 1) until next.size).firstOrNull { i ->
+                    !next[i].revoked && isCalibrationFor(next[i], account)
+                }
+                if (olderActiveIndex != null) {
+                    val carrier = next[olderActiveIndex]
+                    val oldOverride = carrier.rollbackOverride ?: balanceDeltaOf(carrier, account)
+                    next[olderActiveIndex] = carrier.copy(rollbackOverride = round2(oldOverride + target.deltas.single().delta))
+                }
+            }
+        }
         val updated = items.map { item ->
-            val d = target.deltas.firstOrNull { it.account == item.name }?.delta ?: 0.0
+            val d = rollback[item.name] ?: 0.0
             item.copy(amount = round2(item.amount - d))
         }
-        val next = txns.map { if (it.id == txnId) it.copy(revoked = true) else it }
         if (!stagePending(ctx, AssetStore.serialize(updated), AssetStore.today(),
                 serializeTxns(next), null)) return false
         if (!recoverPending(ctx)) return false
@@ -528,7 +631,9 @@ object AutoBookStore {
             enc(t.id), t.ts.toString(), enc(t.packageName), enc(t.appName), enc(t.screen),
             t.kind.name, String.format(Locale.US, "%.2f", t.amount), enc(t.merchant), enc(t.category),
             enc(t.fromAccount), enc(t.toAccount), enc(d), t.confidence.toString(),
-            enc(t.dedupKey), enc(t.evidence), if (t.revoked) "1" else "0"
+            enc(t.dedupKey), enc(t.evidence), if (t.revoked) "1" else "0",
+            // 必须留非空哨兵：Kotlin split 会丢尾部空字段，否则第17列永远读不回。
+            t.rollbackOverride?.let { String.format(Locale.US, "%.2f", it) } ?: "n"
         ).joinToString(FS)
     }
 
@@ -548,7 +653,8 @@ object AutoBookStore {
                 amount = f[6].toDoubleOrNull() ?: 0.0, merchant = dec(f[7]), category = dec(f[8]),
                 fromAccount = dec(f[9]), toAccount = dec(f[10]), deltas = deltas,
                 confidence = f[12].toIntOrNull() ?: 0, dedupKey = dec(f[13]),
-                evidence = dec(f[14]), revoked = f[15] == "1"
+                evidence = dec(f[14]), revoked = f[15] == "1",
+                rollbackOverride = if (f.size > 16 && f[16].isNotBlank() && f[16] != "n") f[16].toDoubleOrNull() else null
             )
         }
     } catch (_: Exception) { emptyList() }

@@ -334,19 +334,64 @@ object AutoBookSnapshot {
         }
     }
 
-    /** 东方财富资产恒等式：总资产 ≈ 证券市值 + 可用 + 理财资产；分项未完整读到时不启用，避免误杀。 */
+    /**
+     * 东方财富资产正证据：持仓/总资产标签可能有「(元)」、市值、可用资金等真机变体。
+     * 出现任一分项列就读其同列(左对齐或右边界对齐的下一行/同行值)，读不到或歧义时拒绝，不能 fail-open。
+     * 读到可用资金时须满足 总资产≈证券市值+可用+理财资产(未出现理财列视为0)；
+     * 旧首页只有总资产+证券市值且未出现可用列时，总资产须严格高于持仓值，等于或更低不能区分持仓冒充故拒记。
+     * 新「我的资产」表的市值/可用资金正例走恒等式；不能因收紧而误杀既有正常总览。
+     */
     private fun eastmoneyAssetConsistent(lines: List<CaptureLine>, target: Double): Boolean {
-        fun valueBelow(label: String): Double? {
-            val lab = lines.firstOrNull { it.text.trim() == label } ?: return null
-            val amountLine = lines.firstOrNull { c ->
-                c.y >= lab.y + 40 && c.y - lab.y <= 95 && abs(c.x - lab.x) <= 60
-            } ?: return null
-            return parseAmount(amountLine.text, allowSigned = false)
+        fun normalized(text: String): String =
+            text.trim().replace(Regex("""\s+"""), " ").replace(Regex("""\s*[（(]元[）)]$"""), "")
+        fun hasLabel(aliases: List<String>): Boolean = lines.any { normalized(it.text) in aliases }
+        /** 别名按优先级取第一组真实出现的标签，避免页内无关「市值」卡污染已明确的「证券市值」列。 */
+        fun valuesFor(aliases: List<String>): List<Double> {
+            for (alias in aliases) {
+                val out = mutableListOf<Double>()
+                var present = false
+                for (lab in lines) {
+                    if (normalized(lab.text) != alias) continue
+                    present = true
+                    for (c in lines) {
+                        if (c === lab) continue
+                        val amount = parseAmount(c.text, allowSigned = false) ?: continue
+                        val below = c.y >= lab.y + 40 && c.y - lab.y <= 95 && (
+                            abs(c.x - lab.x) <= 60 ||
+                                (rightEdge(lab) > lab.x && rightEdge(c) > c.x && abs(rightEdge(c) - rightEdge(lab)) <= 60)
+                            )
+                        val sameRow = abs(c.y - lab.y) <= 45 && (
+                            (c.x > lab.x && c.x - lab.x <= 80) ||
+                                (rightEdge(lab) > lab.x && rightEdge(c) > c.x && abs(rightEdge(c) - rightEdge(lab)) <= 60) ||
+                                c.x >= lab.x + 300
+                            )
+                        if (below || sameRow) out.add(amount)
+                    }
+                }
+                // 高优先级标签已出现但值不可读/歧义时立即返回空，绝不回退到低优先级别名的诱饵数值。
+                if (present) return out.distinct()
+            }
+            return emptyList()
         }
-        val securities = valueBelow("证券市值") ?: return true
-        val available = valueBelow("可用") ?: return true
-        val wealth = valueBelow("理财资产") ?: 0.0
-        return abs(target - (securities + available + wealth)) <= 0.02
+        val securitiesLabels = listOf("证券市值", "市值")
+        val availableLabels = listOf("可用", "可用资金")
+        val wealthLabels = listOf("理财资产")
+        val hasSecurities = hasLabel(securitiesLabels)
+        val hasAvailable = hasLabel(availableLabels)
+        val hasWealth = hasLabel(wealthLabels)
+        // 正证据优先：没有任何可核对的持仓/资金列时，不再因出现裸「总资产」就 fail-open 绝对校准。
+        if (!hasSecurities && !hasAvailable && !hasWealth) return false
+        // 出现持仓/资金分项但读不到唯一证券市值：证据残缺或布局歧义，不能拿任意候选当总资产。
+        val securities = valuesFor(securitiesLabels).singleOrNull() ?: return false
+        if (hasAvailable) {
+            val available = valuesFor(availableLabels).singleOrNull() ?: return false
+            val wealth = if (hasWealth) valuesFor(wealthLabels).singleOrNull() ?: return false else 0.0
+            return abs(target - (securities + available + wealth)) <= 0.02
+        }
+        val wealth = if (hasWealth) valuesFor(wealthLabels).singleOrNull() ?: return false else null
+        if (wealth != null && target + 0.02 < securities + wealth) return false
+        // 没读到可用资金列(旧首页)：总资产须严格大于持仓市值，不能把持仓值本身校准为总资产。
+        return target > securities + 0.004
     }
 
     /** 排除「2 份」「3 笔」这类计数数字：纯整数且右侧紧邻计数单位，不是资产金额。 */

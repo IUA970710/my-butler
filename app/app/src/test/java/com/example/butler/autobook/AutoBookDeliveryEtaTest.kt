@@ -352,11 +352,17 @@ class AutoBookDeliveryEtaTest {
         assertEquals("", merged.shop)
         assertEquals("", merged.dish)
         assertEquals(beijingNow(12, 25), merged.etaAtMs)
-        // 同一单（预计送达时刻相同）本屏只读到时间时，仍保留已确认的店名/菜品。
-        val sameOrder = old.copy(etaAtMs = beijingNow(12, 25), etaText = "12:25预计送达")
-        val kept = AutoBookDeliveryEta.mergePartial(sameOrder, AutoBookDeliveryEta.MEITUAN_PKG, fresh.copy(shop = "做不好渔粉就回成都", dish = ""), beijingNow(12, 14))
-        assertEquals("做不好渔粉就回成都", kept.shop)
+        // 同一ETA且本屏只读到时间（无店菜身份冲突）才沿用已确认明细。
+        val sameOrder = old.copy(etaAtMs = beijingNow(12, 25), etaText = "12:25预计送达", orderKey = "stable-old")
+        val kept = AutoBookDeliveryEta.mergePartial(sameOrder, AutoBookDeliveryEta.MEITUAN_PKG, fresh, beijingNow(12, 14))
+        assertEquals(old.shop, kept.shop)
         assertEquals("手抓饼+鸡蛋+鸡柳+烤冷面", kept.dish)
+        assertEquals("stable-old", kept.orderKey)
+        // 复审P1-6：同一分钟但明确写了另一家店是身份冲突的新单，不得沿用旧菜/旧稳定键。
+        val otherShop = AutoBookDeliveryEta.mergePartial(sameOrder, AutoBookDeliveryEta.MEITUAN_PKG, fresh.copy(shop = "做不好渔粉就回成都", dish = ""), beijingNow(12, 14))
+        assertEquals("做不好渔粉就回成都", otherShop.shop)
+        assertEquals("", otherShop.dish)
+        assertEquals("", otherShop.orderKey)
     }
 
     @Test
@@ -1017,5 +1023,176 @@ class AutoBookDeliveryEtaTest {
         check("口味括号", page(listOf("示例超级木桶饭（测试店）"), "示例牛腩土豆饭(软糯鲜美)"),
             "示例超级木桶饭", "示例牛腩土豆饭")
     }
+    @Test
+    fun appConfirmedCompletionAndRevisedEtaUpdateSameOrderWithoutLosingTrustedDetails() {
+        val portion = MealPortion("示例茶叶蛋", 1)
+        val saved = DeliveryEta(pkg = AutoBookDeliveryEta.JD_PKG, shop = "示例面馆（测试店）", dish = "示例番茄牛肉面", etaText = "预计12:30送达",
+            etaAtMs = beijingNow(12, 30), riderInfo = "骑手正在送货", capturedAtMs = beijingNow(12, 10), mealPortions = listOf(portion),
+            phase = DeliveryPhase.SCHEDULED, orderKey = "stable-order-1")
+        // 提前送达：新ETA与原店菜身份一致=>同单修正，不重置菜品/份量/会话键，也不冒充已送达。
+        val earlier = DeliveryEta(AutoBookDeliveryEta.JD_PKG, "示例面馆（测试店）", "示例番茄牛肉面", "预计12:20送达", beijingNow(12, 20), "骑手距你600米", beijingNow(12, 14))
+        val a = AutoBookDeliveryEta.mergePartial(saved, AutoBookDeliveryEta.JD_PKG, earlier, beijingNow(12, 14))
+        assertEquals(beijingNow(12, 20), a.etaAtMs)
+        assertEquals("预计12:20送达", a.etaText)
+        assertEquals(DeliveryPhase.SCHEDULED, a.phase)
+        assertEquals("stable-order-1", a.orderKey)
+        assertEquals(saved.shop, a.shop); assertEquals(saved.dish, a.dish)
+        assertEquals(listOf(portion), a.mealPortions); assertEquals("骑手距你600米", a.riderInfo)
+        // 延后同理；时钟到预计时刻只进入预计时间已到，仍不是DELIVERED。
+        val later = earlier.copy(etaAtMs = beijingNow(12, 40), etaText = "预计12:40送达")
+        val b = AutoBookDeliveryEta.mergePartial(saved, AutoBookDeliveryEta.JD_PKG, later, beijingNow(12, 31))
+        assertEquals(beijingNow(12, 40), b.etaAtMs); assertEquals(DeliveryPhase.SCHEDULED, b.phase)
+        assertTrue(AutoBookDeliveryEta.isVisible(b, beijingNow(12, 31)))
+        assertEquals("stable-order-1", b.orderKey)
+        // 复审P1：旧ETA的10分钟展示窗已过期，但仍在跟踪窗时App把12:30延到12:55，必须接住同单而不是丢键丢菜。
+        assertFalse(AutoBookDeliveryEta.isVisible(saved, beijingNow(12, 45)))
+        assertTrue(AutoBookDeliveryEta.isTracking(saved, beijingNow(12, 45)))
+        val delayedAfterDisplayWindow = DeliveryEta(AutoBookDeliveryEta.JD_PKG, "示例面馆（测试店）", "示例番茄牛肉面", "预计12:55送达", beijingNow(12, 55), "骑手正在送货", beijingNow(12, 45))
+        val lateRevised = AutoBookDeliveryEta.mergePartial(saved, AutoBookDeliveryEta.JD_PKG, delayedAfterDisplayWindow, beijingNow(12, 45))
+        assertEquals(beijingNow(12, 55), lateRevised.etaAtMs); assertEquals("stable-order-1", lateRevised.orderKey)
+        assertEquals(saved.shop, lateRevised.shop); assertEquals(saved.dish, lateRevised.dish); assertEquals(listOf(portion), lateRevised.mealPortions)
+        assertTrue("修正后的新ETA仍应可见", AutoBookDeliveryEta.isVisible(lateRevised, beijingNow(12, 45)))
+        // 同店但明确换了菜/同名菜但明确换了店/没有身份字段=>不可当同单修订套用旧明细。
+        val otherDish = later.copy(dish = "示例菌菇米线")
+        val c = AutoBookDeliveryEta.mergePartial(saved, AutoBookDeliveryEta.JD_PKG, otherDish, beijingNow(12, 14))
+        assertEquals("", c.orderKey); assertEquals("示例菌菇米线", c.dish); assertEquals("示例面馆（测试店）", c.shop)
+        val otherShop = later.copy(shop = "示例粥铺（测试店）")
+        val d = AutoBookDeliveryEta.mergePartial(saved, AutoBookDeliveryEta.JD_PKG, otherShop, beijingNow(12, 14))
+        assertEquals("", d.orderKey); assertEquals("示例粥铺（测试店）", d.shop); assertEquals("示例番茄牛肉面", d.dish)
+        val anonymous = later.copy(shop = "", dish = "")
+        val e = AutoBookDeliveryEta.mergePartial(saved, AutoBookDeliveryEta.JD_PKG, anonymous, beijingNow(12, 14))
+        assertEquals("", e.orderKey); assertEquals("", e.shop); assertEquals("", e.dish)
+        // 复审P1-6三例：同一ETA也不能让身份冲突穿越；仅ETA无身份才可沿用旧单。
+        val sameEtaDifferentDish = later.copy(etaAtMs = saved.etaAtMs, etaText = saved.etaText, dish = "示例菌菇米线")
+        val f = AutoBookDeliveryEta.mergePartial(saved, AutoBookDeliveryEta.JD_PKG, sameEtaDifferentDish, beijingNow(12, 14))
+        assertEquals("", f.orderKey); assertEquals("示例菌菇米线", f.dish); assertTrue(f.mealPortions.isEmpty()); assertEquals(saved.shop, f.shop)
+        val sameEtaDifferentShop = later.copy(etaAtMs = saved.etaAtMs, etaText = saved.etaText, shop = "示例粥铺（测试店）")
+        val g = AutoBookDeliveryEta.mergePartial(saved, AutoBookDeliveryEta.JD_PKG, sameEtaDifferentShop, beijingNow(12, 14))
+        assertEquals("", g.orderKey); assertEquals("示例粥铺（测试店）", g.shop); assertEquals(saved.dish, g.dish); assertTrue(g.mealPortions.isEmpty())
+        val sameEtaOnlyTime = later.copy(etaAtMs = saved.etaAtMs, etaText = saved.etaText, shop = "", dish = "")
+        val h = AutoBookDeliveryEta.mergePartial(saved, AutoBookDeliveryEta.JD_PKG, sameEtaOnlyTime, beijingNow(12, 14))
+        assertEquals("stable-order-1", h.orderKey); assertEquals(saved.shop, h.shop); assertEquals(saved.dish, h.dish); assertEquals(listOf(portion), h.mealPortions)
+        // 不同订单号是更强的新单证据，即使同店同菜同ETA。
+        val newOrderNo = later.copy(etaAtMs = saved.etaAtMs, etaText = saved.etaText, orderNo = "NEWORDER99")
+        val withRefSaved = saved.copy(orderNo = "OLDORDER11")
+        val byRef = AutoBookDeliveryEta.mergePartial(withRefSaved, AutoBookDeliveryEta.JD_PKG, newOrderNo, beijingNow(12, 14))
+        assertEquals("", byRef.orderKey); assertEquals("NEWORDER99", byRef.orderNo); assertEquals(saved.dish, byRef.dish); assertTrue(byRef.mealPortions.isEmpty())
+    }
+
+    @Test
+    fun explicitTerminalStatusOnlyEndsMatchingTrackedOrderAndNeverResurrectsFromClock() {
+        val pkg = AutoBookDeliveryEta.MEITUAN_PKG
+        val saved = DeliveryEta(pkg, "示例面馆（测试店）", "示例番茄牛肉面", "预计12:30送达", beijingNow(12, 30), "", beijingNow(12, 10), orderKey = "tracked-1")
+        val complete = DeliveryEta(pkg, "示例面馆（测试店）", "示例番茄牛肉面", "", 0L, "", beijingNow(12, 18), phase = DeliveryPhase.COMPLETED, phaseText = "订单已完成")
+        val ended = AutoBookDeliveryEta.mergePartial(saved, pkg, complete, beijingNow(12, 18))
+        assertEquals(DeliveryPhase.COMPLETED, ended.phase); assertEquals("订单已完成", ended.phaseText)
+        assertEquals(saved.etaAtMs, ended.etaAtMs); assertEquals("tracked-1", ended.orderKey)
+        assertEquals(saved.shop, ended.shop); assertEquals(saved.dish, ended.dish)
+        assertFalse("终态不参与计时可见，不应在重启后复活旧ETA倒计时", AutoBookDeliveryEta.isVisible(ended, beijingNow(12, 18)))
+        assertFalse("终态不会被时钟变成倒计时", ended.phase == DeliveryPhase.SCHEDULED)
+        val delivered = AutoBookDeliveryEta.mergePartial(saved, pkg, complete.copy(phase = DeliveryPhase.DELIVERED, phaseText = "已送达"), beijingNow(12, 16))
+        assertEquals(DeliveryPhase.DELIVERED, delivered.phase); assertEquals("已送达", delivered.phaseText)
+        val canceled = AutoBookDeliveryEta.mergePartial(saved, pkg, complete.copy(phase = DeliveryPhase.CANCELED, phaseText = "订单已取消"), beijingNow(12, 17))
+        assertEquals(DeliveryPhase.CANCELED, canceled.phase); assertEquals("订单已取消", canceled.phaseText)
+        // 历史完成页（同店名但另一菜/同菜但另一店/无可核对身份）不得与当前单匹配。
+        val oldOtherDish = complete.copy(dish = "另一道示例菜", shop = "另一家示例店")
+        assertFalse(AutoBookDeliveryEta.sameOrderContinuity(saved, oldOtherDish))
+        val unmatched = AutoBookDeliveryEta.mergePartial(saved, pkg, oldOtherDish, beijingNow(12, 18))
+        assertEquals("不匹配的终态不得继承当前单的ETA/键/明细", 0L, unmatched.etaAtMs)
+        assertEquals("", unmatched.orderKey); assertEquals("另一家示例店", unmatched.shop)
+        // 复审P1：原ETA已过10分钟显示窗，18:45 App才明确已送达，仍须在同单跟踪窗内收终态并保键。
+        val afterOldDisplayWindow = saved.etaAtMs + AutoBookDeliveryEta.AFTER_ETA_KEEP_MS + 1L
+        assertFalse(AutoBookDeliveryEta.isVisible(saved, afterOldDisplayWindow))
+        val lateEnded = AutoBookDeliveryEta.mergePartial(saved, pkg, complete, afterOldDisplayWindow)
+        assertEquals(DeliveryPhase.COMPLETED, lateEnded.phase); assertEquals("tracked-1", lateEnded.orderKey)
+        assertEquals(saved.dish, lateEnded.dish); assertEquals(saved.etaAtMs, lateEnded.etaAtMs)
+        // 超出有限跟踪窗的陈旧单才解除；窗口值有界，不是永久把旧单挂给任何新页面。
+        val stale = AutoBookDeliveryEta.mergePartial(saved, pkg, complete, saved.etaAtMs + AutoBookDeliveryEta.ORDER_TRACKING_KEEP_MS + 1L)
+        assertEquals(0L, stale.etaAtMs); assertEquals("", stale.orderKey)
+        // 复审P1-8：有页面订单号时必须双方都有且相等；旧单/另一单的同店同菜完成态因订单号不同被拒。
+        val trackedWithRef = saved.copy(orderNo = "ORDER-A1024")
+        val sameRefComplete = complete.copy(orderNo = "ORDER-A1024")
+        val endedByRef = AutoBookDeliveryEta.mergePartial(trackedWithRef, pkg, sameRefComplete, beijingNow(12, 18))
+        assertEquals(DeliveryPhase.COMPLETED, endedByRef.phase); assertEquals("ORDER-A1024", endedByRef.orderNo)
+        val oldRefComplete = complete.copy(orderNo = "ORDER-OLD999")
+        val wrongRef = AutoBookDeliveryEta.mergePartial(trackedWithRef, pkg, oldRefComplete, beijingNow(12, 18))
+        assertEquals("历史另一订单号绝不能关闭当前单", 0L, wrongRef.etaAtMs); assertEquals("", wrongRef.orderKey); assertEquals("ORDER-OLD999", wrongRef.orderNo)
+        val missingRef = AutoBookDeliveryEta.mergePartial(trackedWithRef, pkg, complete, beijingNow(12, 18))
+        assertEquals("当前单有强标识而终态页未读到时保守不关（单侧缺失）", 0L, missingRef.etaAtMs); assertEquals("", missingRef.orderKey)
+        val onlyTerminalRef = AutoBookDeliveryEta.mergePartial(saved, pkg, sameRefComplete, beijingNow(12, 18))
+        assertEquals("当前跟踪帧未读订单号但终态页读到，无法对号宁可漏终态也不猜", 0L, onlyTerminalRef.etaAtMs); assertEquals("", onlyTerminalRef.orderKey)
+        // 双方无订单号旧缓存：仅单店名或单菜名一致不再足够，须双店菜一致；同店同菜历史页残余歧义见terminalIdentityMatches说明。
+        val onlyShopComplete = complete.copy(dish = "")
+        val weak = AutoBookDeliveryEta.mergePartial(saved, pkg, onlyShopComplete, beijingNow(12, 18))
+        assertEquals("仅共享店名不足以关闭当前单", 0L, weak.etaAtMs); assertEquals("", weak.orderKey)
+        val anonymousComplete = complete.copy(shop = "", dish = "")
+        val noIdentity = AutoBookDeliveryEta.mergePartial(saved, pkg, anonymousComplete, beijingNow(12, 18))
+        assertEquals("仅完成状态无身份绝不关闭当前单", 0L, noIdentity.etaAtMs); assertEquals("", noIdentity.orderKey)
+    }
+
+    @Test
+    fun orderReferenceParsedFromSameLineOrNextLineAndDistinctFromHistoricalReference() {
+        val base = listOf("示例牌麻辣烫（测试店）", "进店 >", "【招牌】示例牌3荤10素…", "到手¥12.34", "数量×1", "商品总价", "¥13.00", "打包费", "¥1.00")
+        val inline = AutoBookDeliveryEta.parseOrder(base + "订单号：A1B2C3D4E5 | 订单已完成", beijingNow(19, 25), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals(DeliveryPhase.COMPLETED, inline.phase); assertEquals("A1B2C3D4E5", inline.orderNo)
+        val nextLine = AutoBookDeliveryEta.parseOrder(base + listOf("订单编号", "a1b2c3d4e5", "已送达"), beijingNow(19, 25), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals(DeliveryPhase.DELIVERED, nextLine.phase); assertEquals("A1B2C3D4E5", nextLine.orderNo)
+        val otherRefKind = AutoBookDeliveryEta.parseOrder(base + listOf("交易单号：PAY99887766", "订单已完成"), beijingNow(19, 25), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("支付流水号不混作订单号", "", otherRefKind.orderNo)
+        val noRef = AutoBookDeliveryEta.parseOrder(base + "订单已完成", beijingNow(19, 25), AutoBookDeliveryEta.JD_PKG)!!
+        assertEquals("", noRef.orderNo)
+    }
+
+    @Test
+    fun followGuardSuppressesSameOrderAfterStoreClearedButReleasesClearlyNewOrderAndExpires() {
+        val pkg = AutoBookDeliveryEta.MEITUAN_PKG
+        val t0 = beijingNow(12, 20)
+        val dismissed = DeliveryEta(pkg, "示例面馆（测试店）", "示例番茄牛肉面", "预计12:30送达", beijingNow(12, 30), "骑手正在送货", beijingNow(12, 10), orderKey = "stable-dismissed-1")
+        val guard = AutoBookDeliveryEta.FollowGuard()
+        // 用户手动关闭/终态后Store.clearEta已清缓存；下一帧无saved，orderKey只能临时重算，不再与旧键相等。
+        guard.suppress(dismissed, t0, 30 * 60_000L)
+        val lateRevised = DeliveryEta(pkg, "", "", "预计12:45送达", beijingNow(12, 45), "骑手正在送货", t0 + 5_000L, orderNo = "")
+        assertTrue("清缓存后同单仅ETA/骑手旧帧仍被墓碑抑制，不重弹", guard.shouldSuppress(lateRevised, t0 + 5_000L))
+        assertTrue("同店菜进度帧也抑制", guard.shouldSuppress(dismissed.copy(etaText = "预计12:45送达", etaAtMs = beijingNow(12, 45)), t0 + 9_000L))
+        assertTrue("TTL内一直有效，不因某次merge重新生成键而失效", guard.shouldSuppress(lateRevised, t0 + 30 * 60_000L))
+        assertFalse("超过有限TTL才解除，避免同名复购永久被吞", guard.shouldSuppress(lateRevised, t0 + 30 * 60_000L + 1L))
+        // 新单换菜/换订单号/明确进入新收银台提交旅程立即解除；同店同菜且无任何新旅程证据时只由缩短的有界TTL兜底。
+        guard.suppress(dismissed, t0, 30 * 60_000L)
+        val newDish = DeliveryEta(pkg, "示例面馆（测试店）", "示例菌菇米线", "预计12:25送达", beijingNow(12, 25), "", t0 + 800L)
+        assertFalse("明确换了菜的新单立即解除墓碑", guard.shouldSuppress(newDish, t0 + 1_000L))
+        guard.suppress(dismissed.copy(orderNo = "ORDER-OLD111"), t0, 5 * 60_000L)
+        val newRepeatSameDish = DeliveryEta(pkg, "示例面馆（测试店）", "示例番茄牛肉面", "预计12:25送达", beijingNow(12, 25), "", t0 + 800L, orderNo = "ORDER-NEW222")
+        assertFalse("同店同菜但页面订单号明确不同就是新单，立即解除墓碑", guard.shouldSuppress(newRepeatSameDish, t0 + 1_000L))
+        guard.suppress(dismissed, t0, 5 * 60_000L)
+        assertTrue("同店同菜没有新旅程证据时旧帧仍抑制", guard.shouldSuppress(newRepeatSameDish.copy(orderNo = ""), t0 + 1_000L))
+        guard.onFreshJourney(AutoBookDeliveryEta.JD_PKG)
+        assertTrue("复审P2-A：京东等别App提交订单/付款的新旅程不得解除美团手关墓碑", guard.shouldSuppress(newRepeatSameDish.copy(orderNo = ""), t0 + 1_200L))
+        guard.onFreshJourney(pkg)
+        assertFalse("复审P1-5：观察到同包新收银台/提交订单/确认支付的新旅程，立即解除同店同菜墓碑，不靠TTL吞复购", guard.shouldSuppress(newRepeatSameDish.copy(orderNo = ""), t0 + 1_500L))
+        guard.suppress(dismissed, t0, 30 * 60_000L)
+        val newShop = DeliveryEta(pkg, "示例粥铺（测试店）", "示例番茄牛肉面", "预计12:25送达", beijingNow(12, 25), "", t0 + 800L)
+        assertFalse("明确换了店的新单立即解除墓碑", guard.shouldSuppress(newShop, t0 + 1_000L))
+        guard.suppress(dismissed, t0, 30 * 60_000L)
+        assertFalse("别的平台/别的包不受本包关闭影响并解除", guard.shouldSuppress(lateRevised.copy(pkg = AutoBookDeliveryEta.JD_PKG), t0 + 1_000L))
+        // 终态墓碑同样跨清缓存拦迟到旧活动帧，直到新单/期限。
+        guard.suppress(dismissed.copy(phase = DeliveryPhase.COMPLETED, phaseText = "订单已完成"), t0, 2 * 60_000L)
+        assertTrue("终态自动收起后，迟到仅ETA旧帧不能重新点亮倒计时", guard.shouldSuppress(lateRevised, t0 + 60_000L))
+        assertFalse(guard.shouldSuppress(lateRevised, t0 + 2 * 60_000L + 1L))
+    }
+
+    @Test
+    fun parseCompletedDeliveredAndCanceledOrderPagesAsExplicitAppStatus() {
+        val base = listOf("示例牌麻辣烫（测试店）", "进店 >", "【招牌】示例牌3荤10素…", "到手¥12.34", "数量×1", "商品总价", "¥13.00", "打包费", "¥1.00")
+        val done = AutoBookDeliveryEta.parseOrder(base + "订单已完成", beijingNow(19, 25), AutoBookDeliveryEta.JD_PKG)
+        assertNotNull(done); assertEquals(DeliveryPhase.COMPLETED, done!!.phase); assertEquals("订单已完成", done.phaseText)
+        val arrived = AutoBookDeliveryEta.parseOrder(base + "已送达", beijingNow(19, 25), AutoBookDeliveryEta.JD_PKG)
+        assertNotNull(arrived); assertEquals(DeliveryPhase.DELIVERED, arrived!!.phase); assertEquals("已送达", arrived.phaseText)
+        val canceled = AutoBookDeliveryEta.parseOrder(base + "订单已取消", beijingNow(19, 25), AutoBookDeliveryEta.JD_PKG)
+        assertNotNull(canceled); assertEquals(DeliveryPhase.CANCELED, canceled!!.phase); assertEquals("订单已取消", canceled.phaseText)
+        val eta = AutoBookDeliveryEta.parseOrder(listOf("预计18:30送达", "示例面馆", "骑手正在送货", "示例番茄牛肉面", "准时送达保障", "到手¥20.00", "商品总价¥22.00", "打包费¥1.00"), beijingNow(18, 20), AutoBookDeliveryEta.JD_PKG)
+        assertNotNull(eta)
+        assertEquals("预计18:30送达等营销不是终态", DeliveryPhase.SCHEDULED, eta!!.phase)
+    }
 }
+
 

@@ -366,7 +366,9 @@ def test_delivery_eta_island_persistent_and_shop_dish_backfill():
     svc = _s(AB / "AutoBookService.kt")
     assert "etaIsland = AutoBookEtaIsland(" in svc and "onRecognize = { requestIslandMealRecognition() }" in svc
     assert "observeDeliveryEta(" in svc
-    assert "dismissedEtaKey" in svc and "private fun etaKey(eta: DeliveryEta)" in svc
+    # 2026-12-30 复审P1：关闭/终态墓碑必须跨Store清缓存，不能只比较会被重新计算的etaKey。
+    assert "dismissedFollow = AutoBookDeliveryEta.FollowGuard()" in svc and "dismissedFollow.suppress(" in svc and "dismissedFollow.shouldSuppress(partial, now)" in svc and "private fun etaKey(eta: DeliveryEta)" in svc
+    assert "dismissedEtaKey" not in svc and "class FollowGuard" in _s(AB / "AutoBookDeliveryEta.kt")
     store = _s(AB / "AutoBookStore.kt")
     assert "KEY_ETA" in store and "attachMerchantToRecentTxn" in store
     screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
@@ -453,7 +455,10 @@ def test_formal_island_scan_button_is_manual_only_trusted_and_never_touches_mone
     assert "etaIsland?.show(eta)" in observe
     for forbidden in ("showRecognitionSuccess", "showRecognitionFailure", "beginRecognition", "requestIslandMealRecognition", "requestIslandMealOcr"):
         assert forbidden not in observe, "自动轮询不得冒充用户点击/识别成功"
-    assert 'private fun etaKey(eta: DeliveryEta): String = "${eta.pkg}|${eta.etaAtMs}"' in svc
+    # 2026-12-30 状态同步：键优先稳定orderKey；无键旧缓存/测试回退pkg+ETA。历史订单键不变，新单仍分配新键。
+    assert 'private fun etaKey(eta: DeliveryEta): String = eta.orderKey.ifBlank { "${eta.pkg}|${eta.etaAtMs}" }' in svc
+    assert 'orderKey = saved.orderKey.ifBlank { "${saved.pkg}|${saved.etaAtMs}" }' in _s(AB / "AutoBookDeliveryEta.kt")
+    assert 'val changed = prev == null || prev.orderKey != eta.orderKey || prev.phase != eta.phase' in observe
     assert "if (islandMealBusy && islandMealActiveKey != key) invalidateIslandMealRecognition()" in observe
     assert "invalidateIslandMealRecognition()" in svc[svc.find("override fun onDestroy"):svc.find("override fun onInterrupt")]
     assert "etaIsland?.cancelRecognition()" in svc[svc.find("override fun onInterrupt"):svc.find("private val pollTick")]
@@ -1237,11 +1242,20 @@ def test_meituan_order_anchor_and_recommendation_cards_never_pollute_eta_or_merc
     assert 'RECOMMEND_START' in eta and '"更多推荐"' in eta and 'recIdx' in eta, '解析窗口必须在推荐流起点截断'
     assert 'parsePaidItems(' in eta and 'isPaidItemName(' in eta, '菜品须按已付价格成对提取，¥0 赠品/规格/月售不算菜品'
     assert 'PROMO_NOISE' in eta and 'fun isPollutedEta(' in eta
-    assert 'saved.etaAtMs != partial.etaAtMs' in eta, '预计送达时刻变化视为新订单，不继承上一单店名菜品'
+    # 2026-12-30 用户批准同单ETA修正跟随：时间变化不再一律视为新单；必须有同店/同菜且无冲突身份证据才继承。
+    assert 'fun sameOrderContinuity(saved: DeliveryEta?, partial: DeliveryEta): Boolean' in eta
+    assert 'if (ss.isNotEmpty() && ps.isNotEmpty() && ss != ps) return true' in eta and 'if (sd.isNotEmpty() && pd.isNotEmpty() && sd != pd) return true' in eta, '店铺或菜品明确冲突仍是新订单，不得套用旧单明细'
+    assert 'if (conflictingOrderIdentity(saved, partial)) return partial' in eta and 'terminalIdentityMatches(saved, partial)' in eta, '同ETA不同店菜/订单号必须先判新单；终态须更强身份'
+    assert 'if (!activeSaved || saved == null) return partial' in eta and 'if (saved.etaAtMs == partial.etaAtMs || sameOrderContinuity(saved, partial)) return saved.copy(' in eta, '同店菜可修正ETA并继承稳定键；无身份证据仍按新单保守处理'
+    assert 'private fun detectTerminal(clean: List<String>): TerminalHit?' in eta and 'enum class DeliveryPhase { SCHEDULED, DELIVERED, COMPLETED, CANCELED }' in eta
+    assert 'val stateOk = if (isJd) jdFood else (ORDER_STATE.any { joined.contains(it) } || terminal != null)' in eta, '终态不得放宽京东非餐饮识别，也仅明确状态词进入终态'
+    assert 'terminalShownAtMs' not in _s(AB / "AutoBookEtaIsland.kt") and 'TERMINAL_STAY_MS = 8_000L' in _s(AB / "AutoBookEtaIsland.kt"), '终态短暂停留8秒后收起，不用到点/旧ETA制造完成'
+    for marker in ('appConfirmedCompletionAndRevisedEtaUpdateSameOrderWithoutLosingTrustedDetails', 'AutoBookDeliveryEta.sameOrderContinuity(saved, oldOtherDish)', 'explicitTerminalStatusOnlyEndsMatchingTrackedOrderAndNeverResurrectsFromClock', 'parseCompletedDeliveredAndCanceledOrderPagesAsExplicitAppStatus'):
+        assert marker in _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
     quality = _s(AB / "AutoBookMerchantQuality.kt")
     assert 'val trusted = AutoBookMerchantQuality.trustedMealDetail(shop, dish) ?: return@synchronized false' in store
     assert 'cleanShop.isBlank() || cleanDish.isBlank() || cleanShop == cleanDish' in quality and 'AutoBookDeliveryEta.isOcrNoiseMerchant("$shopProbe · $dishProbe")' in quality
-    assert 'isPollutedEta(savedEta)' in svc and 'isPollutedEta(eta)' in svc, '启动恢复与观察入口都要拒绝/清除污染 ETA'
+    assert 'isPollutedEta(savedEta)' in svc and 'isPollutedEta(merged)' in svc and 'isPollutedEta(saved)' in svc, '启动恢复、本屏合并与终态匹配输入都要拒绝/清除污染 ETA'
     test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
     assert 'meituanBareShopNameAfterGoodsHeadingAndPaidDishesOnly' in test
     assert 'meituanRecommendationCardsAfterMoreRecommendNeverBecomeShopOrDish' in test
@@ -1385,7 +1399,15 @@ def test_tree_payment_result_missing_fields_supplements_ocr_and_wechat_images_ne
     assert 'private fun markOcrPageCommitted(txn: AutoTxn, holdOcrPkg: String?)' in svc
     assert 'AutoBookRules.OcrPageHold(holdOcrPkg, AutoBookRules.ocrTxnIdentity(txn))' in svc
     assert 'if (res.committed) {\n            markOcrPageCommitted(txn, holdOcrPkg)' in svc
-    assert 'if (holdOcrPkg != null && AutoBookRules.isOcrPageDedupReason(res.reason)) {' in svc
+    # 2026-12-30 扩充：真落账或真正命中去重才登记；暂存/恢复/配置失败不得锁死原页合法重试。
+    assert 'AutoBookRules.shouldRememberPaymentReceipt(false, res.reason, holdOcrPkg, AutoBookRules.stablePaymentReceiptKey(txn))' in svc
+    assert 'AutoBookRules.stablePaymentReceiptKey(txn)?.let { key ->' in svc and 'fun shouldRememberPaymentReceipt(' in rules
+    assert 'committed || (isOcrPageDedupReason(reason) && (holdOcrPkg != null || stableReceiptKey != null))' in rules
+    assert 'forgetOcrReceiptsOnFreshCheckout(probe.pkg, lines)' in svc and 'forgetOcrReceiptsOnFreshCheckout(pkg, pageLines)' in svc
+    assert 'synchronized(ocrReceiptHolds) { ocrReceiptHolds.clear() }' in svc, '重访凭据仅进程内，不落财务账/缓存，销毁清理'
+    assert 'if (blockReceiptReplay(result.txn)) return@execute' in svc and 'if (blockReceiptReplay(txn)) return true' in svc, '树和OCR必须共用重访闸'
+    assert svc.index('if (blockReceiptReplay(txn)) return true') < svc.index('handleResolved(txn, pkg)', svc.index('private fun commitOcrPayment')), '重访抑制必须先于提交'
+    assert 'private fun blockReceiptReplay(txn: AutoTxn): Boolean' in svc and 'if (!isReplayingOcrReceipt(txn, System.currentTimeMillis())) return false' in svc
     assert svc.count('markOcrPageCommitted(txn, holdOcrPkg)') >= 3
     assert 'onSettled = { markOcrPageCommitted(txn, holdOcrPkg) }' in svc and 'holdForTree' not in svc and 'sourcePageSig' not in svc
     # 正式OCR一律可登记（包括树为空的自绘页），不需要非空树；确认弹层命中已有流水也须回调结算锁页。
@@ -1414,3 +1436,85 @@ def test_tree_payment_result_missing_fields_supplements_ocr_and_wechat_images_ne
     assert '旧自身标题不能把新订单的真实预计送达行一并删掉' in eta_test
     island_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookEtaIslandTest.kt")
     assert 'renderedContext = island.ownUiLines()' in island_test
+
+def test_autobook_dec30_misrecord_roots_and_island_state_sync_stay_guarded():
+    """12-30 用户手动撤回的误记根因 + 已批准的外卖灵动岛前台同步：只锁通用契约与合成回归，不存真实流水/商户。"""
+    rules = _s(AB / "AutoBookRules.kt")
+    snapshot = _s(AB / "AutoBookSnapshot.kt")
+    store = _s(AB / "AutoBookStore.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    eta = _s(AB / "AutoBookDeliveryEta.kt")
+    island = _s(AB / "AutoBookEtaIsland.kt")
+    meal_ui = _s(AB / "AutoBookIslandMealUi.kt")
+    rules_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookRulesTest.kt")
+    eta_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookDeliveryEtaTest.kt")
+    island_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookEtaIslandTest.kt")
+    meal_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookIslandMealUiTest.kt")
+    persistence = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookPersistenceTest.kt")
+    # 1) 京东订单列表返现/权益句不是到账收入；只移除权益宣称，不整页拒绝真实支付结果。
+    assert 'private val BENEFIT_CLAIM_RX = Regex' in rules
+    assert 'val hitHint = hints.firstOrNull { hint -> hintText.split(" | ").any { line -> line.contains(hint) && !isPromisedResult(line) } }' in rules and 'val transactionText = BENEFIT_CLAIM_RX.replace(joined, " ")' in rules, '须在去营销后的整页事务文本判hint，支持营销拆行且不整页拒绝真实支付'
+    assert '返现金|返现红包|现金红包|现金奖励|可取现金额|取现金额' in rules
+    # 2026-12-30 复审P2：只剔待领取/待使用促销；合法补贴/奖励/工资到账仍入收入，孤立红包到账无支付标题则拒绝绝不反记支出。
+    assert '待领取|侍领取|待领|可领取|去领取|立即领取|点击领取|待使用|待生效|待激活|待提现' in rules and '返现金?|返利|奖励金?|红包|补贴' in rules
+    assert 'val hintText = BENEFIT_CLAIM_RX.replace(joined, " ")' in rules and 'val transactionText = BENEFIT_CLAIM_RX.replace(joined, " ")' in rules
+    assert 'private fun detectKind(joined: String): TxKind?' in rules and 'val kind = detectKind(joined) ?: return ParseResult(false, "到账权益方向不明确，未记账")' in rules
+    assert '!creditBenefit -> TxKind.INCOME' in rules and 'payTitle -> TxKind.EXPENSE' in rules and 'else -> null // 只剩权益到账但无独立支付结果' in rules
+    assert '返现", "返利", "奖励", "补贴", "领取", "待使用", "待生效' not in rules and 'shouldRememberPaymentReceipt' in rules
+    assert 'jdOrderListPendingCashbackNeverBecomesIncomeAcrossNoisyOcr' in rules_test
+    assert '限时红包已到账' in rules_test and 'assertEquals(TxKind.EXPENSE, good.txn!!.kind)' in rules_test
+    for marker in ('pendingBenefitSplitAcrossOcrLinesStillNeverIncomeAndLegitimateCreditsKeepDirection', 'receiptRemembersOnlyCommittedOrTrueDedupNeverTransientFailure', '补贴已到账", "奖励金已到账", "工资已到账', '红包已到账", "¥8.88'):
+        assert marker in rules_test, f'缺少复审P2收入方向/拆分权益/失败重试回归: {marker}'
+    # 2) 收益快照必须有账户总览上下文；下钻收益卡/两融明细列不得冒充账户总收益，真实总览正例保留。
+    assert 'val profitRequiresBalanceAnchor: Boolean = true' in snapshot and 'val profitPageExcludes: List<String> = emptyList()' in snapshot
+    assert '融资融券", "两融", "融资买入", "融券卖出", "担保品", "委托成交", "撤单", "股票/市值", "持仓/可用' in snapshot
+    assert '(!rule.profitRequiresBalanceAnchor || balanceAnchor != null)' in snapshot and 'rule.profitPageExcludes.none { profitPageText.contains(it, true) }' in snapshot
+    assert 'if (rule.profitAnchors.isNotEmpty() && profitPageAllowed) {' in snapshot
+    for marker in ('alipayFundReturnsOverviewWithoutTotalAssetNeverBecomesProfit', 'eastmoneyMarginPositionColumnsNeverMasqueradeAsAccountDailyProfit'):
+        assert marker in rules_test
+    # 3) 京东完整结果页重访：只按稳定结果/渠道/金额/账户生成会话凭据，新收银台才解除；不扩同额财务去重窗。
+    assert 'fun stablePaymentReceiptKey(txn: AutoTxn): String?' in rules and 'fun isFreshCheckoutObservation(lines: List<String>): Boolean' in rules
+    assert 'if (txn.packageName != "com.jingdong.app.mall" || txn.kind != TxKind.EXPENSE) return null' in rules
+    assert 'listOf(txn.packageName, "jd-ocr-result-v1", m.groupValues[1], String.format(Locale.US, "%.2f", paid), txn.fromAccount, txn.toAccount)' in rules, '凭据键必须自带包名，按包清理/跨App隔离'
+    assert 'const val OCR_RECEIPT_REPLAY_MS = 2 * 60 * 60_000L' in rules
+    assert 'if (clean.any { isResultHeading(it) || it.contains("支付成功") || it.contains("付款成功") || it.contains("交易成功") }) return false' in rules
+    assert '"立即支付",' not in rules[rules.index('fun isFreshCheckoutObservation'):rules.index('const val OCR_RECEIPT_REPLAY_MS')], '待付款列表的立即支付入口不得列入新支付阶段令牌'
+    assert 'private val ocrReceiptHolds = HashMap<String, Long>()' in svc and 'isReplayingOcrReceipt(txn, System.currentTimeMillis())' in svc
+    assert 'forgetOcrReceiptsOnFreshCheckout(probe.pkg, lines)' in svc and 'forgetOcrReceiptsOnFreshCheckout(pkg, pageLines)' in svc
+    assert 'private fun forgetOcrReceiptsOnFreshCheckout(pkg: String, lines: List<String>)' in svc
+    assert 'val prefix = "$pkg|"' in svc and 'ocrReceiptHolds.keys.removeAll { it.startsWith(prefix) }' in svc and 'dismissedFollow.onFreshJourney(pkg)' in svc, '只清同包结果页凭据与墓碑，跨App付款不解除本包保护'
+    assert 'fun onFreshJourney(pkg: String) { if (mark?.eta?.pkg == pkg) mark = null }' in eta
+    assert 'jdPaidResultReplayKeepsStableReceiptAcrossLotteryNoiseAndRequiresFreshCheckoutForNewPayment' in rules_test
+    wiring = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookReceiptFollowWiringTest.kt")
+    assert 'treeFirstThenRevisitIsBlockedButObservedNewCheckoutAllowsRealSecondSameAmountCharge' in wiring and 'transientFailureDoesNotRememberReceiptAndSamePageRetryActuallyCommits' in wiring and 'assertEquals("真实同额同渠道复购不得被写成重复而吞掉' in wiring, '失败重试与真实同额复购必须接线级实跑落账，不只纯函数'
+    assert 'assertEquals("25分钟后回看同一结果页仍同凭据", ka, AutoBookRules.stablePaymentReceiptKey(b))' in rules_test
+    # 4) 外卖状态同步：明确App终态才结束；到时仅取餐提醒；同单ETA修正保稳定键/可信明细，身份冲突新单。
+    assert 'enum class DeliveryPhase { SCHEDULED, DELIVERED, COMPLETED, CANCELED }' in eta
+    assert 'phase = terminal?.phase ?: DeliveryPhase.SCHEDULED, phaseText = terminal?.text.orEmpty()' in eta
+    assert 'const val ORDER_TRACKING_KEEP_MS = 2 * 60 * 60_000L' in eta and 'fun isTracking(eta: DeliveryEta, now: Long = System.currentTimeMillis()): Boolean' in eta
+    assert 'val activeSaved = usable && saved != null && saved.pkg == pkg && isTracking(saved, now)' in eta and 'fun isVisible(eta: DeliveryEta, now: Long = System.currentTimeMillis()): Boolean =\n        isTracking(eta, now) && now <= eta.etaAtMs + AFTER_ETA_KEEP_MS' in eta, '显示10分钟窗与同单2小时跟踪窗必须解耦'
+    assert 'AutoBookDeliveryEta.isTracking(saved, now) && AutoBookDeliveryEta.terminalIdentityMatches(saved, partial)' in svc
+    assert 'fun terminalIdentityMatches(saved: DeliveryEta, partial: DeliveryEta): Boolean' in eta and 'if (so.isNotEmpty() || po.isNotEmpty()) return so.isNotEmpty() && po.isNotEmpty() && so.equals(po, true)' in eta
+    assert 'val ORDER_REF_RX' in eta or 'private val ORDER_REF_RX' in eta
+    assert 'enc(eta.phase.name), enc(eta.phaseText), enc(eta.orderKey), enc(eta.orderNo)' in store and 'orderNo = if (f.size > 10) dec(f[10]) else ""' in store
+    assert 'val dismissedFollow = AutoBookDeliveryEta.FollowGuard()' in svc and 'etaFollowGeneration++' in svc and 'if (followGen != etaFollowGeneration || dismissedFollow.shouldSuppress(eta, now))' in svc
+    assert 'fun show(eta: DeliveryEta, stillWanted: () -> Boolean = { true })' in island and 'if (!stillWanted()) return@post' in island
+    assert 'else if (AutoBookDeliveryEta.isVisible(savedEta)) {' in svc and 'AutoBookDeliveryEta.isTracking(savedEta)' in svc
+    assert 'if (!AutoBookDeliveryEta.isVisible(eta, now)) {' in svc and 'ETA已过展示窗仅保留同单跟踪' in svc
+    assert 'dismissedFollow.shouldSuppress(partial, now)' in svc and 'dismissedFollow.suppress(ended, now, TERMINAL_FOLLOW_HOLD_MS)' in svc
+    assert 'if (partial.phase != DeliveryPhase.SCHEDULED) {' in eta
+    assert 'DeliveryPhase.SCHEDULED -> if (arrived) "预计时间已到 · 记得取餐"' in island and 'DeliveryPhase.COMPLETED -> eta.phaseText.ifBlank { "订单已完成" }' in island
+    assert 'if (!terminalMatched || saved == null) {' in svc and 'if (saved != null && saved.phase != DeliveryPhase.SCHEDULED && saved.pkg == pkg &&' in svc
+    assert 'cancelIslandMealRecognitionForPageChange()' in svc[svc.index('val terminalMatched'):svc.index('/** 购物阶段2')]
+    assert 'fun forOrder(pkg: String, etaAtMs: Long, stableOrderKey: String = ""): AutoBookIslandMealUi' in meal_ui
+    assert 'val key = stableOrderKey.ifBlank { "$pkg|$etaAtMs" }' in meal_ui
+    assert 'enc(eta.phase.name), enc(eta.phaseText), enc(eta.orderKey)' in store and 'DeliveryPhase.valueOf(dec(f[7]))' in store
+    for marker in ('appConfirmedCompletionAndRevisedEtaUpdateSameOrderWithoutLosingTrustedDetails', 'explicitTerminalStatusOnlyEndsMatchingTrackedOrderAndNeverResurrectsFromClock', 'parseCompletedDeliveredAndCanceledOrderPagesAsExplicitAppStatus', 'followGuardSuppressesSameOrderAfterStoreClearedButReleasesClearlyNewOrderAndExpires', 'orderReferenceParsedFromSameLineOrNextLineAndDistinctFromHistoricalReference', '当前单有强标识而终态页未读到时保守不关（单侧缺失）', '当前跟踪帧未读订单号但终态页读到，无法对号宁可漏终态也不猜', '京东等别App提交订单/付款的新旅程不得解除美团手关墓碑'):
+        assert marker in eta_test
+    assert 'oldEtaDisplayExpiryOnlyHidesIslandAndKeepsSameOrderTrackingForRevisedTime' in island_test and 'staleWorkerOfferAlreadyQueuedIsRejectedOnMainThreadAfterManualDismissGenerationChanges' in island_test
+    assert 'ORDER-LOCAL-A1024' in persistence and 'legacy10' in persistence and 'assertEquals("stable-ten-field", old10.orderKey)' in persistence
+    assert 'appConfirmedTerminalReplacesCountdownShowsHonestCompletionAndAutoHidesAfterEightSeconds' in island_test and 'stableOrderKeyKeepsTrustedDetailsAndBusyExpansionAcrossEtaRevisionButNewOrderStillResets' in meal_test
+    assert 'etaPersistsPhaseTextAndStableOrderKeyAndReadsLegacySevenFieldsSafely' in persistence
+    # 不以真实财务数据作夹具；根因回归均为合成脱敏样例。
+    for concrete in ('牛百烩', '银证转账 | 全部持有', '东方财富·当日盈亏'):
+        assert concrete not in rules_test

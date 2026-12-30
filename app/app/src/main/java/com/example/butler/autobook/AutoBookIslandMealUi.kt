@@ -26,9 +26,12 @@ data class AutoBookIslandMealUi(
     val hasRecognizedDetails: Boolean get() = shop.isNotBlank() && dish.isNotBlank()
     val detailsText: String get() = if (hasRecognizedDetails) "店铺：$shop\n菜品：$dish" else EMPTY_DETAILS_HINT
 
-    /** 自动进度刷新调用：新订单/新预计时间清空旧结果与忙碌态，同单保留用户展开态和识别结果。 */
-    fun forOrder(pkg: String, etaAtMs: Long): AutoBookIslandMealUi {
-        val key = "$pkg|$etaAtMs"
+    /**
+     * 自动进度刷新调用：真正新订单清空旧结果与忙碌态；同单修正预计时间保留稳定会话键、已识别店菜与展开态。
+     * 无稳定键的旧调用仍以pkg+当前ETA作键，保持旧行为。
+     */
+    fun forOrder(pkg: String, etaAtMs: Long, stableOrderKey: String = ""): AutoBookIslandMealUi {
+        val key = stableOrderKey.ifBlank { "$pkg|$etaAtMs" }
         return if (key == orderKey) this else AutoBookIslandMealUi(orderKey = key)
     }
 

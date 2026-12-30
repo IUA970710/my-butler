@@ -314,7 +314,8 @@ object AutoBookStore {
     fun saveEta(ctx: Context, eta: DeliveryEta) = synchronized(LOCK) {
         val raw = listOf(
             enc(eta.pkg), enc(eta.shop), enc(eta.dish), enc(eta.etaText),
-            eta.etaAtMs.toString(), enc(eta.riderInfo), eta.capturedAtMs.toString()
+            eta.etaAtMs.toString(), enc(eta.riderInfo), eta.capturedAtMs.toString(),
+            enc(eta.phase.name), enc(eta.phaseText), enc(eta.orderKey), enc(eta.orderNo)
         ).joinToString(FS)
         prefs(ctx).edit().putString(KEY_ETA, raw).apply()
         bumpRevision(ctx)
@@ -327,7 +328,13 @@ object AutoBookStore {
         DeliveryEta(
             pkg = dec(f[0]), shop = dec(f[1]), dish = dec(f[2]), etaText = dec(f[3]),
             etaAtMs = f[4].toLongOrNull() ?: 0L, riderInfo = dec(f[5]),
-            capturedAtMs = f[6].toLongOrNull() ?: 0L
+            capturedAtMs = f[6].toLongOrNull() ?: 0L,
+            // 旧七字段缓存按预计中读取；新增字段独立解码，异常值退回安全默认，不让历史缓存损坏或误亮终态。
+            phase = if (f.size > 7) runCatching { DeliveryPhase.valueOf(dec(f[7])) }.getOrDefault(DeliveryPhase.SCHEDULED) else DeliveryPhase.SCHEDULED,
+            phaseText = if (f.size > 8) dec(f[8]) else "",
+            orderKey = if (f.size > 9) dec(f[9]) else "",
+            // 旧七/十字段无订单号时默认空（只用双店菜保守终态）；订单号仅本机缓存用于辨别同单，不进财务/日志/云。
+            orderNo = if (f.size > 10) dec(f[10]) else ""
         )
     }
 

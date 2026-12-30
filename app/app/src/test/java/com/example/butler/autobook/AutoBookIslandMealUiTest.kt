@@ -127,4 +127,23 @@ class AutoBookIslandMealUiTest {
         assertTrue("同单进度更新保留用户当前展开态；识别中仍为忙碌", again.isBusy || again.detailsExpanded)
         assertEquals(done, reopened.forOrder(pkg, etaAt))
     }
+    @Test fun stableOrderKeyKeepsTrustedDetailsAndBusyExpansionAcrossEtaRevisionButNewOrderStillResets() {
+        val stable = "stable-island-order"
+        val old = AutoBookIslandMealUi().forOrder(pkg, etaAt, stable)
+        val busy = old.beginRecognition()!!
+        val revisedBusy = busy.forOrder(pkg, etaAt + 600_000L, stable)
+        assertTrue("修正预计时间不改订单键，在途识别不取消", revisedBusy.isBusy)
+        assertEquals(busy.orderKey, revisedBusy.orderKey)
+        val done = busy.recognitionSucceeded(busy.orderKey, "示例面馆", "番茄牛肉面", true)!!
+        val collapsed = done.toggleDetails()
+        val revised = collapsed.forOrder(pkg, etaAt + 600_000L, stable)
+        assertEquals("同单修正时间保留店菜/状态/用户收起态", collapsed, revised)
+        assertEquals("示例面馆", revised.shop); assertEquals("番茄牛肉面", revised.dish)
+        assertFalse(revised.detailsExpanded)
+        // 真新订单换稳定键=>旧明细/忙碌/展开态全部清空，迟到旧回调拒绝。
+        val newOrder = done.forOrder(pkg, etaAt + 600_000L, "another-real-order")
+        assertFalse(newOrder.hasRecognizedDetails)
+        assertEquals("", newOrder.status)
+        assertNull(done.recognitionSucceeded(busy.orderKey, "旧店", "旧菜", true))
+    }
 }

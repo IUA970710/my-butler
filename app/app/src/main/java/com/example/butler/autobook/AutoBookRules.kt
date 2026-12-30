@@ -47,6 +47,11 @@ object AutoBookRules {
 
     /** 「支付成功得2积分 / 支付成功可领红包」是积分营销文案，不是支付结果态。 */
     private val PROMISE_RESULT_RX = Regex("""(?:支付|付款|交易|购买)(?:成功|完成)(?:得|可得|再得|享|送|领|赢)""")
+    /**
+     * 权益待领取不是资金入账：京东订单列表「【返现金】您有一笔返现已到账,待领取」曾被当作收入。
+     * 只忽略促销语义的到账句，不把整页判负（真实支付结果页也常带红包/抽奖宣传）。
+     */
+    private val BENEFIT_CLAIM_RX = Regex("""(?:返现金?|返利|奖励金?|红包|补贴|权益|优惠券?|京豆|金币|积分)[^。！？]{0,32}?(?:待领取|侍领取|待领|可领取|去领取|立即领取|点击领取|待使用|待生效|待激活|待提现)|(?:已到账|到账成功)[^。！？]{0,16}?(?:待领取|侍领取|可领取|待领)""")
 
     /** 独立结果态标题行（可同行带实付金额），如「支付成功」「支付成功￥9.92」。 */
     private val RESULT_HEADING_RX = Regex(
@@ -195,6 +200,41 @@ object AutoBookRules {
     fun receiptReferences(evidence: String): Set<String> =
         RECEIPT_REFERENCE_RX.findAll(evidence).map { it.value.lowercase(Locale.ROOT) }.toSet()
 
+    /**
+     * 落账/OCR驻留登记只在真正已落账或 Store 命中去重时发生；配置未启用、账户未匹配、暂存/恢复失败必须允许原页面重试。
+     */
+    fun shouldRememberPaymentReceipt(committed: Boolean, reason: String, holdOcrPkg: String?, stableReceiptKey: String?): Boolean =
+        committed || (isOcrPageDedupReason(reason) && (holdOcrPkg != null || stableReceiptKey != null))
+
+    /**
+     * 京东白条等完整结果页可能没有高熵交易号，且重访时抽奖/推荐尾部会变化；只认稳定的结果标题与渠道付款行生成重访凭据。
+     * 这不是新的账户权限，只用于本进程支付会话防同一结果页重放；必须与本笔入参金额一致，普通订单列表/营销页面不生成。
+     */
+    private val RESULT_CHANNEL_PAY_RX = Regex("""(白条付款|白条支付|京东支付|微信支付|支付宝付款|花呗付款|银行卡付款|云闪付付款|美团月付付款|抖音月付付款)\s*[¥￥]\s*([\d,]+(?:\.\d{1,2})?)""")
+    fun stablePaymentReceiptKey(txn: AutoTxn): String? {
+        if (txn.packageName != "com.jingdong.app.mall" || txn.kind != TxKind.EXPENSE) return null
+        val clean = canonicalEvidenceOf(txn.evidence).split(" | ").map { it.trim() }.filter { it.isNotEmpty() }
+        if (clean.none { it == "支付成功" || it == "订单支付成功" || it == "交易成功" || it == "付款成功" }) return null
+        val m = clean.asSequence().mapNotNull { RESULT_CHANNEL_PAY_RX.find(it) }.firstOrNull() ?: return null
+        val paid = m.groupValues[2].replace(",", "").toDoubleOrNull() ?: return null
+        if (abs(paid - txn.amount) > 0.005) return null
+        return listOf(txn.packageName, "jd-ocr-result-v1", m.groupValues[1], String.format(Locale.US, "%.2f", paid), txn.fromAccount, txn.toAccount).joinToString("|")
+    }
+
+    /** 观察到新的收银台/确认支付/密码页才是新支付旅程，可清上一笔结果页的会话凭据；订单列表/历史结果页不清。 */
+    fun isFreshCheckoutObservation(lines: List<String>): Boolean {
+        val clean = lines.map { normalize(it) }.filter { it.isNotEmpty() }
+        if (clean.isEmpty()) return false
+        if (clean.any { isResultHeading(it) || it.contains("支付成功") || it.contains("付款成功") || it.contains("交易成功") }) return false
+        val joined = clean.joinToString(" | ")
+        // 「立即支付」也会出现在待付款订单列表的每个按钮上，不能单独证明新支付旅程；只认可确认/收银台/密码等明确阶段。
+        return listOf("收银台", "确认支付", "输入支付密码", "使用密码", "选择支付方式", "应付金额", "应付总额",
+            "提交订单", "确认订单", "支付渠道说明", "信贷分期付款").any { joined.contains(it) }
+    }
+
+    /** 同一完整结果页重访的会话驻留窗口；真实新支付须在收银台/确认页重新开启，不靠等窗口过期猜复购。 */
+    const val OCR_RECEIPT_REPLAY_MS = 2 * 60 * 60_000L
+
     fun profileFor(packageName: String): AppProfile? =
         DEFAULT_PROFILES.firstOrNull { it.packageName == packageName }
 
@@ -232,7 +272,9 @@ object AutoBookRules {
 
         // 2. 正向结果页信号（App 专属或通用）；积分营销文案不算结果态。
         val hints = profile.screenHints + POSITIVE_SCREEN
-        val hitHint = hints.firstOrNull { hint -> clean.any { line -> line.contains(hint) && !isPromisedResult(line) } }
+        // 在整页事务文本上剔除『权益…待领取』片段：OCR把营销拆成相邻两行时仍不把其中的已到账当入账；其他真实支付行保留。
+        val hintText = BENEFIT_CLAIM_RX.replace(joined, " ")
+        val hitHint = hints.firstOrNull { hint -> hintText.split(" | ").any { line -> line.contains(hint) && !isPromisedResult(line) } }
         if (hitHint == null) return ParseResult(false, "非结果页（未命中场景信号）")
 
         // 3. 金额提取（分层，歧义即拒绝）。
@@ -240,8 +282,8 @@ object AutoBookRules {
         val amount = amountResult.first
         val amountTier = amountResult.second
 
-        // 4. 账目方向。
-        val kind = detectKind(joined)
+        // 4. 账目方向。权益到账若有支付成功标题仍是消费；无标题且方向不明则拒绝，绝不静默落成支出。
+        val kind = detectKind(joined) ?: return ParseResult(false, "到账权益方向不明确，未记账")
         val transfer = kind == TxKind.TRANSFER
 
         // 5. 账户解析（必须已存在，绝不自动新建）。
@@ -501,17 +543,27 @@ object AutoBookRules {
         return null
     }
 
-    private fun detectKind(joined: String): TxKind = when {
-        joined.contains("退款成功") || joined.contains("已退款") || joined.contains("退款到账") -> TxKind.REFUND
-        joined.contains("还款成功") || joined.contains("已还款") || joined.contains("还白条") || joined.contains("还花呗") ||
-            joined.contains("还信用卡") || joined.contains("转账成功") || joined.contains("转入成功") ||
-            joined.contains("转出成功") || joined.contains("提现成功") || joined.contains("已提现") ||
-            joined.contains("提现到账") -> TxKind.TRANSFER
-        joined.contains("收款成功") || joined.contains("已收款") || joined.contains("到账成功") ||
-            (joined.contains("已到账") && !listOf("京豆", "红包", "优惠券", "抽", "会员", "积分").any { joined.contains(it) }) ||
-            joined.contains("收入") || joined.contains("入账") ||
-            joined.contains("工资") || joined.contains("报销") -> TxKind.INCOME
-        else -> TxKind.EXPENSE
+    private fun detectKind(joined: String): TxKind? {
+        // 去掉「返现待领取」等权益营销整体，不能让其中的「到账成功/已到账/收入」参与方向判定；真实交易字段仍保留。
+        val transactionText = BENEFIT_CLAIM_RX.replace(joined, " ")
+        if (transactionText.contains("退款成功") || transactionText.contains("已退款") || transactionText.contains("退款到账")) return TxKind.REFUND
+        if (transactionText.contains("还款成功") || transactionText.contains("已还款") || transactionText.contains("还白条") ||
+            transactionText.contains("还花呗") || transactionText.contains("还信用卡") || transactionText.contains("转账成功") ||
+            transactionText.contains("转入成功") || transactionText.contains("转出成功") || transactionText.contains("提现成功") ||
+            transactionText.contains("已提现") || transactionText.contains("提现到账")) return TxKind.TRANSFER
+        val payTitle = listOf("支付成功", "付款成功", "购买成功", "交易成功", "已支付", "订单支付成功").any { transactionText.contains(it) }
+        if (transactionText.contains("收款成功") || transactionText.contains("已收款") ||
+            transactionText.contains("收入") || transactionText.contains("入账") ||
+            transactionText.contains("工资") || transactionText.contains("报销")) return TxKind.INCOME
+        val creditBenefit = listOf("京豆", "红包", "优惠券", "抽", "会员", "积分").any { transactionText.contains(it) }
+        if (transactionText.contains("到账成功") || transactionText.contains("已到账")) {
+            return when {
+                !creditBenefit -> TxKind.INCOME
+                payTitle -> TxKind.EXPENSE // 真实支付结果页同屏有「红包已到账」促销，不改变消费方向。
+                else -> null // 只剩权益到账但无独立支付结果：证据不够，拒绝，不得记成收入或支出。
+            }
+        }
+        return TxKind.EXPENSE
     }
 
     /** 解析主账户：必须命中已有账户且唯一。 */
@@ -522,7 +574,9 @@ object AutoBookRules {
     ): AccountMatch? {
         if (accounts.isEmpty()) return null
         // 1) 屏幕上直接出现完整账户名，最可靠。
-        val exact = accounts.filter { it.name.isNotBlank() && joined.contains(it.name, true) }
+        // 「返现金」「现金红包」「可取现金额」里的现金是营销词素，不是用户拥有名为「现金」的账户。
+        val accountText = joined.replace(Regex("""返现金|返现红包|现金红包|现金奖励|可取现金额|取现金额"""), "")
+        val exact = accounts.filter { it.name.isNotBlank() && accountText.contains(it.name, true) }
         if (exact.size == 1) return AccountMatch(exact.first().name, "exact", 18)
 
         // 2) 付款方式标签行优先。

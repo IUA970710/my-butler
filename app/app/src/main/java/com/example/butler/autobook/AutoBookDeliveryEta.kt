@@ -11,6 +11,9 @@ import java.util.TimeZone
  * 只从已读屏的订单页文本提取，不监听通知栏、不联网、不模拟点击。
  * 必须与订单态锚点同屏，避免商户推荐列表里的「约25分钟送达」误触发。
  */
+/** 外卖 App 页面可观测的订单阶段；时钟到点只表示预计时间到，不等于已送达。 */
+enum class DeliveryPhase { SCHEDULED, DELIVERED, COMPLETED, CANCELED }
+
 data class DeliveryEta(
     val pkg: String,
     val shop: String,
@@ -20,7 +23,15 @@ data class DeliveryEta(
     val riderInfo: String = "",
     val capturedAtMs: Long = 0L,
     /** 仅本次识别在内存中透传给营养记录；不写进 DeliveryEta 财务缓存，展示仍只用 dish。 */
-    val mealPortions: List<MealPortion> = emptyList()
+    val mealPortions: List<MealPortion> = emptyList(),
+    /** 前台页面明确显示的终态；默认仍为预计中。 */
+    val phase: DeliveryPhase = DeliveryPhase.SCHEDULED,
+    /** 页面显示的终态短文案（如已送达/订单已完成）；仅展示，不参与费用或营养。 */
+    val phaseText: String = "",
+    /** 同一订单的稳定会话键；同单修正 ETA 不变，真正新订单才换键。空值兼容旧测试按pkg+eta。 */
+    val orderKey: String = "",
+    /** 页面可见的订单号（如 App 展示）；仅本机用于同单/历史完成页辨别，从不展示、不进财务或云端。空=本屏未读到。 */
+    val orderNo: String = ""
 )
 
 object AutoBookDeliveryEta {
@@ -28,8 +39,10 @@ object AutoBookDeliveryEta {
     const val JD_PKG = "com.jingdong.app.mall"
     const val ELE_PKG = "me.ele"
     private const val JD_TAKEOUT_PKG = "com.jd.jdtakeout"
-    /** 到点后胶囊继续保留的时长：用户选定 10 分钟。 */
+    /** 到点后胶囊继续保留的时长：用户选定 10 分钟（只管显示，不在这里把同单跟踪身份判死）。 */
     const val AFTER_ETA_KEEP_MS = 10 * 60_000L
+    /** 原预计时刻过后仍可接住前台App修正ETA/终态的有限跟踪窗；只为前台迟到更新兜底，不是后台实时承诺。 */
+    const val ORDER_TRACKING_KEEP_MS = 2 * 60 * 60_000L
 
     private val ETA_CLOCK = Regex("""预计\s*(\d{1,2})\s*[:：]\s*(\d{2})\s*送达""")
     /** 京东自绘页 OCR：大号时间与「预计送达」可能在同行或相邻两行，如「今天 HH:mm 预计送达」。 */
@@ -102,6 +115,41 @@ object AutoBookDeliveryEta {
         pkg == MEITUAN_PKG || pkg == JD_PKG || pkg == JD_TAKEOUT_PKG || pkg == ELE_PKG || pkg == "com.ele.me"
 
     private data class EtaHit(val atMs: Long, val text: String, val span: Int)
+    private data class TerminalHit(val phase: DeliveryPhase, val text: String)
+    // 只认同义订单标识标签；不混入「交易单号」等可能是支付流水号的另一套编号，避免同一单跨帧拿不同号而误拒终态。
+    private val ORDER_REF_RX = Regex("""(?:订单号|订单编号)[:：\s]*([A-Za-z0-9]{6,40})""")
+    private val ORDER_REF_LABEL = Regex("""^(?:订单号|订单编号)[:：\s]*$""")
+    private val ORDER_REF_VALUE = Regex("""^[A-Za-z0-9]{6,40}$""")
+
+    /** 只取页面明示标签后的订单编号；无标签/被截断/只有数字片段时不猜。OCR 同行或下一行两种形态。 */
+    private fun detectOrderRef(clean: List<String>): String {
+        for (i in clean.indices) {
+            val line = clean[i].trim()
+            val spaced = line.replace(" ", "")
+            val hit = ORDER_REF_RX.find(spaced) ?: ORDER_REF_RX.find(line)
+            if (hit != null) return hit.groupValues[1].uppercase(Locale.ROOT)
+            if (ORDER_REF_LABEL.matches(line) && i + 1 < clean.size) {
+                val next = clean[i + 1].trim()
+                if (ORDER_REF_VALUE.matches(next)) return next.uppercase(Locale.ROOT)
+            }
+        }
+        return ""
+    }
+
+    /** 只认订单当前状态里的明确终态词；预计送达、准时送达、配送宣传不算完成。取消/关闭是另一类终态。 */
+    private fun detectTerminal(clean: List<String>): TerminalHit? {
+        val joined = clean.joinToString(" | ")
+        for (label in listOf("订单已取消", "已取消订单", "订单取消成功", "订单已关闭", "订单已失效")) {
+            if (joined.contains(label)) return TerminalHit(DeliveryPhase.CANCELED, "订单已取消")
+        }
+        for (label in listOf("订单已完成", "已完成配送", "配送已完成", "订单配送完成")) {
+            if (joined.contains(label)) return TerminalHit(DeliveryPhase.COMPLETED, "订单已完成")
+        }
+        for (label in listOf("已送达", "订单已送达", "已签收", "订单已签收")) {
+            if (joined.contains(label)) return TerminalHit(DeliveryPhase.DELIVERED, "已送达")
+        }
+        return null
+    }
 
     /** 单行或相邻两行组合匹配 ETA；OCR 会把「今天 HH:mm」与「预计送达」拆成两块。 */
     private fun matchEta(line: String, next: String?, now: Long): EtaHit? {
@@ -170,6 +218,7 @@ object AutoBookDeliveryEta {
         if (clean.isEmpty()) return null
         val joined = clean.joinToString(" | ")
         val isJd = pkg == JD_PKG || pkg == JD_TAKEOUT_PKG
+        val terminal = detectTerminal(clean)
         var etaIdx = -1
         var hit: EtaHit? = null
         for (i in clean.indices) {
@@ -191,7 +240,7 @@ object AutoBookDeliveryEta {
             joined.contains("商品总价") && (joined.contains("运费") || joined.contains("支付有礼")) &&
             JD_SELF_SELECT_EVIDENCE.containsMatchIn(joined)
         val jdFood = jdFoodBaseline || jdCompletedCombo
-        val stateOk = if (isJd) jdFood else ORDER_STATE.any { joined.contains(it) }
+        val stateOk = if (isJd) jdFood else (ORDER_STATE.any { joined.contains(it) } || terminal != null)
         if (!stateOk) return null
         val etaAtMs = hit?.atMs ?: 0L
         val etaText = hit?.text ?: ""
@@ -242,33 +291,90 @@ object AutoBookDeliveryEta {
             rider = RIDER_RX.find(windowText)?.let { "骑手距你 ${it.groupValues[1]}m · ${it.groupValues[2]}分钟" }.orEmpty()
         }
         if (etaAtMs <= 0L && shop.isEmpty() && dish.isEmpty()) return null
-        return DeliveryEta(pkg, shop, dish, etaText, etaAtMs, rider, now, mealPortions)
+        return DeliveryEta(pkg, shop, dish, etaText, etaAtMs, rider, now, mealPortions,
+            phase = terminal?.phase ?: DeliveryPhase.SCHEDULED, phaseText = terminal?.text.orEmpty(), orderNo = detectOrderRef(clean))
+    }
+
+    /**
+     * 同单身份只从页面可核对字段推断：同包且至少共享一个非空店名/菜品，且两边都有的字段不冲突。
+     * 无身份字段或店铺菜品都不同则保守当作新单/不明页面，绝不把旧明细、旧菜单或旧终态挂上去。
+     */
+    private fun conflictingOrderIdentity(saved: DeliveryEta, partial: DeliveryEta): Boolean {
+        if (saved.pkg != partial.pkg) return true
+        val ss = saved.shop.trim(); val ps = partial.shop.trim()
+        val sd = saved.dish.trim(); val pd = partial.dish.trim()
+        if (ss.isNotEmpty() && ps.isNotEmpty() && ss != ps) return true
+        if (sd.isNotEmpty() && pd.isNotEmpty() && sd != pd) return true
+        return saved.orderNo.isNotBlank() && partial.orderNo.isNotBlank() && !saved.orderNo.equals(partial.orderNo, true)
+    }
+
+    fun sameOrderContinuity(saved: DeliveryEta?, partial: DeliveryEta): Boolean {
+        if (saved == null || conflictingOrderIdentity(saved, partial)) return false
+        val ss = saved.shop.trim(); val ps = partial.shop.trim()
+        val sd = saved.dish.trim(); val pd = partial.dish.trim()
+        return (ss.isNotEmpty() && ss == ps) || (sd.isNotEmpty() && sd == pd)
+    }
+
+    /**
+     * 终态比普通进度更严格：只要任一侧读到订单号，就要求双方都有且相等（单侧缺失宁可漏终态也不猜）；
+     * 双方都没有订单号时才退到同时共享非空店名+菜品（仅一项相同不够）。
+     * 已知残余：双方无订单号且店菜完全相同的历史完成页与当前单在纯OCR上不可区分，会按同单结束；有订单号即可可靠区分。
+     */
+    fun terminalIdentityMatches(saved: DeliveryEta, partial: DeliveryEta): Boolean {
+        if (!sameOrderContinuity(saved, partial)) return false
+        val so = saved.orderNo.trim(); val po = partial.orderNo.trim()
+        if (so.isNotEmpty() || po.isNotEmpty()) return so.isNotEmpty() && po.isNotEmpty() && so.equals(po, true)
+        val ss = saved.shop.trim(); val ps = partial.shop.trim()
+        val sd = saved.dish.trim(); val pd = partial.dish.trim()
+        return ss.isNotEmpty() && ss == ps && sd.isNotEmpty() && sd == pd
     }
 
     /** 下滑后只读到店名/菜品时，与仍在有效期内的已保存送达信息合并；已读到的字段优先，缺失才回填。 */
     fun mergePartial(saved: DeliveryEta?, pkg: String, partial: DeliveryEta, now: Long): DeliveryEta {
         val usable = saved != null && !isPollutedEta(saved)
+        // 续接/收终态看有限跟踪窗，不看10分钟显示窗：原ETA已过10分钟但App随后延后送达或明确完成，仍是同单。
+        val activeSaved = usable && saved != null && saved.pkg == pkg && isTracking(saved, now)
+        // 前台明确终态只用于结束仍在跟踪的同一单；历史完成页/别的订单不充当新岛，不复用旧促销/页脚状态。
+        if (partial.phase != DeliveryPhase.SCHEDULED) {
+            if (!activeSaved || saved == null || !terminalIdentityMatches(saved, partial)) return partial
+            return saved.copy(
+                shop = partial.shop.ifBlank { saved.shop },
+                dish = partial.dish.ifBlank { saved.dish },
+                riderInfo = partial.riderInfo.ifBlank { saved.riderInfo },
+                phase = partial.phase,
+                phaseText = partial.phaseText,
+                orderKey = saved.orderKey.ifBlank { "${saved.pkg}|${saved.etaAtMs}" },
+                orderNo = saved.orderNo.ifBlank { partial.orderNo }
+            )
+        }
         if (partial.etaAtMs > 0L) {
             // OCR 噪声过滤后本屏可能只剩送达时间：保留同单已确认的店名/菜品，不让灵动岛丢信息。
-            // 但预计送达时间变化=新订单/新页面，绝不继承上一单的店名菜品，否则旧单信息会一直挂在岛上。
-            if (!usable || saved == null || saved.pkg != pkg || saved.etaAtMs != partial.etaAtMs || !isVisible(saved, now)) return partial
-            return saved.copy(
+            // 修正送达时间不等于换单：同店/同菜才沿用餐品明细并保留稳定会话键；有冲突或没有身份证据则当新单。
+            if (!activeSaved || saved == null) return partial
+            // 复审P1-6：身份冲突优先于同一ETA；同一分钟不同店/菜是新单，不能继承旧键/份量/在途识别。
+            if (conflictingOrderIdentity(saved, partial)) return partial
+            if (saved.etaAtMs == partial.etaAtMs || sameOrderContinuity(saved, partial)) return saved.copy(
                 shop = partial.shop.ifBlank { saved.shop },
                 dish = partial.dish.ifBlank { saved.dish },
                 etaAtMs = partial.etaAtMs,
                 etaText = partial.etaText,
                 riderInfo = partial.riderInfo.ifBlank { saved.riderInfo },
                 capturedAtMs = now,
-                mealPortions = mergePortions(saved.mealPortions, partial.mealPortions)
+                mealPortions = mergePortions(saved.mealPortions, partial.mealPortions),
+                orderKey = saved.orderKey.ifBlank { "${saved.pkg}|${saved.etaAtMs}" },
+                orderNo = saved.orderNo.ifBlank { partial.orderNo }
             )
+            return partial
         }
-        if (!usable || saved == null || saved.pkg != pkg || saved.etaAtMs <= 0L || !isVisible(saved, now)) return partial
+        if (!activeSaved || saved == null || saved.etaAtMs <= 0L) return partial
         return saved.copy(
             shop = partial.shop.ifBlank { saved.shop },
             dish = partial.dish.ifBlank { saved.dish },
             riderInfo = partial.riderInfo.ifBlank { saved.riderInfo },
             capturedAtMs = now,
-            mealPortions = mergePortions(saved.mealPortions, partial.mealPortions)
+            mealPortions = mergePortions(saved.mealPortions, partial.mealPortions),
+            orderKey = saved.orderKey.ifBlank { "${saved.pkg}|${saved.etaAtMs}" },
+            orderNo = saved.orderNo.ifBlank { partial.orderNo }
         )
     }
 
@@ -834,7 +940,45 @@ object AutoBookDeliveryEta {
         return true
     }
 
+    /** 是否仍属于进行中且可续接的有限跟踪窗；到点后2小时内App的修正/终态可继续更新同一单。 */
+    fun isTracking(eta: DeliveryEta, now: Long = System.currentTimeMillis()): Boolean =
+        eta.phase == DeliveryPhase.SCHEDULED && eta.etaAtMs > 0L && now <= eta.etaAtMs + ORDER_TRACKING_KEEP_MS
+
     /** 胶囊是否仍在展示有效期：到点后再保留 10 分钟。 */
     fun isVisible(eta: DeliveryEta, now: Long = System.currentTimeMillis()): Boolean =
-        eta.etaAtMs > 0L && now <= eta.etaAtMs + AFTER_ETA_KEEP_MS
+        isTracking(eta, now) && now <= eta.etaAtMs + AFTER_ETA_KEEP_MS
+
+    /**
+     * 手动关闭/确认终态后的进程内同单墓碑：Store清缓存后，用关闭时的稳定键、店菜、ETA指纹继续抑制同单旧帧。
+     * 不同包或店/菜明确冲突的新单立即解除；TTL只是防止同名复购被无限抑制，有限时间后保守解除。只在内存，不写账。
+     */
+    class FollowGuard {
+        private data class Mark(val eta: DeliveryEta, val untilMs: Long)
+        private var mark: Mark? = null
+
+        @Synchronized fun suppress(eta: DeliveryEta, now: Long, holdMs: Long) {
+            mark = Mark(eta, now + holdMs)
+        }
+
+        @Synchronized fun shouldSuppress(partial: DeliveryEta, now: Long): Boolean {
+            val m = mark ?: return false
+            if (now > m.untilMs) { mark = null; return false }
+            val d = m.eta
+            if (d.pkg != partial.pkg) { mark = null; return false }
+            val ds = d.shop.trim(); val ps = partial.shop.trim()
+            val dd = d.dish.trim(); val pd = partial.dish.trim()
+            // 明确换店/换菜/换订单号才是新单；只有ETA/骑手的迟到旧帧或缺字段帧继续抑制，避免清缓存后同单重弹。
+            if ((ds.isNotEmpty() && ps.isNotEmpty() && ds != ps) || (dd.isNotEmpty() && pd.isNotEmpty() && dd != pd) ||
+                (d.orderNo.isNotBlank() && partial.orderNo.isNotBlank() && !d.orderNo.equals(partial.orderNo, true))) {
+                mark = null
+                return false
+            }
+            return true
+        }
+
+        /** 仅观察到同一App的新收银台/提交订单/确认支付旅程时解除，让同店同菜真实复购正常显示；别App支付不清本包墓碑。 */
+        @Synchronized fun onFreshJourney(pkg: String) { if (mark?.eta?.pkg == pkg) mark = null }
+
+        @Synchronized fun clear() { mark = null }
+    }
 }

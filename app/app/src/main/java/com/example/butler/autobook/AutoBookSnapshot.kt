@@ -33,7 +33,14 @@ object AutoBookSnapshot {
          * 用于东方财富「我的资产」明细：当日盈亏/市值并列，右侧市值与表头顶部 y 很近，但绝不属于收益列；
          * 盈亏列下证券汇总为第一行，股票/场内基金是更下方明细，也不属于另一个收益值或歧义候选。
          */
-        val nearestBelowOnlyAnchors: List<String> = emptyList()
+        val nearestBelowOnlyAnchors: List<String> = emptyList(),
+        /**
+         * 收益必须来自带「总资产」的账户总览：支付宝收益总览/下钻页也有昨日收益、东方财富两融持仓表也有当日盈亏，
+         * 但它们不是本账户总收益，缺总资产上下文或命中明细页特征时只允许余额校准，绝不生成收益流水。
+         */
+        val profitRequiresBalanceAnchor: Boolean = true,
+        /** 明确不属于账户总览的明细/交易页特征（如两融持仓表的重复列头、委托/担保品控件）。 */
+        val profitPageExcludes: List<String> = emptyList()
     )
 
     val RULES: List<SnapshotRule> = listOf(
@@ -79,7 +86,8 @@ object AutoBookSnapshot {
             listOf("当日盈亏"),
             1,
             listOf("当日盈亏", "持仓盈亏", "证券市值", "可用", "可取", "理财资产", "理财昨日收益", "仓位"),
-            nearestBelowOnlyAnchors = listOf("当日盈亏")
+            nearestBelowOnlyAnchors = listOf("当日盈亏"),
+            profitPageExcludes = listOf("融资融券", "两融", "融资买入", "融券卖出", "担保品", "委托成交", "撤单", "股票/市值", "持仓/可用")
         ),
         SnapshotRule(
             "com.chinamworld.bocmbci", "中国银行", "中国银行储蓄卡",
@@ -192,7 +200,11 @@ object AutoBookSnapshot {
             }
 
             // 2) 收益记录（独立存证，不改余额，避免与总资产重复计算）
-            if (rule.profitAnchors.isNotEmpty()) {
+            // 页内任意「昨日收益/当日盈亏」不等于本账户收益：收益总览/下钻/两融持仓的局部数值不得冒充总览收益。
+            val profitPageText = clean.joinToString(" | ") { it.text }
+            val profitPageAllowed = (!rule.profitRequiresBalanceAnchor || balanceAnchor != null) &&
+                rule.profitPageExcludes.none { profitPageText.contains(it, true) }
+            if (rule.profitAnchors.isNotEmpty() && profitPageAllowed) {
                 val profitAnchor = findAnchor(clean, rule.profitAnchors, rule.anchorExcludes)
                 if (profitAnchor != null) {
                     val profit = extractValue(profitAnchor, rule.profitAnchors, clean, rule, allowSigned = true)

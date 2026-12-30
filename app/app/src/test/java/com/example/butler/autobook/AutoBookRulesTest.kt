@@ -1208,4 +1208,127 @@ class AutoBookRulesTest {
         assertFalse(AutoBookRules.isOcrPageDedupReason("目标账户不在自动记账范围"))
         assertTrue("仍缺字段时新帧本应可补读，只有该交易登记驻留后才抑制复读", AutoBookRules.needsOcrAfterTreeMiss(ocrMutatedTree, meituan, missingAmount.reason))
     }
+    @Test
+    fun jdOrderListPendingCashbackNeverBecomesIncomeAcrossNoisyOcr() {
+        val withCash = accounts + AccountRef("现金", 300.0, "现金")
+        val variants = listOf(
+            listOf("全部 购物 秒送外卖", "待付款", "待收货", "待使用", "外卖示例酸菜鱼（示例店）", "*16.28", "示例豆腐煲+米饭1人份",
+                "【返现金】您有一笔返现已到账,侍领取", "查看发票", "退款/售后", "再次购买", "外卖示例炒米粉（示例店）", "¥16.11", "示例麻辣炒米粉1人份", "共1件"),
+            listOf("全部 购物 秒送外实", "服务维修", "智能筛选", "待付款 待收货", "待使用", "外卖示例酸菜鱼（示例店）", "*16.28",
+                "【返现金】您有一笔返现已到账,待领取", "退款/售后", "再次购买", "外卖示例炒米粉（示例店）", "¥16.11", "示例麻辣炒米粉1人份"),
+            listOf("全部 购物 秒送外卖", "待收货", "待使便用", "【返黄金】您有一笔返现已到账,侍领取", "外卖示例炒米粉（示例店）", "¥16.11", "示例炒米粉1人份", "超级月卡")
+        )
+        for ((i, lines) in variants.withIndex()) {
+            val r = AutoBookRules.analyze(lines, "com.jingdong.app.mall", withCash)
+            assertFalse("订单列表待领取权益的OCR变体${i}不得入账，实际=${r.txn?.kind}:${r.txn?.amount}", r.ok)
+            assertFalse("不得以任何现金到账/收入方向记账: 变体$i kind=${r.txn?.kind}", r.txn?.kind == TxKind.INCOME)
+        }
+        // 对照：真实京东支付结果页即使同时带大量抽奖/红包促销，仍必须保留正常消费记账（不能靠整页负向误杀）。
+        val paid = listOf("返回", "支付成功", "回首页", "白条付款¥19.50", "查看订单", "12元宝藏金券", "下单抽抽乐", "活动规则",
+            "限时红包已到账", "满15减10", "满4.01减4元", "抽奖中", "倒计时", "谢谢参与", "满15减10")
+        val good = AutoBookRules.analyze(paid, "com.jingdong.app.mall", accounts)
+        assertTrue("真实支付结果页不得被权益词误拒: ${good.reason}", good.ok)
+        assertEquals(TxKind.EXPENSE, good.txn!!.kind)
+        assertEquals(19.50, good.txn!!.amount, 0.001)
+        assertEquals("京东白条", good.txn!!.fromAccount)
+    }
+
+    @Test
+    fun alipayFundReturnsOverviewWithoutTotalAssetNeverBecomesProfit() {
+        // 合成脱敏的收益总览下钻形态：页面只有昨日收益/上周/本年等卡片，没有总资产概览；旧锚点把下方的长周期收益配给昨日收益。
+        val lines = listOf(
+            c("全部", 40, 100), c("本年", 120, 100), c("-56.78", 250, 100),
+            c("昨日收益(元)", 40, 300), c("-1,234.56", 40, 400), c("本年收益(元)", 220, 400),
+            c("收益总览", 40, 520), c("跟市场对比", 240, 520), c("上周", 40, 640),
+            c("你的收益报告待查收", 40, 760), c("收益率", 40, 880), c("-13.36%", 160, 880), c("近一年", 40, 1000)
+        ).map { CaptureLine(it.first, it.second, it.third) }
+        val out = AutoBookSnapshot.analyzeCapture(lines, "com.eg.android.AlipayGphone", snapshotAccounts, 1000L).mapNotNull { it.txn }
+        assertTrue("无总资产总览上下文，收益总览/下钻卡片不得生成收益快照: " + out.joinToString { it.kind.name + ":" + it.amount }, out.isEmpty())
+    }
+
+    @Test
+    fun eastmoneyMarginPositionColumnsNeverMasqueradeAsAccountDailyProfit() {
+        // 合成脱敏的两融持仓表：很多同名列头/交易控件与单列金额；不是「我的资产」总览，任一局部列不得记成东方财富总收益。
+        val lines = listOf(
+            c("资金持仓", 40, 100), c("撤单", 160, 100), c("担保品", 280, 100), c("融券卖出", 400, 100), c("融资买入", 540, 100),
+            c("委托成交", 40, 220), c("融资融券学堂", 240, 220), c("股票/市值", 40, 480), c("现价/成本", 220, 480),
+            c("持仓/可用", 400, 480), c("持仓盈亏", 580, 480), c("当日盈亏", 760, 480),
+            c("示例证券", 40, 600), c("+432.10", 760, 600), c("+120.00", 580, 600), c("银证转账", 40, 800)
+        ).map { CaptureLine(it.first, it.second, it.third) }
+        val out = AutoBookSnapshot.analyzeCapture(lines, "com.eastmoney.android.berlin", snapshotAccounts, 1000L).mapNotNull { it.txn }
+        assertTrue("两融明细页不得生成东方财富收益/资产校准: " + out.joinToString { it.kind.name + ":" + it.amount }, out.isEmpty())
+        // 对照：真正的我的资产总览仍有同列当日盈亏与资产校准。
+        val good = AutoBookSnapshot.analyzeCapture(eastmoneyAssetTable("+432.10", 481), "com.eastmoney.android.berlin", snapshotAccounts, 1000L).mapNotNull { it.txn }
+        assertEquals(432.10, good.single { it.kind == TxKind.PROFIT_SNAPSHOT }.amount, 0.001)
+        assertEquals(230000.0, good.single { it.kind == TxKind.BALANCE_SYNC }.amount, 0.001)
+    }
+    @Test
+    fun jdPaidResultReplayKeepsStableReceiptAcrossLotteryNoiseAndRequiresFreshCheckoutForNewPayment() {
+        val fresh = listOf("返回", "支付成功", "回首页", "白条付款¥19.50", "查看订单", "12元宝藏金券", "下单抽抽乐", "活动规则",
+            "1元包邮", "10元话费券", "满4.01减4元", "试用领取", "抽奖中", "满3.9减2.9", "倒计时", "3", "5京豆", "谢谢参与", "满15减10")
+        val revisited = listOf("返回", "支付成功", "回首页", "白条付款¥19.50", "查看订单", "12元宝藏金券", "下单抽抽乐", "活动规则",
+            "恭喜你，抽中3项奖励", "满15减10", "满4.01减4元", "满3.9减2.9", "示例餐补券", "立即领取", "不感兴趣")
+        val a = AutoBookRules.analyze(fresh, "com.jingdong.app.mall", accounts).txn
+        val b = AutoBookRules.analyze(revisited, "com.jingdong.app.mall", accounts).txn
+        assertNotNull(a); assertNotNull(b)
+        assertNotEquals("促销尾部变化会让整页证据键不同，原本无法靠去重键拦", a!!.dedupKey, b!!.dedupKey)
+        val ka = AutoBookRules.stablePaymentReceiptKey(a)
+        assertNotNull("完整支付成功+渠道付款行应得到稳定重访凭据", ka)
+        assertEquals("25分钟后回看同一结果页仍同凭据", ka, AutoBookRules.stablePaymentReceiptKey(b))
+        assertEquals("另一金额是不同支付", false, ka == AutoBookRules.stablePaymentReceiptKey(b.copy(amount = 20.50)))
+        assertEquals("另一扣款渠道是不同支付", false, ka == AutoBookRules.stablePaymentReceiptKey(b.copy(fromAccount = "微信零钱")))
+        assertNull("缺少完整结果标题/渠道付款行不得生成重访凭据",
+            AutoBookRules.stablePaymentReceiptKey(a.copy(evidence = "全部 | 购物 | 秒送外卖 | 待付款 | ¥16.11 | 待领取")))
+        assertTrue("新支付的真实收银台/确认页观察是重新开启会话的依据",
+            AutoBookRules.isFreshCheckoutObservation(listOf("收银台", "待支付", "应付金额 ¥19.50", "确认支付", "付款方式：京东白条")))
+        assertTrue(AutoBookRules.isFreshCheckoutObservation(listOf("提交订单", "选择支付方式")))
+        assertFalse("旧支付结果页不是新支付旅程", AutoBookRules.isFreshCheckoutObservation(fresh))
+        assertFalse("订单列表包含待付款/立即支付入口也不算新支付旅程",
+            AutoBookRules.isFreshCheckoutObservation(listOf("全部", "购物", "秒送外卖", "待付款", "立即支付", "待收货", "再次购买")))
+    }
+    @Test
+    fun pendingBenefitSplitAcrossOcrLinesStillNeverIncomeAndLegitimateCreditsKeepDirection() {
+        val withCash = accounts + AccountRef("现金", 300.0, "现金")
+        // 复审P2：OCR把「返现已到账」和「待领取」拆成相邻节点/行，仍必须剔除整段待领取营销。
+        val split = listOf("全部", "购物", "待收货", "待使用", "外卖示例炒米粉（示例店）", "¥16.11", "示例炒米粉1人份",
+            "【返现金】您有一笔返现已到账", "侍领取", "查看发票", "再次购买")
+        val pending = AutoBookRules.analyze(split, "com.jingdong.app.mall", withCash)
+        assertFalse("跨行待领取权益不得入账: ${pending.txn?.kind}/${pending.reason}", pending.ok)
+        assertNotEquals(TxKind.INCOME, pending.txn?.kind)
+        // 合法银行入账：补贴/奖励金到账不能因「已到账」+权益词被误拒，更不能方向反转。
+        for (extra in listOf("补贴已到账", "奖励金已到账", "工资已到账")) {
+            val r = AutoBookRules.analyze(listOf("【招商银行】您尾号1234账户于12月30日收入人民币200.00元，$extra，余额已更新"), AutoBookRules.SMS_PACKAGE, accounts)
+            assertTrue("真实入账不得拒记: $extra (${r.reason})", r.ok)
+            assertEquals("真实入账方向: $extra", TxKind.INCOME, r.txn!!.kind)
+            assertEquals(200.0, r.txn!!.amount, 0.001)
+        }
+        // 红包提现到账若可解析为已有账户间转账应为TRANSFER（或账户证据不足拒绝），不能落成EXPENSE。
+        val redPacketWithdraw = AutoBookRules.analyze(listOf("红包提现到账成功", "提现金额 ¥8.88", "到账账户：中国银行储蓄卡", "付款方式：支付宝余额"), "com.eg.android.AlipayGphone", accounts)
+        assertTrue("红包提现不得记成支出: ${redPacketWithdraw.txn?.kind}/${redPacketWithdraw.reason}", !redPacketWithdraw.ok || redPacketWithdraw.txn!!.kind == TxKind.TRANSFER)
+        // 只有「红包已到账」而无支付标题/银行入账凭证：证据不够应拒绝，不得静默落成支出或收入。
+        val ambiguous = AutoBookRules.analyze(listOf("微信零钱", "红包已到账", "¥8.88"), "com.jingdong.app.mall", accounts)
+        assertFalse("孤立红包到账不得记成支出: ${ambiguous.txn?.kind}/${ambiguous.reason}", ambiguous.ok)
+        // 真实支付结果页同屏/同行带红包促销：仍是消费，不因促销被拒或被当收入。
+        val paid = listOf("返回", "支付成功！红包已到账", "白条付款¥19.50", "查看订单", "下单抽抽乐", "抽奖中", "满15减10")
+        val good = AutoBookRules.analyze(paid, "com.jingdong.app.mall", accounts)
+        assertTrue("真实支付页不得被红包营销误拒: ${good.reason}", good.ok)
+        assertEquals(TxKind.EXPENSE, good.txn!!.kind)
+        assertEquals(19.50, good.txn!!.amount, 0.001)
+    }
+
+    @Test
+    fun receiptRemembersOnlyCommittedOrTrueDedupNeverTransientFailure() {
+        val key = "jd-ocr-result-v1|白条付款|19.50|京东白条|"
+        assertTrue(AutoBookRules.shouldRememberPaymentReceipt(true, "ok", null, null))
+        assertTrue(AutoBookRules.shouldRememberPaymentReceipt(false, "证据去重命中", null, key))
+        assertTrue(AutoBookRules.shouldRememberPaymentReceipt(false, "同来源同金额时间窗去重", "com.jingdong.app.mall", null))
+        for (failure in listOf("自动记账未启用", "上一笔落账尚未恢复完成", "落账暂存失败", "落账写入未完成，已保留恢复日志", "目标账户不在自动记账范围", "来源不在白名单", "付款账户无法唯一匹配")) {
+            assertFalse("失败后必须允许原页重试，不得登记已处理: $failure", AutoBookRules.shouldRememberPaymentReceipt(false, failure, "com.jingdong.app.mall", key))
+            assertFalse(AutoBookRules.shouldRememberPaymentReceipt(false, failure, null, key))
+        }
+        assertFalse("没有OCR/结果凭据的去重不登记", AutoBookRules.shouldRememberPaymentReceipt(false, "证据去重命中", null, null))
+    }
 }
+
+
+

@@ -69,6 +69,7 @@ class AutoBookEtaIsland(
 
     // 收起态完整落在状态栏安全区内、宽度避开应用顶栏左右按键（返回键 / 更多 / 客服）。
     companion object {
+        private const val TERMINAL_STAY_MS = 8_000L
         private const val MAX_ISLAND_WIDTH_DP = 188
         private const val COLLAPSED_HEIGHT_DP = 26
     }
@@ -298,12 +299,29 @@ class AutoBookEtaIsland(
     @SuppressLint("SetTextI18n")
     private fun render(eta: DeliveryEta) {
         val now = System.currentTimeMillis()
+        val terminal = eta.phase != DeliveryPhase.SCHEDULED
         val arrived = now >= eta.etaAtMs
         val mins = ((eta.etaAtMs - now) / 60_000L).coerceAtLeast(0L)
         val b = brand(eta.pkg)
-        val headline = if (arrived) "预计时间已到 · 记得取餐" else "${eta.etaText} · 还剩 ${mins} 分钟"
-        val subText = if (arrived) "预计时间已到，请留意取餐" else eta.riderInfo.ifBlank { "骑手正在送货" }
-        val pillText = if (arrived) "已到 · 取餐" else shortEta(eta)
+        // 只有 App 页面明确给出终态才展示已完成/已送达/已取消；时钟到点仍只是「预计时间已到」，不冒充送达。
+        val headline = when (eta.phase) {
+            DeliveryPhase.DELIVERED -> eta.phaseText.ifBlank { "已送达" }
+            DeliveryPhase.COMPLETED -> eta.phaseText.ifBlank { "订单已完成" }
+            DeliveryPhase.CANCELED -> eta.phaseText.ifBlank { "订单已取消" }
+            DeliveryPhase.SCHEDULED -> if (arrived) "预计时间已到 · 记得取餐" else "${eta.etaText} · 还剩 ${mins} 分钟"
+        }
+        val subText = when (eta.phase) {
+            DeliveryPhase.DELIVERED -> "配送状态已更新，请留意取餐"
+            DeliveryPhase.COMPLETED -> "配送已完成，及时取餐"
+            DeliveryPhase.CANCELED -> "配送已结束"
+            DeliveryPhase.SCHEDULED -> if (arrived) "预计时间已到，请留意取餐" else eta.riderInfo.ifBlank { "骑手正在送货" }
+        }
+        val pillText = when (eta.phase) {
+            DeliveryPhase.DELIVERED -> "已送达"
+            DeliveryPhase.COMPLETED -> "已完成"
+            DeliveryPhase.CANCELED -> "已取消"
+            DeliveryPhase.SCHEDULED -> if (arrived) "已到 · 取餐" else shortEta(eta)
+        }
         // 上下文只能取自实际渲染值：详情行/标签/状态可能被OCR读成形近字，由过滤器对这几行做有界近似匹配，不猜外部页面。
         val own = ArrayList<String>(8)
         own += listOf(headline, subText, pillText, mealUi.buttonLabel, mealUi.status)
@@ -321,7 +339,7 @@ class AutoBookEtaIsland(
         avatar?.background = bigIcon ?: roundBg(b.bg, 22)
         avatar?.text = if (bigIcon == null) b.short else ""
         avatar?.setTextColor(Color.parseColor(b.fg))
-        val progress = if (arrived) 1f else {
+        val progress = if (terminal || arrived) 1f else {
             val span = (eta.etaAtMs - eta.capturedAtMs).coerceAtLeast(60_000L)
             val used = (now - eta.capturedAtMs).coerceIn(0L, span)
             (used.toFloat() / span.toFloat()).coerceIn(0.06f, 0.96f)
@@ -340,10 +358,12 @@ class AutoBookEtaIsland(
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    fun show(eta: DeliveryEta) {
+    fun show(eta: DeliveryEta, stillWanted: () -> Boolean = { true }) {
         main.post {
+            // worker异步offer到达主线程时可能用户已手关/终态墓碑已生效；必须在真正attach/render前再次核验，不靠入口一次检查。
+            if (!stillWanted()) return@post
             current = eta
-            val nextUi = mealUi.forOrder(eta.pkg, eta.etaAtMs)
+            val nextUi = mealUi.forOrder(eta.pkg, eta.etaAtMs, eta.orderKey)
             if (nextUi.orderKey != mealUi.orderKey) {
                 cancelButtonReset()
                 mealUi = nextUi
@@ -597,15 +617,26 @@ class AutoBookEtaIsland(
             override fun run() {
                 val eta = current ?: return
                 val now = System.currentTimeMillis()
-                if (!AutoBookDeliveryEta.isVisible(eta, now) || !AutoBookStore.etaIslandEnabled(service)) {
+                if (!AutoBookStore.etaIslandEnabled(service)) {
                     AutoBookStore.clearEta(service)
+                    hide()
+                    return
+                }
+                if (eta.phase != DeliveryPhase.SCHEDULED) {
+                    // 页面终态已确认：show已排定8秒短暂停留，此次到期直接清缓存收起。
+                    AutoBookStore.clearEta(service)
+                    hide()
+                    return
+                }
+                if (!AutoBookDeliveryEta.isVisible(eta, now)) {
+                    // 只收起旧倒计时，不擦仍可续接的同单身份；App之后在前台修正ETA/明确终态时由Service继续更新。
                     hide()
                     return
                 }
                 render(eta)
                 main.postDelayed(this, 20_000L)
             }
-        }.also { main.postDelayed(it, 20_000L) }
+        }.also { main.postDelayed(it, if (current?.phase == DeliveryPhase.SCHEDULED) 20_000L else TERMINAL_STAY_MS) }
     }
 
     fun hide() = main.post { detach(); current = null }

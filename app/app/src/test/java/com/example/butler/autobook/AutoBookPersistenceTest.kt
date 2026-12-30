@@ -223,5 +223,27 @@ class AutoBookPersistenceTest {
         assertFalse(AutoBookStore.mealTestMode(ctx))
         assertEquals(before, AutoBookStore.loadTxns(ctx))
     }
+    @Test fun etaPersistsPhaseTextAndStableOrderKeyAndReadsLegacySevenFieldsSafely() {
+        val now = 1_800_000_000_000L
+        val eta = DeliveryEta("com.sankuai.meituan.takeoutnew", "示例面馆", "示例番茄牛肉面", "预计12:30送达", now,
+            "骑手正在送货", now - 60_000L, phase = DeliveryPhase.COMPLETED, phaseText = "订单已完成", orderKey = "stable-local-order", orderNo = "ORDER-LOCAL-A1024")
+        AutoBookStore.saveEta(ctx, eta)
+        assertEquals("完整阶段/文案/会话键仅本机持久", eta, AutoBookStore.loadEta(ctx))
+        AutoBookStore.clearEta(ctx)
+        assertNull(AutoBookStore.loadEta(ctx))
+        // 升级前版本只存七字段：仍须可读回预计时间/店菜，不能因新字段缺失丢旧有效ETA或误读终态。
+        val legacy = listOf("com.sankuai.meituan.takeoutnew", "DemoShop", "DemoDish", "eta-1830", now.toString(), "rider", (now - 60_000L).toString()).joinToString("\u0002")
+        ctx.getSharedPreferences("butler_autobook_v1", Context.MODE_PRIVATE).edit().putString("delivery_eta", legacy).commit()
+        val old = AutoBookStore.loadEta(ctx)!!
+        assertEquals("DemoShop", old.shop); assertEquals("DemoDish", old.dish); assertEquals(now, old.etaAtMs)
+        assertEquals(DeliveryPhase.SCHEDULED, old.phase); assertEquals("", old.phaseText); assertEquals("", old.orderKey); assertEquals("", old.orderNo)
+        // 已发v269十字段缓存（新状态但还没有orderNo）：必须保留稳定键与店菜，orderNo缺省空，不损坏旧有效跟踪。
+        val legacy10 = listOf("com.sankuai.meituan.takeoutnew", "DemoShop", "DemoDish", "eta-1830", now.toString(), "rider", (now - 60_000L).toString(), "SCHEDULED", "eta-1830", "stable-ten-field").joinToString("\u0002")
+        ctx.getSharedPreferences("butler_autobook_v1", Context.MODE_PRIVATE).edit().putString("delivery_eta", legacy10).commit()
+        val old10 = AutoBookStore.loadEta(ctx)!!
+        assertEquals("stable-ten-field", old10.orderKey); assertEquals("DemoDish", old10.dish); assertEquals("", old10.orderNo)
+        assertNull("旧缓存损坏不能凭空生成ETA", ctx.getSharedPreferences("butler_autobook_v1", Context.MODE_PRIVATE).edit().putString("delivery_eta", "bad").commit().let { AutoBookStore.loadEta(ctx) })
+    }
 }
+
 

@@ -224,4 +224,91 @@ class AutoBookEtaIslandTest {
             assertEquals("右侧按钮绝不触发展开", View.GONE, card.visibility)
         } finally { island.hide(); idle() }
     }
+    @Test fun appConfirmedTerminalReplacesCountdownShowsHonestCompletionAndAutoHidesAfterEightSeconds() {
+        val svc = service()
+        val island = AutoBookEtaIsland(svc)
+        fun rawField(name: String): Any? = AutoBookEtaIsland::class.java.getDeclaredField(name).apply { isAccessible = true }.get(island)
+        try {
+            val at = System.currentTimeMillis() + 600_000L
+            island.show(eta(at).copy(phase = DeliveryPhase.COMPLETED, phaseText = "订单已完成", orderKey = "completed-order"))
+            idle()
+            assertEquals("订单已完成", field<TextView>(island, "cardTitle").text.toString())
+            assertEquals("配送已完成，及时取餐", field<TextView>(island, "cardSub").text.toString())
+            assertEquals("已完成", field<TextView>(island, "pillA").text.toString())
+            assertEquals("识别明细", field<TextView>(island, "scanButton").text.toString())
+            assertEquals("终态不自动展开不可信自动店菜", View.GONE, field<LinearLayout>(island, "card").visibility)
+            assertFalse(field<TextView>(island, "cardTitle").text.contains("预计时间已到"))
+            // 短暂可见窗口内不能提前收起；到8秒由真实计时器自动清缓存并隐藏。
+            shadowOf(Looper.getMainLooper()).idleFor(7_000, TimeUnit.MILLISECONDS)
+            assertNotNull("终态提示应短暂停留而非闪现", rawField("root"))
+            shadowOf(Looper.getMainLooper()).idleFor(1_500, TimeUnit.MILLISECONDS)
+            assertNull("8秒后自动收起", rawField("root")); assertNull(rawField("current"))
+            island.show(eta(at).copy(phase = DeliveryPhase.DELIVERED, phaseText = "已送达", orderKey = "delivered-order"))
+            idle()
+            assertEquals("已送达", field<TextView>(island, "cardTitle").text.toString())
+            assertEquals("已送达", field<TextView>(island, "pillA").text.toString())
+            assertEquals("配送状态已更新，请留意取餐", field<TextView>(island, "cardSub").text.toString())
+            island.show(eta(at).copy(phase = DeliveryPhase.CANCELED, phaseText = "订单已取消", orderKey = "canceled-order"))
+            idle()
+            assertEquals("订单已取消", field<TextView>(island, "cardTitle").text.toString())
+            assertEquals("已取消", field<TextView>(island, "pillA").text.toString())
+            assertEquals("配送已结束", field<TextView>(island, "cardSub").text.toString())
+            // 到点但没有App终态：仍保留原来取餐提醒，不伪装已送达。
+            island.show(eta(System.currentTimeMillis() - 1_000L).copy(orderKey = "scheduled-order"))
+            idle()
+            assertEquals("预计时间已到 · 记得取餐", field<TextView>(island, "cardTitle").text.toString())
+            assertEquals("已到 · 取餐", field<TextView>(island, "pillA").text.toString())
+        } finally { island.hide(); idle() }
+    }
+    @Test fun oldEtaDisplayExpiryOnlyHidesIslandAndKeepsSameOrderTrackingForRevisedTime() {
+        val svc = service()
+        AutoBookStore.clearEta(svc)
+        val island = AutoBookEtaIsland(svc)
+        val now = System.currentTimeMillis()
+        // 构造刚被旧倒计时tick发现已超过10分钟展示窗的缓存（真实墙钟不随Robolectric idleFor推进，故直接给过期ETA观察同一路径）。
+        val saved = eta(now - AutoBookDeliveryEta.AFTER_ETA_KEEP_MS - 60_000L).copy(orderKey = "stable-follow-1", shop = "示例面馆（测试店）", dish = "示例番茄牛肉面")
+        try {
+            AutoBookStore.saveEta(svc, saved)
+            island.show(saved)
+            idle()
+            assertEquals("预计时间已到 · 记得取餐", field<TextView>(island, "cardTitle").text.toString())
+            shadowOf(Looper.getMainLooper()).idleFor(20_100, TimeUnit.MILLISECONDS)
+            val rawField = { name: String -> AutoBookEtaIsland::class.java.getDeclaredField(name).apply { isAccessible = true }.get(island) }
+            assertNull("到点+保留期后旧倒计时收起", rawField("root"))
+            assertNotNull("只收起UI，不擦同单跟踪身份", AutoBookStore.loadEta(svc))
+            assertEquals("stable-follow-1", AutoBookStore.loadEta(svc)!!.orderKey)
+            // 模拟Service在前台收到App明确延后的新ETA：从仍保留的saved重构，不能丢键/店菜或重新弹旧倒计时。
+            val revisedPartial = DeliveryEta(pkg, saved.shop, saved.dish, "预计19:30送达", System.currentTimeMillis() + 600_000L, "骑手正在送货", System.currentTimeMillis() + 1L)
+            val revised = AutoBookDeliveryEta.mergePartial(AutoBookStore.loadEta(svc), pkg, revisedPartial, System.currentTimeMillis() + 1L)
+            assertEquals("stable-follow-1", revised.orderKey)
+            island.show(revised)
+            idle()
+            val title = field<TextView>(island, "cardTitle").text.toString()
+            assertTrue("延后应重新显示修正后的新ETA倒计时: $title", title.contains("还剩") && title.contains("19:30送达"))
+            assertFalse(title.contains("预计时间已到"))
+            assertEquals("stable-follow-1", AutoBookStore.loadEta(svc)!!.orderKey)
+        } finally {
+            island.hide(); idle(); AutoBookStore.clearEta(svc)
+        }
+    }
+    @Test fun staleWorkerOfferAlreadyQueuedIsRejectedOnMainThreadAfterManualDismissGenerationChanges() {
+        val island = AutoBookEtaIsland(service())
+        fun rawField(name: String): Any? = AutoBookEtaIsland::class.java.getDeclaredField(name).apply { isAccessible = true }.get(island)
+        try {
+            val at = System.currentTimeMillis() + 600_000L
+            var generation = 1L
+            // worker入队show时还是当前代次；主线程尚未执行该offer，用户横滑关闭使generation递增。
+            island.show(eta(at), { generation == 1L })
+            generation = 2L
+            idle()
+            assertNull("复审P1-7：已排队但关闭后才到的旧show不得重新attach当前岛", rawField("root"))
+            assertNull(rawField("current"))
+            // 新代次的真实新单offer仍可显示，不把整个岛永久禁用。
+            island.show(eta(at + 60_000L).copy(orderKey = "new-after-dismiss"), { generation == 2L })
+            idle()
+            assertNotNull(rawField("root")); assertNotNull(rawField("current"))
+        } finally { island.hide(); idle() }
+    }
 }
+
+

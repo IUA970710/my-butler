@@ -85,8 +85,11 @@ class AutoBookService : AccessibilityService() {
     private var mealTestOverlayPkg: String? = null
     @Volatile private var mealTestBusy = false
     @Volatile private var mealTestGeneration = 0L
-    // 双击主动关闭后，抑制同一订单页读屏把胶囊重新弹出来；新订单自动解除。
-    @Volatile private var dismissedEtaKey: String? = null
+    // 双击主动关闭/终态后，同单墓碑含稳定键+店菜+ETA指纹，跨Store清缓存仍抑制旧帧；明确换店换菜的新单解除。
+    private val dismissedFollow = AutoBookDeliveryEta.FollowGuard()
+    // 手关时递增；已在worker里完成解析、稍后才post到主线程的旧show必须凭代次被拒绝，不能穿过关闭后的岛重新attach。
+    @Volatile private var etaFollowGeneration = 0L
+    private val etaOfferLock = Any()
     @Volatile private var pendingKey: String = ""
     @Volatile private var pendingTs: Long = 0L
     // 微信支付结果页缺扣款账户时，短时在内存里等会话列表的银行服务号提醒补证据；绝不落盘、绝不猜账户。
@@ -102,6 +105,37 @@ class AutoBookService : AccessibilityService() {
     @Volatile private var fastPaySpentPkg = ""
     // 仅本次进程内：记录OCR页已处理的具体交易身份（不是整包），仅同交易复读才抑制；新单/完整树结果始终放行。
     @Volatile private var ocrPageHold: AutoBookRules.OcrPageHold? = null
+    // 仅本次进程内：京东完整支付结果页的稳定会话凭据。窗口切走/回旧页不丢；只有观察到新的收银台/确认支付阶段才清。
+    private val ocrReceiptHolds = HashMap<String, Long>()
+
+    private fun forgetOcrReceiptsOnFreshCheckout(pkg: String, lines: List<String>) {
+        if (!AutoBookRules.isFreshCheckoutObservation(lines)) return
+        // 明确新收银台/提交订单/确认支付旅程：只解除同包的旧外卖墓碑/结果页凭据；别App支付不能清本包，防跨业务旧帧重弹或重记。
+        dismissedFollow.onFreshJourney(pkg)
+        synchronized(ocrReceiptHolds) {
+            val prefix = "$pkg|"
+            val had = ocrReceiptHolds.keys.any { it.startsWith(prefix) }
+            if (had) {
+                ocrReceiptHolds.keys.removeAll { it.startsWith(prefix) }
+                trace("新支付旅程", "$pkg 清本包上一笔结果页重访凭据")
+            }
+        }
+    }
+
+    private fun isReplayingOcrReceipt(txn: AutoTxn, now: Long): Boolean {
+        val key = AutoBookRules.stablePaymentReceiptKey(txn) ?: return false
+        synchronized(ocrReceiptHolds) {
+            val at = ocrReceiptHolds[key] ?: return false
+            return now - at in 0..AutoBookRules.OCR_RECEIPT_REPLAY_MS
+        }
+    }
+
+    /** 树/OCR共用的完整结果页重访闸：命中只诊断不提交，返回true调用方必须结束本帧。 */
+    private fun blockReceiptReplay(txn: AutoTxn): Boolean {
+        if (!isReplayingOcrReceipt(txn, System.currentTimeMillis())) return false
+        trace("同一支付结果页重访", "${txn.packageName} 凭据仍有效，不重复提交")
+        return true
+    }
 
     private fun hint(msg: String) {
         if (!AutoBookStore.toastEnabled(this)) return
@@ -173,6 +207,8 @@ class AutoBookService : AccessibilityService() {
             return isPaymentContext(lines)
         }
         private const val WECHAT_PENDING_MS = 180_000L
+        private const val DISMISS_FOLLOW_HOLD_MS = 5 * 60_000L
+        private const val TERMINAL_FOLLOW_HOLD_MS = 60_000L
         private const val IPC_TIMEOUT_MS = 1_500L
         private const val STALE_CAPTURE_MS = 10_000L
         const val COMPONENT = "com.example.butler/.autobook.AutoBookService"
@@ -189,7 +225,7 @@ class AutoBookService : AccessibilityService() {
         /** 设置页测试开关即时生效；真正显示仍由服务核对当前前台是否为支持的外卖订单页。 */
         fun refreshMealTestOverlay() { activeScreenshotService?.syncMealTestOverlay() }
         /** 订单/预计时间确定同一单；自动读屏的店名噪声不再影响滑动关闭的抑制键与正式识别展示键。 */
-        private fun etaKey(eta: DeliveryEta): String = "${eta.pkg}|${eta.etaAtMs}"
+        private fun etaKey(eta: DeliveryEta): String = eta.orderKey.ifBlank { "${eta.pkg}|${eta.etaAtMs}" }
 
         fun isEnabled(ctx: android.content.Context): Boolean {
             // 覆盖安装/ROM 强停可能只清空全局开关或只摘除组件列表，两者必须同时校验。
@@ -217,18 +253,24 @@ class AutoBookService : AccessibilityService() {
             this,
             onRecognize = { requestIslandMealRecognition() },
             onDismiss = { dismissed ->
-                invalidateIslandMealRecognition()
-                dismissedEtaKey = etaKey(dismissed)
-                AutoBookStore.clearEta(this)
+                synchronized(etaOfferLock) {
+                    etaFollowGeneration++
+                    invalidateIslandMealRecognition()
+                    dismissedFollow.suppress(dismissed, System.currentTimeMillis(), DISMISS_FOLLOW_HOLD_MS)
+                    AutoBookStore.clearEta(this)
+                }
             }
         )
         // 服务重启/开机后恢复仍在有效期内的送达胶囊，不依赖美团前台。
         val savedEta = AutoBookStore.loadEta(this)
-        if (AutoBookStore.etaIslandEnabled(this) && !AutoBookStore.mealTestMode(this) && savedEta != null &&
-            AutoBookDeliveryEta.isVisible(savedEta) && !AutoBookDeliveryEta.isPollutedEta(savedEta)) {
-            etaIsland?.show(savedEta)
-        } else if (savedEta != null) {
-            AutoBookStore.clearEta(this)
+        if (savedEta != null) {
+            val usable = !AutoBookDeliveryEta.isPollutedEta(savedEta) && AutoBookDeliveryEta.isTracking(savedEta)
+            if (!usable || !AutoBookStore.etaIslandEnabled(this) || AutoBookStore.mealTestMode(this)) {
+                AutoBookStore.clearEta(this)
+            } else if (AutoBookDeliveryEta.isVisible(savedEta)) {
+                etaIsland?.show(savedEta)
+            }
+            // 复审P2-1：到点+10分钟已不可见但仍在2小时同单跟踪窗的记录保留不展示，等服务重连后前台的ETA修正/终态。
         }
         trace("服务已连接", "overlay=${AutoBookStore.overlayEnabled(this)}")
         startForegroundProbe()
@@ -237,7 +279,9 @@ class AutoBookService : AccessibilityService() {
     override fun onDestroy() {
         activeScreenshotService = null
         foregroundPackage = null
+        synchronized(etaOfferLock) { etaFollowGeneration++ }
         ocrPageHold = null
+        synchronized(ocrReceiptHolds) { ocrReceiptHolds.clear() }
         pollActive = false
         invalidateIslandMealRecognition()
         captureHandler.removeCallbacksAndMessages(null)
@@ -612,6 +656,7 @@ class AutoBookService : AccessibilityService() {
                 return@execute
             }
             val lines = treeTexts
+            forgetOcrReceiptsOnFreshCheckout(probe.pkg, lines)
             // 只有同包且树仍呈支付结果表面才保驻留；此处绝不提前return，完整树解析出的新结果必须正常放行。
             ocrPageHold = AutoBookRules.retainedOcrHold(ocrPageHold, probe.pkg, lines)
             // 仅真实支付上下文首次进入时开启固定 20s 加速；普通聊天/商品/点餐不 arm，
@@ -663,7 +708,8 @@ class AutoBookService : AccessibilityService() {
             try {
                 val result = AutoBookRules.analyze(lines, probe.pkg, refs, cfg.minConfidence)
                 if (result.ok && result.txn != null) {
-                    // 完整树结果优先于OCR驻留：新单正常落账，同包旧OCR锁不得吞掉它。
+                    // 完整树结果优先于OCR驻留，但必须与OCR共用完整京东结果页重访闸：先树已记账后回旧页，窗口变化不能再次提交。
+                    if (blockReceiptReplay(result.txn)) return@execute
                     ocrPageHold = null
                     handleResolved(result.txn)
                     return@execute
@@ -735,6 +781,7 @@ class AutoBookService : AccessibilityService() {
                 trace("OCR前台已切换丢弃", pkg)
                 return@request
             }
+            forgetOcrReceiptsOnFreshCheckout(pkg, pageLines)
             worker.execute {
                 if (foregroundPkg() != pkg) {
                     trace("OCR前台已切换丢弃", pkg)
@@ -781,6 +828,8 @@ class AutoBookService : AccessibilityService() {
                 AutoBookRules.OcrHoldVerdict.NEW_TRANSACTION -> ocrPageHold = null
                 AutoBookRules.OcrHoldVerdict.NONE -> Unit
             }
+            // 同一京东完整结果页切走/回看：促销尾部变化不等于新支付。只在本进程已观察到新收银台/确认支付页后才放行同额同渠道新支付。
+            if (blockReceiptReplay(txn)) return true
             // 正式OCR支付一律登记驻留（含树为空的纯自绘/小程序页）：只按具体交易去重，不依赖树文本存在。
             handleResolved(txn, pkg)
             trace("OCR支付已解析", pkg)
@@ -939,6 +988,10 @@ class AutoBookService : AccessibilityService() {
     /** 正式灵动岛右侧点击唯一入口：只对当前外卖页发起一次手动采集，不经过自动支付/测试回调。 */
     private fun requestIslandMealRecognition() {
         if (islandMealBusy) return
+        if (AutoBookStore.loadEta(this)?.phase?.let { it != DeliveryPhase.SCHEDULED } == true) {
+            trace("手动明细不启动", "已明确送达/完成/取消的订单只做终态提示")
+            return
+        }
         val key = etaIsland?.beginRecognition() ?: return
         if (!isEnabled(this) || !AutoBookStore.isEnabled(this) || AutoBookStore.mealTestMode(this)) {
             etaIsland?.showRecognitionFailure(key, "未开启")
@@ -1066,15 +1119,59 @@ class AutoBookService : AccessibilityService() {
     private fun observeDeliveryEta(pkg: String, lines: List<String>) {
         if (!AutoBookDeliveryEta.supports(pkg)) return
         val now = System.currentTimeMillis()
+        val followGen = etaFollowGeneration
         // 订单详情页可能只露出中段（用户下滑后看菜品，首屏不再含预计送达）：先取本屏字段，再与有效胶囊合并。
         val partial = AutoBookDeliveryEta.parseOrder(lines, now, pkg) ?: run {
             trace("OCR未匹配订单", "$pkg ${lines.size}行")
             return
         }
-        val eta = AutoBookDeliveryEta.mergePartial(AutoBookStore.loadEta(this), pkg, partial, now)
+        val saved = AutoBookStore.loadEta(this)
+        val merged = AutoBookDeliveryEta.mergePartial(saved, pkg, partial, now)
         // 推荐流商户/「月售」元信息/复制店名作菜品都是脏数据：不写库、不展示、不回填流水。
-        if (AutoBookDeliveryEta.isPollutedEta(eta)) {
-            trace("订单信息噪声拒绝", "$pkg ${eta.shop} · ${eta.dish}".take(100))
+        if (AutoBookDeliveryEta.isPollutedEta(merged)) {
+            trace("订单信息噪声拒绝", "$pkg ${merged.shop} · ${merged.dish}".take(100))
+            return
+        }
+        // 手关/终态墓碑先于Store合并：清缓存后同单后续帧（含延后ETA或只剩ETA/骑手的旧帧）仍被抑制，直到明确新单或有限TTL。
+        if (dismissedFollow.shouldSuppress(partial, now)) {
+            trace("关闭或终态同单后续帧抑制", "$pkg ${partial.phase}")
+            return
+        }
+        val terminalMatched = partial.phase != DeliveryPhase.SCHEDULED && saved != null &&
+            saved.pkg == pkg && saved.phase == DeliveryPhase.SCHEDULED && !AutoBookDeliveryEta.isPollutedEta(saved) &&
+            AutoBookDeliveryEta.isTracking(saved, now) && AutoBookDeliveryEta.terminalIdentityMatches(saved, partial)
+        if (partial.phase != DeliveryPhase.SCHEDULED) {
+            // 历史完成单、同店别的订单或身份不足的浮层不能关掉当前在跟踪的单；只认前台明确终态+同单店菜证据。
+            if (!terminalMatched || saved == null) {
+                trace("非当前单终态忽略", "$pkg ${partial.phase} · ${partial.shop} · ${partial.dish}".take(100))
+                return
+            }
+            val ended = merged.copy(orderKey = saved.orderKey.ifBlank { "${saved.pkg}|${saved.etaAtMs}" })
+            if (!AutoBookStore.etaIslandEnabled(this) || AutoBookStore.mealTestMode(this)) return
+            synchronized(etaOfferLock) {
+                if (followGen != etaFollowGeneration) {
+                    trace("终态offer已过期", pkg)
+                    return
+                }
+                // 终态短暂保留+进程内墓碑：自动收起清缓存后，旧活动帧迟到也不能把同一单重新点亮为倒计时；新单才解除。
+                dismissedFollow.suppress(ended, now, TERMINAL_FOLLOW_HOLD_MS)
+                AutoBookStore.saveEta(this, ended)
+            }
+            cancelIslandMealRecognitionForPageChange()
+            etaIsland?.show(ended) { followGen == etaFollowGeneration }
+            trace("订单终态已同步", "$pkg ${ended.phase}")
+            return
+        }
+        if (saved != null && saved.phase != DeliveryPhase.SCHEDULED && saved.pkg == pkg &&
+            AutoBookDeliveryEta.sameOrderContinuity(saved, partial)) {
+            trace("终态后旧活动帧忽略", pkg)
+            return
+        }
+        // 真正新单由服务分配会话键；同单改ETA已在merge继承原键，不因时间修正重置菜品明细或取消识别。
+        val eta = if (merged.orderKey.isBlank()) merged.copy(orderKey = "${merged.pkg}|${merged.etaAtMs}") else merged
+        // 原ETA+10分钟只收起倒计时；若跟踪窗仍有效，保留店菜/稳定键在Store等前台App的修正ETA或明确终态，不把过期旧ETA重新亮相。
+        if (!AutoBookDeliveryEta.isVisible(eta, now)) {
+            trace("ETA已过展示窗仅保留同单跟踪", pkg)
             return
         }
         if (eta.shop.isNotBlank() || eta.dish.isNotBlank()) {
@@ -1100,18 +1197,30 @@ class AutoBookService : AccessibilityService() {
             return
         }
         val key = etaKey(eta)
-        if (dismissedEtaKey == key) return
-        dismissedEtaKey = null
         if (!AutoBookStore.etaIslandEnabled(this) || AutoBookStore.mealTestMode(this)) return
         val prev = AutoBookStore.loadEta(this)
-        val changed = prev == null || prev.etaAtMs != eta.etaAtMs || prev.shop != eta.shop ||
+        val changed = prev == null || prev.orderKey != eta.orderKey || prev.phase != eta.phase ||
+            prev.phaseText != eta.phaseText || prev.etaAtMs != eta.etaAtMs || prev.shop != eta.shop ||
             prev.dish != eta.dish || prev.riderInfo != eta.riderInfo || now - prev.capturedAtMs > 60_000L
         if (changed) {
-            // 自动进度只驱动配送卡；换到新订单键时作废上一单尚未返回的正式识别，防止迟到结果串单。
-            if (islandMealBusy && islandMealActiveKey != key) invalidateIslandMealRecognition()
-            AutoBookStore.saveEta(this, eta)
-            etaIsland?.show(eta)
-            trace("送达时间已识别", pkg)
+            var offered = false
+            synchronized(etaOfferLock) {
+                // worker末尾与主线程手关可能交错：同一把锁内核对代次/墓碑后再保存，随后post到主线程还须再次核验。
+                if (followGen != etaFollowGeneration || dismissedFollow.shouldSuppress(eta, now)) {
+                    trace("送达时间offer已过期", pkg)
+                    return
+                }
+                // 自动进度只驱动配送卡；换到新订单键时作废上一单尚未返回的正式识别，防止迟到结果串单。
+                if (islandMealBusy && islandMealActiveKey != key) invalidateIslandMealRecognition()
+                AutoBookStore.saveEta(this, eta)
+                offered = true
+            }
+            if (offered) {
+                etaIsland?.show(eta) {
+                    followGen == etaFollowGeneration && !dismissedFollow.shouldSuppress(eta, System.currentTimeMillis())
+                }
+                trace("送达时间已识别", pkg)
+            }
         }
     }
 
@@ -1126,6 +1235,14 @@ class AutoBookService : AccessibilityService() {
     /** 当前OCR页对应的具体交易已真实在账：记录语义身份供同页复读去重；不改Store默认证据签名。 */
     private fun markOcrPageCommitted(txn: AutoTxn, holdOcrPkg: String?) {
         if (holdOcrPkg != null) ocrPageHold = AutoBookRules.OcrPageHold(holdOcrPkg, AutoBookRules.ocrTxnIdentity(txn))
+        // 重访凭据针对完整结果页本身，不依赖这一帧走树还是OCR；混用入口的首笔也要登记，防止之后回访被当新单。
+        AutoBookRules.stablePaymentReceiptKey(txn)?.let { key ->
+            val now = System.currentTimeMillis()
+            synchronized(ocrReceiptHolds) {
+                ocrReceiptHolds.keys.removeAll { now - (ocrReceiptHolds[it] ?: 0L) > AutoBookRules.OCR_RECEIPT_REPLAY_MS }
+                ocrReceiptHolds[key] = now
+            }
+        }
     }
 
     /** 落账或先确认：默认自动无感落账 + 悬浮回执；测试开关打开时弹确认卡片。 */
@@ -1161,10 +1278,10 @@ class AutoBookService : AccessibilityService() {
                 hint("已校准 ${txn.appName}：¥${money(txn.amount)}")
             }
         } else {
-            // 历史流水已含同一笔时首次OCR的commit返回false；仍要登记当前页交易身份，否则超过去重窗同页会再记一次。
-            if (holdOcrPkg != null && AutoBookRules.isOcrPageDedupReason(res.reason)) {
+            // 只对真正命中去重的既有流水登记；配置未启用、账户未匹配、暂存/恢复失败不是已记账，必须让原页重试。
+            if (AutoBookRules.shouldRememberPaymentReceipt(false, res.reason, holdOcrPkg, AutoBookRules.stablePaymentReceiptKey(txn))) {
                 markOcrPageCommitted(txn, holdOcrPkg)
-                trace("同页已记账", "${txn.packageName} OCR命中已有流水，登记驻留")
+                trace("同页已记账", "${txn.packageName} 命中已有流水，登记驻留")
             }
             recordSkippedOnce(txn.packageName, res.reason, txn.evidence)
             // 命中目标页但只是重复扫描/收益未变，同样静默；只提示真正的配置异常。

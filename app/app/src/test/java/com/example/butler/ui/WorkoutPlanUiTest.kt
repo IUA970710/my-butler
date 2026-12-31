@@ -161,4 +161,32 @@ class WorkoutPlanUiTest {
         val saved=HealthStore.workoutLogs(ctx).single(); assertNull(saved.distanceKm); assertNull(saved.kcal); assertEquals(45.0,saved.durationMin!!,0.0); assertEquals("MANUAL",saved.source)
         composeRule.onNodeWithTag("workout_manual_summary_"+saved.id, useUnmergedTree=true).performScrollTo().assertTextContains("距离未填",substring=true).assertTextContains("热量未填（不当作0）",substring=true)
     }
+    @Test fun dailyRecoverySelfReportStaysUserEnteredPartialAndNeverChangesPlansOrSettings() {
+        val plan = WorkoutPlan("p-safe-recovery", "训练保留", WorkoutType.BODYWEIGHT, 3, 10, null, weekday.toString(), "", 100L)
+        assertEquals(HealthWriteResult.OK, HealthStore.saveWorkoutPlanChecked(ctx, plan))
+        val config = HealthReminderConfig(recoveryEnabled=true); assertEquals(HealthWriteResult.OK, HealthStore.saveHealthReminderConfig(ctx,config))
+        setScreen()
+        composeRule.onNodeWithTag("workout_recovery_summary",useUnmergedTree=true).performScrollTo().assertTextContains("没有自述",substring=true).assertTextContains("不会补0",substring=true)
+        composeRule.onNodeWithTag("workout_recovery_edit").performScrollTo().performClick()
+        composeRule.onAllNodesWithText("填写当日恢复自述").assertCountEquals(2)
+        // 两项都空不保存、不当作0疲劳/0天。
+        composeRule.onNodeWithTag("recovery_save").performScrollTo().performClick(); composeRule.waitForIdle()
+        composeRule.onNodeWithText("至少填写一项，两项都空不作记录").assertExists()
+        assertEquals(HealthStore.workoutLogs(ctx),emptyList<WorkoutLog>())
+        composeRule.onNodeWithTag("recovery_fatigue").performTextInput("11"); composeRule.onNodeWithTag("recovery_save").performScrollTo().performClick(); composeRule.waitForIdle()
+        composeRule.onNodeWithText("自我疲劳评分应为0到10的整数；没填请留空").assertExists(); composeRule.onNodeWithTag("recovery_fatigue").performTextClearance(); composeRule.onNodeWithTag("recovery_fatigue").performTextInput("6")
+        composeRule.onNodeWithTag("recovery_note").performScrollTo().performTextInput("  自己感觉有点累  ")
+        composeRule.onNodeWithTag("recovery_save").performScrollTo().performClick(); composeRule.waitForIdle()
+        val saved=HealthStore.recoveryCheckInFor(ctx,today)!!; assertNull("未填连续天数不补0",saved.consecutiveTrainingDays); assertEquals(6,saved.fatigueScore); assertEquals("自己感觉有点累",saved.note)
+        assertEquals(plan,HealthStore.workoutPlans(ctx).single()); assertEquals(config,HealthStore.healthReminderConfig(ctx)); assertTrue(HealthStore.workoutLogs(ctx).isEmpty()); assertTrue(HealthStore.reminderStates(ctx).isEmpty())
+        composeRule.onNodeWithTag("workout_recovery_summary",useUnmergedTree=true).performScrollTo().assertTextContains("连续训练天数未填",substring=true).assertTextContains("自我疲劳 6/10",substring=true)
+        composeRule.onNodeWithTag("workout_recovery_edit").performScrollTo().performClick()
+        composeRule.onNodeWithTag("recovery_days").performTextInput("4"); composeRule.onNodeWithTag("recovery_save").performScrollTo().performClick(); composeRule.waitForIdle()
+        assertEquals(4,HealthStore.recoveryCheckInFor(ctx,today)!!.consecutiveTrainingDays); assertEquals(1,HealthStore.recoveryCheckIns(ctx).size)
+        composeRule.onNodeWithTag("workout_recovery_edit").performScrollTo().performClick(); composeRule.onNodeWithTag("recovery_clear").performScrollTo().performClick()
+        composeRule.onNodeWithText("清除这一天的恢复自述？").assertIsDisplayed(); composeRule.onNodeWithTag("recovery_clear_cancel").performClick(); composeRule.waitForIdle()
+        assertEquals(4,HealthStore.recoveryCheckInFor(ctx,today)!!.consecutiveTrainingDays)
+        composeRule.onNodeWithTag("recovery_clear").performScrollTo().performClick(); composeRule.onNodeWithTag("recovery_clear_confirm").performClick(); composeRule.waitForIdle()
+        assertNull(HealthStore.recoveryCheckInFor(ctx,today)); assertEquals(plan,HealthStore.workoutPlans(ctx).single()); assertEquals(config,HealthStore.healthReminderConfig(ctx)); assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
+    }
 }

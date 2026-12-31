@@ -42,12 +42,14 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
     var energyPlan by remember { mutableStateOf<WorkoutPlan?>(null) }
     var showManualRide by remember { mutableStateOf(false) }
     var deletingRide by remember { mutableStateOf<WorkoutLog?>(null) }
+    var showRecoveryEditor by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
     val plans = remember(revision) { HealthStore.workoutPlans(ctx) }
     val logs = remember(revision) { HealthStore.workoutLogs(ctx) }
     val dayLogs = logs.filter { it.source in listOf("PLAN", "PLAN_ESTIMATED") && HealthStore.dayKey(it.ts) == selectedDay }
     val validIds = plans.filter { WorkoutPlanRules.normalize(it) != null }.map { it.id }.toSet()
     val manualRides = logs.filter { it.source == "MANUAL" && it.type == WorkoutType.CYCLING && HealthStore.dayKey(it.ts) == selectedDay }
+    val recoveryCheckIn = remember(revision, selectedDay) { HealthStore.recoveryCheckInFor(ctx, selectedDay) }
     val doneIds = dayLogs.mapNotNull { log -> plans.filter { WorkoutPlanRules.logId(it.id, selectedDay) == log.id }.map { it.id }.firstOrNull() }.toSet()
     val orphanLogs = dayLogs.filter { log -> plans.none { WorkoutPlanRules.logId(it.id, selectedDay) == log.id } }
 
@@ -123,6 +125,14 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(9.dp))
                 HealthOutlinedButton("＋ 新建训练计划", { actionError = null; editing = "new:" + UUID.randomUUID().toString() to null }, Modifier.fillMaxWidth().testTag("workout_new"))
                 Spacer(Modifier.height(7.dp))
+                Spacer(Modifier.height(8.dp))
+                Column(Modifier.fillMaxWidth().testTag("workout_recovery_card").background(cs.surfaceVariant.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(11.dp)) {
+                    Text("当日恢复自述（由你自己填写）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                    Text(RecoveryCheckInRules.EXPLANATION, fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+                    Text(recoveryCheckIn?.let { "已记录：" + (it.consecutiveTrainingDays?.let { d -> "连续训练 " + d + " 天" } ?: "连续训练天数未填") + " · " + (it.fatigueScore?.let { f -> "自我疲劳 " + f + "/10" } ?: "自我疲劳未填") + (if (it.note.isBlank()) "" else " · 备注：" + it.note) } ?: "这一天还没有自述。缺失不会补0，也不会单独据此发恢复提醒。", fontSize = 11.5.sp, lineHeight = 17.sp, color = if (recoveryCheckIn == null) cs.onSurfaceVariant else pal.accentText, modifier = Modifier.padding(top = 4.dp).testTag("workout_recovery_summary"))
+                    Spacer(Modifier.height(5.dp))
+                    HealthOutlinedButton(if (recoveryCheckIn == null) "填写当日恢复自述" else "调整或清除当日自述", { actionError = null; showRecoveryEditor = true }, Modifier.fillMaxWidth().testTag("workout_recovery_edit"))
+                }
                 Text("手动补录骑行（设备未接时的降级）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
                 Text("可手动填写你自己设备上看到的骑行记录，只标为手动上报，不冒充 iGPSPORT 自动读取或本应用公式估算。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 5.dp))
                 HealthOutlinedButton("＋ 手动补录骑行", { actionError = null; showManualRide = true }, Modifier.fillMaxWidth().testTag("workout_manual_new"))
@@ -167,6 +177,13 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
             if (result == HealthWriteResult.OK) { revision++; energyPlan = null; null } else "估算未保存，原打卡记录未改动：" + workoutWriteError(result)
         })
     }
+    if (showRecoveryEditor) RecoverySelfReportSheet(selectedDay, recoveryCheckIn, dark, onDismiss = { showRecoveryEditor = false }, onSave = { v ->
+        val result = HealthStore.saveRecoveryCheckInChecked(ctx, v)
+        if (result == HealthWriteResult.OK) { revision++; showRecoveryEditor = false; null } else "恢复自述未保存，原记录未改动：" + workoutWriteError(result)
+    }, onDelete = {
+        val result = HealthStore.removeRecoveryCheckInChecked(ctx, selectedDay)
+        if (result == HealthWriteResult.OK) { revision++; showRecoveryEditor = false; null } else "恢复自述未清除，原记录未改动：" + workoutWriteError(result)
+    })
     if (showManualRide) ManualCyclingSheet(selectedDay, dark, onDismiss = { showManualRide = false }, onSave = { ride ->
         val result = HealthStore.createManualCyclingLogChecked(ctx, ride)
         if (result == HealthWriteResult.OK) { revision++; showManualRide = false; null } else "手动骑行未保存，本机原记录未改动：" + workoutWriteError(result)
@@ -188,6 +205,50 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
 }
 
 private fun workoutRideClock(ts: Long): String = try { SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(ts)) } catch (_: Exception) { "--:--" }
+
+@Composable
+private fun RecoverySelfReportSheet(day: String, existing: RecoveryCheckIn?, dark: Boolean, onDismiss: () -> Unit, onSave: (RecoveryCheckIn) -> String?, onDelete: () -> String?) {
+    val cs = MaterialTheme.colorScheme
+    val pal = HealthNutritionTokens.palette(dark)
+    var days by remember { mutableStateOf(existing?.consecutiveTrainingDays?.toString().orEmpty()) }
+    var fatigue by remember { mutableStateOf(existing?.fatigueScore?.toString().orEmpty()) }
+    var note by remember { mutableStateOf(existing?.note.orEmpty()) }
+    var attempted by remember { mutableStateOf(false) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
+    val draft = RecoveryCheckIn(day, days.trim().ifBlank { null }?.toIntOrNull(), fatigue.trim().ifBlank { null }?.toIntOrNull(), note, System.currentTimeMillis())
+    val issues = if (attempted) RecoveryCheckInRules.validate(draft) else emptyMap()
+    if (confirmClear && existing != null) {
+        HealthBottomSheet(onDismiss = onDismiss) {
+            SheetHandle(pal); Text("清除这一天的恢复自述？", fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface); Spacer(Modifier.height(8.dp))
+            Text("只移除 " + day + " 你填写的连续训练天数、自我疲劳评分和备注，不删除训练记录、计划、提醒设置或其它日期。", fontSize = 12.5.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp)); EditorStatus(actionError, actionError != null, pal, cs); Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HealthOutlinedButton("保留自述", { confirmClear = false; actionError = null }, Modifier.weight(1f).testTag("recovery_clear_cancel"))
+                HealthDangerButton("确认清除", { val err = onDelete(); if (err != null) { actionError = err; confirmClear = false } }, Modifier.weight(1f).testTag("recovery_clear_confirm"))
+            }
+        }
+        return
+    }
+    HealthBottomSheet(onDismiss = onDismiss) {
+        SheetHandle(pal); SheetHeader(if (existing == null) "填写当日恢复自述" else "调整当日恢复自述", onDismiss)
+        Text(day + " · 以下由你自己记录，不自动读取训练/手环。两项可只填一项或都留空清除；留空不会当作0。保存后只是供你参考，不会立即发系统提醒。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+        HealthInputBox(days, { if (it.length <= 3) { days = it; actionError = null } }, "连续训练天数（可留空）", Modifier.fillMaxWidth().testTag("recovery_days"), unit = "天", isError = attempted && (issues.containsKey("consecutiveTrainingDays") || issues.containsKey("empty")))
+        issues["consecutiveTrainingDays"]?.let { Text(it, fontSize = 11.5.sp, color = cs.error); Spacer(Modifier.height(3.dp)) }
+        Spacer(Modifier.height(4.dp))
+        HealthInputBox(fatigue, { if (it.length <= 2) { fatigue = it; actionError = null } }, "自我疲劳评分（可留空）", Modifier.fillMaxWidth().testTag("recovery_fatigue"), unit = "/10", isError = attempted && (issues.containsKey("fatigueScore") || issues.containsKey("empty")))
+        issues["fatigueScore"]?.let { Text(it, fontSize = 11.5.sp, color = cs.error); Spacer(Modifier.height(3.dp)) }
+        Text("0=不疲劳，10=非常疲劳；只作你自己的参考，不是医疗诊断。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 4.dp))
+        HealthInputBox(note, { if (it.length <= 140) { note = it; actionError = null } }, "备注（可选，最多140字）", Modifier.fillMaxWidth().testTag("recovery_note"), isError = attempted && issues.containsKey("note"))
+        Spacer(Modifier.height(5.dp)); EditorStatus(actionError ?: issues["empty"] ?: issues["note"] ?: issues["day"] ?: issues["updatedAt"], actionError != null || (attempted && issues.isNotEmpty()), pal, cs)
+        Spacer(Modifier.height(7.dp))
+        if (existing != null) { HealthDangerButton("清除当日自述", { actionError = null; confirmClear = true }, Modifier.fillMaxWidth().testTag("recovery_clear")); Spacer(Modifier.height(6.dp)) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HealthOutlinedButton("取消", onDismiss, Modifier.weight(0.75f).testTag("recovery_cancel"))
+            HealthPrimaryButton("保存自述", { attempted = true; actionError = null; if (RecoveryCheckInRules.validate(draft).isEmpty()) actionError = onSave(draft) }, Modifier.weight(1.25f).testTag("recovery_save"))
+        }
+    }
+}
 
 @Composable
 private fun ManualCyclingSheet(initialDay: String, dark: Boolean, onDismiss: () -> Unit, onSave: (WorkoutLog) -> String?) {

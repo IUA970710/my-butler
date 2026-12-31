@@ -58,7 +58,12 @@ def test_recovery_self_report_inputs_stay_optional_honest_and_not_auto_filled():
     t=_s(TESTS/"RecoveryCheckInStoreTest.kt")
     for name in ("missingOrBadScoresNeverBecomeZeroAndPartialEntriesKeepMissingNull","savingSameDayUpdatesInPlaceAndDoesNotAlterConfigTargetsOrOtherDays","malformedStoredRowsAreIgnoredNotCoercedToZeroAndRulesActuallyGateInsufficientData"):
         assert name in t
-    assert "RecoveryCheckIn" not in _s(ROOT/"app/app/src/main/java/com/example/butler/ui/WorkoutPlanScreen.kt"), "未接恢复录入UI前不偷偷用训练/手环猜自我疲劳"
+    ui=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/WorkoutPlanScreen.kt")
+    for token in ("HealthStore.recoveryCheckInFor(ctx, selectedDay)", "RecoveryCheckInRules.EXPLANATION", "HealthStore.saveRecoveryCheckInChecked(ctx, v)", "HealthStore.removeRecoveryCheckInChecked(ctx, selectedDay)", "缺失不会补0，也不会单独据此发恢复提醒", "不自动读取训练/手环", "不会立即发系统提醒", "确认清除", "只移除 "):
+        assert token in ui, f"真实恢复自述UI缺用户自填/缺失不推断/确认清除：{token}"
+    for forbidden in ("HealthHooks.", "RecoveryCheckInRules.inputFor", "HealthReminderRules.evaluate", "Notification", "AlarmManager", "HealthStore.addWorkoutLog"):
+        assert forbidden not in ui, f"恢复自述UI不得自动推断、改训练或擅自发通知：{forbidden}"
+    assert "dailyRecoverySelfReportStaysUserEnteredPartialAndNeverChangesPlansOrSettings" in _s(ROOT/"app/app/src/test/java/com/example/butler/ui/WorkoutPlanUiTest.kt")
 
 
 def test_p5_daily_energy_record_is_honest_partial_and_wired_read_only_into_intake_ledger():

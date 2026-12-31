@@ -70,6 +70,19 @@ class HealthMealSourcesTest {
         assertFalse(HealthIntakeRules.isUsable(enriched)); assertNull(enriched.calibratedAt)
     }
 
+    @Test fun reuseOnlyOffersNewestCalibratedSingleKnownDishAndNeverMultiOrderTotal() {
+        val portions = listOf(MealPortionRecord("c", "p", "老王黄焖鸡", 0, 1, "t1", MealPortion("黄焖鸡米饭")))
+        val order = HealthMealSources.fromOrders(listOf(txn()), portions).single()
+        fun calibrated(id: String, ts: Long, c: Int, txn: String = id) = MealEntry(id, 1000L, txn, order.dishKey, "黄焖鸡米饭", NutritionFacts(kcal = c.toDouble()), NutritionPrecision.CALIBRATED, ts)
+        val older = calibrated("old", 100L, 500); val newer = calibrated("new", 300L, 520); val estimated = calibrated("est", 400L, 999).copy(precision = NutritionPrecision.ESTIMATED)
+        assertEquals(newer, HealthMealSources.reusableCalibration(order, listOf(older, newer, estimated)))
+        assertNull(HealthMealSources.reusableCalibration(order, listOf(older.copy(txnId = "t1"))))
+        assertNull(HealthMealSources.reusableCalibration(order, listOf(older.copy(dishKey = "another-key"))))
+        assertNull(HealthMealSources.reusableCalibration(order.copy(reusableKey = false, dishName = "订单合计"), listOf(older.copy(dishKey = order.dishKey))))
+        val other = order.copy(txnId = "t2")
+        assertEquals(newer, HealthMealSources.reusableCalibration(other, listOf(newer)))
+    }
+
     @Test fun bindingPrefersLinkedCalibratedFactAndNeverBorrowsAnotherOrdersEntry() {
         val order = HealthMealSources.fromOrders(listOf(txn()), emptyList()).single()
         val pending = HealthMealSources.pendingEntry(order)

@@ -96,7 +96,7 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
         }
     }
     val target = editing
-    if (target != null) IntakeEditorSheet(target, dark, onDismiss = { editing = null }, onSave = { draft, now ->
+    if (target != null) IntakeEditorSheet(target, dark, suggestion = if (target.entry == null) HealthMealSources.reusableCalibration(target.order, entries) else null, onDismiss = { editing = null }, onSave = { draft, now ->
         val base = target.entry ?: HealthMealSources.pendingEntry(target.order)
         val value = HealthIntakeRules.calibrate(base, draft, now).value
         if (value == null) "请检查四项营养" else {
@@ -163,10 +163,10 @@ private fun nutrientRows(t: NutritionFacts): List<NutrientView> = listOf(
 private object NumberFormat { fun fixed(v: Double, digits: Int): String = String.format(Locale.US, "%." + digits + "f", v) }
 
 @Composable
-private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, onDismiss: () -> Unit, onSave: (FoodDraft, Long) -> String?, onDelete: (IntakeMealRow) -> String?) {
+private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, suggestion: MealEntry?, onDismiss: () -> Unit, onSave: (FoodDraft, Long) -> String?, onDelete: (IntakeMealRow) -> String?) {
     val cs = MaterialTheme.colorScheme
     val pal = HealthNutritionTokens.palette(dark)
-    val initial = existing.entry?.takeIf(HealthIntakeRules::isUsable)?.let(HealthIntakeRules::calibrationDraft) ?: FoodDraft()
+    val initial = existing.entry?.takeIf(HealthIntakeRules::isUsable)?.let(HealthIntakeRules::calibrationDraft) ?: suggestion?.let(HealthIntakeRules::calibrationDraft) ?: FoodDraft()
     var draft by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf(initial) }
     var attempted by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf(false) }
     var actionError by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf<String?>(null) }
@@ -199,6 +199,7 @@ private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, onDismiss:
         SheetHeader(if (existing.entry == null) "精校这单营养" else "修改精校值", onDismiss)
         Text(existing.order.shop + " · " + existing.order.dishName + " · 支出 ¥" + NumberFormat.fixed(existing.order.displayAmount, 2), fontSize = 12.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = cs.onSurface)
         Text(if (existing.entry == null) "这一单还未填写营养，下面四项都不会预设为 0。请按实际吃到的量填写；保存后标记为已精校。" else "精校是你确认过的营养事实。修改只原位更新这一条，不改交易金额/账户，也不会重复记一单。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 8.dp))
+        if (suggestion != null) Text("已带入上次同款精校值供参考（上次热量 " + trimNum(suggestion.facts.kcal) + " kcal）。这不是本单已经确认的营养，也不会计入；请按本次实际份量核对再保存。", fontSize = 11.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.padding(bottom = 6.dp).testTag("intake_reuse_hint"))
         val metrics = listOf(Triple("carb", "碳水", "g"), Triple("protein", "蛋白质", "g"), Triple("fat", "脂肪", "g"), Triple("kcal", "热量", "kcal"))
         for ((metric, label, unit) in metrics) {
             val raw = when (metric) { "carb" -> draft.carb; "protein" -> draft.protein; "fat" -> draft.fat; else -> draft.kcal }

@@ -112,7 +112,8 @@ def test_p2_real_orders_are_readonly_filtered_and_creation_is_checked_unique():
     sources_t = _s(TESTS / "HealthMealSourcesTest.kt")
     for name in ("onlyActiveRealDiningExpensesBecomeCalibrationCandidates", "duplicateTxnIdsAndDuplicateInputsAreCollapsedNewestFirst",
                  "singleKnownDishGetsReusableStoreAndDishKeyOtherwisePerOrderUnknownKey", "orphanPortionCannotNameAnotherTxnAndBlankMerchantFallsBackHonestly",
-                 "pendingIdentityIsStablePerTxnAndNeverPretendsNutritionExists", "bindingPrefersLinkedCalibratedFactAndNeverBorrowsAnotherOrdersEntry"):
+                 "pendingIdentityIsStablePerTxnAndNeverPretendsNutritionExists", "bindingPrefersLinkedCalibratedFactAndNeverBorrowsAnotherOrdersEntry",
+                 "reuseOnlyOffersNewestCalibratedSingleKnownDishAndNeverMultiOrderTotal"):
         assert name in sources_t, f"真实餐饮来源行为测试缺：{name}"
     store_t = _s(TESTS / "HealthIntakeStoreTest.kt")
     for name in ("createCalibratedMealAddsOneRealTxnRowAndPreservesOthersButNeverDuplicatesTxn", "createRejectsForgedIdentityInvalidNutritionAndMissingCalibrationTime",
@@ -130,6 +131,7 @@ def test_p2_real_ui_behavior_tests_exist_and_only_p2_entry_is_enabled():
         "暂无有效营养记录：摄入未知，不按 0 计算，也不判断吃多或吃少。",
         "尚未填写的单不算 0 摄入", "不是医疗诊断", "撤销这次精校？",
         "HealthStore.removeCalibratedMeal(ctx, entry.id)", "原财务支出保留，不会删除或退款",
+        "HealthMealSources.reusableCalibration(target.order, entries)", "已带入上次同款精校值供参考", "也不会计入",
     ):
         assert token in ui, f"P2真实UI缺接线/诚实展示：{token}"
     for forbidden in ("AutoBookStore.commit", "AutoBookStore.revoke", "AssetStore.save", "HealthStore.addMeal(", "Dialog("):
@@ -139,7 +141,7 @@ def test_p2_real_ui_behavior_tests_exist_and_only_p2_entry_is_enabled():
     ui_t = _s(ROOT / "app/app/src/test/java/com/example/butler/ui/HealthIntakeUiTest.kt")
     for name in ("emptyLedgerSaysUnknownNotZeroAndDayNavigationKeepsMissingDayHonest", "pendingDiningExpenseCalibrateEditInPlaceAndNeverTouchAutobook",
                  "summaryComparesToUserConfiguredTargetsAndShowsGapWithoutDiagnosis", "diskFailureKeepsSheetOpenAndShowsHonestErrorWithoutAddingFact",
-                 "undoCalibrationNeedsConfirmationKeepsFinanceAndAllowsCleanReentry"):
+                 "undoCalibrationNeedsConfirmationKeepsFinanceAndAllowsCleanReentry", "sameKnownDishOffersPreviousCalibrationAsReferenceButStillSavesSeparateConfirmedMeal"):
         assert name in ui_t, f"P2真实Compose行为测试缺：{name}"
     hub = _s(HEALTH.parent / "ui/ScreensCategory.kt")
     row = next(line for line in hub.splitlines() if '"摄入总账与精校"' in line and line.strip().startswith("HubItem("))

@@ -47,6 +47,16 @@ object HealthMealSources {
         facts = NutritionFacts(0.0, 0.0, 0.0, 0.0), precision = NutritionPrecision.ESTIMATED, calibratedAt = null
     )
 
+    /**
+     * 同款复用只给“填写前参考”，不是本次已估/已精校，也不自动保存：
+     * 仅唯一明确菜名同店同菜键可取；多菜/无菜名不外推；只取最新用户精校，未确认估算不充当精校。
+     */
+    fun reusableCalibration(order: IntakeMealOrder, entries: List<MealEntry>): MealEntry? {
+        if (!order.reusableKey) return null
+        return entries.filter { it.txnId != order.txnId && it.dishKey == order.dishKey && HealthIntakeRules.isUsable(it) && HealthIntakeRules.isCalibrated(it) }
+            .maxByOrNull { it.calibratedAt ?: Long.MIN_VALUE }
+    }
+
     fun bind(orders: List<IntakeMealOrder>, entries: List<MealEntry>): List<IntakeMealRow> = orders.map { order ->
         val candidates = entries.filter { it.txnId == order.txnId }
         val chosen = candidates.maxWithOrNull(compareBy<MealEntry> { if (HealthIntakeRules.isCalibrated(it)) 1 else 0 }

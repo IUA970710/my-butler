@@ -174,6 +174,41 @@ class HealthIntakeUiTest {
         composeRule.onNodeWithTag("intake_total_kcal").assertTextContains("420 kcal", substring = true)
     }
 
+    @Test fun sameKnownDishOffersPreviousCalibrationAsReferenceButStillSavesSeparateConfirmedMeal() {
+        val noon = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 12); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+        val first = txn().copy(ts = noon, evidence = "午餐第一单 支付成功 ¥32.50 凭证A", dedupKey = "proof-first-lunch")
+        val second = txn(id = "meal-t2").copy(ts = noon + 120_000L, evidence = "午餐第二单 支付成功 ¥32.50 凭证B", dedupKey = "proof-second-lunch")
+        seed(first); seed(second)
+        assertEquals(2, HealthStore.upsertMealPortions(ctx, listOf(
+            MealPortionRecord("c1", first.packageName, first.merchant, 0L, first.ts, first.id, MealPortion("黄焖鸡米饭")),
+            MealPortionRecord("c2", second.packageName, second.merchant, 0L, second.ts, second.id, MealPortion("黄焖鸡米饭"))
+        )))
+        // 第一单按实际份量精校；第二单未填之前不计入、不自动继承为已精校。
+        setScreen()
+        composeRule.onNodeWithTag("intake_order_" + first.id).performClick()
+        composeRule.onNodeWithTag("intake_carb").performTextInput("55")
+        composeRule.onNodeWithTag("intake_protein").performTextInput("22")
+        composeRule.onNodeWithTag("intake_fat").performTextInput("11")
+        composeRule.onNodeWithTag("intake_kcal").performTextInput("380")
+        composeRule.onNodeWithTag("save_intake_button").performScrollTo().performClick(); composeRule.waitForIdle()
+        val savedFirst = HealthStore.mealEntries(ctx).single()
+        assertEquals(first.id, savedFirst.txnId)
+        composeRule.onNodeWithTag("intake_order_" + second.id).assertTextContains("待精校", substring = true).performClick()
+        composeRule.onNodeWithTag("intake_reuse_hint", useUnmergedTree = true).assertExists().performScrollTo().assertIsDisplayed().assertTextContains("上次热量 380 kcal", substring = true).assertTextContains("也不会计入", substring = true)
+        composeRule.onNodeWithTag("intake_carb").assertTextContains("55"); composeRule.onNodeWithTag("intake_kcal").assertTextContains("380")
+        // 打开参考表单尚未保存：仍只有第一条事实，总账不提前累加第二次。
+        assertEquals(listOf(savedFirst), HealthStore.mealEntries(ctx))
+        composeRule.onNodeWithTag("intake_kcal").performTextReplacement("400")
+        composeRule.onNodeWithTag("save_intake_button").performScrollTo().performClick(); composeRule.waitForIdle()
+        val all = HealthStore.mealEntries(ctx)
+        assertEquals(2, all.size); assertTrue(all.all { it.precision == NutritionPrecision.CALIBRATED })
+        assertEquals(savedFirst.facts, all.single { it.txnId == first.id }.facts)
+        assertEquals(400.0, all.single { it.txnId == second.id }.facts.kcal, 0.0)
+        assertNotEquals(all[0].id, all[1].id)
+        // 两单都真实扣款，营养写入不再次扣款。
+        assertEquals(35.0, AssetStore.load(ctx).single().amount, 0.001)
+    }
+
     private class FailingWriteContext(base: Context) : ContextWrapper(base) {
         private val realBase: Context = base
         override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = FailingPrefs(realBase.getSharedPreferences(name, mode))

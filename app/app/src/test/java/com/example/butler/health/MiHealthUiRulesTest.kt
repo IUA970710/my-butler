@@ -2,6 +2,7 @@ package com.example.butler.health
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.math.BigDecimal
 
 class MiHealthUiRulesTest {
     private fun n(text:String,left:Int,top:Int,right:Int,bottom:Int)=MiHealthUiRules.TextNode(text,left,top,right,bottom)
@@ -24,5 +25,30 @@ class MiHealthUiRulesTest {
     }
     @Test fun malformedImpossibleOrInconsistentDisplayedValuesAreRejectedNotCoerced(){
         for(s in listOf(screen(top="0 次/分"),screen(top="301 次/分"),screen(top="72.5 次/分"),screen(range="130-60 次/分"),screen(range="58-301 次/分"),screen(avg="50 次/分"),screen(avg="200 次/分"),screen(resting="0 次/分"),screen(stamp="13月2日 03:04"),screen(stamp="1月2日 25:00"))){val o=MiHealthUiRules.parseHeartDay(s);assertNull(o.summary);assertNotNull(o.error)}
+    }
+    // 下列数值/布局全部为合成的睡眠详情夹具（非真机测量值），位置仅模拟无障碍文本边界。
+    private fun sleepDetail(awakeCount:String="3",awakeMin:String="25",remPct:String="20",remH:String="1",remM:String="30",lightPct:String="55",lightH:String="7",lightM:String="45",deepPct:String="25",deepH:String="2",deepM:String="0",eff:String="92.5"):List<MiHealthUiRules.TextNode> = listOf(
+        n("清醒",83,419,193,481),n(awakeCount,210,419,237,481),n("次",237,420,273,481),n(awakeMin,891,419,926,481),n("分钟",926,420,998,481),
+        n("快速眼动",83,701,303,775),n(remPct,320,701,383,775),n("%",383,714,413,775),n(remH,759,701,786,775),n("小时",786,714,858,775),n(remM,858,701,926,775),n("分钟",926,714,998,775),
+        n("浅睡",83,995,193,1069),n(lightPct,210,995,279,1069),n("%",279,1008,309,1069),n(lightH,749,995,784,1069),n("小时",784,1008,856,1069),n(lightM,856,995,926,1069),n("分钟",926,1008,998,1069),
+        n("深睡",83,1289,193,1363),n(deepPct,210,1289,280,1363),n("%",280,1302,310,1363),n(deepH,785,1289,819,1363),n("小时",819,1302,891,1363),n(deepM,891,1289,926,1363),n("分钟",926,1302,998,1363),
+        n("睡眠效率",83,1633,283,1701),n(eff,83,1712,202,1817),n("%",186,1742,221,1817)
+    )
+    @Test fun wornSleepDetailParsesStagePercentagesDurationsAndEfficiencyOnlyFromVisibleText(){
+        val o=MiHealthUiRules.parseSleepDetail(sleepDetail());assertNull(o.error);val d=o.detail!!
+        assertEquals(3,d.awakeCount);assertEquals(25,d.awakeMinutes);assertEquals("MI_HEALTH_UI_SLEEP_DETAIL",d.source)
+        assertEquals(0,BigDecimal("20").compareTo(d.rem.percent));assertEquals(90,d.rem.totalMinutes);assertEquals(0,BigDecimal("55").compareTo(d.light.percent));assertEquals(465,d.light.totalMinutes);assertEquals(0,BigDecimal("25").compareTo(d.deep.percent));assertEquals(120,d.deep.totalMinutes)
+        assertEquals(0,BigDecimal("92.5").compareTo(d.efficiencyPercent))
+    }
+    @Test fun sleepDetailMissingAmbiguousOrWrongUnitsNeverReturnsPartialData(){
+        val base=sleepDetail()
+        for(label in listOf("清醒","快速眼动","浅睡","深睡","睡眠效率")){val o=MiHealthUiRules.parseSleepDetail(base+n(label,40,380,180,405));assertNull("重复标签 "+label+" 应歧义拒绝",o.detail);assertNotNull(o.error)}
+        for(text in listOf("3","25","20","%","小时","92.5","睡眠效率")){val o=MiHealthUiRules.parseSleepDetail(base.filterNot{it.text==text});assertNull("缺 "+text+" 不得部分返回",o.detail);assertNotNull(o.error)}
+        val swapped=base.map{if(it.text=="次"&&it.top==420)it.copy(text="分钟")else it};assertNull("错误单位不得宽松接受",MiHealthUiRules.parseSleepDetail(swapped).detail)
+    }
+    @Test fun sleepDetailInvalidNumericsOutOfRangeOrOverOneDayAreRejected(){
+        for(s in listOf(sleepDetail(awakeCount="1.5"),sleepDetail(awakeMin="-1"),sleepDetail(remPct="101"),sleepDetail(lightH="1.5"),sleepDetail(deepM="60"),sleepDetail(deepH="25"),sleepDetail(eff="101")) ){val o=MiHealthUiRules.parseSleepDetail(s);assertNull(o.detail);assertNotNull(o.error)}
+        assertNull("分项总时长超一天拒绝",MiHealthUiRules.parseSleepDetail(sleepDetail(remH="24",remM="1",lightH="1",lightM="0",deepH="0",deepM="0")).detail)
+        assertNull("所有分期为0拒绝",MiHealthUiRules.parseSleepDetail(sleepDetail(remPct="0",remH="0",remM="0",lightPct="0",lightH="0",lightM="0",deepPct="0",deepH="0",deepM="0",eff="0")).detail)
     }
 }

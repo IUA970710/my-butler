@@ -13,10 +13,19 @@ def test_mi_heart_ui_parser_is_pure_requires_all_anchors_and_never_estimates():
     for forbidden in ("android.","Context","AccessibilityService","SharedPreferences","HealthStore","FitCyclingImporter","Http","Socket","Notification","AlarmManager","WorkoutCalorie","70.0","parseDouble","toDoubleOrNull","runCatching","coerce"):
         assert forbidden not in r, f"当前纯解析底座不得接系统/存储/网络或静默修正：{forbidden}"
 
+def test_sleep_detail_parser_is_strict_about_visible_units_bounds_ambiguity_and_no_raw_series():
+    r=_s(H/"MiHealthUiRules.kt")
+    for token in ('data class SleepPhase(val percent: BigDecimal, val hours: Int, val minutes: Int)','data class SleepDetailSnapshot(val awakeCount: Int, val awakeMinutes: Int, val rem: SleepPhase, val light: SleepPhase, val deep: SleepPhase, val efficiencyPercent: BigDecimal','const val SOURCE_SLEEP_DETAIL = "MI_HEALTH_UI_SLEEP_DETAIL"','fun parseSleepDetail(nodes: List<TextNode>): SleepOutcome','label(nodes, "清醒")','phase(nodes, "快速眼动")','phase(nodes, "浅睡")','phase(nodes, "深睡")','label(nodes, "睡眠效率")','it.second == "小时"','it.second == "分钟"','it.second == "次"','if (total <= 0 || total > 1440) return SleepOutcome(error = "分期总时长不在1..1440分钟内，拒绝导入")','return SleepOutcome(detail = SleepDetailSnapshot'):
+        assert token in r, f"睡眠详情纯解析缺字段/单位/范围拒绝：{token}"
+    for forbidden in ("android.","Context","AccessibilityService","SharedPreferences","HealthStore","Http","Socket","runCatching","coerceAtLeast","epoch","PPG","accelerometer"):
+        assert forbidden not in r, f"不得越界采集原始序列或静默修正：{forbidden}"
+
 def test_ui_parser_tests_are_synthetic_and_cover_failure_modes():
     t=_s(APP/"test/java/com/example/butler/health/MiHealthUiRulesTest.kt")
     for name in ("completeVisibleHeartDayFieldsAreParsedFromTextAndBoundsWithoutRawSamples","incompleteAmbiguousOrWrongPageNeverReturnsPartialSummary","malformedImpossibleOrInconsistentDisplayedValuesAreRejectedNotCoerced"):
         assert name in t
     assert "明显合成的界面定位夹具" in t
+    for name in ("wornSleepDetailParsesStagePercentagesDurationsAndEfficiencyOnlyFromVisibleText","sleepDetailMissingAmbiguousOrWrongUnitsNeverReturnsPartialData","sleepDetailInvalidNumericsOutOfRangeOrOverOneDayAreRejected"):
+        assert name in t
     for forbidden in ("/sdcard","private-health-raw","com.mi.health","uiautomator","FitReader"):
         assert forbidden not in t

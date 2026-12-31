@@ -43,3 +43,22 @@ def test_p5_settings_real_compose_is_user_tunable_honest_and_not_yet_wired_to_no
     hub=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     assert "HealthReminderSettingsScreen(" not in hub, "P5生产通知/证据录入/总账未完成前不提前点亮设置入口"
 
+def test_p5_daily_energy_record_is_honest_partial_and_wired_read_only_into_intake_ledger():
+    src=_s(HEALTH/"DailyEnergyRules.kt")
+    for token in ("enum class EnergyRecordStatus { KNOWN, NO_RECORDS, INCOMPLETE }","enum class WorkoutEnergySourceKind","sourceKind(log.source)","EnergyRecordStatus.NO_RECORDS","if (missing > 0 || unrecognized > 0) return WorkoutEnergyTotal(EnergyRecordStatus.INCOMPLETE, null","if (intakeKcal != null && activity.status == EnergyRecordStatus.KNOWN && activity.totalKcal != null)","setScale(1, RoundingMode.HALF_UP)","未计算基础代谢或全天总消耗","不是医学结论或热量缺口处方","it > 0.0 && it <= 100_000.0"):
+        assert token in src, f"每日能量记录缺未知/不完整/来源/差值边界：{token}"
+    for forbidden in ("Context","SharedPreferences","Http","AlarmManager","Notification","HealthHooks","Mifflin","Harris-Benedict","Katch"):
+        assert forbidden not in src, f"每日能量纯规则越界或擅自猜基础代谢：{forbidden}"
+    ui=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/HealthIntakeScreen.kt")
+    for token in ("DailyEnergyRules.summarize(selectedDay, summary, HealthStore.workoutLogs(ctx).filter { HealthStore.dayKey(it.ts) == selectedDay })","RecordedEnergyCard(energyRecord, pal, cs)","没有有效餐次记录（未知，不当作 0 摄入）","不采用部分合计","不当作 0 消耗","其中公式估算","记录尚不完整，不计算摄入与活动差值。","仅来自已保存餐次"):
+        assert token in ui, f"真实摄入总账未正确展示每日能量未知/来源/差值：{token}"
+    for forbidden in ("AutoBookStore.commit","AutoBookStore.revoke","AssetStore.save","HealthStore.addWorkoutLog","HealthStore.addMeal"):
+        assert forbidden not in ui, f"总账卡不得写财务或训练：{forbidden}"
+    energy_tests=_s(TESTS/"DailyEnergyRulesTest.kt")
+    for name in ("emptyIntakeOrActivityIsUnknownNotZeroAndMissingPartsNeverYieldBalance","knownRecordsSeparateReportedAndEstimatedAndDifferenceIsOnlyRecordedArithmetic","unknownActivitySourcesAndZeroValidRecordsStayIncomplete"):
+        assert name in energy_tests, f"缺每日能量规则行为验证：{name}"
+    energy_ui_tests=_s(ROOT/"app/app/src/test/java/com/example/butler/ui/HealthIntakeUiTest.kt")
+    for name in ("dailyRecordedEnergyCardSeparatesEstimatedActivityAndShowsOnlyRecordedDifference","dailyEnergyCardNeverTreatsMissingMealOrActivityRecordsAsZero"):
+        assert name in energy_ui_tests, f"缺每日能量真实总账UI验证：{name}"
+
+

@@ -307,6 +307,27 @@ class HealthIntakeUiTest {
         assertTrue("失败后空草稿不能保存为营养", HealthStore.mealEntries(ctx).isEmpty())
     }
 
+    @Test fun dailyRecordedEnergyCardSeparatesEstimatedActivityAndShowsOnlyRecordedDifference() {
+        val day = HealthStore.dayKey(now)
+        HealthStore.addMeal(ctx, MealEntry("m-energy", now, null, "manual|rice", "米饭", NutritionFacts(60.0, 15.0, 8.0, 500.0), NutritionPrecision.CALIBRATED, now))
+        HealthStore.addWorkoutLog(ctx, WorkoutLog("ride-real", now, WorkoutType.CYCLING, kcal=300.25, source="IGPSPORT"))
+        HealthStore.addWorkoutLog(ctx, WorkoutLog("body-est", now, WorkoutType.BODYWEIGHT, 3, 10, null, 30.0, null, 139.7, "PLAN_ESTIMATED"))
+        setScreen()
+        composeRule.onNodeWithTag("daily_energy_intake", useUnmergedTree=true).performScrollTo().assertTextContains("已记录摄入：500 kcal", substring=true)
+        composeRule.onNodeWithTag("daily_energy_activity", useUnmergedTree=true).assertTextContains("440", substring=true).assertTextContains("其中公式估算 139.7 kcal、1 条", substring=true).assertTextContains("不是全天消耗", substring=true)
+        composeRule.onNodeWithTag("daily_energy_diff", useUnmergedTree=true).assertTextContains("= 60 kcal", substring=true)
+        composeRule.onNodeWithText("未计算基础代谢或全天总消耗", substring=true).assertExists()
+        assertEquals(day, HealthStore.dayKey(now)); assertTrue(HealthStore.workoutLogs(ctx).size==2)
+    }
+
+    @Test fun dailyEnergyCardNeverTreatsMissingMealOrActivityRecordsAsZero() {
+        setScreen()
+        composeRule.onNodeWithTag("daily_energy_intake", useUnmergedTree=true).performScrollTo().assertTextContains("未知，不当作 0 摄入", substring=true)
+        composeRule.onNodeWithTag("daily_energy_activity", useUnmergedTree=true).assertTextContains("未知，不当作 0 消耗", substring=true)
+        composeRule.onNodeWithTag("daily_energy_diff", useUnmergedTree=true).assertTextContains("记录尚不完整，不计算摄入与活动差值", substring=true)
+        assertTrue(HealthStore.mealEntries(ctx).isEmpty()); assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
+    }
+
     private class FailingWriteContext(base: Context) : ContextWrapper(base) {
         private val realBase: Context = base
         override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = FailingPrefs(realBase.getSharedPreferences(name, mode))

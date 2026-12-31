@@ -51,6 +51,7 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
     val countableEntries = dayEntries.filter { it.txnId == null || it.txnId in activeIds }
     val targets = remember(revision) { HealthStore.dailyTargets(ctx) }
     val summary = HealthIntakeRules.summarize(selectedDay, countableEntries, targets)
+    val energyRecord = remember(revision, selectedDay, summary) { DailyEnergyRules.summarize(selectedDay, summary, HealthStore.workoutLogs(ctx).filter { HealthStore.dayKey(it.ts) == selectedDay }) }
     Box(Modifier.fillMaxSize()) {
         ThemeDecor(dark = dark, ink = cs.onSurface)
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -68,6 +69,8 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
             }
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 18.dp)) {
                 IntakeSummaryCard(summary, pal, cs)
+                Spacer(Modifier.height(9.dp))
+                RecordedEnergyCard(energyRecord, pal, cs)
                 Spacer(Modifier.height(12.dp))
                 Text("这一天的餐饮支出明细", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
                 Text("只列真实有效的餐饮外卖支出；退款、撤销与其它分类不进入。尚未填写的单不算 0 摄入。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 8.dp))
@@ -140,6 +143,34 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
             if (result == HealthWriteResult.OK) { revision++; editing = null; null } else HealthNutritionTokens.writeMessage(result, "摄入总账", "撤销")
         }
     })
+}
+
+
+
+@Composable
+private fun RecordedEnergyCard(e: DailyEnergyRecord, pal: HealthNutritionPalette, cs: ColorScheme) {
+    val intake = when (e.intakeStatus) {
+        EnergyRecordStatus.KNOWN -> "已记录摄入：" + trimNum(e.recordedIntakeKcal ?: 0.0) + " kcal（仅来自已保存餐次）"
+        EnergyRecordStatus.NO_RECORDS -> "已记录摄入：没有有效餐次记录（未知，不当作 0 摄入）"
+        EnergyRecordStatus.INCOMPLETE -> "已记录摄入：记录不完整或来源已失效（未知，不采用部分合计）"
+    }
+    val activity = when (e.activityStatus) {
+        EnergyRecordStatus.KNOWN -> "已记录活动消耗：" + trimNum(e.recordedActivityKcal ?: 0.0) + " kcal" + if (e.estimatedActivityCount > 0) "（其中公式估算 " + trimNum(e.estimatedActivityKcal) + " kcal、" + e.estimatedActivityCount + " 条，其他为上报名义值；不是全天消耗）" else "（均来自上报或手动记录，非本应用公式估算；不是全天消耗）"
+        EnergyRecordStatus.NO_RECORDS -> "已记录活动消耗：没有训练/骑行消耗记录（未知，不当作 0 消耗）"
+        EnergyRecordStatus.INCOMPLETE -> if (e.reportedActivityKcal + e.estimatedActivityKcal > 0.0) "已记录活动消耗：不完整，仅知部分 " + trimNum(e.reportedActivityKcal + e.estimatedActivityKcal) + " kcal，另有 " + e.missingActivityKcalCount + " 条缺有效热量或来源不支持；不当作完整总消耗" else "已记录活动消耗：有 " + e.missingActivityKcalCount + " 条记录缺有效热量或来源不支持，无法汇总（不当作 0）"
+    }
+    val diff = e.intakeMinusRecordedActivityKcal?.let { "已记录摄入 − 已记录活动消耗 = " + trimNum(it) + " kcal" } ?: "记录尚不完整，不计算摄入与活动差值。"
+    Column(Modifier.fillMaxWidth().testTag("daily_energy_card").background(cs.surfaceVariant.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(12.dp)) {
+        Text("每日已记录摄入与活动消耗", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+        Spacer(Modifier.height(4.dp))
+        Text(intake, fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurface, modifier = Modifier.testTag("daily_energy_intake"))
+        Spacer(Modifier.height(2.dp))
+        Text(activity, fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurface, modifier = Modifier.testTag("daily_energy_activity"))
+        Spacer(Modifier.height(3.dp))
+        Text(diff, fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.testTag("daily_energy_diff"))
+        Spacer(Modifier.height(3.dp))
+        Text(e.note, fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant)
+    }
 }
 
 @Composable

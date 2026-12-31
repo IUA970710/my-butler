@@ -588,6 +588,24 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
         commitRows(ctx, KEY_WORKOUT_LOGS, rows)
     }
 
+    /**
+     * P4 设备文件降级导入：只新增由 FIT 解析且经 CRC 校验的骑行汇总，来源固定IGPSPORT_FIT、非公式估算。
+     * 原始GPS/心率序列不写入；同内容ID幂等不改已有行，冲突/满额/非法输入不写，不碰财务或手工日志。
+     */
+    fun importDeviceCyclingLogChecked(ctx: Context, v: WorkoutLog): HealthWriteResult = synchronized(LOCK) {
+        if (v.source != "IGPSPORT_FIT" || v.type != WorkoutType.CYCLING || !v.id.matches(Regex("^igpsport-fit-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9a-f]{16}$"))) return@synchronized HealthWriteResult.FAILED
+        if (v.ts <= 0L || v.ts > System.currentTimeMillis() || v.sets != 0 || v.reps != 0 || v.weightKg != null) return@synchronized HealthWriteResult.FAILED
+        if (v.durationMin == null || !v.durationMin.isFinite() || v.durationMin <= 0.0 || v.durationMin > 1440.0) return@synchronized HealthWriteResult.FAILED
+        if (v.distanceKm != null && (!v.distanceKm.isFinite() || v.distanceKm <= 0.0 || v.distanceKm > 1000.0)) return@synchronized HealthWriteResult.FAILED
+        if (v.kcal != null && (!v.kcal.isFinite() || v.kcal < 1.0 || v.kcal > 100000.0)) return@synchronized HealthWriteResult.FAILED
+        if (WorkoutPlanRules.storedLocalDate(v) != dayKey(v.ts)) return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_WORKOUT_LOGS).toMutableList()
+        if (rows.any { it.firstOrNull() == v.id }) return@synchronized HealthWriteResult.OK
+        if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+        rows.add(workoutLogRow(v.copy(type = WorkoutType.CYCLING, sets = 0, reps = 0, weightKg = null, source = "IGPSPORT_FIT")))
+        commitRows(ctx, KEY_WORKOUT_LOGS, rows)
+    }
+
     /** 只撤销用户手动补录的骑行，不碰计划打卡、估算记录、其它手动记录或财务。 */
     fun removeManualCyclingLogChecked(ctx: Context, id: String): HealthWriteResult = synchronized(LOCK) {
         if (!id.startsWith("manual-")) return@synchronized HealthWriteResult.FAILED

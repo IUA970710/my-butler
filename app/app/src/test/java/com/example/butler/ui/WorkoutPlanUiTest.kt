@@ -1,11 +1,14 @@
 package com.example.butler.ui
 
 import android.content.Context
+import android.content.Intent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import com.example.butler.DarkColors
 import com.example.butler.LocalAppDark
@@ -18,19 +21,30 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.Shadows.shadowOf
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-normal")
 class WorkoutPlanUiTest {
-    @get:Rule val composeRule = createComposeRule()
+    @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
     private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
     private val today get() = HealthStore.dayKey(System.currentTimeMillis())
     private val weekday get() = WorkoutPlanRules.weekday(today)!!
     @Before fun reset() { ctx.getSharedPreferences("butler_health_v1", Context.MODE_PRIVATE).edit().clear().commit() }
     private fun setScreen() {
-        composeRule.setContent { CompositionLocalProvider(LocalAppDark provides true, LocalContext provides ctx) { MaterialTheme(colorScheme = DarkColors) { WorkoutPlanScreen(onBack = {}) } } }
+        composeRule.setContent { CompositionLocalProvider(LocalAppDark provides true, LocalContext provides ctx, LocalActivityResultRegistryOwner provides composeRule.activity) { MaterialTheme(colorScheme = DarkColors) { WorkoutPlanScreen(onBack = {}) } } }
+    }
+
+    @Test fun explicitFitImportButtonOpensReadOnlySystemChooserWithoutTouchingLogs() {
+        setScreen()
+        composeRule.onNodeWithTag("workout_fit_import").performScrollTo().assertIsDisplayed().assertTextContains("只读汇总，不自动同步",substring=true)
+        assertTrue("导入前没有任何设备记录或伪造成功提示",HealthStore.workoutLogs(ctx).isEmpty());composeRule.onNodeWithTag("workout_fit_import_notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("workout_fit_import").performClick();composeRule.waitForIdle()
+        val chooser=shadowOf(composeRule.activity).nextStartedActivity
+        assertNotNull("必须由用户点击后通过系统选择器选择，不私自读共享存储",chooser);assertEquals(Intent.ACTION_OPEN_DOCUMENT,chooser.action);assertEquals("*/*",chooser.type)
+        assertTrue("不请求写原文件授权",(chooser.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)==0);assertEquals("取消或尚未返回绝不写日志",0,HealthStore.workoutLogs(ctx).size)
     }
 
     @Test fun userCreatesAdjustsWeightedPlanChecksAndUndoesTodayThenDeletesPreservingHistory() {

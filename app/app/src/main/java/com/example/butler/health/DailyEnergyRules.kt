@@ -41,7 +41,7 @@ object DailyEnergyRules {
     private val CENT = BigDecimal("0.1")
 
     fun sourceKind(source: String): WorkoutEnergySourceKind = when (source) {
-        "IGPSPORT", "DEVICE_REPORTED", "REPORTED" -> WorkoutEnergySourceKind.REPORTED_DEVICE
+        "IGPSPORT", "IGPSPORT_FIT", "DEVICE_REPORTED", "REPORTED" -> WorkoutEnergySourceKind.REPORTED_DEVICE
         "MANUAL", "USER_REPORTED" -> WorkoutEnergySourceKind.USER_REPORTED
         "PLAN_ESTIMATED", "ESTIMATED" -> WorkoutEnergySourceKind.ESTIMATED
         else -> WorkoutEnergySourceKind.UNRECOGNIZED

@@ -44,6 +44,10 @@ object WorkoutPlanRules {
             val d = log.id.removePrefix("manual-").take(10)
             if (weekday(d) != null) return d
         }
+        if (log.source == "IGPSPORT_FIT" && log.id.startsWith("igpsport-fit-")) {
+            val d = log.id.removePrefix("igpsport-fit-").take(10)
+            if (weekday(d) != null) return d
+        }
         return HealthStore.dayKey(log.ts)
     }
 

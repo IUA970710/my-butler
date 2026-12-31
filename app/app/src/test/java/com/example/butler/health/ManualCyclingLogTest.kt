@@ -54,4 +54,25 @@ class ManualCyclingLogTest {
         assertEquals(listOf(planned),HealthStore.workoutLogs(ctx))
         assertEquals(HealthWriteResult.FAILED,HealthStore.removeManualCyclingLogChecked(ctx,"manual-ride1"))
     }
+
+    @Test fun checkedFitImportIsDeviceReportedIdempotentNeverOverwritesAndNotManualUndo(){
+        val planned=WorkoutLog("plan:p-fit:1970-01-01",500L,WorkoutType.BODYWEIGHT,3,10,null,kcal=null,source="PLAN");HealthStore.addWorkoutLog(ctx,planned)
+        val ts=System.currentTimeMillis()-60_000L;val day=HealthStore.dayKey(ts)
+        fun device(idSuffix:String="0123456789abcdef",k:Double?=548.0)=WorkoutLog("igpsport-fit-"+day+"-"+idSuffix,ts,WorkoutType.CYCLING,0,0,null,33.9,15.18,k,"IGPSPORT_FIT")
+        val raw=prefs.getString(HealthStore.KEY_WORKOUT_LOGS,"")
+        assertEquals(HealthWriteResult.FAILED,HealthStore.importDeviceCyclingLogChecked(ctx,device().copy(source="IGPSPORT")))
+        assertEquals(HealthWriteResult.FAILED,HealthStore.importDeviceCyclingLogChecked(ctx,device().copy(id="manual-"+day+"-0123456789abcdef")))
+        assertEquals(HealthWriteResult.FAILED,HealthStore.importDeviceCyclingLogChecked(ctx,device(idSuffix="XYZ")))
+        assertEquals("ID日期和时刻不一致",HealthWriteResult.FAILED,HealthStore.importDeviceCyclingLogChecked(ctx,device().copy(ts=ts-86_400_000L)))
+        assertEquals(HealthWriteResult.FAILED,HealthStore.importDeviceCyclingLogChecked(ctx,device().copy(sets=1)))
+        assertEquals(HealthWriteResult.FAILED,HealthStore.importDeviceCyclingLogChecked(ctx,device().copy(ts=System.currentTimeMillis()+60_000L)))
+        assertEquals("任何拒绝都不写坏值或动旧日志",raw,prefs.getString(HealthStore.KEY_WORKOUT_LOGS,""))
+        assertEquals(HealthWriteResult.OK,HealthStore.importDeviceCyclingLogChecked(ctx,device()))
+        val saved=HealthStore.workoutLogs(ctx).single{it.source=="IGPSPORT_FIT"};assertEquals(548.0,saved.kcal!!,0.0);assertEquals(15.18,saved.distanceKm!!,0.0);assertEquals(33.9,saved.durationMin!!,0.0)
+        assertEquals("设备文件上报是已记录能量而非估算/手动",WorkoutEnergySourceKind.REPORTED_DEVICE,DailyEnergyRules.sourceKind(saved.source))
+        assertEquals("同ID不同值也不覆盖",HealthWriteResult.OK,HealthStore.importDeviceCyclingLogChecked(ctx,device(k=1.0)))
+        assertEquals(548.0,HealthStore.workoutLogs(ctx).single{it.id==saved.id}.kcal!!,0.0);assertEquals(planned,HealthStore.workoutLogs(ctx).single{it.id==planned.id});assertEquals(2,HealthStore.workoutLogs(ctx).size)
+        assertEquals(HealthWriteResult.FAILED,HealthStore.removeManualCyclingLogChecked(ctx,saved.id));assertEquals(2,HealthStore.workoutLogs(ctx).size)
+        val unknown=HealthStore.importDeviceCyclingLogChecked(ctx,device(idSuffix="fedcba9876543210",k=null));assertEquals(HealthWriteResult.OK,unknown);assertNull(HealthStore.workoutLogs(ctx).single{it.id.endsWith("fedcba9876543210")}.kcal)
+    }
 }

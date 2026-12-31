@@ -1,5 +1,7 @@
 package com.example.butler.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,11 +22,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.butler.LocalAppDark
 import com.example.butler.health.*
+import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * P4 训练计划/按日打卡真实入口（未发布）。
@@ -33,6 +39,31 @@ import java.util.UUID
 @Composable
 fun WorkoutPlanScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    var revision by remember { mutableStateOf(0) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    val ioScope = rememberCoroutineScope()
+    var importNotice by remember { mutableStateOf<String?>(null) }
+    val fitPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            actionError = null; importNotice = null
+            ioScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    try {
+                        val bytes = ctx.contentResolver.openInputStream(uri)?.use { input ->
+                            val out = ByteArrayOutputStream(); val buffer = ByteArray(8192); var total = 0; var eof = false
+                            while (!eof && total <= FitCyclingImporter.MAX_BYTES) { val n = input.read(buffer); if (n < 0) eof = true else if (n > 0) { total += n; if (total > FitCyclingImporter.MAX_BYTES) break; out.write(buffer, 0, n) } }
+                            out.toByteArray()
+                        } ?: return@withContext "未能打开所选文件，未导入，原记录未改动"
+                        val now = System.currentTimeMillis(); val fit = FitCyclingImporter.inspect(bytes, now)
+                        val parsed = fit.ride ?: return@withContext (fit.error ?: "FIT内容不可用，未导入") + "；原记录未改动"
+                        val w = HealthStore.importDeviceCyclingLogChecked(ctx, FitCyclingImporter.logFor(parsed))
+                        if (w == HealthWriteResult.OK) "FIT文件校验通过：已导入或该文件此前已导入（同一文件不重复记）。仅保存骑行汇总，不保存GPS轨迹或逐点心率到健康账本。" else "导入未写入：" + workoutWriteError(w) + "。原记录未改动"
+                    } catch (_: SecurityException) { "没有读取该文件的授权，未导入，原记录未改动" } catch (_: Exception) { "读取FIT失败或文件损坏，未导入，原记录未改动" }
+                }
+                if (result.startsWith("FIT文件校验通过")) { revision++; importNotice = result } else actionError = result
+            }
+        }
+    }
     var showReminderSettings by remember { mutableStateOf(false) }
     if (showReminderSettings) {
         HealthReminderSettingsScreen(onBack = { showReminderSettings = false })
@@ -41,7 +72,6 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val dark = LocalAppDark.current
     val pal = HealthNutritionTokens.palette(dark)
-    var revision by remember { mutableStateOf(0) }
     val today = HealthStore.dayKey(System.currentTimeMillis())
     var selectedDay by rememberSaveable { mutableStateOf(today) }
     var editing by remember { mutableStateOf<Pair<String, WorkoutPlan?>?>(null) }
@@ -49,7 +79,6 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
     var showManualRide by remember { mutableStateOf(false) }
     var deletingRide by remember { mutableStateOf<WorkoutLog?>(null) }
     var showRecoveryEditor by remember { mutableStateOf(false) }
-    var actionError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(today) { if (selectedDay > today) selectedDay = today }
     LaunchedEffect(selectedDay) { if (selectedDay > HealthStore.dayKey(System.currentTimeMillis())) selectedDay = HealthStore.dayKey(System.currentTimeMillis()) }
     val plans = remember(revision) { HealthStore.workoutPlans(ctx) }
@@ -57,6 +86,7 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
     val dayLogs = logs.filter { it.source in listOf("PLAN", "PLAN_ESTIMATED") && WorkoutPlanRules.storedLocalDate(it) == selectedDay }
     val validIds = plans.filter { WorkoutPlanRules.normalize(it) != null }.map { it.id }.toSet()
     val manualRides = logs.filter { it.source == "MANUAL" && it.type == WorkoutType.CYCLING && WorkoutPlanRules.storedLocalDate(it) == selectedDay }
+    val fileRides = logs.filter { it.source == "IGPSPORT_FIT" && it.type == WorkoutType.CYCLING && WorkoutPlanRules.storedLocalDate(it) == selectedDay }
     val recoveryCheckIn = remember(revision, selectedDay) { HealthStore.recoveryCheckInFor(ctx, selectedDay) }
     val doneIds = dayLogs.mapNotNull { log -> plans.filter { WorkoutPlanRules.logId(it.id, selectedDay) == log.id }.map { it.id }.firstOrNull() }.toSet()
     val orphanLogs = dayLogs.filter { log -> plans.none { WorkoutPlanRules.logId(it.id, selectedDay) == log.id } }
@@ -143,7 +173,17 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                 }
                 Text("手动补录骑行（设备未接时的降级）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
                 Text("可手动填写你自己设备上看到的骑行记录，只标为手动上报，不冒充 iGPSPORT 自动读取或本应用公式估算。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 5.dp))
-                HealthOutlinedButton("＋ 手动补录骑行", { actionError = null; showManualRide = true }, Modifier.fillMaxWidth().testTag("workout_manual_new"))
+                HealthOutlinedButton("＋ 手动补录骑行", { actionError = null; importNotice = null; showManualRide = true }, Modifier.fillMaxWidth().testTag("workout_manual_new"))
+                Spacer(Modifier.height(5.dp))
+                HealthOutlinedButton("从iGPSPORT导出的FIT文件导入（只读汇总，不自动同步）", { actionError = null; importNotice = null; try { fitPicker.launch(arrayOf("*/*")) } catch (_: Exception) { actionError = "系统文件选择器不可用，未导入，原记录未改动" } }, Modifier.fillMaxWidth().testTag("workout_fit_import"))
+                importNotice?.let { Text(it, fontSize = 11.5.sp, lineHeight = 17.sp, color = pal.accentText, modifier = Modifier.padding(top = 3.dp).testTag("workout_fit_import_notice")) }
+                for (ride in fileRides) key(ride.id) {
+                    Column(Modifier.fillMaxWidth().padding(top = 7.dp).testTag("workout_file_card_" + ride.id).background(cs.surfaceVariant.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(11.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text("iGPSPORT FIT 文件导入 · 骑行", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface); Text("设备上报 · 非公式估算", fontSize = 11.sp, color = cs.onSurfaceVariant) }
+                        Text(workoutRideClock(ride.ts) + " · 时长 " + trimNum(ride.durationMin ?: 0.0) + " 分钟" + (ride.distanceKm?.let { " · 距离 " + trimNum(it) + " km" } ?: " · 距离文件未提供") + " · " + (ride.kcal?.let { "设备上报 " + trimNum(it) + " kcal（非本应用公式）" } ?: "热量文件未提供（不当作0）"), fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).testTag("workout_file_summary_" + ride.id))
+                        Spacer(Modifier.height(5.dp)); Text("来源为CRC校验通过的FIT汇总；只存本机骑行事实，原始GPS/逐点序列未入账。此文件回读删除不在本版。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_boundary_" + ride.id))
+                    }
+                }
                 for (ride in manualRides) key("manual-" + ride.id) {
                     Column(Modifier.fillMaxWidth().padding(top = 7.dp).testTag("workout_manual_card_" + ride.id).background(cs.surfaceVariant.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(11.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -167,7 +207,7 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 HealthOutlinedButton("提醒规则与后台检查设置（周期检查，不保证准点）", { showReminderSettings = true }, Modifier.fillMaxWidth().testTag("workout_open_reminder_settings"))
                 Spacer(Modifier.height(8.dp))
-                LocalFoot("训练计划只写本机健康数据，不改财务、不读系统健康权限；消耗只在用户填实际时长后按公开MET参考估算，设备自动导入尚未开放。")
+                LocalFoot("训练计划只写本机健康数据，不改财务、不读系统健康权限；消耗只在用户填实际时长后按公开MET参考估算，App自动采集尚未开放；用户主动选择的iGPSPORT FIT导出文件可只读导入汇总。")
             }
         }
     }

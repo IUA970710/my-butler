@@ -162,7 +162,7 @@ data class WorkoutLog(
     val durationMin: Double? = null,
     val distanceKm: Double? = null,
     val kcal: Double? = null,
-    val source: String = "MANUAL" // IGPSPORT | MANUAL | ESTIMATED
+    val source: String = "MANUAL" // IGPSPORT | IGPSPORT_FIT | MANUAL | PLAN | PLAN_ESTIMATED：均保留具体来源，不互相冒充
 )
 
 data class DeviceVitals(

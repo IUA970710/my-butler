@@ -29,6 +29,8 @@ data class DailyIntakeSummary(
 object HealthIntakeRules {
     val nutrientKeys: List<String> = listOf("kcal", "carb", "protein", "fat")
 
+    fun mealIdForTxn(txnId: String): String = "meal-txn-" + txnId.trim()
+
     fun isUsable(entry: MealEntry): Boolean {
         val f = entry.facts
         val nums = listOf(f.carbG, f.proteinG, f.fatG, f.kcal)

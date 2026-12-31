@@ -39,7 +39,7 @@ def test_p2_pure_rules_keep_precision_identity_and_unknown_honesty():
 
 def test_p2_store_only_edits_existing_rows_with_checked_commit_and_old_autobook_entry_intact():
     store = _s(HEALTH / "HealthStore.kt")
-    method = store[store.index("fun saveCalibratedMeal("):store.index("// ---- meal_portions")]
+    method = store[store.index("fun saveCalibratedMeal("):store.index("fun createCalibratedMeal(")]
     for token in (
         "HealthIntakeRules.isCalibrated(v) || !HealthIntakeRules.isUsable(v)",
         "calibratedAt == null || calibratedAt <= 0L",
@@ -74,6 +74,44 @@ def test_p2_jvm_and_robolectric_tests_cover_matrix_and_guard_is_wired():
     assert "private class FailingWriteContext" in st and "real.commit(); return false" in st, "故障注入必须commit先改内存再返回false"
     pre = _s(ROOT / "tools/preflight_ci.py")
     assert "tests/test_health_intake_rules_guard.py" in pre, "P2新守卫未挂preflight"
+def test_p2_real_orders_are_readonly_filtered_and_creation_is_checked_unique():
+    src = _s(HEALTH / "HealthMealSources.kt")
+    for token in (
+        'it.kind == TxKind.EXPENSE && !it.revoked && it.category == "餐饮外卖"',
+        "it.id.isNotBlank() && it.amount.isFinite() && it.amount != 0.0",
+        "portions.filter { it.txnId == txn.id && it.portion.name.isNotBlank() }",
+        "val knownSingleDish = distinctNames.size == 1",
+        'HealthKeys.dishKey(shop, "订单合计") + "#txn:" + txn.id',
+        "facts = NutritionFacts(0.0, 0.0, 0.0, 0.0), precision = NutritionPrecision.ESTIMATED, calibratedAt = null",
+        "if (HealthIntakeRules.isCalibrated(it)) 1 else 0",
+    ):
+        assert token in src, f"真实餐饮只读适配缺诚实性契约：{token}"
+    for forbidden in ("AutoBookStore.", "AssetStore.", ".commit(", ".apply()", "Http", "Notification", "AlarmManager"):
+        assert forbidden not in src, f"财务只读适配越界：{forbidden}"
+    store = _s(HEALTH / "HealthStore.kt")
+    method = store[store.index("fun createCalibratedMeal("):store.index("// ---- meal_portions")]
+    for token in (
+        "if (txnId.isBlank() || txnId != txnId.trim() || v.id != HealthIntakeRules.mealIdForTxn(txnId))",
+        "if (rows.any { it.firstOrNull() == v.id || it.getOrNull(2) == txnId })",
+        "if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED",
+        "rows.add(listOf(v.id",
+        "commitRows(ctx, KEY_MEAL_ENTRIES, rows)",
+    ):
+        assert token in method, f"P2首次精校检查式新增缺契约：{token}"
+    for forbidden in ("saveRows(", ".apply()", "removeAt(", "takeLast(", "rows.clear("):
+        assert forbidden not in method, f"首次精校不得绕过检查式提交/淘汰：{forbidden}"
+    sources_t = _s(TESTS / "HealthMealSourcesTest.kt")
+    for name in ("onlyActiveRealDiningExpensesBecomeCalibrationCandidates", "duplicateTxnIdsAndDuplicateInputsAreCollapsedNewestFirst",
+                 "singleKnownDishGetsReusableStoreAndDishKeyOtherwisePerOrderUnknownKey", "orphanPortionCannotNameAnotherTxnAndBlankMerchantFallsBackHonestly",
+                 "pendingIdentityIsStablePerTxnAndNeverPretendsNutritionExists", "bindingPrefersLinkedCalibratedFactAndNeverBorrowsAnotherOrdersEntry"):
+        assert name in sources_t, f"真实餐饮来源行为测试缺：{name}"
+    store_t = _s(TESTS / "HealthIntakeStoreTest.kt")
+    for name in ("createCalibratedMealAddsOneRealTxnRowAndPreservesOthersButNeverDuplicatesTxn", "createRejectsForgedIdentityInvalidNutritionAndMissingCalibrationTime",
+                 "createCommitFailureRollsBackAndCapacityLimitDoesNotEvictOldEntries"):
+        assert name in store_t, f"P2首次精校存储测试缺：{name}"
+
+
+def test_incomplete_p2_entry_stays_planned_until_real_ui_done():
     # 还没到上线关口：总账入口保持规划中，不假称已上线。
     hub = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     row = next(line for line in hub.splitlines() if '"摄入总账与精校"' in line and line.strip().startswith("HubItem("))

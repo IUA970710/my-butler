@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -76,6 +77,59 @@ class HealthIntakeStoreTest {
         assertEquals(entries.dropLast(1), after.dropLast(1))
         assertEquals("m1999", after.last().id)
         assertEquals(NutritionPrecision.CALIBRATED, after.last().precision)
+    }
+
+    private fun newCalibrated(txn: String, now: Long = 9000L): MealEntry {
+        val pending = MealEntry(HealthIntakeRules.mealIdForTxn(txn), 5000L, txn, "shop|总账新餐", "新精校餐", NutritionFacts(), NutritionPrecision.ESTIMATED)
+        return HealthIntakeRules.calibrate(pending, calibratedDraft(), now).value!!
+    }
+
+    @Test fun createCalibratedMealAddsOneRealTxnRowAndPreservesOthersButNeverDuplicatesTxn() {
+        seed(est)
+        val created = newCalibrated("tx-new")
+        assertEquals(HealthWriteResult.OK, HealthStore.createCalibratedMeal(ctx, created))
+        assertEquals(listOf(est, created), HealthStore.mealEntries(ctx))
+        assertEquals(created, HealthStore.calibratedMealFor(ctx, created.dishKey))
+        // 同交易已有事实时不允许换ID再记一遍，即使原事实不是精校也拒绝静默覆盖/双计。
+        val sameTxnOtherId = newCalibrated("tx-new", 10000L).copy(id = "another-id")
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createCalibratedMeal(ctx, sameTxnOtherId))
+        assertEquals(listOf(est, created), HealthStore.mealEntries(ctx))
+        // 已存在本交易但来源ID不同：只能UI绑定后原位编辑，不走create。
+        val existingForTxn2 = est.copy(id = "estimate-2", txnId = "tx-existing")
+        seed(existingForTxn2)
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createCalibratedMeal(ctx, newCalibrated("tx-existing")))
+        assertEquals(3, HealthStore.mealEntries(ctx).size)
+    }
+
+    @Test fun createRejectsForgedIdentityInvalidNutritionAndMissingCalibrationTime() {
+        val v = newCalibrated("tx-new")
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createCalibratedMeal(ctx, v.copy(txnId = null)))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createCalibratedMeal(ctx, v.copy(txnId = "other")))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createCalibratedMeal(ctx, v.copy(calibratedAt = null)))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createCalibratedMeal(ctx, v.copy(calibratedAt = 0L)))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createCalibratedMeal(ctx, v.copy(facts = NutritionFacts(kcal = Double.NaN))))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createCalibratedMeal(ctx, v.copy(facts = NutritionFacts())))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createCalibratedMeal(ctx, v.copy(precision = NutritionPrecision.ESTIMATED)))
+        assertTrue(HealthStore.mealEntries(ctx).isEmpty())
+    }
+
+    @Test fun createCommitFailureRollsBackAndCapacityLimitDoesNotEvictOldEntries() {
+        val failing = newCalibrated("tx-fail")
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createCalibratedMeal(FailingWriteContext(ctx), failing))
+        assertTrue(HealthStore.mealEntries(ctx).isEmpty())
+        val ok = newCalibrated("tx-ok")
+        assertEquals(HealthWriteResult.OK, HealthStore.createCalibratedMeal(ctx, ok))
+        assertEquals(listOf(ok), HealthStore.mealEntries(ctx))
+        seed(est)
+        val entries = (0 until 1998).map { i -> MealEntry("old$i", 100L + i, null, "k$i", "旧餐$i", NutritionFacts(kcal = 100.0), NutritionPrecision.ESTIMATED) }
+        // 现有 ok + est + 1998 = 2000。用底层旧入口预置不会淘汰，但会 takeLast；这里确保恰满。
+        for (m in entries) HealthStore.addMeal(ctx, m)
+        val before = HealthStore.mealEntries(ctx)
+        assertEquals(2000, before.size)
+        assertEquals(HealthWriteResult.LIMIT_REACHED, HealthStore.createCalibratedMeal(ctx, newCalibrated("tx-over")))
+        assertEquals(before, HealthStore.mealEntries(ctx))
+        assertTrue(HealthStore.mealEntries(ctx).any { it.id == "old0" })
+        assertTrue(HealthStore.mealEntries(ctx).none { it.txnId == "tx-over" })
     }
 
     private class FailingWriteContext(base: Context) : ContextWrapper(base) {

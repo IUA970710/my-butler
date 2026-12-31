@@ -219,6 +219,26 @@ object HealthStore {
         commitRows(ctx, KEY_MEAL_ENTRIES, rows)
     }
 
+    /**
+     * P2 从真实餐饮支出首次精校：只新增一条已校验精校事实，不改原财务流水。
+     * 每笔交易最多一条事实；已有该交易（无论估算/旧ID）必须走绑定后的原位编辑，防重复计数/静默覆盖。
+     * 达上限明确LIMIT_REACHED，不淘汰旧项；提交失败沿用旧串回滚门面。
+     */
+    fun createCalibratedMeal(ctx: Context, v: MealEntry): HealthWriteResult = synchronized(LOCK) {
+        if (!HealthIntakeRules.isCalibrated(v) || !HealthIntakeRules.isUsable(v)) return@synchronized HealthWriteResult.FAILED
+        val txnId = v.txnId ?: return@synchronized HealthWriteResult.FAILED
+        if (txnId.isBlank() || txnId != txnId.trim() || v.id != HealthIntakeRules.mealIdForTxn(txnId)) return@synchronized HealthWriteResult.FAILED
+        val calibratedAt = v.calibratedAt ?: return@synchronized HealthWriteResult.FAILED
+        if (calibratedAt <= 0L) return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_MEAL_ENTRIES).toMutableList()
+        if (rows.any { it.firstOrNull() == v.id || it.getOrNull(2) == txnId }) return@synchronized HealthWriteResult.FAILED
+        if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+        rows.add(listOf(v.id, v.ts.toString(), txnId, v.dishKey, v.name.trim(),
+            v.facts.carbG.toString(), v.facts.proteinG.toString(), v.facts.fatG.toString(),
+            v.facts.kcal.toString(), v.precision.name, calibratedAt.toString()))
+        commitRows(ctx, KEY_MEAL_ENTRIES, rows)
+    }
+
     // ---- meal_portions（结构化份量；meal_entries 仍只放营养事实，不把未知营养填 0 冒充已估算） ----
     fun mealPortions(ctx: Context): List<MealPortionRecord> =
         loadRows(ctx, KEY_MEAL_PORTIONS).mapNotNull(::portionRecord)

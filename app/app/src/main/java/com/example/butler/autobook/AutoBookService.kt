@@ -1216,7 +1216,11 @@ class AutoBookService : AccessibilityService() {
             return
         }
         if (eta.shop.isNotBlank() || eta.dish.isNotBlank()) {
-            if (eta.etaAtMs > 0L) HealthHooks.onMealDetected(eta.shop, eta.dish, eta.etaAtMs, pkg, eta.mealPortions)
+            if (eta.etaAtMs > 0L) {
+                HealthHooks.onMealDetected(eta.shop, eta.dish, eta.etaAtMs, pkg, eta.mealPortions)
+                // P3默认关闭；仅用户显式启用且授权后按同单orderKey重排提醒，不改财务/识别逻辑。
+                try { com.example.butler.health.SupplementReminderCoordinator.onMealDetected(this, eta.shop, eta.dish, pkg, eta.etaAtMs, now, eta.orderKey) } catch (_: Exception) { }
+            }
             // 用户明确点「识别菜品明细」后，才允许用本屏校验通过的店名/菜品更新最近一笔外卖流水；
             // 自动轮询只更新送达时间胶囊/营养钩子，绝不把支付成功页或未就绪详情页的 OCR 文案写进财务明细。
             if (AutoBookMealCapture.isArmed(now) && eta.shop.isNotBlank() && eta.dish.isNotBlank() &&

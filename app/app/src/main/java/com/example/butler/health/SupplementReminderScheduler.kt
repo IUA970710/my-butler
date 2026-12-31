@@ -16,7 +16,7 @@ import androidx.core.content.ContextCompat
 import com.example.butler.MainActivity
 import com.example.butler.R
 
-/** P3真实通道组件；当前尚无生产调用方，只有后续明确启用补剂提醒开关后才应注册。 */
+/** P3真实通道组件；已由送达hook调用协调器，但默认关闭，只有用户明确开启且授权后才注册。 */
 object SupplementReminderScheduler {
     const val ACTION_FIRE = "com.example.butler.health.action.SUPPLEMENT_REMINDER"
     const val EXTRA_KEY = "reminder_key"
@@ -62,9 +62,10 @@ object SupplementReminderScheduler {
 
 /** 生产事件适配边界；默认关闭时零副作用，开启时才把送达ETA计划落库并注册精确闹钟。 */
 object SupplementReminderCoordinator {
-    fun onMealDetected(ctx: Context, shop: String, dish: String, pkg: String, etaAtMs: Long, nowMs: Long): Boolean {
+    fun onMealDetected(ctx: Context, shop: String, dish: String, pkg: String, etaAtMs: Long, nowMs: Long, stableOrderKey: String? = null): Boolean {
         if (!HealthStore.supplementReminderEnabled(ctx) || pkg.isBlank() || shop.isBlank() || etaAtMs <= 0L) return false
-        val capture = HealthKeys.mealCaptureId(pkg, shop, etaAtMs, nowMs, HealthStore::dayKey)
+        // 生产必须传自动记账同单稳定的orderKey；ETA修正不能换捕获键，否则旧pending不会被替换。
+        val capture = stableOrderKey?.takeIf { it.isNotBlank() } ?: HealthKeys.mealCaptureId(pkg, shop, etaAtMs, nowMs, HealthStore::dayKey)
         val tr = SupplementReminderRules.onDetected(HealthStore.reminderStates(ctx), capture, etaAtMs, nowMs)
         for (key in tr.removeKeys) SupplementReminderScheduler.cancel(ctx, key)
         if (tr.upserts.isEmpty() && tr.removeKeys.isEmpty()) return false

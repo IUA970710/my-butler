@@ -41,9 +41,14 @@ def test_reminder_edge_tests_exist_and_real_reminder_is_not_yet_wired():
     for forbidden in ("saveRows(", ".apply()", "rows.clear(", "takeLast("):
         assert forbidden not in apply, f"提醒事务不得绕过回滚/淘汰/清整表：{forbidden}"
     android=_s(HEALTH/"SupplementReminderScheduler.kt")
-    for token in ("fun canScheduleExact(ctx: Context)", "if (!canScheduleExact(ctx)) return false", "setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, state.scheduledAt", "catch (_: SecurityException) { false }", "class SupplementReminderReceiver : BroadcastReceiver()", "class SupplementReminderBootReceiver : BroadcastReceiver()", "Intent.ACTION_BOOT_COMPLETED", "if (!notificationsAllowed(ctx)) return false", "if (SupplementReminderRules.shouldFire(state, key, nowMs) != ReminderFireDecision.DELIVER) return false", "if (HealthStore.applyReminderChanges(ctx, ReminderTransition(listOf(fired), emptySet(), false)) != HealthWriteResult.OK) return false", "setSmallIcon(R.drawable.ic_stat_hengxu)", "当前尚无生产调用方"):
+    for token in ("fun canScheduleExact(ctx: Context)", "if (!canScheduleExact(ctx)) return false", "setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, state.scheduledAt", "catch (_: SecurityException) { false }", "class SupplementReminderReceiver : BroadcastReceiver()", "class SupplementReminderBootReceiver : BroadcastReceiver()", "Intent.ACTION_BOOT_COMPLETED", "if (!notificationsAllowed(ctx)) return false", "if (SupplementReminderRules.shouldFire(state, key, nowMs) != ReminderFireDecision.DELIVER) return false", "if (HealthStore.applyReminderChanges(ctx, ReminderTransition(listOf(fired), emptySet(), false)) != HealthWriteResult.OK) return false", "setSmallIcon(R.drawable.ic_stat_hengxu)", "但默认关闭，只有用户明确开启且授权后才注册"):
         assert token in android, f"提醒实际组件缺边界/诚实契约：{token}"
     assert "HealthHooks." not in android and "AutoBookService" not in android and "setRepeating(" not in android, "不得偷启用/改用重复不精确闹钟"
+    assert "HealthStore.supplementReminderEnabled(ctx)" in android and "fun onMealDetected(ctx: Context, shop: String, dish: String, pkg: String, etaAtMs: Long, nowMs: Long, stableOrderKey: String? = null)" in android
+    svc=_s(ROOT/"app/app/src/main/java/com/example/butler/autobook/AutoBookService.kt")
+    assert "com.example.butler.health.SupplementReminderCoordinator.onMealDetected(this, eta.shop, eta.dish, pkg, eta.etaAtMs, now, eta.orderKey)" in svc, "送达hook应传同单稳定orderKey，不能ETA变即重复提醒"
+    at_st=_s(TESTS/"SupplementReminderAndroidTest.kt")
+    assert "coordinatorDefaultOffDoesNothingAndEnabledEtaChangeReplacesSameStableOrderPlan" in at_st
     manifest=_s(ROOT/"app/app/src/main/AndroidManifest.xml")
     assert '.health.SupplementReminderReceiver' in manifest and '.health.SupplementReminderBootReceiver' in manifest
     at=_s(TESTS/"SupplementReminderAndroidTest.kt")

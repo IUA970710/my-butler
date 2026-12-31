@@ -47,6 +47,28 @@ class SupplementReminderAndroidTest {
         assertTrue(shadowOf(nm).allNotifications.isEmpty())
     }
 
+    @Test fun coordinatorDefaultOffDoesNothingAndEnabledEtaChangeReplacesSameStableOrderPlan() {
+        assertFalse(HealthStore.supplementReminderEnabled(app))
+        assertEquals(0, HealthStore.reminderStates(app).size)
+        val eta = now + 600_000L
+        assertFalse(SupplementReminderCoordinator.onMealDetected(app, "店", "餐", "pkg", eta, now, "pkg|order-stable"))
+        assertTrue(HealthStore.reminderStates(app).isEmpty())
+        assertEquals(HealthWriteResult.OK, HealthStore.setSupplementReminderEnabled(app, true))
+        assertTrue(SupplementReminderCoordinator.onMealDetected(app, "店", "餐", "pkg", eta, now, "pkg|order-stable"))
+        val first = HealthStore.reminderStates(app).single()
+        assertEquals(eta + SupplementReminderRules.DELAY_MS, first.scheduledAt)
+        // 同单ETA修正：同捕获键替换旧pending，仅一条且新时间；不能再插第二条。
+        val newEta = eta + 1_200_000L
+        assertTrue(SupplementReminderCoordinator.onMealDetected(app, "店", "餐", "pkg", newEta, now + 1000L, "pkg|order-stable"))
+        val changed = HealthStore.reminderStates(app).single()
+        assertEquals(newEta + SupplementReminderRules.DELAY_MS, changed.scheduledAt)
+        assertNotEquals(first.dedupKey, changed.dedupKey)
+        // 关闭后新送达不排；旧pending已取消保留状态可供审计但不再投递。
+        assertEquals(HealthWriteResult.OK, SupplementReminderCoordinator.setEnabled(app, false))
+        assertFalse(HealthStore.supplementReminderEnabled(app))
+        assertFalse(SupplementReminderCoordinator.onMealDetected(app, "店2", "餐2", "pkg", eta, now + 2000L, "pkg|order-other"))
+    }
+
     @Test fun missingPostNotificationPermissionNeverMarksFiredOrPosts() {
         val s = seed()
         shadowOf(app as Application).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)

@@ -36,6 +36,7 @@ private data class HubItem(
     val subtitle: String,
     val badge: String? = null,
     val enabled: Boolean = true,
+    val highlight: Boolean = false,
     val onClick: () -> Unit = {}
 )
 
@@ -55,6 +56,7 @@ fun CategoryHubScreen(
     onOpenCloudTasks: () -> Unit,
     onOpenLocalTasks: () -> Unit,
     onOpenBody: () -> Unit,
+    onOpenNutrition: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenUpdate: () -> Unit,
     updateInfo: UpdateInfo? = null
@@ -74,7 +76,7 @@ fun CategoryHubScreen(
             HubGroup("吃进去 · 练出来 · 该提醒的时候提醒", "全部数据仅存本机，不上传、不模拟点击。", listOf(
                 HubItem("身", "身体数据", "出生日期 · 身高体重 · BMI", badge = "先做", onClick = onOpenBody),
                 HubItem("食", "摄入总账与精校", "每日碳蛋脂 · 同款复用", badge = "规划中", enabled = false),
-                HubItem("补", "食物 · 补剂 · 达标线", "开放式自定义库", badge = "规划中", enabled = false),
+                HubItem("补", "食物 · 补剂 · 达标线", "自定三项 · 仅存本机", badge = "可用", highlight = true, onClick = onOpenNutrition),
                 HubItem("打", "补剂打卡与提醒", "送达 +30 分钟", badge = "规划中", enabled = false),
                 HubItem("练", "训练 · 骑行 · 手环", "计划打钩 · iGPSPORT · 心率睡眠", badge = "规划中", enabled = false)
             ))
@@ -143,33 +145,39 @@ private fun HubEntryRow(
     appDark: Boolean
 ) {
     val t = HomeCardTokens
+    val pal = HealthNutritionTokens.palette(appDark)
+    val shape = RoundedCornerShape(t.PrimaryBtnRadius)
     Row(
         Modifier.fillMaxWidth().heightIn(min = t.EntryRowH)
-            .background(cs.surface.copy(alpha = if (appDark) t.CardSurfaceAlpha else t.CardSurfaceAlphaLight),
-                RoundedCornerShape(t.PrimaryBtnRadius))
-            .border(t.CardBorderWidth, if (appDark) t.CardBorderDark else t.CardBorderLight,
-                RoundedCornerShape(t.PrimaryBtnRadius))
+            .background(if (item.highlight) pal.accentSoft else cs.surface.copy(alpha = if (appDark) t.CardSurfaceAlpha else t.CardSurfaceAlphaLight), shape)
+            .border(t.CardBorderWidth, if (item.highlight) pal.accentBorder else if (appDark) t.CardBorderDark else t.CardBorderLight, shape)
             .padding(horizontal = t.EntryRowPadH, vertical = t.EntryRowPadV)
             .clickable(enabled = item.enabled) { item.onClick() },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(t.EntryIconBox).background(cs.primaryContainer,
+        Box(Modifier.size(t.EntryIconBox).background(if (item.highlight) pal.accentSoft else cs.primaryContainer,
             RoundedCornerShape(t.EntryIconBoxRadius)), contentAlignment = Alignment.Center) {
-            Text(item.icon, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = cs.primary)
+            Text(item.icon, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = if (item.highlight) pal.accentText else cs.primary)
         }
         Spacer(Modifier.width(t.EntryTextGap))
         Column(Modifier.weight(1f)) {
             Text(item.title, fontSize = t.EntryTitleSp.sp, fontWeight = FontWeight.SemiBold,
                 color = if (item.enabled) cs.onSurface else cs.onSurfaceVariant)
             Spacer(Modifier.height(t.EntryTitleSubGap))
-            Text(item.subtitle, fontSize = t.EntrySubSp.sp, color = cs.onSurfaceVariant,
+            Text(item.subtitle, fontSize = t.EntrySubSp.sp, color = if (item.highlight) pal.accentText.copy(alpha = 0.86f) else cs.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (item.badge != null) {
-            Text(item.badge, style = MaterialTheme.typography.labelSmall, color = cs.secondary)
+            if (item.highlight) {
+                Box(Modifier.background(pal.accent, RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 3.dp)) {
+                    Text(item.badge, fontSize = 10.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, color = pal.onAccent)
+                }
+            } else {
+                Text(item.badge, style = MaterialTheme.typography.labelSmall, color = cs.secondary)
+            }
             Spacer(Modifier.width(6.dp))
         }
-        if (item.enabled) Text("›", fontSize = t.EntryArrowSp.sp, color = cs.onSurfaceVariant)
+        if (item.enabled) Text("›", fontSize = t.EntryArrowSp.sp, color = if (item.highlight) pal.accentText else cs.onSurfaceVariant)
     }
 }
 
@@ -207,6 +215,7 @@ fun CategoryRouteScreen(
     when (subRoute ?: route) {
         "本地任务" -> LocalTasksScreen(localTasks, subBack, onAddLocal, onEditLocal, onDeleteLocal, onToggleLocal)
         "身体数据" -> HealthBodyScreen(onBack = subBack)
+        "饮食资料库" -> HealthNutritionScreen(onBack = subBack)
         else -> CategoryHubScreen(
             category = route, onBack = onBack,
             onOpenFinance = onOpenFinance, onOpenGold = onOpenGold,
@@ -215,6 +224,7 @@ fun CategoryRouteScreen(
             onOpenCloudTasks = onOpenCloudTasks,
             onOpenLocalTasks = { subRoute = "本地任务" },
             onOpenBody = { subRoute = "身体数据" },
+            onOpenNutrition = { subRoute = "饮食资料库" },
             onCheckUpdate = onCheckUpdate, onOpenUpdate = onOpenUpdate,
             updateInfo = updateInfo
         )

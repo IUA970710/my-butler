@@ -124,6 +124,15 @@
 - 单列 block + 内部左右两栏：左 70px 图标列，右侧标题/说明/徽章。
 - 图标 22px，徽章右对齐，禁止三等分 td 竖排（邮件端用 inline style + table）。
 
+### 5.4 饮食资料库（健康 P1-B · A375，用户按推荐版批准）
+- 形态：健康入口只点亮「食物 · 补剂 · 达标线」；二级「饮食资料库」一屏三页签（食物库/补剂库/达标线）。卡片沿用既有半透明描边，新增/保存与选中态用健康青绿，红色只做删除/错误，不用紫色。
+- 单一代码落点：`ui/HealthNutritionTokens.kt` 的 `HealthNutritionPalette`（深/浅两套）；颜色不散落在表单里。
+- 数值令牌：深色 accent `#2FB89A`、onAccent `#06221B`、accentSoft `#2FB89A` 16% 透明、accentText `#9BE5D6`；浅色 accent `#0B7F6D`、onAccent `#FFFFFF`、accentSoft `#E2F3EE`、accentText `#0B6D5E`。
+- 宏量识别只做小色点：深色碳水 `#E5A93B` / 蛋白质 `#2FB89A` / 脂肪 `#AFB7BD` / 热量 `#E07A6A`；浅色分别 `#985E00` / `#0B7F6D` / `#596970` / `#B1493B`。不能只靠颜色传递信息，旁边始终有文字标签和单位。
+- 危险动作：深色底 `#2F1B21` / 字 `#CE6B79` / 边 `#6F3641`；浅色底 `#FCE9EA` / 字 `#A43D3D` / 边 `#E0A9AB`，复用 `HomeCardTokens.Del*` 深色值。
+- 版式：页边距 16dp、卡片圆角 12–14dp、主按钮圆角 12dp / 最小高 50dp（48dp 以上热区）、弹层顶部圆角 20dp；输入用数字键盘，弹层纵向可滚 + IME 底部避让。
+- 审稿留档：`docs/design/P1健康底座_UI预览.html`、`screenshots/P1健康底座_审核总览.png`、`P1健康底座_审稿稿.md`。真实代码落点 `ui/HealthNutritionScreen.kt`，规则 `health/HealthDraftRules.kt`。
+
 组件清单（已落地，供复用时对照）：
 
 | 组件 | 落地位置 | 关键规则 |

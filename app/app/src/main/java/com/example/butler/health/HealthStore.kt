@@ -13,6 +13,9 @@ import java.util.Locale
  * P1 预埋：只提供读写门面，不改变任何现有页面或自动记账行为。
  * 记录以 RS 分隔、字段以 FS 分隔，持久化时逐字段 URL 编码，读取时统一解码为明文。
  */
+/** P1-B 设置页保存结果：只有磁盘提交成功才是 OK，容量满/提交失败必须让 UI 如实提示。 */
+enum class HealthWriteResult { OK, LIMIT_REACHED, FAILED }
+
 object HealthStore {
     private const val PREF = "butler_health_v1"
     private const val RS = "\u0001"
@@ -53,6 +56,28 @@ object HealthStore {
     private fun joinRows(rows: List<List<String>>): String =
         rows.takeLast(MAX_ITEMS).joinToString(RS) { row -> row.joinToString(FS) { enc(it) } }
 
+    /** P1-B 检查式写入不做 takeLast：调用方先判容量，失败绝不悄悄挤掉最旧条目。 */
+    private fun encodeRows(rows: List<List<String>>): String =
+        rows.joinToString(RS) { row -> row.joinToString(FS) { enc(it) } }
+
+    /**
+     * 真实 Android 的 Editor.commit() 会先改本进程 mMap 再写盘；写盘失败只返回 false，不回滚内存。
+     * 因此失败时把旧原始串（原本不存在则 remove）同步恢复回内存，再尽力异步落盘旧值。
+     * 这样 FAILED 后所有读路径仍看到失败前数据，后续其他成功写入也不会把失败值顺带落盘。
+     */
+    private fun commitText(ctx: Context, key: String, payload: String): HealthWriteResult {
+        val p = prefs(ctx)
+        val old = p.getString(key, null)
+        if (p.edit().putString(key, payload).commit()) return HealthWriteResult.OK
+        val rollback = p.edit()
+        if (old == null) rollback.remove(key) else rollback.putString(key, old)
+        rollback.apply()
+        return HealthWriteResult.FAILED
+    }
+
+    private fun commitRows(ctx: Context, key: String, rows: List<List<String>>): HealthWriteResult =
+        commitText(ctx, key, encodeRows(rows))
+
     private fun loadRows(ctx: Context, key: String): List<List<String>> =
         synchronized(LOCK) { splitRows(prefs(ctx).getString(key, "").orEmpty()) }
 
@@ -86,15 +111,28 @@ object HealthStore {
             lng(f[6]) ?: 0L)
     }
 
-    fun upsertFood(ctx: Context, v: FoodItem) {
-        val rows = loadRows(ctx, KEY_FOOD_LIBRARY).filter { it.firstOrNull() != v.id }.toMutableList()
-        rows.add(listOf(v.id, v.name, v.facts.carbG.toString(), v.facts.proteinG.toString(),
-            v.facts.fatG.toString(), v.facts.kcal.toString(), v.updatedAt.toString()))
-        saveRows(ctx, KEY_FOOD_LIBRARY, rows)
+    /** 检查式保存：新增达上限返回 LIMIT_REACHED；编辑同 id 不占新名额；磁盘失败返回 FAILED。 */
+    fun saveFood(ctx: Context, v: FoodItem): HealthWriteResult = synchronized(LOCK) {
+        val rows = loadRows(ctx, KEY_FOOD_LIBRARY).toMutableList()
+        val row = listOf(v.id, v.name, v.facts.carbG.toString(), v.facts.proteinG.toString(),
+            v.facts.fatG.toString(), v.facts.kcal.toString(), v.updatedAt.toString())
+        val index = rows.indexOfFirst { it.firstOrNull() == v.id }
+        if (index >= 0) rows[index] = row
+        else {
+            if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+            rows.add(row)
+        }
+        commitRows(ctx, KEY_FOOD_LIBRARY, rows)
     }
 
-    fun deleteFood(ctx: Context, id: String) =
-        saveRows(ctx, KEY_FOOD_LIBRARY, loadRows(ctx, KEY_FOOD_LIBRARY).filter { it.firstOrNull() != id })
+    fun removeFood(ctx: Context, id: String): HealthWriteResult = synchronized(LOCK) {
+        commitRows(ctx, KEY_FOOD_LIBRARY, loadRows(ctx, KEY_FOOD_LIBRARY).filter { it.firstOrNull() != id })
+    }
+
+    /** 旧调用方兼容入口；正常容量内行为不变，达上限不再悄悄淘汰最旧项。 */
+    fun upsertFood(ctx: Context, v: FoodItem) { saveFood(ctx, v) }
+
+    fun deleteFood(ctx: Context, id: String) { removeFood(ctx, id) }
 
     // ---- supplement_library ----
     fun supplementLibrary(ctx: Context): List<SupplementItem> = loadRows(ctx, KEY_SUPPLEMENT_LIBRARY).mapNotNull { f ->
@@ -102,14 +140,25 @@ object HealthStore {
         SupplementItem(f[0], f[1], num(f[2]) ?: 0.0, f[3], num(f[4]) ?: 0.0, lng(f[5]) ?: 0L)
     }
 
-    fun upsertSupplement(ctx: Context, v: SupplementItem) {
-        val rows = loadRows(ctx, KEY_SUPPLEMENT_LIBRARY).filter { it.firstOrNull() != v.id }.toMutableList()
-        rows.add(listOf(v.id, v.name, v.dosage.toString(), v.unit, v.targetAmount.toString(), v.updatedAt.toString()))
-        saveRows(ctx, KEY_SUPPLEMENT_LIBRARY, rows)
+    fun saveSupplement(ctx: Context, v: SupplementItem): HealthWriteResult = synchronized(LOCK) {
+        val rows = loadRows(ctx, KEY_SUPPLEMENT_LIBRARY).toMutableList()
+        val row = listOf(v.id, v.name, v.dosage.toString(), v.unit, v.targetAmount.toString(), v.updatedAt.toString())
+        val index = rows.indexOfFirst { it.firstOrNull() == v.id }
+        if (index >= 0) rows[index] = row
+        else {
+            if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+            rows.add(row)
+        }
+        commitRows(ctx, KEY_SUPPLEMENT_LIBRARY, rows)
     }
 
-    fun deleteSupplement(ctx: Context, id: String) =
-        saveRows(ctx, KEY_SUPPLEMENT_LIBRARY, loadRows(ctx, KEY_SUPPLEMENT_LIBRARY).filter { it.firstOrNull() != id })
+    fun removeSupplement(ctx: Context, id: String): HealthWriteResult = synchronized(LOCK) {
+        commitRows(ctx, KEY_SUPPLEMENT_LIBRARY, loadRows(ctx, KEY_SUPPLEMENT_LIBRARY).filter { it.firstOrNull() != id })
+    }
+
+    fun upsertSupplement(ctx: Context, v: SupplementItem) { saveSupplement(ctx, v) }
+
+    fun deleteSupplement(ctx: Context, id: String) { removeSupplement(ctx, id) }
 
     // ---- nutrition_targets ----
     fun dailyTargets(ctx: Context): DailyTargets = synchronized(LOCK) {
@@ -119,12 +168,13 @@ object HealthStore {
             num(f[4]) ?: 0.0, num(f[5]) ?: 0.0, num(f[6]) ?: 0.0, num(f[7]) ?: 0.0, bool(f[8]))
     }
 
-    fun saveDailyTargets(ctx: Context, v: DailyTargets) = synchronized(LOCK) {
-        prefs(ctx).edit().putString(KEY_NUTRITION_TARGETS,
-            listOf(v.kcalMin, v.kcalMax, v.carbMin, v.carbMax, v.proteinMin, v.proteinMax,
-                v.fatMin, v.fatMax).map { it.toString() }.plus(v.enabled.toString()).joinToString(FS)
-        ).apply()
+    fun saveNutritionTargets(ctx: Context, v: DailyTargets): HealthWriteResult = synchronized(LOCK) {
+        val payload = listOf(v.kcalMin, v.kcalMax, v.carbMin, v.carbMax, v.proteinMin, v.proteinMax,
+            v.fatMin, v.fatMax).map { it.toString() }.plus(v.enabled.toString()).joinToString(FS)
+        commitText(ctx, KEY_NUTRITION_TARGETS, payload)
     }
+
+    fun saveDailyTargets(ctx: Context, v: DailyTargets) { saveNutritionTargets(ctx, v) }
 
     // ---- meal_entries ----
     fun mealEntries(ctx: Context): List<MealEntry> = loadRows(ctx, KEY_MEAL_ENTRIES).mapNotNull { f ->

@@ -15,10 +15,13 @@ object PublicFoodCatalog {
         "米线" to Query("rice noodles", "米线"), "面包" to Query("bread", "面包"), "燕麦" to Query("oats", "燕麦"), "香蕉" to Query("banana", "香蕉"),
         "苹果" to Query("apple", "苹果"), "土豆" to Query("potato", "土豆"), "番茄" to Query("tomato", "番茄"), "西红柿" to Query("tomato", "西红柿")
     )
-    /** 含多个不同基础食材时无法知道比例，不挑其中一个假装整菜营养。 */
+    /**
+     * 只认“整条名称就是通用基础食材”（忽略首尾空白/大小写），不做子串猜测。
+     * 鸡蛋灌饼、牛肉面、苹果醋、鸡腿堡等复合/加工食品即使含关键词也拒绝自动估算，避免把面粉/油/酱汁漏掉后冒算。
+     */
     fun match(dishName: String): Query? {
-        val found = rules.filter { (keyword, _) -> dishName.contains(keyword) }.map { it.second }.distinctBy { it.publicTerm }
-        return found.singleOrNull()
+        val normalized = dishName.trim().lowercase()
+        return rules.firstOrNull { (keyword, _) -> keyword == normalized }?.second
     }
 }
 
@@ -38,8 +41,18 @@ object HttpsPublicNutritionTransport : PublicNutritionTransport {
                 setRequestProperty("User-Agent", "HengxuLocalNutrition/1 (com.example.butler)")
             }
             val code = c.responseCode
-            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-            if (text.length > 1_500_000) TransportReply(0, "") else TransportReply(code, text)
+            if (code !in 200..299) return TransportReply(code, "")
+            val input = c.inputStream ?: return TransportReply(0, "")
+            val bytes = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            input.use { stream ->
+                while (true) {
+                    val n = stream.read(buf); if (n < 0) break
+                    if (bytes.size() + n > 1_500_000) return TransportReply(0, "") // 实际有界读取，不先把超大正文全部入内存
+                    bytes.write(buf, 0, n)
+                }
+            }
+            TransportReply(code, String(bytes.toByteArray(), Charsets.UTF_8))
         } catch (_: Exception) { TransportReply(0, "") } finally { c?.disconnect() }
     }
 }

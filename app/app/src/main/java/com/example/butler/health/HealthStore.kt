@@ -177,13 +177,24 @@ object HealthStore {
     fun saveDailyTargets(ctx: Context, v: DailyTargets) { saveNutritionTargets(ctx, v) }
 
     // ---- meal_entries ----
-    fun mealEntries(ctx: Context): List<MealEntry> = loadRows(ctx, KEY_MEAL_ENTRIES).mapNotNull { f ->
-        if (f.size < 10) return@mapNotNull null
-        MealEntry(f[0], lng(f[1]) ?: 0L, f[2].ifBlank { null }, f[3], f[4],
-            NutritionFacts(num(f[5]) ?: 0.0, num(f[6]) ?: 0.0, num(f[7]) ?: 0.0, num(f[8]) ?: 0.0),
-            if (f[9] == "CALIBRATED") NutritionPrecision.CALIBRATED else NutritionPrecision.ESTIMATED,
-            lng(f[10]))
-    }
+    /**
+     * 每个原始行独立解析；缺列/空数字/非法数字给NaN保留“异常行”身份，绝不补0或静默丢弃。
+     * 新总账把这类行计为excluded并显示未知；旧 addMeal/recordDetectedMeal 不依赖本读取器。
+     */
+    private fun parseMealRow(f: List<String>): MealEntry = MealEntry(
+        id = f.getOrNull(0).orEmpty(), ts = lng(f.getOrNull(1).orEmpty()) ?: 0L,
+        txnId = f.getOrNull(2)?.ifBlank { null }, dishKey = f.getOrNull(3).orEmpty(), name = f.getOrNull(4).orEmpty(),
+        facts = NutritionFacts(num(f.getOrNull(5).orEmpty()) ?: Double.NaN, num(f.getOrNull(6).orEmpty()) ?: Double.NaN,
+            num(f.getOrNull(7).orEmpty()) ?: Double.NaN, num(f.getOrNull(8).orEmpty()) ?: Double.NaN),
+        precision = if (f.getOrNull(9) == "CALIBRATED") NutritionPrecision.CALIBRATED else NutritionPrecision.ESTIMATED,
+        calibratedAt = lng(f.getOrNull(10).orEmpty())
+    )
+
+    fun mealEntries(ctx: Context): List<MealEntry> = loadRows(ctx, KEY_MEAL_ENTRIES).map(::parseMealRow)
+
+    /** 原始行索引与解析结果必须一一对应，禁止一个列表定位索引、另一个列表取旧值。 */
+    private fun mealRowsWithIndex(rows: List<List<String>>): List<Pair<Int, MealEntry>> =
+        rows.mapIndexed { index, row -> index to parseMealRow(row) }
 
     fun addMeal(ctx: Context, v: MealEntry) {
         val rows = loadRows(ctx, KEY_MEAL_ENTRIES).filter { it.firstOrNull() != v.id }.toMutableList()
@@ -204,9 +215,10 @@ object HealthStore {
         val calibratedAt = v.calibratedAt
         if (calibratedAt == null || calibratedAt <= 0L) return@synchronized HealthWriteResult.FAILED
         val rows = loadRows(ctx, KEY_MEAL_ENTRIES).toMutableList()
-        val index = rows.indexOfFirst { it.firstOrNull() == v.id }
-        if (index < 0) return@synchronized HealthWriteResult.FAILED
-        val old = mealEntries(ctx).firstOrNull { it.id == v.id } ?: return@synchronized HealthWriteResult.FAILED
+        // 唯一匹配同一原始行；前导坏行/重复ID产生歧义时拒绝，绝不换错行造成双计或假成功。
+        val matches = mealRowsWithIndex(rows).filter { it.second.id == v.id }
+        if (matches.size != 1) return@synchronized HealthWriteResult.FAILED
+        val (index, old) = matches.single()
         if (old.ts != v.ts || old.txnId != v.txnId || old.dishKey != v.dishKey || old.name.trim() != v.name.trim()) {
             return@synchronized HealthWriteResult.FAILED
         }
@@ -245,9 +257,9 @@ object HealthStore {
      */
     fun removeCalibratedMeal(ctx: Context, id: String): HealthWriteResult = synchronized(LOCK) {
         val rows = loadRows(ctx, KEY_MEAL_ENTRIES).toMutableList()
-        val index = rows.indexOfFirst { it.firstOrNull() == id }
-        if (index < 0) return@synchronized HealthWriteResult.FAILED
-        val old = mealEntries(ctx).firstOrNull { it.id == id } ?: return@synchronized HealthWriteResult.FAILED
+        val matches = mealRowsWithIndex(rows).filter { it.second.id == id }
+        if (matches.size != 1) return@synchronized HealthWriteResult.FAILED
+        val (index, old) = matches.single()
         if (!HealthIntakeRules.isUsable(old) || !HealthIntakeRules.isCalibrated(old)) return@synchronized HealthWriteResult.FAILED
         rows.removeAt(index)
         commitRows(ctx, KEY_MEAL_ENTRIES, rows)

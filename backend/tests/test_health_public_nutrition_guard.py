@@ -11,17 +11,20 @@ def _s(p): return p.read_text(encoding="utf-8")
 def test_only_whitelisted_generic_queries_are_sent_over_https_without_credentials_or_redirects():
     src = _s(HEALTH / "PublicNutritionLookup.kt")
     for token in (
-        "object PublicFoodCatalog", "fun match(dishName: String): Query?", "return found.singleOrNull()",
+        "object PublicFoodCatalog", "fun match(dishName: String): Query?", "return rules.firstOrNull { (keyword, _) -> keyword == normalized }?.second",
+        "if (bytes.size() + n > 1_500_000) return TransportReply(0, \"\")",
+        "val buf = ByteArray(8192)",
         "val q = URLEncoder.encode(term, \"UTF-8\").replace(\"+\", \"%20\")",
         "https://world.openfoodfacts.org/cgi/search.pl?search_terms=",
         "val reply = transport.get(searchUrl(q.publicTerm))",
         "if (!url.startsWith(\"https://world.openfoodfacts.org/\")) return TransportReply(0, \"\")",
         "instanceFollowRedirects = false", "useCaches = false", "connectTimeout = 5000", "readTimeout = 8000",
-        "if (text.length > 1_500_000) TransportReply(0, \"\") else TransportReply(code, text)",
     ):
         assert token in src, f"公开营养源缺隐私/网络边界：{token}"
     for forbidden in ("api_key", "apiKey", "DEMO_KEY", "token=", "setRequestProperty(\"Cookie", "setRequestProperty(\"Authorization", "http://", "MERCHANT", "txn.id", "SharedPreferences"):
         assert forbidden not in src, f"公开营养源不得硬编码凭据/明文/上传个人数据/写本机：{forbidden}"
+    assert "readText" not in src, "不得先全量读入内存再限长"
+    assert "contains(keyword)" not in src, "不得子串命中复合菜"
     assert "URLEncoder.encode(term" in src and "URLEncoder.encode(dishName" not in src
     assert "HealthHooks.nutritionEstimator =" not in src, "底层查询器不应偷自注入全局钩子"
 

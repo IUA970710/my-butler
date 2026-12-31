@@ -16,10 +16,13 @@ class PublicNutritionLookupTest {
     private class Fake(val reply: TransportReply) : PublicNutritionTransport { var url: String? = null; var calls = 0; override fun get(url: String): TransportReply { this.url = url; calls++; return reply } }
 
     @Test fun onlySingleGenericWhitelistedTermsLeaveDeviceMultipleDishesNeverGuess() {
-        assertEquals("egg", PublicFoodCatalog.match("鸡蛋灌饼")!!.publicTerm)
-        assertNull("多食材比例未知不任选其一", PublicFoodCatalog.match("牛肉鸡蛋饭"))
-        assertNull(PublicFoodCatalog.match("老王秘制招牌双拼"))
+        assertEquals("egg", PublicFoodCatalog.match("鸡蛋")!!.publicTerm)
+        assertEquals("egg", PublicFoodCatalog.match("  鸡蛋  ")!!.publicTerm)
         assertEquals("rice", PublicFoodCatalog.match("米饭")!!.publicTerm)
+        // 审查反例：含一个关键词的复合/加工菜不得当单一基础食材；多食材/未收录也不猜。
+        for (dish in listOf("鸡蛋灌饼", "牛肉面", "鸡腿堡", "苹果醋", "牛肉鸡蛋饭", "番茄炒蛋", "老王秘制招牌双拼")) {
+            assertNull("复合/加工/未知菜不得自动映射：" + dish, PublicFoodCatalog.match(dish))
+        }
     }
 
     @Test fun parserSkipsIncompleteProductsAndNeverDefaultsMissingMacrosToZero() {
@@ -32,10 +35,10 @@ class PublicNutritionLookupTest {
 
     @Test fun successfulPublicLookupSendsOnlyGenericTermScalesByConfirmedGramsAndMarksLowConfidence() {
         val fake = Fake(TransportReply(200, body))
-        val r = PublicNutritionLookup.estimate("鸡蛋灌饼", 150.0, fake)
+        val r = PublicNutritionLookup.estimate("鸡蛋", 150.0, fake)
         assertEquals(1, fake.calls)
         assertTrue(fake.url!!.startsWith("https://world.openfoodfacts.org/")); assertTrue(fake.url!!.contains("search_terms=egg"))
-        assertFalse("原始菜名/商户不得上传", fake.url!!.contains("鸡蛋") || fake.url!!.contains("灌饼"))
+        assertFalse("原始菜名/商户不得上传", fake.url!!.contains("鸡蛋"))
         assertEquals(1.8, r.facts!!.carbG, 1e-9); assertEquals(18.75, r.facts!!.proteinG, 1e-9)
         assertEquals(15.0, r.facts!!.fatG, 1e-9); assertEquals(225.0, r.facts!!.kcal, 1e-9)
         assertEquals(0.3f, r.confidence, 0.0001f)

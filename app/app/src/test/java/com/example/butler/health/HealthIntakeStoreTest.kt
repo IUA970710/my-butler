@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -167,6 +168,49 @@ class HealthIntakeStoreTest {
         val after = newCalibrated("tx-after")
         assertEquals(HealthWriteResult.OK, HealthStore.createCalibratedMeal(ctx, after))
         assertEquals(listOf(created, after), HealthStore.mealEntries(ctx))
+    }
+
+    private fun rawRows(rows: List<List<String>>): String = rows.joinToString("\u0001") { it.joinToString("\u0002") }
+    private fun storeRaw(rows: List<List<String>>) { assertTrue(prefs.edit().putString(HealthStore.KEY_MEAL_ENTRIES, rawRows(rows)).commit()) }
+
+    @Test fun storedMissingColumnOrBlankMacroBecomesExcludedUnknownNeverZero() {
+        storeRaw(listOf(
+            listOf("bad-macro", "1000", "tx-bad", "k", "坏行", "50", "20", "", "350", "CALIBRATED", "1000"),
+            listOf("ten-cols", "1000", "tx-ten", "k", "旧十列", "50", "20", "10", "350", "CALIBRATED"),
+            listOf("short", "1000")
+        ))
+        val entries = HealthStore.mealEntries(ctx)
+        assertEquals(3, entries.size)
+        assertFalse(HealthIntakeRules.isUsable(entries[0])); assertTrue(HealthIntakeRules.isUsable(entries[1])); assertFalse(HealthIntakeRules.isUsable(entries[2]))
+        assertTrue(entries[0].facts.fatG.isNaN()); assertNull(entries[1].calibratedAt) // 十列是追加calibratedAt前旧格式：营养齐全仍可统计，不崩
+        val s = HealthIntakeRules.summarize("1970-01-01", entries, DailyTargets(kcalMin = 1800.0, enabled = true))
+        assertEquals(2, s.excludedCount); assertEquals(NutritionFacts(50.0, 20.0, 10.0, 350.0), s.totals); assertEquals(NutrientBand.UNKNOWN, s.band("kcal")); assertFalse(s.hasActiveVerdict)
+        // 缺宏量坏行身份可识别时允许用户精校原位修复；修好后总账不再因它未知。
+        assertEquals(HealthWriteResult.OK, HealthStore.saveCalibratedMeal(ctx, newCalibrated("tx-bad").copy(id = "bad-macro", ts = 1000L, txnId = "tx-bad", dishKey = "k", name = "坏行")))
+        val repaired = HealthIntakeRules.summarize("1970-01-01", HealthStore.mealEntries(ctx), DailyTargets(kcalMin = 1800.0, enabled = true))
+        assertEquals(1, repaired.excludedCount); assertNotNull(repaired.totals); assertEquals(45.5 + 50.0, repaired.totals!!.carbG, 1e-9); assertEquals(NutrientBand.UNKNOWN, repaired.band("kcal")) // 剩余短坏行仍使判决未知，修复的只是坏宏量行
+    }
+
+    @Test fun leadingShortRowWithSameIdCannotRedirectSaveOrDeleteToWrongRawIndex() {
+        val valid = newCalibrated("tx-good")
+        val short = listOf(valid.id, "500", "tx-good") // 前导短坏行同ID；旧实现index命中短行、old命中合法行，错位双计/假删
+        storeRaw(listOf(short, listOf(valid.id, valid.ts.toString(), valid.txnId!!, valid.dishKey, valid.name, "50.0", "20.0", "10.0", "350.0", "CALIBRATED", valid.calibratedAt.toString())))
+        val rawBefore = prefs.getString(HealthStore.KEY_MEAL_ENTRIES, "")
+        val edit = newCalibrated("tx-good", 20000L).copy(name = valid.name)
+        assertEquals(HealthWriteResult.FAILED, HealthStore.saveCalibratedMeal(ctx, edit))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.removeCalibratedMeal(ctx, valid.id))
+        assertEquals("歧义行必须原样不动", rawBefore, prefs.getString(HealthStore.KEY_MEAL_ENTRIES, ""))
+    }
+
+    @Test fun duplicateValidRowsSameIdRejectSaveAndDeleteWithoutPartialMutation() {
+        val a = newCalibrated("tx-dupe")
+        val b = a.copy(name = a.name, calibratedAt = 19000L)
+        storeRaw(listOf(listOf(a.id, a.ts.toString(), a.txnId!!, a.dishKey, a.name, "50.0", "20.0", "10.0", "350.0", "CALIBRATED", a.calibratedAt.toString()),
+            listOf(b.id, b.ts.toString(), b.txnId!!, b.dishKey, b.name, "60.0", "20.0", "10.0", "400.0", "CALIBRATED", b.calibratedAt.toString())))
+        val rawBefore = prefs.getString(HealthStore.KEY_MEAL_ENTRIES, "")
+        assertEquals(HealthWriteResult.FAILED, HealthStore.saveCalibratedMeal(ctx, newCalibrated("tx-dupe", 30000L).copy(name = a.name)))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.removeCalibratedMeal(ctx, a.id))
+        assertEquals(rawBefore, prefs.getString(HealthStore.KEY_MEAL_ENTRIES, ""))
     }
 
     private class FailingWriteContext(base: Context) : ContextWrapper(base) {

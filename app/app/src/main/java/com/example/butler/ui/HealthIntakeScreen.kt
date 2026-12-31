@@ -41,9 +41,13 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
     val orders = remember(revision) { HealthMealSources.fromOrders(AutoBookStore.loadTxns(ctx), HealthStore.mealPortions(ctx)) }
     val rows = remember(orders, entries) { HealthMealSources.bind(orders, entries) }
     val dayRows = rows.filter { HealthStore.dayKey(it.order.ts) == selectedDay }
+    val activeIds = orders.map { it.txnId }.toSet()
     val dayEntries = entries.filter { HealthStore.dayKey(it.ts) == selectedDay }
+    // 财务撤销/超500笔淘汰后，交易不再出现在有效支出源：营养事实保留供审计，但不计入总账且仍可撤销。
+    val orphanEntries = dayEntries.filter { it.txnId != null && it.txnId !in activeIds }
+    val countableEntries = dayEntries.filter { it.txnId == null || it.txnId in activeIds }
     val targets = remember(revision) { HealthStore.dailyTargets(ctx) }
-    val summary = HealthIntakeRules.summarize(selectedDay, dayEntries, targets)
+    val summary = HealthIntakeRules.summarize(selectedDay, countableEntries, targets)
     Box(Modifier.fillMaxSize()) {
         ThemeDecor(dark = dark, ink = cs.onSurface)
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -90,13 +94,27 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
                         }
                     }
                 }
+                if (orphanEntries.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("来源已撤销或不在当前账本的营养记录", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                    Text("这些原精校值不计入当天总账，也不会自动删除；可点开撤销这条营养记录。财务账是否退款/撤销由财务侧为准。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 7.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        for (e in orphanEntries) key("orphan-" + e.id) {
+                            val orphanRow = IntakeMealRow(IntakeMealOrder(e.txnId.orEmpty(), e.ts, e.name.ifBlank { "历史餐次" }, "来源已撤销或不在账本", e.dishKey, 0.0, false), e)
+                            Column(Modifier.fillMaxWidth().testTag("intake_orphan_" + e.id).background(cs.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).clickable { editing = orphanRow }.padding(12.dp)) {
+                                Text(e.name.ifBlank { "历史餐次" }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                                Text("来源支出已撤销或不在当前账本 · 不计入总账 · 点开撤销 ›", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 LocalFoot("营养事实只写 butler_health_v1，不改财务流水；未填写的单不冒算热量。")
             }
         }
     }
     val target = editing
-    if (target != null) IntakeEditorSheet(target, dark, suggestion = if (target.entry == null) HealthMealSources.reusableCalibration(target.order, entries) else null, onDismiss = { editing = null }, onSave = { draft, now ->
+    if (target != null) IntakeEditorSheet(target, dark, allowSave = target.entry?.txnId == null || target.entry?.txnId in activeIds, suggestion = if (target.entry == null) HealthMealSources.reusableCalibration(target.order, entries) else null, onDismiss = { editing = null }, onSave = { draft, now ->
         val base = target.entry ?: HealthMealSources.pendingEntry(target.order)
         val value = HealthIntakeRules.calibrate(base, draft, now).value
         if (value == null) "请检查四项营养" else {
@@ -163,7 +181,7 @@ private fun nutrientRows(t: NutritionFacts): List<NutrientView> = listOf(
 private object NumberFormat { fun fixed(v: Double, digits: Int): String = String.format(Locale.US, "%." + digits + "f", v) }
 
 @Composable
-private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, suggestion: MealEntry?, onDismiss: () -> Unit, onSave: (FoodDraft, Long) -> String?, onDelete: (IntakeMealRow) -> String?) {
+private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, allowSave: Boolean, suggestion: MealEntry?, onDismiss: () -> Unit, onSave: (FoodDraft, Long) -> String?, onDelete: (IntakeMealRow) -> String?) {
     val cs = MaterialTheme.colorScheme
     val pal = HealthNutritionTokens.palette(dark)
     val initial = existing.entry?.takeIf(HealthIntakeRules::isUsable)?.let(HealthIntakeRules::calibrationDraft) ?: suggestion?.let(HealthIntakeRules::calibrationDraft) ?: FoodDraft()
@@ -196,12 +214,12 @@ private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, suggestion
     }
     HealthBottomSheet(onDismiss = onDismiss) {
         SheetHandle(pal)
-        SheetHeader(if (existing.entry == null) "精校这单营养" else "修改精校值", onDismiss)
+        SheetHeader(if (existing.entry == null) "精校这单营养" else if (!allowSave) "失效来源精校" else "修改精校值", onDismiss)
         Text(existing.order.shop + " · " + existing.order.dishName + " · 支出 ¥" + NumberFormat.fixed(existing.order.displayAmount, 2), fontSize = 12.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = cs.onSurface)
         Text(if (existing.entry == null) "这一单还未填写营养，下面四项都不会预设为 0。请按实际吃到的量填写；保存后标记为已精校。" else "精校是你确认过的营养事实。修改只原位更新这一条，不改交易金额/账户，也不会重复记一单。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 8.dp))
         if (suggestion != null) Text("已带入上次同款精校值供参考（上次热量 " + trimNum(suggestion.facts.kcal) + " kcal）。这不是本单已经确认的营养，也不会计入；请按本次实际份量核对再保存。", fontSize = 11.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.padding(bottom = 6.dp).testTag("intake_reuse_hint"))
         val metrics = listOf(Triple("carb", "碳水", "g"), Triple("protein", "蛋白质", "g"), Triple("fat", "脂肪", "g"), Triple("kcal", "热量", "kcal"))
-        for ((metric, label, unit) in metrics) {
+        for ((metric, label, unit) in if (allowSave) metrics else emptyList()) {
             val raw = when (metric) { "carb" -> draft.carb; "protein" -> draft.protein; "fat" -> draft.fat; else -> draft.kcal }
             val factsError = errors.containsKey("facts")
             Spacer(Modifier.height(7.dp))
@@ -215,7 +233,14 @@ private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, suggestion
         Spacer(Modifier.height(8.dp))
         EditorStatus(actionError ?: errors.values.firstOrNull(), actionError != null || (attempted && errors.isNotEmpty()), pal, cs)
         if (errors.isEmpty() && actionError == null) Text("四项须完整非负；没有吃到的项目请明确填 0。热量与宏量分别按你确认的值保存。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        if (!allowSave) {
+            if (actionError == null) Text("这条原精校的营养来源已不可用，不再计入总账。只能撤销此营养记录，不能在这里修改重记。", fontSize = 11.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.padding(bottom = 8.dp))
+            EditorStatus(actionError, true, pal, cs)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                HealthOutlinedButton("关闭", onDismiss, Modifier.weight(0.72f).testTag("cancel_intake_button"))
+                if (canDelete) HealthDangerButton("撤销这条精校", { confirmDelete = true; actionError = null }, Modifier.weight(1.28f).testTag("delete_intake_button"))
+            }
+        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             if (canDelete) HealthDangerButton("撤销精校", { confirmDelete = true; actionError = null }, Modifier.weight(0.82f).testTag("delete_intake_button"))
             else HealthOutlinedButton("取消", onDismiss, Modifier.weight(0.72f).testTag("cancel_intake_button"))
             HealthPrimaryButton("保存精校", {

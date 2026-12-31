@@ -43,7 +43,8 @@ def test_p2_store_only_edits_existing_rows_with_checked_commit_and_old_autobook_
     for token in (
         "HealthIntakeRules.isCalibrated(v) || !HealthIntakeRules.isUsable(v)",
         "calibratedAt == null || calibratedAt <= 0L",
-        "if (index < 0) return@synchronized HealthWriteResult.FAILED",
+        "if (matches.size != 1) return@synchronized HealthWriteResult.FAILED",
+        "val (index, old) = matches.single()",
         "old.ts != v.ts || old.txnId != v.txnId || old.dishKey != v.dishKey || old.name.trim() != v.name.trim()",
         "old.calibratedAt != null && calibratedAt <= old.calibratedAt!!",
         "rows[index] = row",
@@ -73,9 +74,14 @@ def test_p2_jvm_and_robolectric_tests_cover_matrix_and_guard_is_wired():
         assert name in st, f"P2持久化行为测试缺：{name}"
     assert "private class FailingWriteContext" in st and "real.commit(); return false" in st, "故障注入必须commit先改内存再返回false"
     for name in ("removeCalibratedMealOnlyRemovesThatFactKeepsFinanceSourceAndAllowsCleanRecalibration", "removeCalibratedMealNeverDeletesUnknownEstimateOrUnknownId",
-                 "removeCalibratedCommitFailureRestoresFactAndLaterWriteDoesNotLeakDeletion"):
+                 "removeCalibratedCommitFailureRestoresFactAndLaterWriteDoesNotLeakDeletion", "storedMissingColumnOrBlankMacroBecomesExcludedUnknownNeverZero",
+                 "leadingShortRowWithSameIdCannotRedirectSaveOrDeleteToWrongRawIndex", "duplicateValidRowsSameIdRejectSaveAndDeleteWithoutPartialMutation"):
         assert name in st, f"P2撤销精校存储行为测试缺：{name}"
     store = _s(HEALTH / "HealthStore.kt")
+    for token in ("private fun parseMealRow(", "num(f.getOrNull(5).orEmpty()) ?: Double.NaN", "private fun mealRowsWithIndex(", "rows.mapIndexed { index, row -> index to parseMealRow(row) }"):
+        assert token in store, f"餐次读取必须保留坏行不补0/同源索引：{token}"
+    parser = store[store.index("private fun parseMealRow("):store.index("fun mealEntries(")]
+    assert "?: 0.0" not in parser and "f.size < 10" not in parser, "不得静默丢短行/补0或仍崩十列"
     undo = store[store.index("fun removeCalibratedMeal("):store.index("// ---- meal_portions")]
     for token in ("if (!HealthIntakeRules.isUsable(old) || !HealthIntakeRules.isCalibrated(old))", "rows.removeAt(index)", "commitRows(ctx, KEY_MEAL_ENTRIES, rows)"):
         assert token in undo, f"P2撤销精校缺检查式契约：{token}"
@@ -127,7 +133,9 @@ def test_p2_real_ui_behavior_tests_exist_and_only_p2_entry_is_enabled():
         "AutoBookStore.loadTxns(ctx)", "HealthMealSources.fromOrders(", "HealthMealSources.bind(", "HealthStore.mealEntries(ctx)",
         "HealthIntakeRules.calibrate(base, draft, System.currentTimeMillis())",
         "HealthStore.createCalibratedMeal(ctx, value)", "HealthStore.saveCalibratedMeal(ctx, value)",
-        "HealthIntakeRules.summarize(selectedDay, dayEntries, targets)",
+        "countableEntries = dayEntries.filter { it.txnId == null || it.txnId in activeIds }",
+        "HealthIntakeRules.summarize(selectedDay, countableEntries, targets)",
+        "来源已撤销或不在当前账本的营养记录", "财务账是否退款/撤销由财务侧为准",
         "暂无有效营养记录：摄入未知，不按 0 计算，也不判断吃多或吃少。",
         "尚未填写的单不算 0 摄入", "不是医疗诊断", "撤销这次精校？",
         "HealthStore.removeCalibratedMeal(ctx, entry.id)", "原财务支出保留，不会删除或退款",
@@ -141,7 +149,8 @@ def test_p2_real_ui_behavior_tests_exist_and_only_p2_entry_is_enabled():
     ui_t = _s(ROOT / "app/app/src/test/java/com/example/butler/ui/HealthIntakeUiTest.kt")
     for name in ("emptyLedgerSaysUnknownNotZeroAndDayNavigationKeepsMissingDayHonest", "pendingDiningExpenseCalibrateEditInPlaceAndNeverTouchAutobook",
                  "summaryComparesToUserConfiguredTargetsAndShowsGapWithoutDiagnosis", "diskFailureKeepsSheetOpenAndShowsHonestErrorWithoutAddingFact",
-                 "undoCalibrationNeedsConfirmationKeepsFinanceAndAllowsCleanReentry", "sameKnownDishOffersPreviousCalibrationAsReferenceButStillSavesSeparateConfirmedMeal"):
+                 "undoCalibrationNeedsConfirmationKeepsFinanceAndAllowsCleanReentry", "sameKnownDishOffersPreviousCalibrationAsReferenceButStillSavesSeparateConfirmedMeal",
+                 "financiallyRevokedExpenseMakesNutritionOrphanVisibleExcludedAndUndoable"):
         assert name in ui_t, f"P2真实Compose行为测试缺：{name}"
     hub = _s(HEALTH.parent / "ui/ScreensCategory.kt")
     row = next(line for line in hub.splitlines() if '"摄入总账与精校"' in line and line.strip().startswith("HubItem("))

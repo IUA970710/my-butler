@@ -209,6 +209,27 @@ class HealthIntakeUiTest {
         assertEquals(35.0, AssetStore.load(ctx).single().amount, 0.001)
     }
 
+    @Test fun financiallyRevokedExpenseMakesNutritionOrphanVisibleExcludedAndUndoable() {
+        seed()
+        val pending = HealthMealSources.pendingEntry(HealthMealSources.fromOrders(AutoBookStore.loadTxns(ctx), emptyList()).single())
+        val original = HealthIntakeRules.calibrate(pending, FoodDraft("x", "50", "20", "10", "350"), now).value!!
+        assertEquals(HealthWriteResult.OK, HealthStore.createCalibratedMeal(ctx, original))
+        assertTrue(AutoBookStore.revoke(ctx, "meal-t1"))
+        setScreen()
+        // 财务撤销后：原精校不再计入、不显示有效餐饮单，但孤儿记录可见并可单独撤销；不自动删营养/改财务。
+        composeRule.onNodeWithTag("intake_order_meal-t1").assertDoesNotExist()
+        composeRule.onNodeWithTag("intake_unknown").assertIsDisplayed()
+        composeRule.onNodeWithTag("intake_orphan_" + original.id).assertIsDisplayed().assertTextContains("不计入总账", substring = true).performClick()
+        composeRule.onNodeWithText("失效来源精校").assertIsDisplayed()
+        composeRule.onNodeWithTag("save_intake_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("delete_intake_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("confirm_delete_intake").performClick(); composeRule.waitForIdle()
+        assertTrue(HealthStore.mealEntries(ctx).isEmpty())
+        assertTrue(AutoBookStore.loadTxns(ctx).single().revoked)
+        assertEquals(100.0, AssetStore.load(ctx).single().amount, 0.001)
+        composeRule.onNodeWithTag("intake_orphan_" + original.id).assertDoesNotExist()
+    }
+
     private class FailingWriteContext(base: Context) : ContextWrapper(base) {
         private val realBase: Context = base
         override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = FailingPrefs(realBase.getSharedPreferences(name, mode))

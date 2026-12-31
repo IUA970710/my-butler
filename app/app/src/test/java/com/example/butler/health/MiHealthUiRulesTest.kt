@@ -51,4 +51,22 @@ class MiHealthUiRulesTest {
         assertNull("分项总时长超一天拒绝",MiHealthUiRules.parseSleepDetail(sleepDetail(remH="24",remM="1",lightH="1",lightM="0",deepH="0",deepM="0")).detail)
         assertNull("所有分期为0拒绝",MiHealthUiRules.parseSleepDetail(sleepDetail(remPct="0",remH="0",remM="0",lightPct="0",lightH="0",lightM="0",deepPct="0",deepH="0",deepM="0",eff="0")).detail)
     }
+    // 合成顶部夹具：来源字面仅测归类，时长/日期不是任何一晚的真实测量值。
+    private fun sleepTop(h:String="8",m:String="15",source:String="小米手环10"):List<MiHealthUiRules.TextNode> = listOf(
+        n("睡眠",485,118,595,192),n("2026年1月2日",372,192,669,248),n("日",210,308,249,360),n("周",521,308,560,360),n("月",831,308,870,360),n("全天睡眠",182,419,402,470),
+        n(h,83,501,137,633),n("小时",148,534,226,633),n(m,237,501,338,633),n("分钟",349,534,427,633),n("数据来源：",83,633,248,677),n(source,248,633,500,677),
+        n("深睡",130,710,202,754),n("浅睡",371,710,443,754),n("快速眼动",613,710,757,754),n("清醒",926,710,998,754)
+    )
+    @Test fun wearableSleepOverviewParsesVisibleDateTotalDurationAndSourceClassOnly(){
+        val o=MiHealthUiRules.parseSleepDayOverview(sleepTop());assertNull(o.error);val v=o.overview!!
+        assertEquals("2026年1月2日",v.dateLabel);assertEquals(495,v.totalMinutes);assertEquals(MiHealthUiRules.SleepSourceKind.XIAOMI_BAND,v.sourceKind);assertEquals("MI_HEALTH_UI_SLEEP_OVERVIEW",v.source)
+        assertEquals("仅归类不存原始来源",MiHealthUiRules.SleepSourceKind.XIAOMI_BAND,MiHealthUiRules.parseSleepDayOverview(sleepTop(source="小米手环 10")).overview!!.sourceKind)
+    }
+    @Test fun phoneSourceMissingStageOrInvalidDurationNeverPromotedToWearableSleep(){
+        val base=sleepTop()
+        for(src in listOf("Redmi Note 12T Pro","未知设备","","小米手环")){val o=MiHealthUiRules.parseSleepDayOverview(sleepTop(source=src));assertNull(o.overview);assertNotNull(o.error)}
+        for(text in listOf("小米手环10","全天睡眠","数据来源：","小时","分钟","深睡","快速眼动")){val o=MiHealthUiRules.parseSleepDayOverview(base.filterNot{it.text==text});assertNull(o.overview);assertNotNull(o.error)}
+        for(pair in listOf("0" to "0","25" to "0","8" to "60","8.5" to "15","-1" to "15")){val o=MiHealthUiRules.parseSleepDayOverview(sleepTop(h=pair.first,m=pair.second));assertNull(o.overview);assertNotNull(o.error)}
+        assertNull("重复小时读数歧义",MiHealthUiRules.parseSleepDayOverview(base+n("9",83,501,137,633)).overview)
+    }
 }

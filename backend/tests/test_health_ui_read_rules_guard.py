@@ -20,12 +20,18 @@ def test_sleep_detail_parser_is_strict_about_visible_units_bounds_ambiguity_and_
     for forbidden in ("android.","Context","AccessibilityService","SharedPreferences","HealthStore","Http","Socket","runCatching","coerceAtLeast","epoch","PPG","accelerometer"):
         assert forbidden not in r, f"不得越界采集原始序列或静默修正：{forbidden}"
 
+def test_sleep_overview_classifies_only_wearable_source_and_never_stores_raw_device_name():
+    r=_s(H/"MiHealthUiRules.kt")
+    for token in ('enum class SleepSourceKind { XIAOMI_BAND }','data class SleepDayOverview(val dateLabel: String, val totalMinutes: Int, val sourceKind: SleepSourceKind','const val SOURCE_SLEEP_OVERVIEW = "MI_HEALTH_UI_SLEEP_OVERVIEW"','private val BAND_SOURCE = Regex("^小米手环[ ]?[0-9A-Za-z]{1,12}$")','fun parseSleepDayOverview(nodes: List<TextNode>): SleepOverviewOutcome','label(nodes, "全天睡眠")','for (stage in listOf("深睡", "浅睡", "快速眼动", "清醒"))','durationBelow(nodes, today, "小时")','durationBelow(nodes, today, "分钟")','if (h !in 0..24 || m !in 0..59 || h * 60 + m <= 0)','label(nodes, "数据来源：")','else -> return SleepOverviewOutcome(error = "当前记录来源不是可确认的小米手环，不归为手环分期")','return SleepOverviewOutcome(overview = SleepDayOverview(date, h * 60 + m, kind))'):
+        assert token in r, f"睡眠顶部解析缺日期/时长/来源类别或拒绝：{token}"
+    assert 'SleepDayOverview(date, h * 60 + m, kind)' in r and 'rawSource' not in r[r.index('return SleepOverviewOutcome(overview = SleepDayOverview'):], "概要对象不得保留原始设备名/账号"
+
 def test_ui_parser_tests_are_synthetic_and_cover_failure_modes():
     t=_s(APP/"test/java/com/example/butler/health/MiHealthUiRulesTest.kt")
     for name in ("completeVisibleHeartDayFieldsAreParsedFromTextAndBoundsWithoutRawSamples","incompleteAmbiguousOrWrongPageNeverReturnsPartialSummary","malformedImpossibleOrInconsistentDisplayedValuesAreRejectedNotCoerced"):
         assert name in t
     assert "明显合成的界面定位夹具" in t
-    for name in ("wornSleepDetailParsesStagePercentagesDurationsAndEfficiencyOnlyFromVisibleText","sleepDetailMissingAmbiguousOrWrongUnitsNeverReturnsPartialData","sleepDetailInvalidNumericsOutOfRangeOrOverOneDayAreRejected"):
+    for name in ("wornSleepDetailParsesStagePercentagesDurationsAndEfficiencyOnlyFromVisibleText","sleepDetailMissingAmbiguousOrWrongUnitsNeverReturnsPartialData","sleepDetailInvalidNumericsOutOfRangeOrOverOneDayAreRejected","wearableSleepOverviewParsesVisibleDateTotalDurationAndSourceClassOnly","phoneSourceMissingStageOrInvalidDurationNeverPromotedToWearableSleep"):
         assert name in t
     for forbidden in ("/sdcard","private-health-raw","com.mi.health","uiautomator","FitReader"):
         assert forbidden not in t

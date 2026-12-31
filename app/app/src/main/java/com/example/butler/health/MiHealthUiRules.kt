@@ -60,6 +60,38 @@ object MiHealthUiRules {
         val value = candidates.singleOrNull()?.text?.trim()?.let { BigDecimal(it) } ?: return null
         return value.takeIf { it >= BigDecimal.ZERO && it <= BigDecimal("100") }
     }
+    enum class SleepSourceKind { XIAOMI_BAND }
+    /** 仅睡眠页顶部“全天睡眠”可见快照；只归类来源，不保存设备名/账号。 */
+    data class SleepDayOverview(val dateLabel: String, val totalMinutes: Int, val sourceKind: SleepSourceKind, val source: String = SOURCE_SLEEP_OVERVIEW)
+    data class SleepOverviewOutcome(val overview: SleepDayOverview? = null, val error: String? = null)
+    const val SOURCE_SLEEP_OVERVIEW = "MI_HEALTH_UI_SLEEP_OVERVIEW"
+    private val SLEEP_DATE = Regex("^[0-9]{4}年[0-9]{1,2}月[0-9]{1,2}日$")
+    private val BAND_SOURCE = Regex("^小米手环[ ]?[0-9A-Za-z]{1,12}$")
+    private fun durationBelow(nodes: List<TextNode>, anchor: TextNode, unit: String): Int? {
+        val nums = nodes.filter { it.top >= anchor.bottom && it.top - anchor.bottom <= 160 && INTEGER_TEXT.matches(it.text.trim()) && unitAfter(nodes, it) == unit }
+        return nums.singleOrNull()?.text?.trim()?.toIntOrNull()
+    }
+    /**
+     * 只解析睡眠日页顶部可见的“全天睡眠”时长、日期和来源；必须是来源小米手环且图例四类齐全的分期页面。
+     * 手机来源/缺字段/非唯一数值/时间单位错误均拒绝，不把手机记录包装成手环；只返回归类，不写原始设备名。
+     */
+    fun parseSleepDayOverview(nodes: List<TextNode>): SleepOverviewOutcome {
+        label(nodes, "睡眠") ?: return SleepOverviewOutcome(error = "缺少唯一睡眠标题")
+        val dates = nodes.filter { SLEEP_DATE.matches(it.text.trim()) }.map { it.text.trim() }
+        val date = dates.singleOrNull() ?: return SleepOverviewOutcome(error = "缺少唯一睡眠记录日期")
+        for (t in listOf("日", "周", "月")) label(nodes, t) ?: return SleepOverviewOutcome(error = "缺少日/周/月页签，不能确认日视图")
+        val today = label(nodes, "全天睡眠") ?: return SleepOverviewOutcome(error = "缺少唯一全天睡眠标题")
+        for (stage in listOf("深睡", "浅睡", "快速眼动", "清醒")) label(nodes, stage) ?: return SleepOverviewOutcome(error = "不是含四类图例的手环分期记录，不导入")
+        val h = durationBelow(nodes, today, "小时") ?: return SleepOverviewOutcome(error = "全天睡眠小时缺失或歧义")
+        val m = durationBelow(nodes, today, "分钟") ?: return SleepOverviewOutcome(error = "全天睡眠分钟缺失或歧义")
+        if (h !in 0..24 || m !in 0..59 || h * 60 + m <= 0) return SleepOverviewOutcome(error = "全天睡眠时长无效或为零")
+        val sourceLabel = label(nodes, "数据来源：") ?: return SleepOverviewOutcome(error = "缺少唯一数据来源标签")
+        val sourceValues = nodes.filter { kotlin.math.abs(it.top - sourceLabel.top) <= 8 && it.left >= sourceLabel.right - 1 && it.text.trim().isNotEmpty() }
+        val rawSource = sourceValues.singleOrNull()?.text?.trim() ?: return SleepOverviewOutcome(error = "缺少唯一数据来源文本")
+        val kind = when { BAND_SOURCE.matches(rawSource) -> SleepSourceKind.XIAOMI_BAND; else -> return SleepOverviewOutcome(error = "当前记录来源不是可确认的小米手环，不归为手环分期") }
+        return SleepOverviewOutcome(overview = SleepDayOverview(date, h * 60 + m, kind))
+    }
+
     /**
      * 只解析已滚动到下部的可见分期快照。顶部状态同时出现多个“清醒/快速眼动”标签会拒绝；
      * 缺失、单位错配、小数分钟、负数、超界或阶段总时长超一天一律不返回部分结果。

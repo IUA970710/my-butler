@@ -30,6 +30,16 @@ def test_reminder_edge_tests_exist_and_real_reminder_is_not_yet_wired():
                  "cancellationOnlyWithdrawsPendingAndNeverErasesFiredOrAckedEvidence", "fireDecisionHandlesEarlyCancelledDuplicateStaleAndHonestMarkFired",
                  "acknowledgementRequiresActuallyFiredAndCannotBeRepeatedOrBackdated"):
         assert name in t, f"补剂提醒纯规则测试缺：{name}"
+    st=_s(TESTS/"SupplementReminderStoreTest.kt")
+    for name in ("detectedTransitionPersistsExactlyOnePendingAndSameFrameDoesNotDuplicate", "etaChangeAtomicallyRemovesOwnStaleAndUpsertsNewWhileOtherTypesSurvive",
+                 "invalidStatesRejectedBeforeAnyCommitAndFailedCommitRestoresWholeOldList", "maxCapacityRejectsNewButEditingExistingStillWorks"):
+        assert name in st, f"提醒持久化行为测试缺：{name}"
+    store=_s(HEALTH/"HealthStore.kt"); apply=store[store.index("fun applyReminderChanges("):store.index("private fun workType(")]
+    for token in ("s.type != ReminderType.SUPPLEMENT || !s.dedupKey.startsWith(\"supplement:\") || s.scheduledAt <= 0L", "s.ackedAt < s.firedAt",
+                  "rows.removeAll { row -> row.size >= 5 && row[4] in transition.removeKeys }", "if (rows.size > MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED", "commitRows(ctx, KEY_REMINDER_STATE, rows)"):
+        assert token in apply, f"提醒事务缺契约：{token}"
+    for forbidden in ("saveRows(", ".apply()", "rows.clear(", "takeLast("):
+        assert forbidden not in apply, f"提醒事务不得绕过回滚/淘汰/清整表：{forbidden}"
     pre=_s(ROOT/"tools/preflight_ci.py"); assert "tests/test_health_supplement_reminder_guard.py" in pre
     hook=_s(HEALTH/"HealthContracts.kt")
     assert "object NoOpReminderSink : ReminderSink" in hook and "var reminderSink: ReminderSink = NoOpReminderSink" in hook, "提醒未接实际通道不得默认改生产钩子"

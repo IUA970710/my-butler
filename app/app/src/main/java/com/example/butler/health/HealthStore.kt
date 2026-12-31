@@ -482,6 +482,28 @@ object HealthStore {
         saveRows(ctx, KEY_REMINDER_STATE, rows)
     }
 
+    /** P3提醒计划事务：先剔除取消/被替换旧键，再原位/追加写入新状态；一次commit，失败恢复整段旧串。 */
+    fun applyReminderChanges(ctx: Context, transition: ReminderTransition): HealthWriteResult = synchronized(LOCK) {
+        if (transition.upserts.map { it.type.name to it.dedupKey }.toSet().size != transition.upserts.size) return@synchronized HealthWriteResult.FAILED
+        for (s in transition.upserts) {
+            if (s.type != ReminderType.SUPPLEMENT || !s.dedupKey.startsWith("supplement:") || s.scheduledAt <= 0L) return@synchronized HealthWriteResult.FAILED
+            if ((s.firedAt != null && s.firedAt <= 0L) || (s.ackedAt != null && s.ackedAt <= 0L)) return@synchronized HealthWriteResult.FAILED
+            if (s.ackedAt != null && (s.firedAt == null || s.ackedAt < s.firedAt)) return@synchronized HealthWriteResult.FAILED
+        }
+        if (transition.removeKeys.any { it.isBlank() }) return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_REMINDER_STATE).toMutableList()
+        // 旧表可能含其它提醒类型/坏行：只按明确dedupKey移除，不动其它类型，也不静默清理未知坏行。
+        rows.removeAll { row -> row.size >= 5 && row[4] in transition.removeKeys }
+        for (s in transition.upserts) {
+            val row = listOf(s.type.name, s.scheduledAt.toString(), opt(s.firedAt), opt(s.ackedAt), s.dedupKey)
+            val index = rows.indexOfFirst { it.size >= 5 && it[0] == s.type.name && it[4] == s.dedupKey }
+            if (index >= 0) rows[index] = row else rows.add(row)
+        }
+        if (rows.size > MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+        if (transition.upserts.isEmpty() && transition.removeKeys.isEmpty()) return@synchronized HealthWriteResult.OK
+        commitRows(ctx, KEY_REMINDER_STATE, rows)
+    }
+
     private fun workType(s: String): WorkoutType =
         runCatching { WorkoutType.valueOf(s) }.getOrDefault(WorkoutType.PLAN)
 

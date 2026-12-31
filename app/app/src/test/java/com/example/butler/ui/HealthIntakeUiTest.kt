@@ -15,6 +15,7 @@ import com.example.butler.autobook.*
 import com.example.butler.data.AssetStore
 import com.example.butler.health.*
 import org.junit.Assert.*
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -42,6 +43,15 @@ class HealthIntakeUiTest {
         AutoBookStore.setEnabled(ctx, true)
     }
 
+    @After fun resetTransport() { PublicNutritionLookup.transportForQueries = null }
+    private class FakePublicTransport(val reply: TransportReply) : PublicNutritionTransport {
+        var calls = 0; var url = ""
+        override fun get(url: String): TransportReply { calls++; this.url = url; return reply }
+    }
+    private fun linkSingleDish(id: String, dish: String) {
+        HealthStore.upsertMealPortions(ctx, listOf(MealPortionRecord("cap-$id", "com.sankuai.meituan", "老王黄焖鸡", 0L, now, id, MealPortion(name = dish))))
+    }
+
     private fun txn(id: String = "meal-t1", merchant: String = "老王黄焖鸡") = AutoTxn(
         id, now, "com.sankuai.meituan", "美团", "支付结果", TxKind.EXPENSE, 32.5, merchant, "餐饮外卖",
         account, "", listOf(BalanceDelta(account, -32.5)), 90, "dedup-" + id, "支付成功 ¥32.50"
@@ -61,7 +71,7 @@ class HealthIntakeUiTest {
         setScreen()
         composeRule.onNodeWithText("每日摄入总账").assertIsDisplayed()
         composeRule.onNodeWithTag("intake_unknown").assertTextContains("摄入未知", substring = true)
-        composeRule.onNodeWithText("这一天没有可精校的餐饮外卖支出。可切换其它日期；自动估算和打卡尚未上线。").assertIsDisplayed()
+        composeRule.onNodeWithText("这一天没有可精校的餐饮外卖支出。可切换其它日期；自动识别估算未上线，可在其它日期的餐次弹层中手动发起公开库估算。").assertIsDisplayed()
         assertTrue(HealthStore.mealEntries(ctx).isEmpty())
         composeRule.onNodeWithTag("intake_prev_day").performClick()
         composeRule.onNodeWithTag("intake_day").assertTextContains("-", substring = true)
@@ -228,6 +238,73 @@ class HealthIntakeUiTest {
         assertTrue(AutoBookStore.loadTxns(ctx).single().revoked)
         assertEquals(100.0, AssetStore.load(ctx).single().amount, 0.001)
         composeRule.onNodeWithTag("intake_orphan_" + original.id).assertDoesNotExist()
+    }
+
+    @Test fun publicEstimateOnlyOnUserRequestShowsLowConfidenceAndSavesSeparateEstimatedFactNotCalibration() {
+        val real = txn(id = "meal-egg"); seed(real); linkSingleDish("meal-egg", "鸡蛋")
+        val fake = FakePublicTransport(TransportReply(200, "{\"products\":[{\"code\":\"456\",\"product_name_zh\":\"通用鸡蛋样例\",\"brands\":\"样例\",\"nutriments\":{\"energy-kcal_100g\":150,\"carbohydrates_100g\":1.2,\"proteins_100g\":12.5,\"fat_100g\":10}}]}"))
+        PublicNutritionLookup.transportForQueries = fake
+        setScreen()
+        composeRule.onNodeWithTag("intake_order_meal-egg").performClick()
+        composeRule.onNodeWithText("公开库估算（可选）").assertIsDisplayed()
+        assertEquals("打开弹层不得自动联网", 0, fake.calls)
+        composeRule.onNodeWithTag("intake_est_grams").performTextInput("150")
+        composeRule.onNodeWithTag("intake_est_lookup").performScrollTo().performClick()
+        composeRule.waitUntil(5000) { composeRule.onAllNodesWithTag("intake_est_notice", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, fake.calls)
+        assertTrue(fake.url.startsWith("https://world.openfoodfacts.org/cgi/search.pl?"))
+        assertTrue(fake.url.contains("search_terms=egg")); assertFalse("不得上传原始菜名/商户/交易", fake.url.contains("鸡蛋") || fake.url.contains("老王") || fake.url.contains("meal-egg"))
+        assertTrue(HealthStore.mealEntries(ctx).isEmpty()) // 查询成功只预填，尚未保存
+        composeRule.onNodeWithTag("intake_carb").assertTextContains("1.8", substring = true)
+        composeRule.onNodeWithTag("intake_protein").assertTextContains("18.75", substring = true)
+        composeRule.onNodeWithTag("intake_fat").assertTextContains("15", substring = true)
+        composeRule.onNodeWithTag("intake_kcal").assertTextContains("225", substring = true)
+        composeRule.onNodeWithTag("intake_est_source", useUnmergedTree = true).assertTextContains("OFF_PUBLIC:456:generic=鸡蛋", substring = true)
+        composeRule.onNodeWithTag("save_intake_button").performScrollTo().assertTextContains("保存估算").performClick()
+        composeRule.waitForIdle()
+        val saved = HealthStore.mealEntries(ctx).single()
+        assertEquals(NutritionPrecision.ESTIMATED, saved.precision); assertNull(saved.calibratedAt)
+        assertEquals(1.8, saved.facts.carbG, 1e-9); assertEquals(18.75, saved.facts.proteinG, 1e-9); assertEquals(15.0, saved.facts.fatG, 1e-9); assertEquals(225.0, saved.facts.kcal, 1e-9)
+        assertTrue(HealthStore.calibratedMealFor(ctx, saved.dishKey) == null)
+        assertEquals(listOf(real), AutoBookStore.loadTxns(ctx))
+        // 重新打开估算记录：保持估算身份、撤销后回到待填写，不误标精校。
+        composeRule.onNodeWithTag("intake_order_meal-egg").performClick()
+        composeRule.onNodeWithText("修改已保存的估算").assertIsDisplayed()
+        composeRule.onNodeWithTag("delete_intake_button").performScrollTo().performClick()
+        composeRule.onNodeWithText("撤销这次估算？").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_delete_intake").performClick(); composeRule.waitForIdle()
+        assertTrue(HealthStore.mealEntries(ctx).isEmpty()); assertEquals(listOf(real), AutoBookStore.loadTxns(ctx))
+    }
+
+    @Test fun compositeDishOfflineOrBadGramsNeverQueryOrInventFacts() {
+        val real = txn(id = "meal-pancake"); seed(real); linkSingleDish("meal-pancake", "鸡蛋灌饼")
+        val fake = FakePublicTransport(TransportReply(200, "{\"products\":[{\"code\":\"456\",\"product_name_zh\":\"通用鸡蛋样例\",\"brands\":\"样例\",\"nutriments\":{\"energy-kcal_100g\":150,\"carbohydrates_100g\":1.2,\"proteins_100g\":12.5,\"fat_100g\":10}}]}"))
+        PublicNutritionLookup.transportForQueries = fake
+        setScreen()
+        composeRule.onNodeWithTag("intake_order_meal-pancake").performClick()
+        composeRule.onNodeWithTag("intake_est_lookup").assertDoesNotExist()
+        composeRule.onNodeWithText("这单是复合菜或未收录为单一基础食材，不按菜名猜公开库估算；请按实际配料和份量手动填写。").assertIsDisplayed()
+        assertEquals(0, fake.calls); assertTrue(HealthStore.mealEntries(ctx).isEmpty())
+    }
+
+    @Test fun badWeightOrOfflineShowsReasonNeverPrefillsOrSaves() {
+        seed(txn(id = "meal-rice")); linkSingleDish("meal-rice", "米饭")
+        val offline = FakePublicTransport(TransportReply(0, ""))
+        PublicNutritionLookup.transportForQueries = offline
+        setScreen()
+        composeRule.onNodeWithTag("intake_order_meal-rice").performClick()
+        composeRule.onNodeWithTag("intake_est_lookup").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("空克重不得发请求", 0, offline.calls)
+        composeRule.onNodeWithTag("intake_est_notice", useUnmergedTree = true).assertTextContains("请先输入本次食用的克重", substring = true)
+        composeRule.onNodeWithTag("intake_est_grams").performTextInput("abc"); composeRule.onNodeWithTag("intake_est_lookup").performClick(); composeRule.waitForIdle()
+        assertEquals("非法克重不得发请求", 0, offline.calls)
+        composeRule.onNodeWithTag("intake_est_grams").performTextClearance(); composeRule.onNodeWithTag("intake_est_grams").performTextInput("150")
+        composeRule.onNodeWithTag("intake_est_lookup").performClick()
+        composeRule.waitUntil(5000) { offline.calls == 1 && composeRule.onAllNodesWithText("暂不可用", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(HealthStore.mealEntries(ctx).isEmpty())
+        composeRule.onNodeWithTag("save_intake_button").performScrollTo().performClick(); composeRule.waitForIdle()
+        assertTrue("失败后空草稿不能保存为营养", HealthStore.mealEntries(ctx).isEmpty())
     }
 
     private class FailingWriteContext(base: Context) : ContextWrapper(base) {

@@ -59,6 +59,9 @@ object HttpsPublicNutritionTransport : PublicNutritionTransport {
 
 /** USDA/商业API的key不能硬编码进安装包；当前只用无需登录、允许公开读取的Open Food Facts产品库。 */
 object PublicNutritionLookup {
+    /** 仅用于显式用户查询的可替换传输；默认仍为固定主机HTTPS无凭据传输。测试不得借此变为默认联网。 */
+    @Volatile internal var transportForQueries: PublicNutritionTransport? = null
+    fun queryByUser(dishName: String, grams: Double?): EstimateResult = estimate(dishName, grams, transportForQueries ?: HttpsPublicNutritionTransport)
     data class Per100g(val name: String, val code: String, val facts: NutritionFacts, val brand: String)
     fun searchUrl(term: String): String {
         val q = URLEncoder.encode(term, "UTF-8").replace("+", "%20")

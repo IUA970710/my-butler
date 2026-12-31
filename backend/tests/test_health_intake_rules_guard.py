@@ -137,7 +137,7 @@ def test_p2_real_ui_behavior_tests_exist_and_only_p2_entry_is_enabled():
         "HealthIntakeRules.summarize(selectedDay, countableEntries, targets)",
         "来源已撤销或不在当前账本的营养记录", "财务账是否退款/撤销由财务侧为准",
         "暂无有效营养记录：摄入未知，不按 0 计算，也不判断吃多或吃少。",
-        "尚未填写的单不算 0 摄入", "不是医疗诊断", "撤销这次精校？",
+        "尚未填写的单不算 0 摄入", "不是医疗诊断", "Text(\"撤销这次\" + deleteWord + \"？\"",
         "HealthStore.removeCalibratedMeal(ctx, entry.id)", "原财务支出保留，不会删除或退款",
         "HealthMealSources.reusableCalibration(target.order, entries)", "已带入上次同款精校值供参考", "也不会计入",
     ):

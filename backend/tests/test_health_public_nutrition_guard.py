@@ -27,6 +27,21 @@ def test_only_whitelisted_generic_queries_are_sent_over_https_without_credential
     assert "contains(keyword)" not in src, "不得子串命中复合菜"
     assert "URLEncoder.encode(term" in src and "URLEncoder.encode(dishName" not in src
     assert "HealthHooks.nutritionEstimator =" not in src, "底层查询器不应偷自注入全局钩子"
+    ui = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/HealthIntakeScreen.kt")
+    for token in (
+        "PublicNutritionLookup.queryByUser(existing.order.dishName, grams)", "withContext(Dispatchers.IO)",
+        "if (canEstimate)", "PublicFoodCatalog.match(existing.order.dishName) != null && existing.entry?.precision != NutritionPrecision.CALIBRATED",
+        "if (!estimating)", "请先输入本次食用的克重", "绝不上传店名", "不代表这份外卖实测", "低置信", "已预填四项，尚未保存", "未预填、未保存任何数值",
+        "asEstimate = true", "checked.copy(precision = NutritionPrecision.ESTIMATED, calibratedAt = null)",
+        "HealthStore.createEstimatedMeal(ctx, value)", "HealthStore.saveEstimatedMeal(ctx, value)", "HealthStore.removeEstimatedMeal(ctx, entry.id)",
+        "if (asEstimate) \"保存估算\" else \"保存\"",
+    ):
+        assert token in ui, f"P3公开估算真实UI缺受控触发/低置信诚实性：{token}"
+    assert "PublicNutritionLookup.estimate(existing.order.dishName" not in ui and "HealthHooks.nutritionEstimator =" not in ui, "UI不得绕过显式入口或自动注入全局估算"
+    assert "AutoBookStore.commit" not in ui and "AutoBookStore.revoke" not in ui and "AutoBookStore.saveEta" not in ui, "公开估算不得改财务"
+    ui_t = _s(ROOT / "app/app/src/test/java/com/example/butler/ui/HealthIntakeUiTest.kt")
+    for name in ("publicEstimateOnlyOnUserRequestShowsLowConfidenceAndSavesSeparateEstimatedFactNotCalibration", "compositeDishOfflineOrBadGramsNeverQueryOrInventFacts", "badWeightOrOfflineShowsReasonNeverPrefillsOrSaves"):
+        assert name in ui_t, f"缺少真实Compose公开估算验证：{name}"
 
 
 def test_missing_macros_never_default_zero_and_failures_never_invent_estimates():

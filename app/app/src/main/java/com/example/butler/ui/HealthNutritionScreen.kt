@@ -1,5 +1,6 @@
 package com.example.butler.ui
 
+import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -37,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.example.butler.LocalAppDark
 import com.example.butler.health.DailyTargets
 import com.example.butler.health.DraftValidation
@@ -587,13 +590,22 @@ private fun HealthDangerButton(text: String, onClick: () -> Unit, modifier: Modi
     }
 }
 
+// ADJUST_RESIZE 在新 SDK 标记 deprecated，但 Compose Dialog 的实测默认 ADJUST_PAN 会盖住输入；
+// 保留该原生窗口模式用于兼容全部 minSdk24+，未来框架统一 advisory resize 后再评估替换。
+@Suppress("DEPRECATION")
 @Composable
 private fun HealthBottomSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val cs = MaterialTheme.colorScheme
     val dark = LocalAppDark.current
     val pal = HealthNutritionTokens.palette(dark)
     val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // A375真机回归：默认 Compose Dialog 窗口是 ADJUST_PAN（实测32），imePadding 读不到可用IME避让，
+    // Sogou 一弹出就盖住保存按钮。Dialog 自绘全窗（edge-to-edge），并把真实窗口切到 ADJUST_RESIZE；
+    // 这样 IME insets 才会送到 imePadding()，卡片高度按键盘上方剩余空间收缩且内部仍可滚。
+    Dialog(onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { dialogWindow?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) }
         BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xAA040709)).imePadding(), contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.matchParentSize().clickable { onDismiss() })
             Column(

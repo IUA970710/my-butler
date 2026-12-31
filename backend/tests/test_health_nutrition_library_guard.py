@@ -49,7 +49,9 @@ def test_ui_uses_checked_existing_store_and_never_prepopulates_or_calls_network(
     # 三页签 + 两个编辑弹层 + 删除二次确认 + 写盘失败不关闭表单 + 键盘可滚动。
     for token in ('"食物库 $foodCount"', '"补剂库 $supplementCount"', '"达标线"', "每日达标线",
                   "删除这个食物？", "删除这个补剂？", "确认删除", "删除后无法恢复",
-                  "HealthWriteResult.OK", "HealthNutritionTokens.writeMessage(result", "imePadding()", "verticalScroll(rememberScrollState())"):
+                  "HealthWriteResult.OK", "HealthNutritionTokens.writeMessage(result", "imePadding()", "verticalScroll(rememberScrollState())",
+                  # A375真机回修：默认Dialog是ADJUST_PAN，imePadding收不到可用避让；必须自绘全窗并切真实窗口RESIZE。
+                  "decorFitsSystemWindows = false", "DialogWindowProvider", "LocalView.current.parent as? DialogWindowProvider", "val dialogWindow =", "dialogWindow?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)"):
         assert token in screen, f"UI 缺已批准结构/诚实反馈：{token}"
     assert "object HealthDraftRules" in rules
     assert "val item = validation.value" in screen and "if (item != null)" in screen
@@ -127,7 +129,7 @@ def test_rules_and_regression_tests_exist_and_are_wired_to_preflight():
         assert name in store_t, f"存储行为测试缺 {name}"
     for name in ("emptyLibraryShowsNoSeedAndThreeTabsSwitch", "foodAddValidateEditDeleteCancelAndConfirmThroughRealUi",
                  "supplementOptionalTargetValidationEditAndDeleteThroughRealUi", "targetsUiRejectsReversedBoundsThenPersistsManualEnabledValues",
-                 "failedDiskWriteKeepsSheetOpenAndShowsHonestErrorWithoutChangingStore", "shortViewportKeepsSheetScrollableToSaveButton"):
+                 "failedDiskWriteKeepsSheetOpenAndShowsHonestErrorWithoutChangingStore", "shortViewportKeepsSheetScrollableToSaveButton", "modalUsesRealResizeSoftInputModeSoKeyboardCannotCoverTheActions"):
         assert name in ui_t, f"真实Compose行为测试缺 {name}"
     pre = _s(ROOT / "tools/preflight_ci.py")
     assert "tests/test_health_nutrition_library_guard.py" in pre, "新健康守卫未挂 preflight"

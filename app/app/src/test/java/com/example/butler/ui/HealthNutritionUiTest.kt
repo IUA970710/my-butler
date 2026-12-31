@@ -3,6 +3,7 @@ package com.example.butler.ui
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.view.WindowManager
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
@@ -25,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 /** A375 P1-B：通过真实 Compose 界面点按/输入/弹层验证 CRUD、删除二次确认、校验与持久化。 */
 @RunWith(RobolectricTestRunner::class)
@@ -220,6 +222,19 @@ class HealthNutritionUiTest {
         composeRule.onNodeWithTag("save_food_button").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals("全麦面包", HealthStore.foodLibrary(ctx).single().name)
+    }
+
+    @Test
+    fun modalUsesRealResizeSoftInputModeSoKeyboardCannotCoverTheActions() {
+        // A375真机发现：仅 imePadding() 在默认 Dialog 窗口里收不到有效IME避让，Sogou弹出直接盖住保存。
+        // 锁定原生 Dialog 窗口的可调整大小模式；decorFitsSystemWindows=false 由源码守卫/真机再验。
+        setScreen()
+        composeRule.onNodeWithTag("add_food_button").performClick()
+        composeRule.waitForIdle()
+        val window = ShadowDialog.getLatestDialog().window
+        assertNotNull(window)
+        assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+            window!!.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
     }
 
     private class FailingWriteContext(base: Context) : ContextWrapper(base) {

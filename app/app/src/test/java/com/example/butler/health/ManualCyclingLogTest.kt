@@ -30,6 +30,8 @@ class ManualCyclingLogTest {
         for (d in listOf(0.0,-1.0,Double.NaN,1000.1)) assertTrue(ManualWorkoutRules.validateCycling(ride(distance=d)).containsKey("distance"))
         for (k in listOf(0.0,-1.0,Double.NaN,100000.1)) assertTrue(ManualWorkoutRules.validateCycling(ride(kcal=k)).containsKey("kcal"))
         assertTrue(ManualWorkoutRules.validateCycling(ride().copy(ts=0L)).containsKey("ts"))
+        assertTrue("只记录已发生，不接受未来时间",ManualWorkoutRules.validateCycling(ride().copy(ts=System.currentTimeMillis()+60_000L)).containsKey("ts"))
+        assertTrue("过去真实时间有效",ManualWorkoutRules.validateCycling(ride()).isEmpty())
     }
 
     @Test fun checkedManualRideNeverOverwritesOtherLogsAndOnlyRemovesItself(){
@@ -38,6 +40,7 @@ class ManualCyclingLogTest {
         val rawBefore=prefs.getString(HealthStore.KEY_WORKOUT_LOGS,"")
         assertEquals(HealthWriteResult.FAILED,HealthStore.createManualCyclingLogChecked(ctx,ride().copy(source="IGPSPORT")))
         assertEquals(HealthWriteResult.FAILED,HealthStore.createManualCyclingLogChecked(ctx,ride(kcal=-5.0)))
+        assertEquals("检查式写入也必须拒绝未来骑行",HealthWriteResult.FAILED,HealthStore.createManualCyclingLogChecked(ctx,ride(id="manual-future").copy(ts=System.currentTimeMillis()+60_000L)))
         assertEquals(rawBefore,prefs.getString(HealthStore.KEY_WORKOUT_LOGS,""))
         assertEquals(HealthWriteResult.OK,HealthStore.createManualCyclingLogChecked(ctx,ride()))
         val saved=HealthStore.workoutLogs(ctx).single{it.id=="manual-ride1"}

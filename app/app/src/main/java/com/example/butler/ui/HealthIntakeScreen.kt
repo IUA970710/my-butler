@@ -51,7 +51,7 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
     val countableEntries = dayEntries.filter { it.txnId == null || it.txnId in activeIds }
     val targets = remember(revision) { HealthStore.dailyTargets(ctx) }
     val summary = HealthIntakeRules.summarize(selectedDay, countableEntries, targets)
-    val energyRecord = remember(revision, selectedDay, summary) { DailyEnergyRules.summarize(selectedDay, summary, HealthStore.workoutLogs(ctx).filter { HealthStore.dayKey(it.ts) == selectedDay }) }
+    val energyRecord = remember(revision, selectedDay, summary) { DailyEnergyRules.summarize(selectedDay, summary, HealthStore.workoutLogs(ctx).filter { WorkoutPlanRules.storedLocalDate(it) == selectedDay }) }
     Box(Modifier.fillMaxSize()) {
         ThemeDecor(dark = dark, ink = cs.onSurface)
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {

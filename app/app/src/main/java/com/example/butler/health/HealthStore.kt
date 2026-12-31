@@ -532,7 +532,7 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
      * 同计划同日幂等（已有该ID返回OK不重写）；无计划/非计划日不记；满额不淘汰。
      */
     fun completeWorkoutPlanChecked(ctx: Context, planId: String, date: String, now: Long): HealthWriteResult = synchronized(LOCK) {
-        if (now <= 0L) return@synchronized HealthWriteResult.FAILED
+        if (now <= 0L || date > dayKey(now)) return@synchronized HealthWriteResult.FAILED
         val plans = workoutPlans(ctx).filter { it.id == planId }
         if (plans.size != 1) return@synchronized HealthWriteResult.FAILED
         val log = WorkoutPlanRules.snapshot(plans.single(), date) ?: return@synchronized HealthWriteResult.FAILED
@@ -580,7 +580,7 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
 
     /** P4 设备不可用/未接入时的诚实手动降级：只新增手动骑行快照，来源MANUAL，不覆盖计划或设备记录。 */
     fun createManualCyclingLogChecked(ctx: Context, v: WorkoutLog): HealthWriteResult = synchronized(LOCK) {
-        val clean = ManualWorkoutRules.normalizeCycling(v) ?: return@synchronized HealthWriteResult.FAILED
+        val clean = ManualWorkoutRules.normalizeCycling(v, System.currentTimeMillis()) ?: return@synchronized HealthWriteResult.FAILED
         val rows = loadRows(ctx, KEY_WORKOUT_LOGS).toMutableList()
         if (rows.any { it.firstOrNull() == clean.id }) return@synchronized HealthWriteResult.FAILED
         if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
@@ -717,12 +717,19 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
      * 同类型同毫秒重入幂等；满额/提交失败不落半截。只有非补剂四类可写。
      * firedAt 表示已提交投递意图（at-most-once）；系统是否展示不等于这里已确认用户看见。
      */
-    fun recordHealthRuleFired(ctx: Context, type: ReminderType, nowMs: Long): HealthWriteResult = synchronized(LOCK) {
+    fun recordHealthRuleFired(ctx: Context, type: ReminderType, nowMs: Long, verifyStillDue: Boolean = false): HealthWriteResult = synchronized(LOCK) {
         if (type == ReminderType.SUPPLEMENT || nowMs <= 0L) return@synchronized HealthWriteResult.FAILED
         // 与设置写入共用同一锁：提交前最后复查该类仍由用户开启，避免 Worker 读旧配置后用户已关闭还提醒。
         val cfg = healthReminderConfig(ctx)
         val enabled = when (type) { ReminderType.OVEREAT -> cfg.overeatEnabled; ReminderType.UNDEREAT -> cfg.undereatEnabled; ReminderType.EXERCISE_DUE -> cfg.inactivityEnabled; ReminderType.REST_DUE -> cfg.recoveryEnabled; else -> false }
         if (!enabled) return@synchronized HealthWriteResult.FAILED
+        // 投递提交与自述/摄入/训练保存共用同一把锁：调用方可要求在本锁内重读最新记录并重新判定，
+        // 防止刚清除恢复自述或刚撤销摄入后仍按旧上下文提交提醒。此处只验证，不额外写任何健康事实。
+        if (verifyStillDue) {
+            val fresh = HealthReminderContextBuilder.build(ctx, nowMs, cfg)
+            val due = HealthReminderRules.evaluate(cfg, fresh).firstOrNull { it.type == type }
+            if (due?.status != ReminderDecisionStatus.SEND) return@synchronized HealthWriteResult.FAILED
+        }
         val today = dayKey(nowMs)
         val key = "health-rule:" + type.name + ":" + today + ":" + nowMs
         val rows = loadRows(ctx, KEY_REMINDER_STATE).toMutableList()

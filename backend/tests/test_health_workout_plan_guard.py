@@ -8,7 +8,7 @@ def _s(p): return p.read_text(encoding="utf-8")
 
 def test_plan_rules_are_pure_user_selected_and_do_not_invent_calories_or_prescriptions():
     r = _s(HEALTH / "WorkoutPlanRules.kt")
-    for token in ("raw.split(',')", 'Regex("[1-7]")', "days.toSet().size != days.size", "LocalDate.parse(date", "atStartOfDay(java.time.ZoneId.systemDefault())", "if (v.type == WorkoutType.WEIGHTED)", "if (v.type !in listOf(WorkoutType.BODYWEIGHT, WorkoutType.WEIGHTED))", "if (v.type == WorkoutType.WEIGHTED) v.weightKg else null", 'source = "PLAN"', "kcal = null"):
+    for token in ("raw.split(',')", 'Regex("[1-7]")', "days.toSet().size != days.size", "LocalDate.parse(date", "atStartOfDay(java.time.ZoneId.systemDefault())", "if (v.type == WorkoutType.WEIGHTED)", "if (v.type !in listOf(WorkoutType.BODYWEIGHT, WorkoutType.WEIGHTED))", "if (v.type == WorkoutType.WEIGHTED) v.weightKg else null", 'source = "PLAN"', "kcal = null", "const val WEIGHT_KG_MIN = 0.01", "fun storedLocalDate(log: WorkoutLog): String", 'if (log.source == "PLAN" || log.source == "PLAN_ESTIMATED")', 'if (log.source == "MANUAL" && log.id.startsWith("manual-"))'):
         assert token in r, f"训练计划纯规则缺边界：{token}"
     for forbidden in ("Http", "SharedPreferences", "AlarmManager", "Notification", "HealthHooks", "BMR", "kcal = draft", "开处方"):
         assert forbidden not in r, f"纯规则越界或编造：{forbidden}"
@@ -25,7 +25,7 @@ def test_plan_rules_are_pure_user_selected_and_do_not_invent_calories_or_prescri
     for token in ("WorkoutPlanRules.normalize(v)", "if (matches.size > 1)", "if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED", "commitRows(ctx, KEY_WORKOUT_PLANS, rows)"):
         assert token in save, f"计划保存缺：{token}"
     assert "rows.removeAt(matches.single().index)" in delete and "commitRows(ctx, KEY_WORKOUT_PLANS, rows)" in delete
-    for token in ("if (now <= 0L)", "val plans = workoutPlans(ctx).filter { it.id == planId }", "if (plans.size != 1)", "WorkoutPlanRules.snapshot(plans.single(), date)", "rows.any { it.firstOrNull() == log.id }", "return@synchronized HealthWriteResult.OK", "rows.add(workoutLogRow(log))", "commitRows(ctx, KEY_WORKOUT_LOGS, rows)"):
+    for token in ("if (now <= 0L || date > dayKey(now))", "val plans = workoutPlans(ctx).filter { it.id == planId }", "if (plans.size != 1)", "WorkoutPlanRules.snapshot(plans.single(), date)", "rows.any { it.firstOrNull() == log.id }", "return@synchronized HealthWriteResult.OK", "rows.add(workoutLogRow(log))", "commitRows(ctx, KEY_WORKOUT_LOGS, rows)"):
         assert token in complete, f"按日打钩缺：{token}"
     for token in ("WorkoutPlanRules.logId(planId, date)", "if (matches.size != 1)", 'old.getOrNull(9) !in listOf("PLAN", "PLAN_ESTIMATED")', "old.getOrNull(2) == WorkoutType.CYCLING.name", "rows.removeAt(index)", "commitRows(ctx, KEY_WORKOUT_LOGS, rows)"):
         assert token in undo, f"撤销打钩缺：{token}"
@@ -48,7 +48,7 @@ def test_plan_ui_is_real_compose_checked_and_not_prematurely_claimed_as_estimate
         "HealthStore.undoWorkoutPlanChecked(ctx, clean.id, selectedDay)", "HealthStore.saveWorkoutPlanChecked(ctx, plan)",
         "HealthStore.deleteWorkoutPlanChecked(ctx, plan.id)", "WorkoutPlanRules.validate(draft)", "if (confirmDelete && existing != null)",
         "不会删除过去已发生的打卡历史", "不根据它们开处方", "不在计划日的日期不能打卡",
-        "没有时长时就不显示热量", "消耗未估算", "粗略估算，不是实测", "if (scheduled)", "workout_edit_", "workout_toggle_",
+        "没有时长时就不显示热量", "消耗未估算", "粗略估算，不是实测", "if (scheduled && selectedDay <= today)", "WorkoutPlanRules.storedLocalDate(it) == selectedDay", "未来日期 · 不可打卡", "workout_edit_", "workout_toggle_",
     ):
         assert token in ui, f"P4真实UI缺检查式接线/诚实说明：{token}"
     for forbidden in ("HealthHooks.", "WorkoutCalorieEstimator", "AlarmManager", "Http", "AutoBookStore", "AssetStore", "HealthStore.upsertWorkoutPlan(", "HealthStore.addWorkoutLog(", "saveRows(", "Dialog("):
@@ -65,14 +65,14 @@ def test_plan_ui_is_real_compose_checked_and_not_prematurely_claimed_as_estimate
 
 def test_manual_cycling_fallback_is_user_reported_not_device_or_formula_and_is_checked_unique():
     r=_s(HEALTH/"ManualWorkoutRules.kt")
-    for token in ('v.source != "MANUAL"','v.type != WorkoutType.CYCLING','"请选择实际骑行发生时间"','validRange(v.durationMin, 0.1, 1440.0)','validRange(v.distanceKm, 0.001, 1000.0)','validRange(v.kcal, 1.0, 100000.0)','source = "MANUAL"'):
+    for token in ('v.source != "MANUAL"','v.type != WorkoutType.CYCLING','"只记录已发生的骑行，请填写有效且不晚于当前时间的发生日期与时间"','validRange(v.durationMin, 0.1, 1440.0)','validRange(v.distanceKm, 0.001, 1000.0)','validRange(v.kcal, 1.0, 100000.0)','source = "MANUAL"'):
         assert token in r, f"手动骑行降级缺来源/边界/实际时间：{token}"
     code="\n".join(l for l in r.splitlines() if not l.lstrip().startswith(("//","/*","*","*/")))
     for forbidden in ("IGPSPORT","HealthStore","Context","Http","SharedPreferences","WorkoutCalorieRules","70.0"):
         assert forbidden not in code, f"手动规则不得伪装设备读取或猜值：{forbidden}"
     store=_s(HEALTH/"HealthStore.kt")
     seg=store[store.index("fun createManualCyclingLogChecked("):store.index("// ---- device_vitals ----")]
-    for token in ("ManualWorkoutRules.normalizeCycling(v)","rows.any { it.firstOrNull() == clean.id }","if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED","commitRows(ctx, KEY_WORKOUT_LOGS, rows)",'id.startsWith("manual-")','raw.getOrNull(9) != "MANUAL"','raw.getOrNull(2) != WorkoutType.CYCLING.name',"commitRows(ctx, KEY_WORKOUT_LOGS, rows)"):
+    for token in ("ManualWorkoutRules.normalizeCycling(v, System.currentTimeMillis())","rows.any { it.firstOrNull() == clean.id }","if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED","commitRows(ctx, KEY_WORKOUT_LOGS, rows)",'id.startsWith("manual-")','raw.getOrNull(9) != "MANUAL"','raw.getOrNull(2) != WorkoutType.CYCLING.name',"commitRows(ctx, KEY_WORKOUT_LOGS, rows)"):
         assert token in seg, f"手动骑行检查式新增/撤销缺：{token}"
     for forbidden in ("saveRows(","rows.clear("):
         assert forbidden not in seg
@@ -86,7 +86,7 @@ def test_manual_cycling_fallback_is_user_reported_not_device_or_formula_and_is_c
 def test_workout_met_estimate_is_pure_sourced_conservative_and_never_auto_written():
     r = _s(HEALTH / "WorkoutCalorieRules.kt")
     for token in (
-        "MET_CALISTHENICS_MODERATE = 3.8", "MET_RESISTANCE_TRAINING = 3.5", "SOURCE_CALISTHENICS = \"COMPENDIUM_2024:02022\"", "SOURCE_RESISTANCE = \"COMPENDIUM_2024:02054\"",
+        "WorkoutPlanRules.WEIGHT_KG_MIN", "WorkoutPlanRules.WEIGHT_KG_MAX", "MET_CALISTHENICS_MODERATE = 3.8", "MET_RESISTANCE_TRAINING = 3.5", "SOURCE_CALISTHENICS = \"COMPENDIUM_2024:02022\"", "SOURCE_RESISTANCE = \"COMPENDIUM_2024:02054\"",
         "BigDecimal.valueOf(met).multiply(BigDecimal(\"3.5\"))", ".setScale(1, RoundingMode.HALF_UP)", "WorkoutEnergyBasis.REPORTED", "WorkoutEnergyBasis.ESTIMATED", "不默认体重", "不用组数猜时长", "不会把负重当0或按徒手计算", "不虚构", "不是实测消耗或医疗/运动处方",
     ):
         assert token in r, f"MET估算缺依据/边界/诚实披露：{token}"

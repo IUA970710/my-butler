@@ -42,18 +42,21 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
     val dark = LocalAppDark.current
     val pal = HealthNutritionTokens.palette(dark)
     var revision by remember { mutableStateOf(0) }
-    var selectedDay by rememberSaveable { mutableStateOf(HealthStore.dayKey(System.currentTimeMillis())) }
+    val today = HealthStore.dayKey(System.currentTimeMillis())
+    var selectedDay by rememberSaveable { mutableStateOf(today) }
     var editing by remember { mutableStateOf<Pair<String, WorkoutPlan?>?>(null) }
     var energyPlan by remember { mutableStateOf<WorkoutPlan?>(null) }
     var showManualRide by remember { mutableStateOf(false) }
     var deletingRide by remember { mutableStateOf<WorkoutLog?>(null) }
     var showRecoveryEditor by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(today) { if (selectedDay > today) selectedDay = today }
+    LaunchedEffect(selectedDay) { if (selectedDay > HealthStore.dayKey(System.currentTimeMillis())) selectedDay = HealthStore.dayKey(System.currentTimeMillis()) }
     val plans = remember(revision) { HealthStore.workoutPlans(ctx) }
     val logs = remember(revision) { HealthStore.workoutLogs(ctx) }
-    val dayLogs = logs.filter { it.source in listOf("PLAN", "PLAN_ESTIMATED") && HealthStore.dayKey(it.ts) == selectedDay }
+    val dayLogs = logs.filter { it.source in listOf("PLAN", "PLAN_ESTIMATED") && WorkoutPlanRules.storedLocalDate(it) == selectedDay }
     val validIds = plans.filter { WorkoutPlanRules.normalize(it) != null }.map { it.id }.toSet()
-    val manualRides = logs.filter { it.source == "MANUAL" && it.type == WorkoutType.CYCLING && HealthStore.dayKey(it.ts) == selectedDay }
+    val manualRides = logs.filter { it.source == "MANUAL" && it.type == WorkoutType.CYCLING && WorkoutPlanRules.storedLocalDate(it) == selectedDay }
     val recoveryCheckIn = remember(revision, selectedDay) { HealthStore.recoveryCheckInFor(ctx, selectedDay) }
     val doneIds = dayLogs.mapNotNull { log -> plans.filter { WorkoutPlanRules.logId(it.id, selectedDay) == log.id }.map { it.id }.firstOrNull() }.toSet()
     val orphanLogs = dayLogs.filter { log -> plans.none { WorkoutPlanRules.logId(it.id, selectedDay) == log.id } }
@@ -71,7 +74,7 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("‹ 前一天", Modifier.testTag("workout_prev_day").clickable { selectedDay = shiftWorkoutDay(selectedDay, -1); actionError = null }.padding(8.dp), color = pal.accentText, fontWeight = FontWeight.SemiBold)
                 Text(selectedDay, Modifier.testTag("workout_day"), fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-                Text("后一天 ›", Modifier.testTag("workout_next_day").clickable { selectedDay = shiftWorkoutDay(selectedDay, 1); actionError = null }.padding(8.dp), color = pal.accentText, fontWeight = FontWeight.SemiBold)
+                Text("后一天 ›", Modifier.testTag("workout_next_day").clickable(enabled = selectedDay < today) { if (selectedDay < today) { selectedDay = shiftWorkoutDay(selectedDay, 1); actionError = null } }.padding(8.dp), color = if (selectedDay < today) pal.accentText else cs.onSurfaceVariant.copy(alpha = 0.45f), fontWeight = FontWeight.SemiBold)
             }
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 18.dp)) {
                 actionError?.let { Text(it, fontSize = 12.sp, lineHeight = 18.sp, color = cs.error, modifier = Modifier.padding(bottom = 6.dp).testTag("workout_action_error")) }
@@ -89,7 +92,7 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                         Column(Modifier.fillMaxWidth().testTag("workout_plan_" + plan.id).background(cs.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(12.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text(plan.name.ifBlank { "未命名计划" }, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-                                Text(if (clean == null || duplicate) "计划数据异常 · 只读" else if (completed) "已完成" else if (scheduled) "今日可打卡" else "非计划日", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (completed) pal.accentText else cs.onSurfaceVariant)
+                                Text(if (clean == null || duplicate) "计划数据异常 · 只读" else if (completed) "已完成" else if (selectedDay > today) "未来日期 · 不可打卡" else if (scheduled) "计划日可打卡" else "非计划日", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (completed) pal.accentText else cs.onSurfaceVariant)
                             }
                             Spacer(Modifier.height(4.dp))
                             if (clean == null || duplicate) {
@@ -111,9 +114,9 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                                         val result = HealthStore.undoWorkoutPlanChecked(ctx, clean.id, selectedDay)
                                         if (result == HealthWriteResult.OK) { revision++; actionError = null } else actionError = "撤销未写入，本机记录未改动：" + workoutWriteError(result)
                                     }, Modifier.weight(1.1f).testTag("workout_toggle_" + clean.id))
-                                    else HealthPrimaryButton(if (scheduled) "完成打卡" else "非计划日", {
+                                    else HealthPrimaryButton(if (selectedDay > today) "未来不可打卡" else if (scheduled) "完成打卡" else "非计划日", {
                                         actionError = null
-                                        if (scheduled) {
+                                        if (scheduled && selectedDay <= today) {
                                             val result = HealthStore.completeWorkoutPlanChecked(ctx, clean.id, selectedDay, System.currentTimeMillis())
                                             if (result == HealthWriteResult.OK) { revision++; actionError = null } else actionError = "打卡未写入，本机记录未改动：" + workoutWriteError(result)
                                         }
@@ -223,8 +226,14 @@ private fun RecoverySelfReportSheet(day: String, existing: RecoveryCheckIn?, dar
     var attempted by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
-    val draft = RecoveryCheckIn(day, days.trim().ifBlank { null }?.toIntOrNull(), fatigue.trim().ifBlank { null }?.toIntOrNull(), note, System.currentTimeMillis())
-    val issues = if (attempted) RecoveryCheckInRules.validate(draft) else emptyMap()
+    val daysText = days.trim(); val fatigueText = fatigue.trim()
+    val draft = RecoveryCheckIn(day, daysText.ifBlank { null }?.toIntOrNull(), fatigueText.ifBlank { null }?.toIntOrNull(), note, System.currentTimeMillis())
+    // 纯规则只接收已解析整数，无法区分"留空"与"填了非整数"；这里在UI入口显式拒绝，不能把用户输入静默当未填。
+    val inputIssues = buildMap {
+        if (daysText.isNotEmpty() && daysText.toIntOrNull() == null) put("consecutiveTrainingDays", "连续训练天数请填完整整数或留空，不能填文字/小数；未保存")
+        if (fatigueText.isNotEmpty() && fatigueText.toIntOrNull() == null) put("fatigueScore", "自我疲劳评分请填0到10的完整整数或留空，不能填文字/小数；未保存")
+    }
+    val issues = if (attempted) inputIssues + RecoveryCheckInRules.validate(draft) else emptyMap()
     if (confirmClear && existing != null) {
         HealthBottomSheet(onDismiss = onDismiss) {
             SheetHandle(pal); Text("清除这一天的恢复自述？", fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface); Spacer(Modifier.height(8.dp))
@@ -247,12 +256,12 @@ private fun RecoverySelfReportSheet(day: String, existing: RecoveryCheckIn?, dar
         issues["fatigueScore"]?.let { Text(it, fontSize = 11.5.sp, color = cs.error); Spacer(Modifier.height(3.dp)) }
         Text("0=不疲劳，10=非常疲劳；只作你自己的参考，不是医疗诊断。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 4.dp))
         HealthInputBox(note, { if (it.length <= 140) { note = it; actionError = null } }, "备注（可选，最多140字）", Modifier.fillMaxWidth().testTag("recovery_note"), isError = attempted && issues.containsKey("note"))
-        Spacer(Modifier.height(5.dp)); EditorStatus(actionError ?: issues["empty"] ?: issues["note"] ?: issues["day"] ?: issues["updatedAt"], actionError != null || (attempted && issues.isNotEmpty()), pal, cs)
+        Spacer(Modifier.height(5.dp)); EditorStatus(actionError ?: issues.values.firstOrNull(), actionError != null || (attempted && issues.isNotEmpty()), pal, cs)
         Spacer(Modifier.height(7.dp))
         if (existing != null) { HealthDangerButton("清除当日自述", { actionError = null; confirmClear = true }, Modifier.fillMaxWidth().testTag("recovery_clear")); Spacer(Modifier.height(6.dp)) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HealthOutlinedButton("取消", onDismiss, Modifier.weight(0.75f).testTag("recovery_cancel"))
-            HealthPrimaryButton("保存自述", { attempted = true; actionError = null; if (RecoveryCheckInRules.validate(draft).isEmpty()) actionError = onSave(draft) }, Modifier.weight(1.25f).testTag("recovery_save"))
+            HealthPrimaryButton("保存自述", { attempted = true; actionError = null; if (inputIssues.isEmpty() && RecoveryCheckInRules.validate(draft).isEmpty()) actionError = onSave(draft) }, Modifier.weight(1.25f).testTag("recovery_save"))
         }
     }
 }
@@ -261,7 +270,7 @@ private fun RecoverySelfReportSheet(day: String, existing: RecoveryCheckIn?, dar
 private fun ManualCyclingSheet(initialDay: String, dark: Boolean, onDismiss: () -> Unit, onSave: (WorkoutLog) -> String?) {
     val cs = MaterialTheme.colorScheme
     val pal = HealthNutritionTokens.palette(dark)
-    val id = remember { "manual-" + UUID.randomUUID().toString() }
+    val suffix = remember { UUID.randomUUID().toString() }
     var date by remember { mutableStateOf(initialDay) }
     var time by remember { mutableStateOf("12:00") }
     var duration by remember { mutableStateOf("") }
@@ -271,6 +280,8 @@ private fun ManualCyclingSheet(initialDay: String, dark: Boolean, onDismiss: () 
     var inputError by remember { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
     val ts = try { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).apply { isLenient = false }.parse(date.trim() + " " + time.trim())?.time ?: 0L } catch (_: Exception) { 0L }
+    val storedDay = date.trim().takeIf { WorkoutPlanRules.weekday(it) != null } ?: initialDay
+    val id = "manual-" + storedDay + "-" + suffix
     val draft = WorkoutLog(id, ts, WorkoutType.CYCLING, 0, 0, null, duration.trim().toDoubleOrNull(), distance.trim().ifBlank { null }?.toDoubleOrNull(), kcal.trim().ifBlank { null }?.toDoubleOrNull(), "MANUAL")
     val issues = if (attempted) ManualWorkoutRules.validateCycling(draft) else emptyMap()
     fun message(): String? = inputError ?: issues.values.firstOrNull() ?: actionError

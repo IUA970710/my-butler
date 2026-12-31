@@ -8,6 +8,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.Calendar
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -15,6 +16,7 @@ class WorkoutPlanStoreTest {
     private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
     private val prefs get() = ctx.getSharedPreferences("butler_health_v1", Context.MODE_PRIVATE)
     @Before fun reset() { prefs.edit().clear().commit() }
+    private val doneNow: Long get() = Calendar.getInstance().apply { set(2026, Calendar.JANUARY, 5, 12, 0, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
     private fun plan(id: String = "p1", type: WorkoutType = WorkoutType.BODYWEIGHT, weight: Double? = null, days: String = "5,1", updated: Long = 100L, name: String = " 我的训练 ") = WorkoutPlan(id, name, type, 3, 10, weight, days, " 自选计划 ", updated)
 
     @Test fun checkedPlanCreateEditKeepsIdentityAndDoesNotAcceptInvalidOrDuplicateRows() {
@@ -33,14 +35,15 @@ class WorkoutPlanStoreTest {
 
     @Test fun completionIsIdempotentScheduledOnlySnapshotsPlanAndUndoLeavesOthers() {
         assertEquals(HealthWriteResult.OK, HealthStore.saveWorkoutPlanChecked(ctx, plan(days="1,3,5")))
-        // 2026-01-06周二不在用户计划内，不记。
-        assertEquals(HealthWriteResult.FAILED, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2026-01-06", 1000L))
-        assertEquals(HealthWriteResult.FAILED, HealthStore.completeWorkoutPlanChecked(ctx, "missing", "2026-01-05", 1000L))
+        // 2025-12-30周二（已过去）不在用户计划内，不记。
+        assertEquals(HealthWriteResult.FAILED, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2025-12-30", doneNow))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.completeWorkoutPlanChecked(ctx, "missing", "2026-01-05", doneNow))
+        assertEquals("计划日但未来还未发生不得预打卡", HealthWriteResult.FAILED, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2026-01-07", doneNow))
         assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
-        assertEquals(HealthWriteResult.OK, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2026-01-05", 1000L))
+        assertEquals(HealthWriteResult.OK, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2026-01-05", doneNow))
         val only = HealthStore.workoutLogs(ctx).single()
         assertEquals("plan:p1:2026-01-05", only.id); assertEquals(3, only.sets); assertEquals(10, only.reps); assertNull(only.kcal); assertEquals("PLAN", only.source); assertNull(only.weightKg)
-        assertEquals(HealthWriteResult.OK, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2026-01-05", 2000L))
+        assertEquals(HealthWriteResult.OK, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2026-01-05", doneNow + 1000L))
         assertEquals(listOf(only), HealthStore.workoutLogs(ctx))
         val manual = WorkoutLog("manual-rice", 500L, WorkoutType.CYCLING, kcal=123.0, source="IGPSPORT")
         HealthStore.addWorkoutLog(ctx, manual)
@@ -56,12 +59,12 @@ class WorkoutPlanStoreTest {
 
     @Test fun deletingPlanDoesNotEraseCompletedHistoryAndRepeatDeleteFails() {
         assertEquals(HealthWriteResult.OK, HealthStore.saveWorkoutPlanChecked(ctx, plan(days="1")))
-        assertEquals(HealthWriteResult.OK, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2026-01-05", 1000L))
+        assertEquals(HealthWriteResult.OK, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2026-01-05", doneNow))
         val done = HealthStore.workoutLogs(ctx).single()
         assertEquals(HealthWriteResult.OK, HealthStore.deleteWorkoutPlanChecked(ctx, "p1"))
         assertTrue(HealthStore.workoutPlans(ctx).isEmpty()); assertEquals(listOf(done), HealthStore.workoutLogs(ctx))
         assertEquals(HealthWriteResult.FAILED, HealthStore.deleteWorkoutPlanChecked(ctx, "p1"))
-        assertEquals(HealthWriteResult.FAILED, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2026-01-12", 2000L))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2026-01-12", doneNow))
         assertEquals(HealthWriteResult.OK, HealthStore.undoWorkoutPlanChecked(ctx, "p1", "2026-01-05"))
         assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
     }
@@ -70,7 +73,7 @@ class WorkoutPlanStoreTest {
         // 未打卡不能凭计划直接写估算日志。
         assertEquals(HealthWriteResult.FAILED, HealthStore.estimateCompletedWorkoutChecked(ctx, "p1", "2026-01-05", 80.0, 45.0))
         assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
-        assertEquals(HealthWriteResult.OK, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2026-01-05", 1000L))
+        assertEquals(HealthWriteResult.OK, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2026-01-05", doneNow))
         val base = HealthStore.workoutLogs(ctx).single(); assertNull(base.kcal); assertEquals("PLAN", base.source)
         for ((w, m) in listOf<Pair<Double?, Double?>>(null to 45.0, 0.0 to 45.0, 80.0 to null, 80.0 to 0.0, Double.NaN to 45.0, 80.0 to 1440.1)) {
             assertEquals(HealthWriteResult.FAILED, HealthStore.estimateCompletedWorkoutChecked(ctx, "p1", "2026-01-05", w, m))

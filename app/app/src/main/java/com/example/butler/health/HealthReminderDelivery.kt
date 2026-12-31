@@ -75,12 +75,14 @@ object HealthReminderDelivery {
             // 设置可能在组装/提交之间变了：以最新已保存规则重新判定该类，关闭的、已不满足阈值的、权限或渠道不可用的一律不提交。
             val latest = HealthStore.healthReminderConfig(ctx)
             if (!enabledFor(latest, planned.type) || !notificationsUsable(ctx)) continue
-            val decision = HealthReminderRules.evaluate(latest, input).firstOrNull { it.type == planned.type } ?: continue
+            // 不只复用组装时的旧摄入/自述：提交前重读最新本机记录（例如用户刚清除恢复自述）重新判定。
+            val freshInput = HealthReminderContextBuilder.build(ctx, nowMs, latest)
+            val decision = HealthReminderRules.evaluate(latest, freshInput).firstOrNull { it.type == planned.type } ?: continue
             if (decision.status != ReminderDecisionStatus.SEND) continue
-            // Store在自己锁内再复查启用状态并压缩旧健康行；写成功后立刻再查取消，已停止则不投递但保留至多一次意图。
-            if (HealthStore.recordHealthRuleFired(ctx, decision.type, nowMs) != HealthWriteResult.OK) continue
+            // Store在共享锁内再次重读最新记录、复查仍到期并压缩旧健康行；写成功后立刻再查取消，已停止则不投递但保留至多一次意图。
+            if (HealthStore.recordHealthRuleFired(ctx, decision.type, nowMs, verifyStillDue = true) != HealthWriteResult.OK) continue
             committed++
-            val key = "health-rule:" + decision.type.name + ":" + input.dayKey + ":" + nowMs
+            val key = "health-rule:" + decision.type.name + ":" + freshInput.dayKey + ":" + nowMs
             if (!shouldContinue()) continue
             // 提交后投递失败也保留意图，至多尝试一次，下一轮由冷却/次数约束，不循环重试轰炸。
             try { poster(ctx, decision.type, key, msg, nowMs) } catch (_: Exception) { }

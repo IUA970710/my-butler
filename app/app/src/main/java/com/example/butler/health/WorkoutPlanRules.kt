@@ -12,6 +12,8 @@ import java.time.format.DateTimeParseException
  */
 object WorkoutPlanRules {
     private val idPattern = Regex("^[A-Za-z0-9._:-]{1,64}$")
+    const val WEIGHT_KG_MIN = 0.01
+    const val WEIGHT_KG_MAX = 1000.0
 
     fun canonicalDays(raw: String): String? {
         val parts = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
@@ -26,6 +28,25 @@ object WorkoutPlanRules {
     fun appliesOn(plan: WorkoutPlan, date: String): Boolean { val d = canonicalDays(plan.targetDays) ?: return false; return weekday(date)?.let { it.toString() in d.split(",") } == true }
     fun logId(planId: String, date: String): String = "plan:" + planId + ":" + date
 
+    /**
+     * 训练日志所属的用户记录日期。计划日志ID已保存纯日期，不随系统时区变化漂移；
+     * 新版手动骑行ID持久化录入日期（manual-yyyy-MM-dd-随机后缀）；旧manual/设备旧记录无日期字段时
+     * 才回退到时间戳当前时区以保持兼容。只改分组日期，不改真实发生时刻ts或历史分组口径以外的数据。
+     */
+    fun storedLocalDate(log: WorkoutLog): String {
+        if (log.source == "PLAN" || log.source == "PLAN_ESTIMATED") {
+            if (log.id.startsWith("plan:")) {
+                val d = log.id.substringAfterLast(':')
+                if (weekday(d) != null) return d
+            }
+        }
+        if (log.source == "MANUAL" && log.id.startsWith("manual-")) {
+            val d = log.id.removePrefix("manual-").take(10)
+            if (weekday(d) != null) return d
+        }
+        return HealthStore.dayKey(log.ts)
+    }
+
     /** 返回 字段→可读错误；空映射才可保存。不把未知类型/超界值静默截断。 */
     fun validate(v: WorkoutPlan): Map<String, String> {
         val e = linkedMapOf<String, String>()
@@ -39,7 +60,7 @@ object WorkoutPlanRules {
         if (v.reps !in 1..1000) e["reps"] = "每组次数应在1到1000之间"
         if (v.type == WorkoutType.WEIGHTED) {
             val w = v.weightKg
-            if (w == null || !w.isFinite() || w <= 0.0 || w > 1000.0) e["weightKg"] = "负重请填大于0且不超过1000公斤"
+            if (w == null || !w.isFinite() || w < WEIGHT_KG_MIN || w > WEIGHT_KG_MAX) e["weightKg"] = "负重请填不小于0.01且不超过1000公斤"
         } else if (v.weightKg != null) e["weightKg"] = "徒手计划不填额外负重"
         if (v.updatedAt <= 0L) e["updatedAt"] = "更新时间无效"
         if (canonicalDays(v.targetDays) == null) e["targetDays"] = "请选择每周训练日（周一至周日，不重复）"

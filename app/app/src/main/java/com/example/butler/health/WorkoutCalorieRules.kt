@@ -49,7 +49,7 @@ object WorkoutCalorieRules {
         if (!finiteRange(draft.durationMin, 0.1, 1440.0)) return Result(reason = "缺少本次实际训练时长，不用组数猜时长；请填写后重试，或填写设备/手动上报值")
         if (draft.sets !in 1..100) return Result(reason = "组数缺失或越界，本次不估算")
         if (draft.reps !in 1..1000) return Result(reason = "每组次数缺失或越界，本次不估算")
-        if (draft.type == WorkoutType.WEIGHTED && !finiteRange(draft.weightKg, 0.01, 1000.0)) return Result(reason = "负重训练缺少有效额外负重，本次不估算；不会把负重当0或按徒手计算")
+        if (draft.type == WorkoutType.WEIGHTED && !finiteRange(draft.weightKg, WorkoutPlanRules.WEIGHT_KG_MIN, WorkoutPlanRules.WEIGHT_KG_MAX)) return Result(reason = "负重训练缺少有效额外负重，本次不估算；不会把负重当0或按徒手计算")
         if (draft.type == WorkoutType.BODYWEIGHT && draft.weightKg != null) return Result(reason = "徒手训练不应附额外负重，输入不一致，本次不估算")
         val met = if (draft.type == WorkoutType.BODYWEIGHT) MET_CALISTHENICS_MODERATE else MET_RESISTANCE_TRAINING
         val source = if (draft.type == WorkoutType.BODYWEIGHT) SOURCE_CALISTHENICS else SOURCE_RESISTANCE

@@ -108,4 +108,17 @@ class HealthReminderDeliveryTest {
         val next=HealthStore.reminderStates(ctx).filter{it.type==ReminderType.REST_DUE}
         assertEquals("新一天仍只保留新当天+前一日最近一次",2,next.size);assertEquals(setOf(noon,noon+day),next.map{it.firedAt}.toSet())
     }
+
+    @Test fun recoveryClearedBeforeSubmitIsRecheckedAndNeverPostsOnOldSelfReport(){
+        val cfg=HealthReminderConfig(recoveryEnabled=true,quietEnabled=false)
+        assertEquals(HealthWriteResult.OK,HealthStore.saveHealthReminderConfig(ctx,cfg))
+        assertEquals(HealthWriteResult.OK,HealthStore.saveRecoveryCheckInChecked(ctx,RecoveryCheckIn(HealthStore.dayKey(noon),5,8,"",noon)))
+        var gate=0;var posts=0
+        val clearBeforeSubmit={gate++;if(gate==2){HealthStore.removeRecoveryCheckInChecked(ctx,HealthStore.dayKey(noon))};true}
+        assertEquals("读旧达标自述后、提交前被用户清除：必须重读并阻止恢复提醒",0,HealthReminderDelivery.deliverDue(ctx,noon,shouldContinue=clearBeforeSubmit,poster={_,_,_,_,_->posts++;true}))
+        assertTrue(HealthStore.reminderStates(ctx).isEmpty());assertEquals(0,posts);assertNull(HealthStore.recoveryCheckInFor(ctx,HealthStore.dayKey(noon)))
+        // 未发生清除时同一条真实达标自述仍可正常按用户规则投递一次。
+        assertEquals(HealthWriteResult.OK,HealthStore.saveRecoveryCheckInChecked(ctx,RecoveryCheckIn(HealthStore.dayKey(noon),5,8,"",noon)))
+        assertEquals(1,HealthReminderDelivery.deliverDue(ctx,noon,poster={_,t,_,_,_->posts++;assertEquals(ReminderType.REST_DUE,t);true}));assertEquals(1,posts);assertEquals(1,HealthStore.reminderStates(ctx).size)
+    }
 }

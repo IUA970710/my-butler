@@ -80,7 +80,7 @@ class WorkoutPlanUiTest {
         composeRule.onNodeWithTag("workout_edit_p-safe").performScrollTo().performClick()
         composeRule.onNodeWithTag("workout_input_weight").performScrollTo().performTextClearance(); composeRule.onNodeWithTag("workout_input_weight").performTextInput("0")
         composeRule.onNodeWithTag("workout_editor_save").performScrollTo().performClick(); composeRule.waitForIdle()
-        composeRule.onNodeWithText("负重请填大于0且不超过1000公斤").assertIsDisplayed()
+        composeRule.onNodeWithText("负重请填不小于0.01且不超过1000公斤").assertIsDisplayed()
         composeRule.onNodeWithTag("workout_input_weight").performTextClearance(); composeRule.onNodeWithTag("workout_input_weight").performTextInput("abc")
         composeRule.onNodeWithTag("workout_editor_save").performScrollTo().performClick(); composeRule.waitForIdle()
         assertEquals(listOf(original), HealthStore.workoutPlans(ctx)); assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
@@ -123,6 +123,8 @@ class WorkoutPlanUiTest {
         val plan = WorkoutPlan("plan-keep", "不要删的训练", WorkoutType.BODYWEIGHT, 3, 10, null, weekday.toString(), "", 100L)
         assertEquals(HealthWriteResult.OK, HealthStore.saveWorkoutPlanChecked(ctx, plan))
         setScreen()
+        val yesterday=java.time.LocalDate.now().minusDays(1).toString()
+        composeRule.onNodeWithTag("workout_prev_day").performClick(); composeRule.waitForIdle()
         composeRule.onNodeWithTag("workout_manual_new").performScrollTo().performClick()
         composeRule.onNodeWithText("手动补录骑行").assertIsDisplayed()
         composeRule.onNodeWithText("只记录你自己看到的已发生骑行", substring=true).assertExists()
@@ -141,7 +143,7 @@ class WorkoutPlanUiTest {
         val saved = HealthStore.workoutLogs(ctx).single()
         assertTrue(saved.id.startsWith("manual-")); assertEquals(WorkoutType.CYCLING,saved.type); assertEquals("MANUAL",saved.source)
         assertEquals(33.9,saved.durationMin!!,0.0); assertEquals(15.18,saved.distanceKm!!,0.0); assertEquals(548.0,saved.kcal!!,0.0); assertEquals(0,saved.sets); assertEquals(0,saved.reps); assertNull(saved.weightKg)
-        assertEquals(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",java.util.Locale.CHINA).apply{isLenient=false}.parse(today+" 06:30")!!.time,saved.ts)
+        assertEquals(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",java.util.Locale.CHINA).apply{isLenient=false}.parse(yesterday+" 06:30")!!.time,saved.ts); assertEquals(yesterday,WorkoutPlanRules.storedLocalDate(saved)); assertTrue(saved.id.startsWith("manual-"+yesterday+"-"))
         composeRule.onNodeWithTag("workout_manual_card_" + saved.id).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("手动上报 · 骑行").assertExists(); composeRule.onNodeWithText("非设备自动读取").assertExists()
         composeRule.onNodeWithTag("workout_manual_summary_" + saved.id, useUnmergedTree=true).assertTextContains("06:30", substring=true).assertTextContains("距离 15.18 km", substring=true).assertTextContains("手动上报 548 kcal（非公式估算）", substring=true)
@@ -155,6 +157,7 @@ class WorkoutPlanUiTest {
 
     @Test fun manualCyclingWithUnknownDistanceAndCaloriesSavesNullNotInventedZero() {
         setScreen()
+        composeRule.onNodeWithTag("workout_prev_day").performClick(); composeRule.waitForIdle()
         composeRule.onNodeWithTag("workout_manual_new").performScrollTo().performClick()
         composeRule.onNodeWithTag("manual_ride_duration").performTextInput("45")
         composeRule.onNodeWithTag("manual_ride_save").performScrollTo().performClick(); composeRule.waitForIdle()
@@ -196,5 +199,19 @@ class WorkoutPlanUiTest {
         composeRule.onNodeWithTag("reminder_not_wired_notice").assertTextContains("间隔至少15分钟",substring=true).assertTextContains("预览本身不发通知",substring=true).assertTextContains("填写自述不会立即触发通知",substring=true)
         composeRule.onNodeWithText("我的训练计划").assertDoesNotExist()
         assertEquals(HealthReminderConfig(),HealthStore.healthReminderConfig(ctx)); assertTrue(HealthStore.reminderStates(ctx).isEmpty()); assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
+    }
+
+    @Test fun recoveryRejectsNonNumericTextInsteadOfSilentlyDroppingUserEntry(){
+        setScreen()
+        composeRule.onNodeWithTag("workout_recovery_edit").performScrollTo().performClick()
+        composeRule.onNodeWithTag("recovery_days").performTextInput("7天")
+        composeRule.onNodeWithTag("recovery_fatigue").performTextInput("8")
+        composeRule.onNodeWithTag("recovery_save").performScrollTo().performClick();composeRule.waitForIdle()
+        composeRule.onNodeWithText("连续训练天数请填完整整数或留空",substring=true).assertExists()
+        assertNull("非空文字不能静默当未填保存",HealthStore.recoveryCheckInFor(ctx,today))
+        composeRule.onNodeWithTag("recovery_days").performTextClearance();composeRule.onNodeWithTag("recovery_days").performTextInput("5")
+        composeRule.onNodeWithTag("recovery_save").performScrollTo().performClick();composeRule.waitForIdle()
+        val saved=HealthStore.recoveryCheckInFor(ctx,today)!!
+        assertEquals(5,saved.consecutiveTrainingDays);assertEquals(8,saved.fatigueScore)
     }
 }

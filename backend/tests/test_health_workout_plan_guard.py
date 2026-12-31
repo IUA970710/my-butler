@@ -37,7 +37,7 @@ def test_plan_behavior_tests_exist_and_training_entry_stays_planned_until_ui_rea
         for name in names:
             assert name in src, f"缺少P4行为测试：{name}"
     hub = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
-    row = next(l for l in hub.splitlines() if '"训练 · 骑行 · 手环"' in l and l.strip().startswith("HubItem("))
+    row = next(l for l in hub.splitlines() if '"骑行自动接入 · 手环"' in l and l.strip().startswith("HubItem("))
     assert 'badge = "规划中", enabled = false' in row, "训练真实UI/估算/设备未完成前不得点亮"
 
 def test_plan_ui_is_real_compose_checked_and_not_prematurely_claimed_as_estimated():
@@ -59,7 +59,9 @@ def test_plan_ui_is_real_compose_checked_and_not_prematurely_claimed_as_estimate
     for token in ("listOf(\"PLAN\", \"PLAN_ESTIMATED\")", "WorkoutCalorieRules.estimate(draft, weight)", "估算消耗", "粗略估算，不是实测", "填写实际时长，估算消耗", "体重默认取身体数据", "不会默认体重、用组数猜时长", "WorkoutCalorieRules.FORMULA", "HealthStore.estimateCompletedWorkoutChecked(ctx, ep.id, selectedDay, weight, duration)", "HealthStore.createManualCyclingLogChecked(ctx, ride)", "HealthStore.removeManualCyclingLogChecked(ctx, ride.id)", "手动上报 · 骑行", "非设备自动读取", "热量未填（不当作0）", "撤销这条手动骑行？", "ManualWorkoutRules.validateCycling(draft)", "workout_manual_summary_"):
         assert token in ui, f"P4真实UI可选MET估算缺透明/受控保存：{token}"
     hub = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
-    assert "WorkoutPlanScreen(" not in hub, "训练页尚未接齐估算/设备验收，不能提前点亮入口"
+    assert 'HubItem("练", "训练计划与消耗", "徒手/负重 · 按日打钩 · 可选MET估算 · 手动骑行", badge = "可用", onClick = onOpenWorkout)' in hub
+    assert '"训练计划" -> WorkoutPlanScreen(onBack = subBack)' in hub and 'onOpenWorkout = { subRoute = "训练计划" }' in hub
+    assert 'HubItem("骑", "骑行自动接入 · 手环", "iGPSPORT仍为只读探底 · 手环到货实测，未入账", badge = "规划中", enabled = false)' in hub, "仅探底未接/未验的设备项不得点亮"
 
 def test_manual_cycling_fallback_is_user_reported_not_device_or_formula_and_is_checked_unique():
     r=_s(HEALTH/"ManualWorkoutRules.kt")

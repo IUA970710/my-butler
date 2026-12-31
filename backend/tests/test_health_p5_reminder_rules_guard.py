@@ -29,7 +29,7 @@ def test_p5_settings_storage_is_checked_and_behaviour_tests_exist_but_not_wired(
     pre=_s(ROOT/"tools/preflight_ci.py")
     assert "tests/test_health_p5_reminder_rules_guard.py" in pre
     hub=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
-    assert "HealthReminderSettingsScreen(" not in hub and "WorkoutPlanScreen(" not in hub, "P5设置/提醒生产接线未完成时不得提前点亮占位"
+    assert "HealthReminderSettingsScreen(" not in hub, "P5设置/提醒生产接线未完成时不得提前点亮占位"
 
 def test_p5_settings_real_compose_is_user_tunable_honest_and_not_yet_wired_to_notifications():
     ui=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/HealthReminderSettingsScreen.kt")

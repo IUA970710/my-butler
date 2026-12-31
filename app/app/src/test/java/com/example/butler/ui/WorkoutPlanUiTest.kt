@@ -39,7 +39,7 @@ class WorkoutPlanUiTest {
 
     @Test fun explicitFitImportButtonOpensReadOnlySystemChooserWithoutTouchingLogs() {
         setScreen()
-        composeRule.onNodeWithTag("workout_fit_import").performScrollTo().assertIsDisplayed().assertTextContains("只读汇总，不自动同步",substring=true)
+        composeRule.onNodeWithTag("workout_fit_import").performScrollTo().assertIsDisplayed().assertTextContains("只读汇总+逐点，不自动同步",substring=true)
         assertTrue("导入前没有任何设备记录或伪造成功提示",HealthStore.workoutLogs(ctx).isEmpty());composeRule.onNodeWithTag("workout_fit_import_notice").assertDoesNotExist()
         composeRule.onNodeWithTag("workout_fit_import").performClick();composeRule.waitForIdle()
         val chooser=shadowOf(composeRule.activity).nextStartedActivity
@@ -54,7 +54,7 @@ class WorkoutPlanUiTest {
         setScreen()
         composeRule.onNodeWithTag("workout_file_card_"+id).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("workout_file_summary_"+id,useUnmergedTree=true).assertTextContains("时长 33.9 分钟",substring=true).assertTextContains("距离 15.18 km",substring=true).assertTextContains("设备上报 548 kcal（非本应用公式）",substring=true)
-        composeRule.onNodeWithTag("workout_file_boundary_"+id,useUnmergedTree=true).assertTextContains("移除本机汇总不会删除手机里的原FIT文件",substring=true)
+        composeRule.onNodeWithTag("workout_file_boundary_"+id,useUnmergedTree=true).assertTextContains("移除本机记录不会删除原FIT文件",substring=true)
         composeRule.onNodeWithTag("workout_file_delete_"+id).performScrollTo().performClick()
         composeRule.onNodeWithText("移除这条FIT导入记录？").assertIsDisplayed();composeRule.onNodeWithText("不影响训练计划、手动骑行、其它导入或财务",substring=true).assertExists()
         composeRule.onNodeWithTag("workout_file_delete_cancel").performClick();composeRule.waitForIdle()

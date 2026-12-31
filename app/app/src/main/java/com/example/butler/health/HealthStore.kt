@@ -254,6 +254,20 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
         commitRows(ctx, KEY_MEAL_ENTRIES, rows)
     }
 
+    /** 自有食物库快速记一份：写入当前时刻的独立餐次，不进财务账、不绑定交易、不覆盖库。 */
+    fun quickLogFood(ctx: Context, foodId: String, nowMs: Long): HealthWriteResult = synchronized(LOCK) {
+        if (nowMs <= 0L) return@synchronized HealthWriteResult.FAILED
+        val food = foodLibrary(ctx).firstOrNull { it.id == foodId } ?: return@synchronized HealthWriteResult.FAILED
+        val facts = food.facts
+        val nums = listOf(facts.carbG, facts.proteinG, facts.fatG, facts.kcal)
+        if (food.name.isBlank() || nums.any { !it.isFinite() || it < 0.0 } || nums.none { it > 0.0 }) return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_MEAL_ENTRIES).toMutableList()
+        if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+        val id = "meal-food-" + java.util.UUID.randomUUID().toString()
+        rows.add(listOf(id, nowMs.toString(), "", "food:" + food.id, food.name.trim(), facts.carbG.toString(), facts.proteinG.toString(), facts.fatG.toString(), facts.kcal.toString(), NutritionPrecision.CALIBRATED.name, nowMs.toString()))
+        commitRows(ctx, KEY_MEAL_ENTRIES, rows)
+    }
+
     /**
      * P2 撤销一次用户精校：只删这条 CALIBRATED 事实，不删财务交易/其它餐次/手工资料，不改任何金额。
      * 不存在的ID或估算/异常行一律FAILED；失败回滚沿用commitText，旧值不留到后续写入。
@@ -592,17 +606,26 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
      * P4 设备文件降级导入：只新增由 FIT 解析且经 CRC 校验的骑行汇总，来源固定IGPSPORT_FIT、非公式估算。
      * 原始GPS/心率序列不写入；同内容ID幂等不改已有行，冲突/满额/非法输入不写，不碰财务或手工日志。
      */
-    fun importDeviceCyclingLogChecked(ctx: Context, v: WorkoutLog): HealthWriteResult = synchronized(LOCK) {
+    private fun encodeRideSamples(samples: List<FitCyclingImporter.RideSample>): String = samples.joinToString(";") { s -> listOf(s.offsetSec.toString(), s.distanceKm?.toString() ?: "", s.heartRateBpm?.toString() ?: "", s.cadenceRpm?.toString() ?: "", s.powerW?.toString() ?: "").joinToString(",") }
+    /** 仅读取本机已导入FIT的逐点数值；无记录/坏行返回空，不推造。 */
+    fun rideSamples(ctx: Context, workoutId: String): List<FitCyclingImporter.RideSample> {
+        val row = loadRows(ctx, KEY_WORKOUT_LOGS).firstOrNull { it.firstOrNull() == workoutId } ?: return emptyList()
+        val raw = row.getOrNull(10).orEmpty(); if (raw.isBlank()) return emptyList()
+        return raw.split(";").mapNotNull { item -> val p = item.split(","); if (p.size != 5) return@mapNotNull null; val off = p[0].toLongOrNull()?.takeIf { it >= 0L } ?: return@mapNotNull null; FitCyclingImporter.RideSample(off, p[1].toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 && it <= 1000.0 }, p[2].toIntOrNull()?.takeIf { it in 20..300 }, p[3].toIntOrNull()?.takeIf { it in 0..300 }, p[4].toIntOrNull()?.takeIf { it in 0..5000 }) }
+    }
+
+    fun importDeviceCyclingLogChecked(ctx: Context, v: WorkoutLog, samples: List<FitCyclingImporter.RideSample> = emptyList()): HealthWriteResult = synchronized(LOCK) {
         if (v.source != "IGPSPORT_FIT" || v.type != WorkoutType.CYCLING || !v.id.matches(Regex("^igpsport-fit-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9a-f]{16}$"))) return@synchronized HealthWriteResult.FAILED
         if (v.ts <= 0L || v.ts > System.currentTimeMillis() || v.sets != 0 || v.reps != 0 || v.weightKg != null) return@synchronized HealthWriteResult.FAILED
         if (v.durationMin == null || !v.durationMin.isFinite() || v.durationMin <= 0.0 || v.durationMin > 1440.0) return@synchronized HealthWriteResult.FAILED
         if (v.distanceKm != null && (!v.distanceKm.isFinite() || v.distanceKm <= 0.0 || v.distanceKm > 1000.0)) return@synchronized HealthWriteResult.FAILED
         if (v.kcal != null && (!v.kcal.isFinite() || v.kcal < 1.0 || v.kcal > 100000.0)) return@synchronized HealthWriteResult.FAILED
         if (WorkoutPlanRules.storedLocalDate(v) != dayKey(v.ts)) return@synchronized HealthWriteResult.FAILED
+        if (samples.size > 50_000 || samples.any { it.offsetSec < 0L || it.offsetSec > (v.durationMin * 60000.0).toLong() + 1000L || (it.distanceKm != null && (!it.distanceKm.isFinite() || it.distanceKm < 0.0 || it.distanceKm > 1000.0)) || (it.heartRateBpm != null && it.heartRateBpm !in 20..300) || (it.cadenceRpm != null && it.cadenceRpm !in 0..300) || (it.powerW != null && it.powerW !in 0..5000) }) return@synchronized HealthWriteResult.FAILED
         val rows = loadRows(ctx, KEY_WORKOUT_LOGS).toMutableList()
         if (rows.any { it.firstOrNull() == v.id }) return@synchronized HealthWriteResult.OK
         if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
-        rows.add(workoutLogRow(v.copy(type = WorkoutType.CYCLING, sets = 0, reps = 0, weightKg = null, source = "IGPSPORT_FIT")))
+        rows.add(workoutLogRow(v.copy(type = WorkoutType.CYCLING, sets = 0, reps = 0, weightKg = null, source = "IGPSPORT_FIT")) + (if (samples.isEmpty()) emptyList() else listOf(encodeRideSamples(samples))))
         commitRows(ctx, KEY_WORKOUT_LOGS, rows)
     }
 

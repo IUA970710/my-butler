@@ -17,7 +17,7 @@ object MiHealthUiReadCapture {
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     fun isOptedIn(c: Context): Boolean = synchronized(LOCK) { prefs(c).getBoolean(OPT_IN, false) }
     /** 只读系统已启用无障碍列表；不写系统设置，不自动授权。 */
-    fun isSystemServiceEnabled(c: Context): Boolean = try { val flat = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty(); flat.split(':').any { it.endsWith("com.example.butler/.health.MiHealthReadService") || it.endsWith("com.example.butler/com.example.butler.health.MiHealthReadService") } } catch (_: Exception) { false }
+    fun isSystemServiceEnabled(c: Context): Boolean = try { com.example.butler.autobook.AutoBookService.isEnabled(c) } catch (_: Exception) { false }
     fun setOptedIn(c: Context, on: Boolean): Boolean = synchronized(LOCK) { prefs(c).edit().putBoolean(OPT_IN, on).commit() }
     data class HeartRecord(val measuredAtLabel: String, val topBpm: Int, val rangeMinBpm: Int, val rangeMaxBpm: Int, val avgBpm: Int, val restingBpm: Int, val capturedAtMs: Long)
     data class SleepRecord(val dateLabel: String, val totalMinutes: Int, val awakeCount: Int, val awakeMinutes: Int, val remPercent: String, val remMinutes: Int, val lightPercent: String, val lightMinutes: Int, val deepPercent: String, val deepMinutes: Int, val efficiencyPercent: String, val capturedAtMs: Long)

@@ -11,7 +11,8 @@ import java.time.ZoneId
 object FitCyclingImporter {
     const val MAX_BYTES = 4 * 1024 * 1024
     private const val FIT_EPOCH_UNIX_SECONDS = 631065600L
-    data class ParsedRide(val startedAtMs: Long, val durationMin: Double, val distanceKm: Double?, val kcal: Double?, val contentHash: String)
+    data class RideSample(val offsetSec: Long, val distanceKm: Double?, val heartRateBpm: Int?, val cadenceRpm: Int?, val powerW: Int?)
+    data class ParsedRide(val startedAtMs: Long, val durationMin: Double, val distanceKm: Double?, val kcal: Double?, val contentHash: String, val samples: List<RideSample> = emptyList())
     data class Outcome(val ride: ParsedRide? = null, val error: String? = null)
 
     private fun u32(b: ByteArray, i: Int): Long = (b[i].toLong() and 0xffL) or ((b[i+1].toLong() and 0xffL) shl 8) or ((b[i+2].toLong() and 0xffL) shl 16) or ((b[i+3].toLong() and 0xffL) shl 24)
@@ -34,6 +35,7 @@ object FitCyclingImporter {
         if(crc16(bytes,0,hs+ds)!=u16(bytes,hs+ds)) return Outcome(error="FIT内容CRC校验失败，文件可能损坏，未导入")
         val defs=HashMap<Int,Def>();var pos=hs;val end=hs+ds
         var session:Map<Int,Long>?=null
+        val rawRecords = ArrayList<Map<Int, Long>>()
         var hasStart=false
         while(pos<end){
             val h=bytes[pos++].toInt() and 0xff;var g:Int;var fields:List<Triple<Int,Int,Int>>
@@ -49,6 +51,12 @@ object FitCyclingImporter {
             val d=defs[(if((h and 0x80)!=0) h and 0x03 else h and 0x0f)]!!;val total=fields.sumOf{it.second};if(pos+total>end) return Outcome(error="FIT数据消息截断，未导入")
             if(g==18){if(session!=null) return Outcome(error="FIT含多个session，本版只导入单次骑行文件，未导入");val m=LinkedHashMap<Int,Long>();var off=pos
                 for(f in fields){val fn=f.first;val sz=f.second;if(fn>=0&&sz in 1..4){val raw=when{sz==1->bytes[off].toLong() and 0xff;sz==2->bytes[off].toLong() and 0xff or ((bytes[off+1].toLong() and 0xff) shl 8);sz==3->bytes[off].toLong() and 0xff or ((bytes[off+1].toLong() and 0xff) shl 8) or ((bytes[off+2].toLong() and 0xff) shl 16);else->u32(bytes,off)};if(!invalid(raw,sz)||fn==5)m[fn]=raw};off+=sz};if(m.containsKey(2))hasStart=true;session=m}
+            if (g == 20) {
+                if (rawRecords.size >= 50_000) return Outcome(error="FIT逐点记录超过50000条上限，本次不导入")
+                val m = LinkedHashMap<Int, Long>(); var off = pos
+                for (f in fields) { val fn=f.first; val sz=f.second; if(fn>=0&&sz in 1..4){ val raw=when{sz==1->bytes[off].toLong() and 0xff;sz==2->bytes[off].toLong() and 0xff or ((bytes[off+1].toLong() and 0xff) shl 8);sz==3->bytes[off].toLong() and 0xff or ((bytes[off+1].toLong() and 0xff) shl 8) or ((bytes[off+2].toLong() and 0xff) shl 16);else->u32(bytes,off)}; if(!invalid(raw,sz)) m[fn]=raw }; off+=sz }
+                rawRecords.add(m)
+            }
             pos+=total
         }
         if(pos!=end||!hasStart||session==null) return Outcome(error="未找到带开始时间和骑行汇总的单一session，本次不导入（不支持多session/无时间文件）")
@@ -63,7 +71,18 @@ object FitCyclingImporter {
         val cal=session[11]?.takeIf{it in 1..100000}?.toDouble()
         val ts=Instant.ofEpochMilli(start).atZone(zone).toLocalDate()
         val hash=sha256(bytes)
-        return Outcome(ParsedRide(start,Math.round(duration*10000.0)/10000.0,km,cal,hash))
+        // 只保留逐点时间偏移/距离/心率/踏频/功率；绝不读取经纬度字段0/1，也不保存原始设备名。
+        val samples = rawRecords.mapNotNull { m ->
+            val stamp = m[253] ?: return@mapNotNull null
+            val offset = stamp - rawStart
+            if (offset < 0L || offset > rawTimer) return@mapNotNull null
+            val d = m[5]?.let { it / 100000.0 }?.takeIf { it.isFinite() && it >= 0.0 && it <= 1000.0 }
+            val hr = m[3]?.toInt()?.takeIf { it in 20..300 }
+            val cad = m[4]?.toInt()?.takeIf { it in 0..300 }
+            val pw = m[7]?.toInt()?.takeIf { it in 0..5000 }
+            if (d == null && hr == null && cad == null && pw == null) null else RideSample(offset, d, hr, cad, pw)
+        }.sortedBy { it.offsetSec }
+        return Outcome(ParsedRide(start,Math.round(duration*10000.0)/10000.0,km,cal,hash,samples))
     }
     fun logFor(r: ParsedRide, zone:ZoneId=ZoneId.systemDefault()):WorkoutLog {
         val day=Instant.ofEpochMilli(r.startedAtMs).atZone(zone).toLocalDate().toString()

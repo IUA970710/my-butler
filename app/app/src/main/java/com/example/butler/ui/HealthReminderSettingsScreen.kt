@@ -75,11 +75,11 @@ fun HealthReminderSettingsScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(7.dp))
                 Text(HealthReminderConfig.EXPLANATION, fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant)
 
-                ReminderSection("吃多提示", "当天已记录热量超过你设置的上限时，可按你的规则提醒。", draft.overeatEnabled, "rem_enable_overeat", ::toggleOvereat, pal, cs) {
+                ReminderSection("吃多提示", "当天已记录的热量、碳水、蛋白质或脂肪任一项超过你设置的上限时，可按你的规则提醒。", draft.overeatEnabled, "rem_enable_overeat", ::toggleOvereat, pal, cs) {
                     val limit = if (targets.enabled && targets.kcalMax > 0) trimNum(targets.kcalMax) + " kcal" else "尚未设置有效上限"
                     Text("你的热量上限：" + limit + "。在这里只读取营养目标；要改上下限请到摄入目标设置，提醒页不偷偷改你的目标。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant)
                 }
-                ReminderSection("吃少提示", "到达你设定的一天核对时刻后，已记录热量低于你设置的下限才提示；摄入未知不判断。", draft.undereatEnabled, "rem_enable_undereat", ::toggleUndereat, pal, cs) {
+                ReminderSection("吃少提示", "到达你设定的一天核对时刻后，已记录的热量或任一宏量低于你设置的下限才提示；摄入未知不判断。", draft.undereatEnabled, "rem_enable_undereat", ::toggleUndereat, pal, cs) {
                     val lower = if (targets.enabled && targets.kcalMin > 0) trimNum(targets.kcalMin) + " kcal" else "尚未设置有效下限"
                     Text("你的热量下限：" + lower + "。核对时刻（HH:mm）：", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant)
                     Spacer(Modifier.height(4.dp))

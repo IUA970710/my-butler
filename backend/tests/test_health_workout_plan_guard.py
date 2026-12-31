@@ -87,7 +87,7 @@ def test_workout_met_estimate_is_pure_sourced_conservative_and_never_auto_writte
     r = _s(HEALTH / "WorkoutCalorieRules.kt")
     for token in (
         "WorkoutPlanRules.WEIGHT_KG_MIN", "WorkoutPlanRules.WEIGHT_KG_MAX", "MET_CALISTHENICS_MODERATE = 3.8", "MET_RESISTANCE_TRAINING = 3.5", "SOURCE_CALISTHENICS = \"COMPENDIUM_2024:02022\"", "SOURCE_RESISTANCE = \"COMPENDIUM_2024:02054\"",
-        "BigDecimal.valueOf(met).multiply(BigDecimal(\"3.5\"))", ".setScale(1, RoundingMode.HALF_UP)", "WorkoutEnergyBasis.REPORTED", "WorkoutEnergyBasis.ESTIMATED", "不默认体重", "不用组数猜时长", "不会把负重当0或按徒手计算", "不虚构", "不是实测消耗或医疗/运动处方",
+        "BigDecimal.valueOf(met).multiply(BigDecimal(\"3.5\"))", ".setScale(1, RoundingMode.HALF_UP)", "WorkoutEnergyBasis.REPORTED", "WorkoutEnergyBasis.ESTIMATED", "不默认体重", "不用组数猜时长", "不会把负重当0或按徒手计算", "外功估算", "行程0.5m、肌肉效率25%", "ASSUMED_ROM_M = 0.5", "ASSUMED_EFFICIENCY = 0.25", "volumeLoad.multiply", "不是实测消耗或医疗/运动处方",
     ):
         assert token in r, f"MET估算缺依据/边界/诚实披露：{token}"
     for forbidden in ("Http", "Context", "SharedPreferences", "AlarmManager", "HealthHooks", "WorkoutCalorieRules" + ".estimate" + "(draft, bodyWeightKg) = "):

@@ -13,7 +13,8 @@ object PublicFoodCatalog {
         "牛肉" to Query("beef", "牛肉"), "猪肉" to Query("pork", "猪肉"), "排骨" to Query("pork", "排骨"), "豆腐" to Query("tofu", "豆腐"),
         "牛奶" to Query("milk", "牛奶"), "酸奶" to Query("yogurt", "酸奶"), "米饭" to Query("rice", "米饭"), "米粉" to Query("rice noodles", "米粉"),
         "米线" to Query("rice noodles", "米线"), "面包" to Query("bread", "面包"), "燕麦" to Query("oats", "燕麦"), "香蕉" to Query("banana", "香蕉"),
-        "苹果" to Query("apple", "苹果"), "土豆" to Query("potato", "土豆"), "番茄" to Query("tomato", "番茄"), "西红柿" to Query("tomato", "西红柿")
+        "苹果" to Query("apple", "苹果"), "土豆" to Query("potato", "土豆"), "番茄" to Query("tomato", "番茄"), "西红柿" to Query("tomato", "西红柿"),
+        "植物油" to Query("vegetable oil", "植物油"), "面条" to Query("wheat noodles", "面条"), "小麦粉" to Query("wheat flour", "小麦粉"), "花生" to Query("peanut", "花生")
     )
     /**
      * 只认“整条名称就是通用基础食材”（忽略首尾空白/大小写），不做子串猜测。
@@ -22,6 +23,26 @@ object PublicFoodCatalog {
     fun match(dishName: String): Query? {
         val normalized = dishName.trim().lowercase()
         return rules.firstOrNull { (keyword, _) -> keyword == normalized }?.second
+    }
+}
+
+/** 复合外卖只作“常见做法模板”自动整单估算：每项映射到公开库基础食材+常见份量，不声称商家实测。 */
+data class MealRecipe(val label: String, val components: List<Pair<PublicFoodCatalog.Query, Double>>)
+object WholeMealCatalog {
+    private val templates: List<Pair<String, MealRecipe>> = listOf(
+        "黄焖鸡米饭" to MealRecipe("黄焖鸡米饭", listOf(PublicFoodCatalog.Query("chicken", "鸡肉") to 160.0, PublicFoodCatalog.Query("rice", "米饭") to 220.0, PublicFoodCatalog.Query("vegetable oil", "植物油") to 12.0)),
+        "螺蛳粉" to MealRecipe("螺蛳粉", listOf(PublicFoodCatalog.Query("rice noodles", "米粉") to 260.0, PublicFoodCatalog.Query("pork", "猪肉") to 35.0, PublicFoodCatalog.Query("peanut", "花生") to 15.0, PublicFoodCatalog.Query("vegetable oil", "植物油") to 12.0)),
+        "牛肉面" to MealRecipe("牛肉面", listOf(PublicFoodCatalog.Query("beef", "牛肉") to 90.0, PublicFoodCatalog.Query("wheat noodles", "面条") to 260.0, PublicFoodCatalog.Query("vegetable oil", "植物油") to 8.0)),
+        "番茄鸡蛋面" to MealRecipe("番茄鸡蛋面", listOf(PublicFoodCatalog.Query("tomato", "番茄") to 150.0, PublicFoodCatalog.Query("egg", "鸡蛋") to 100.0, PublicFoodCatalog.Query("wheat noodles", "面条") to 230.0, PublicFoodCatalog.Query("vegetable oil", "植物油") to 8.0)),
+        "蛋炒饭" to MealRecipe("蛋炒饭", listOf(PublicFoodCatalog.Query("rice", "米饭") to 280.0, PublicFoodCatalog.Query("egg", "鸡蛋") to 100.0, PublicFoodCatalog.Query("vegetable oil", "植物油") to 15.0)),
+        "鸡肉汉堡" to MealRecipe("鸡肉汉堡", listOf(PublicFoodCatalog.Query("chicken", "鸡肉") to 120.0, PublicFoodCatalog.Query("bread", "面包") to 100.0, PublicFoodCatalog.Query("vegetable oil", "植物油") to 12.0)),
+        "炸鸡" to MealRecipe("炸鸡", listOf(PublicFoodCatalog.Query("chicken", "鸡肉") to 220.0, PublicFoodCatalog.Query("wheat flour", "小麦粉") to 45.0, PublicFoodCatalog.Query("vegetable oil", "植物油") to 25.0))
+    )
+    /** 只做归一后的完整名称/常见前后缀匹配；未知菜不硬套模板。 */
+    fun match(names: List<String>): List<MealRecipe>? {
+        if (names.isEmpty()) return null
+        val out = names.map { raw -> val n = raw.trim().lowercase().replace(" ", ""); templates.firstOrNull { (k, _) -> n == k || n.endsWith(k) || n.startsWith(k) }?.second ?: return null }
+        return out.takeIf { it.isNotEmpty() }
     }
 }
 
@@ -91,6 +112,20 @@ object PublicNutritionLookup {
     }
 
     /** 用户确认的通用词+克重才查询；返回按克重折算的估算，confidence低且来源公开透明。 */
+    /** 自动整单：无需输入克重；每个菜品模板分别查公开库后求和，任一成分失败则整单不估算。 */
+    fun estimateWholeMeal(names: List<String>, transport: PublicNutritionTransport = HttpsPublicNutritionTransport): EstimateResult {
+        val recipes = WholeMealCatalog.match(names) ?: return EstimateResult(null, 0f, "OFF_PUBLIC", "整单含未收录菜品或多菜无法确认，未自动套模板；请按实际配料手动精校")
+        var total = NutritionFacts()
+        val codes = mutableListOf<String>()
+        for (recipe in recipes) for ((query, grams) in recipe.components) {
+            val one = estimate(query.label, grams, transport)
+            val f = one.facts ?: return EstimateResult(null, 0f, "OFF_PUBLIC", "整单自动估算未完成（" + query.label + "）：" + one.reason + "；未写入任何数值")
+            total += f; codes.add(one.source)
+        }
+        if (!HealthIntakeRules.isUsable(MealEntry("probe", 0L, null, "probe", "整单", total))) return EstimateResult(null, 0f, "OFF_PUBLIC", "整单估算结果异常，不采用")
+        return EstimateResult(total, 0.25f, "OFF_PUBLIC:whole:" + codes.joinToString(","), "已按常见做法模板自动查询公开库并合计整单（" + recipes.joinToString("+") { it.label } + "）；份量为模板假设、非商家实测，保存前请核对并可按实际修改")
+    }
+
     fun estimate(dishName: String, grams: Double?, transport: PublicNutritionTransport = HttpsPublicNutritionTransport): EstimateResult {
         val q = PublicFoodCatalog.match(dishName) ?: return EstimateResult(null, 0f, "OFF_PUBLIC", "菜品含多种食材或未收录为单一基础食物，不能凭名字猜四项，请手动精校")
         if (grams == null || !grams.isFinite() || grams <= 0.0 || grams > 10_000.0) return EstimateResult(null, 0f, "OFF_PUBLIC", "缺少有效克重，不能把每100克数值冒充本餐份量")

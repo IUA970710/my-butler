@@ -83,19 +83,25 @@ fun evaluate(c: HealthReminderConfig, input: HealthReminderInput): List<Reminder
             return ReminderDecision(type, ReminderDecisionStatus.SEND, raw.second)
         }
         // 吃多：只有用户启用目标且当天摄入汇总已知才判断。超过自己设的上限才是“吃多”。
+        val t = input.targets
+        val validIntake = input.intake != null && listOf(input.intake.kcal, input.intake.carbG, input.intake.proteinG, input.intake.fatG).all { it.isFinite() && it >= 0.0 }
+        val anyMax = t.enabled && listOf(t.kcalMax, t.carbMax, t.proteinMax, t.fatMax).any { it > 0.0 && it.isFinite() }
+        val anyMin = t.enabled && listOf(t.kcalMin, t.carbMin, t.proteinMin, t.fatMin).any { it > 0.0 && it.isFinite() }
+        val over = validIntake && ((t.kcalMax > 0.0 && input.intake!!.kcal > t.kcalMax) || (t.carbMax > 0.0 && input.intake!!.carbG > t.carbMax) || (t.proteinMax > 0.0 && input.intake!!.proteinG > t.proteinMax) || (t.fatMax > 0.0 && input.intake!!.fatG > t.fatMax))
+        val under = validIntake && ((t.kcalMin > 0.0 && input.intake!!.kcal < t.kcalMin) || (t.carbMin > 0.0 && input.intake!!.carbG < t.carbMin) || (t.proteinMin > 0.0 && input.intake!!.proteinG < t.proteinMin) || (t.fatMin > 0.0 && input.intake!!.fatG < t.fatMin))
         out += gate(ReminderType.OVEREAT, c.overeatEnabled, when {
-            !input.targets.enabled || input.targets.kcalMax <= 0.0 || !input.targets.kcalMax.isFinite() -> ReminderDecisionStatus.SKIP_NO_TARGET to "未设置有效热量上限，不判断吃多"
-            input.intake == null || !input.intake.kcal.isFinite() || input.intake.kcal < 0.0 -> ReminderDecisionStatus.SKIP_INSUFFICIENT_DATA to "当天摄入不完整或未知，不判断吃多"
-            input.intake.kcal > input.targets.kcalMax -> ReminderDecisionStatus.SEND to "当天记录热量已超过你设置的上限；只是记录提示，不是疾病判断"
-            else -> ReminderDecisionStatus.SKIP_NOT_DUE to "尚未超过你设置的热量上限"
+            !anyMax -> ReminderDecisionStatus.SKIP_NO_TARGET to "未设置有效热量或宏量上限，不判断吃多"
+            !validIntake -> ReminderDecisionStatus.SKIP_INSUFFICIENT_DATA to "当天摄入不完整或未知，不判断吃多"
+            over -> ReminderDecisionStatus.SEND to "当天已记录的热量/碳水/蛋白/脂肪中至少一项超过你设置的上限；只是记录提示，不是疾病判断"
+            else -> ReminderDecisionStatus.SKIP_NOT_DUE to "尚未超过你设置的热量或宏量上限"
         })
         // 吃少：必须到了用户设定时刻且当天摄入汇总完整已知；不催没记录的人。
         out += gate(ReminderType.UNDEREAT, c.undereatEnabled, when {
-            !input.targets.enabled || input.targets.kcalMin <= 0.0 || !input.targets.kcalMin.isFinite() -> ReminderDecisionStatus.SKIP_NO_TARGET to "未设置有效热量下限，不判断吃少"
-            input.intake == null || !input.intake.kcal.isFinite() || input.intake.kcal < 0.0 -> ReminderDecisionStatus.SKIP_INSUFFICIENT_DATA to "当天摄入不完整或未知，不判断吃少"
+            !anyMin -> ReminderDecisionStatus.SKIP_NO_TARGET to "未设置有效热量或宏量下限，不判断吃少"
+            !validIntake -> ReminderDecisionStatus.SKIP_INSUFFICIENT_DATA to "当天摄入不完整或未知，不判断吃少"
             input.nowMinute !in 0..1439 || input.nowMinute < c.undereatAfterMinute -> ReminderDecisionStatus.SKIP_NOT_DUE to "还未到你设置的每日核对时刻"
-            input.intake.kcal < input.targets.kcalMin -> ReminderDecisionStatus.SEND to "到了你设置的核对时刻，已记录热量低于你设置的下限；缺餐记录时不作健康结论"
-            else -> ReminderDecisionStatus.SKIP_NOT_DUE to "已记录热量未低于你设置的下限"
+            under -> ReminderDecisionStatus.SEND to "到了你设置的核对时刻，已记录的热量/碳水/蛋白/脂肪中至少一项低于你设置的下限；缺餐记录时不作健康结论"
+            else -> ReminderDecisionStatus.SKIP_NOT_DUE to "已记录热量及宏量均未低于你设置的下限"
         })
         // 久未训练：从未记录时不推断“久未”；只从最后一次真实训练算起。
         out += gate(ReminderType.EXERCISE_DUE, c.inactivityEnabled, when {

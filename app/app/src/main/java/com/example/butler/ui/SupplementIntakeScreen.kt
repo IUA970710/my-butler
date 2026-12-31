@@ -83,7 +83,9 @@ fun SupplementIntakeScreen(onBack: () -> Unit) {
                         Column(Modifier.fillMaxWidth().background(cs.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(12.dp)) {
                             Text(row.item.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
                             Spacer(Modifier.height(4.dp))
-                            Text("单次 " + trimNum(row.item.dosage) + " " + row.item.unit + " · 每日目标 " + if (row.item.targetAmount > 0.0) trimNum(row.item.targetAmount) + " " + row.item.unit else "未设置", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant)
+                            if (row.item.components.isNotEmpty()) {
+                                for (c in row.components) Text(c.component.name + " · 单次 " + trimNum(c.component.dosage) + " " + c.component.unit + " · 已记录 " + trimNum(c.total) + " " + c.component.unit + " · 目标 " + if (c.component.targetAmount > 0.0) trimNum(c.component.targetAmount) + " " + c.component.unit else "未设置", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant)
+                            } else Text("单次 " + trimNum(row.item.dosage) + " " + row.item.unit + " · 每日目标 " + if (row.item.targetAmount > 0.0) trimNum(row.item.targetAmount) + " " + row.item.unit else "未设置", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant)
                             if (row.totalDose != null) Text("这一天已记录合计 " + trimNum(row.totalDose) + " " + row.item.unit + " · " + label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface, modifier = Modifier.padding(top = 4.dp).testTag("supp_status_" + row.item.id))
                             else Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (row.state == SupplementCheckState.UNKNOWN) cs.error else cs.onSurface, modifier = Modifier.padding(top = 4.dp).testTag("supp_status_" + row.item.id))
                             Spacer(Modifier.height(7.dp))

@@ -54,13 +54,17 @@ data class FoodItem(
     val updatedAt: Long = 0L
 )
 
+data class SupplementComponent(val name: String, val dosage: Double, val unit: String, val targetAmount: Double = 0.0)
+
 data class SupplementItem(
     val id: String,
     val name: String,
     val dosage: Double = 0.0,
     val unit: String = "",
     val targetAmount: Double = 0.0,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    /** 多成分共用一次打卡；旧数据此表为空，按 dosage/unit/target 单成分解释。 */
+    val components: List<SupplementComponent> = emptyList()
 )
 
 data class DailyTargets(
@@ -73,8 +77,8 @@ data class DailyTargets(
     /** 超过上限返回 OVEREAT，低于下限返回 UNDEREAT，其余 null（由提醒引擎按权重判定）。 */
     fun verdictFor(f: NutritionFacts): ReminderType? = when {
         !enabled -> null
-        kcalMax > 0 && f.kcal > kcalMax -> ReminderType.OVEREAT
-        kcalMin > 0 && f.kcal < kcalMin -> ReminderType.UNDEREAT
+        (kcalMax > 0 && f.kcal > kcalMax) || (carbMax > 0 && f.carbG > carbMax) || (proteinMax > 0 && f.proteinG > proteinMax) || (fatMax > 0 && f.fatG > fatMax) -> ReminderType.OVEREAT
+        (kcalMin > 0 && f.kcal < kcalMin) || (carbMin > 0 && f.carbG < carbMin) || (proteinMin > 0 && f.proteinG < proteinMin) || (fatMin > 0 && f.fatG < fatMin) -> ReminderType.UNDEREAT
         else -> null
     }
 }

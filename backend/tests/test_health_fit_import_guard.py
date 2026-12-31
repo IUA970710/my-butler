@@ -12,9 +12,11 @@ def test_fit_parser_is_bounded_checks_integrity_and_extracts_only_explicit_sessi
     p=_s(HEALTH/"FitCyclingImporter.kt")
     for token in ("const val MAX_BYTES = 4 * 1024 * 1024",'bytes[8]!=',"crc16(bytes,0,12)!=u16(bytes,12)","crc16(bytes,0,hs+ds)!=u16(bytes,hs+ds)","crc = if((crc and 1)!=0) (crc ushr 1) xor 0xA001 else crc ushr 1","if(pos!=end",'if(g==18)',"if(session!=null)", "if(sport==null||sport!=2L)","if(!little)","rawTimer/1000.0/60.0","rawKm/100000.0","IGPSPORT_FIT","MessageDigest.getInstance(\"SHA-256\")","if(!duration.isFinite()||duration<=0.0||duration>1440.0)","if(start<=0L||start>nowMs)","if(km!=null&&( !km.isFinite()||km>1000.0))"):
         assert token in p, f"FIT解析边界缺失：{token}"
-    for forbidden in ("HttpURLConnection","okhttp","Socket(","Context","SharedPreferences","AlarmManager","Notification","WorkoutCalorie","position_lat","position_long","heart_rate","cadence","temperature","device_info","serial_number"):
+    for forbidden in ("HttpURLConnection","okhttp","Socket(","Context","SharedPreferences","AlarmManager","Notification","WorkoutCalorie","position_lat","position_long","temperature","device_info","serial_number"):
         assert forbidden not in p, f"解析器越界读/传原始序列或猜公式：{forbidden}"
-    assert "data class ParsedRide(val startedAtMs: Long, val durationMin: Double, val distanceKm: Double?, val kcal: Double?, val contentHash: String)" in p
+    assert "data class ParsedRide(" in p and "val samples: List<RideSample> = emptyList()" in p
+    for token in ("if (rawRecords.size >= 50_000)", "val samples = rawRecords.mapNotNull", "it in 20..300", "it in 0..300", "it in 0..5000", "不读取经纬度", "m[3]?.toInt()", "m[4]?.toInt()", "m[7]?.toInt()"):
+        assert token in p, f"FIT有界逐点/仅数值字段契约缺：{token}"
 
 def test_store_only_adds_checked_device_ride_keeps_identity_and_old_manual_apis_untouched():
     s=_s(HEALTH/"HealthStore.kt"); a=s.index("fun importDeviceCyclingLogChecked("); b=s.index("/** 只撤销用户手动补录的骑行",a);seg=s[a:b]
@@ -35,7 +37,7 @@ def test_store_only_adds_checked_device_ride_keeps_identity_and_old_manual_apis_
 
 def test_ui_is_explicit_user_picked_read_only_and_leaves_automatic_device_collection_gray():
     u=_s(UI/"WorkoutPlanScreen.kt")
-    for token in ('ActivityResultContracts.OpenDocument()','fitPicker.launch(arrayOf("*/*"))','ctx.contentResolver.openInputStream(uri)','total > FitCyclingImporter.MAX_BYTES','val fit = FitCyclingImporter.inspect(bytes, now)','HealthStore.importDeviceCyclingLogChecked(ctx, FitCyclingImporter.logFor(parsed))','只读汇总，不自动同步','设备上报 · 非公式估算','不保存GPS轨迹或逐点心率到健康账本','原始GPS/逐点序列未入账','移除本机汇总不会删除手机里的原FIT文件','移除这条导入骑行记录','移除这条FIT导入记录？','只移除本机健康账本中这次文件导入的骑行汇总，不删除或修改手机里的原FIT文件，不影响训练计划、手动骑行、其它导入或财务。移除后再次选择同一文件可重新导入。','手机里的原FIT文件未改动','App自动采集尚未开放'):
+    for token in ('ActivityResultContracts.OpenDocument()','fitPicker.launch(arrayOf("*" + "/" + "*"))','ctx.contentResolver.openInputStream(uri)','total > FitCyclingImporter.MAX_BYTES','val fit = FitCyclingImporter.inspect(bytes, now)','HealthStore.importDeviceCyclingLogChecked(ctx, FitCyclingImporter.logFor(parsed), parsed.samples)','只读汇总+逐点，不自动同步','设备上报 · 非公式估算','不读不存GPS经纬度或设备名','只存本机逐点时间/距离/心率/踏频/功率','移除本机记录不会删除原FIT文件','移除这条导入骑行记录','移除这条FIT导入记录？','只移除本机健康账本中这次文件导入的骑行汇总，不删除或修改手机里的原FIT文件，不影响训练计划、手动骑行、其它导入或财务。移除后再次选择同一文件可重新导入。','手机里的原FIT文件未改动','App自动采集尚未开放'):
         assert token in u, f"FIT真实导入入口缺用户主动/有界只读/来源诚实说明：{token}"
     for forbidden in ("takePersistableUriPermission","FLAG_GRANT_WRITE_URI_PERMISSION","openOutputStream","deleteDocument","MediaStore","READ_EXTERNAL_STORAGE","MANAGE_EXTERNAL_STORAGE","File("):
         assert forbidden not in u, f"不得广泛读存储/改原文件：{forbidden}"

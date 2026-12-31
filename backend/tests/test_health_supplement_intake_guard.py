@@ -8,11 +8,14 @@ def _s(p): return p.read_text(encoding="utf-8")
 
 def test_supplement_checkin_rules_and_store_stay_honest_and_checked():
     rules=_s(HEALTH/"SupplementIntakeRules.kt"); store=_s(HEALTH/"HealthStore.kt")
-    for token in ("enum class SupplementCheckState { NOT_TAKEN, TAKEN_NO_TARGET, BELOW, ACHIEVED, UNKNOWN }",
-                  "item.targetAmount == 0.0 -> SupplementCheckState.TAKEN_NO_TARGET",
-                  "total < item.targetAmount -> SupplementCheckState.BELOW", "else -> SupplementCheckState.ACHIEVED",
+    for token in (
+                  "data class SupplementComponentTotal(val component: SupplementComponent, val total: Double, val state: SupplementCheckState)",
+                  "fun componentsOf(item: SupplementItem): List<SupplementComponent> = item.components.ifEmpty",
+                  "c.targetAmount == 0.0 -> SupplementCheckState.TAKEN_NO_TARGET",
+                  "total < c.targetAmount -> SupplementCheckState.BELOW", "else -> SupplementCheckState.ACHIEVED",
                   "mine.any { !validLog(item, it) } -> SupplementDayRow(item, SupplementCheckState.UNKNOWN, null, 0)",
-                  "if (exact > BigDecimal.valueOf(Double.MAX_VALUE)) SupplementDayRow(item, SupplementCheckState.UNKNOWN, null, 0)",
+                  "val overflow = totals.any { !it.total.isFinite() }", "if (multi || overflow) null else totals.first().total",
+                  "componentsOf(item).map", "if (multi) BigDecimal.valueOf(c.dosage).multiply(BigDecimal.valueOf(mine.size.toLong())) else mine.fold",
                   "dayLogs.count { it.supplementId !in knownIds }", "已删除补剂的旧打卡"):
         assert token in rules, f"补剂规则契约缺：{token}"
     for forbidden in ("SharedPreferences", "AlarmManager", "Notification", "HealthHooks", "Http"):

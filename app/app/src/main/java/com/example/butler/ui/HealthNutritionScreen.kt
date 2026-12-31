@@ -826,8 +826,16 @@ private fun SupplementEditorSheet(
             isError = errorKeys.contains("targetAmount"), minHeight = 58.dp, valueSize = 16.sp, showLabel = false)
         Spacer(Modifier.height(7.dp))
         Text("目标与单次使用同一单位；留空或 0 表示未设置，不按体重给建议。", fontSize = 10.8.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant.copy(alpha = 0.80f))
+        Spacer(Modifier.height(11.dp))
+        Text("多成分（可选 · 填写后替代上面的单成分）", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
+        BasicTextField(draft.components, { if (it.length <= 1200) { draft = draft.copy(components = it); actionError = null } },
+            Modifier.fillMaxWidth().heightIn(min = 74.dp).background(cs.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(10.dp)).border(1.dp, if (errors.containsKey("components")) cs.error else pal.cardBorder, RoundedCornerShape(10.dp)).padding(10.dp).testTag("supplement_components"),
+            textStyle = TextStyle(fontSize = 13.sp, color = cs.onSurface),
+            decorationBox = { inner -> if (draft.components.isEmpty()) Text("甘氨酸镁|100|mg|300\n维生素B6|2|mg|", fontSize = 12.sp, color = cs.onSurfaceVariant) else inner() })
+        Text("每行：成分名|单次剂量|单位|每日目标（目标可空）。一次打卡同时计入各成分；例如镁和B6可同属一个补剂。", fontSize = 10.8.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant.copy(alpha = 0.80f), modifier = Modifier.padding(top = 5.dp))
+        errors["components"]?.let { Text(it, fontSize = 11.5.sp, color = cs.error, modifier = Modifier.padding(start = 2.dp, top = 3.dp)) }
         Spacer(Modifier.height(9.dp))
-        val statusMessage = actionError ?: errors.values.firstOrNull() ?: if (validation.isValid) "✓ 单位与剂量有效 · 仅本机保存" else null
+        val statusMessage = actionError ?: errors.values.firstOrNull() ?: if (validation.isValid) "✓ 剂量有效 · 仅本机保存" else null
         EditorStatus(statusMessage, actionError != null || (attempted && errors.isNotEmpty()), pal, cs)
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {

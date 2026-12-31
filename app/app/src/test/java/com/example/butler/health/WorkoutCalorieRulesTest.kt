@@ -22,9 +22,11 @@ class WorkoutCalorieRulesTest {
         // 同一体重时长，组数次数变化不偷造精确增量；快照仍校验并保存这些事实。
         assertEquals(body.kcal!!, WorkoutCalorieRules.estimate(bw(sets=5,reps=20), 70.0).kcal!!, 0.0)
         val weighted = WorkoutCalorieRules.estimate(wt(), 80.0)
-        assertEquals(WorkoutEnergyBasis.ESTIMATED, weighted.basis); assertEquals(3.5, weighted.met!!, 0.0); assertEquals("COMPENDIUM_2024:02054", weighted.source); assertEquals(220.5, weighted.kcal!!, 0.0)
-        assertEquals("不把外部负重当有已验证的机械功公式", weighted.kcal!!, WorkoutCalorieRules.estimate(wt(load=40.0), 80.0).kcal!!, 0.0)
-        assertTrue(weighted.reason.contains("不虚构"))
+        assertEquals(WorkoutEnergyBasis.ESTIMATED, weighted.basis); assertEquals(3.5, weighted.met!!, 0.0); assertEquals("COMPENDIUM_2024:02054", weighted.source); assertEquals(220.8, weighted.kcal!!, 0.0)
+        // P1：额外负重参与透明外功项，仍不是已实测的机械功/消耗。
+        assertTrue(WorkoutCalorieRules.estimate(wt(load=40.0), 80.0).kcal!! > weighted.kcal!!)
+        assertEquals(640.0, weighted.volumeLoadKg!!, 0.0); assertTrue(weighted.extraWorkKcal!! > 0.0)
+        assertTrue(weighted.reason.contains("外功估算") && weighted.reason.contains("0.5m"))
     }
 
     @Test fun missingOrInvalidWeightSetsRepsLoadDurationReportedNeverDefaultOrInvent() {

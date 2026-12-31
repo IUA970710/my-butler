@@ -58,7 +58,7 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                         } ?: return@withContext "未能打开所选文件，未导入，原记录未改动"
                         val now = System.currentTimeMillis(); val fit = FitCyclingImporter.inspect(bytes, now)
                         val parsed = fit.ride ?: return@withContext (fit.error ?: "FIT内容不可用，未导入") + "；原记录未改动"
-                        val w = HealthStore.importDeviceCyclingLogChecked(ctx, FitCyclingImporter.logFor(parsed))
+                        val w = HealthStore.importDeviceCyclingLogChecked(ctx, FitCyclingImporter.logFor(parsed), parsed.samples)
                         if (w == HealthWriteResult.OK) "FIT文件校验通过：已导入或该文件此前已导入（同一文件不重复记）。仅保存骑行汇总，不保存GPS轨迹或逐点心率到健康账本。" else "导入未写入：" + workoutWriteError(w) + "。原记录未改动"
                     } catch (_: SecurityException) { "没有读取该文件的授权，未导入，原记录未改动" } catch (_: Exception) { "读取FIT失败或文件损坏，未导入，原记录未改动" }
                 }
@@ -182,20 +182,30 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                 Text("可手动填写你自己设备上看到的骑行记录，只标为手动上报，不冒充 iGPSPORT 自动读取或本应用公式估算。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 5.dp))
                 HealthOutlinedButton("＋ 手动补录骑行", { actionError = null; importNotice = null; showManualRide = true }, Modifier.fillMaxWidth().testTag("workout_manual_new"))
                 Spacer(Modifier.height(5.dp))
-                HealthOutlinedButton("从iGPSPORT导出的FIT文件导入（只读汇总，不自动同步）", { actionError = null; importNotice = null; try { fitPicker.launch(arrayOf("*/*")) } catch (_: Exception) { actionError = "系统文件选择器不可用，未导入，原记录未改动" } }, Modifier.fillMaxWidth().testTag("workout_fit_import"))
+                HealthOutlinedButton("从iGPSPORT导出的FIT文件导入（只读汇总+逐点，不自动同步）", { actionError = null; importNotice = null; try { fitPicker.launch(arrayOf("*" + "/" + "*")) } catch (_: Exception) { actionError = "系统文件选择器不可用，未导入，原记录未改动" } }, Modifier.fillMaxWidth().testTag("workout_fit_import"))
                 importNotice?.let { Text(it, fontSize = 11.5.sp, lineHeight = 17.sp, color = pal.accentText, modifier = Modifier.padding(top = 3.dp).testTag("workout_fit_import_notice")) }
                 for (ride in fileRides) key(ride.id) {
                     Column(Modifier.fillMaxWidth().padding(top = 7.dp).testTag("workout_file_card_" + ride.id).background(cs.surfaceVariant.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(11.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text("iGPSPORT FIT 文件导入 · 骑行", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface); Text("设备上报 · 非公式估算", fontSize = 11.sp, color = cs.onSurfaceVariant) }
                         Text(workoutRideClock(ride.ts) + " · 时长 " + trimNum(ride.durationMin ?: 0.0) + " 分钟" + (ride.distanceKm?.let { " · 距离 " + trimNum(it) + " km" } ?: " · 距离文件未提供") + " · " + (ride.kcal?.let { "设备上报 " + trimNum(it) + " kcal（非本应用公式）" } ?: "热量文件未提供（不当作0）"), fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).testTag("workout_file_summary_" + ride.id))
-                        Spacer(Modifier.height(5.dp)); Text("来源为CRC校验通过的FIT汇总；只存本机骑行事实，原始GPS/逐点序列未入账。移除本机汇总不会删除手机里的原FIT文件。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_boundary_" + ride.id))
+                        val samples = remember(revision, ride.id) { HealthStore.rideSamples(ctx, ride.id) }
+                        var showSamples by remember(ride.id) { mutableStateOf(false) }
+                        Spacer(Modifier.height(4.dp))
+                        if (samples.isEmpty()) Text("这个文件没有可用的逐点距离/心率/踏频/功率；不补造。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_samples_empty_" + ride.id))
+                        else {
+                            val hrs = samples.mapNotNull { it.heartRateBpm }; val pws = samples.mapNotNull { it.powerW }; val cads = samples.mapNotNull { it.cadenceRpm }
+                            Text("逐点已存本机：" + samples.size + " 条 · 心率 " + (if (hrs.isEmpty()) "未提供" else "均 " + hrs.average().toInt() + " / 最高 " + hrs.max()) + " bpm · 功率 " + (if (pws.isEmpty()) "未提供" else "均 " + pws.average().toInt() + " / 最高 " + pws.max()) + " W · 踏频 " + (if (cads.isEmpty()) "未提供" else "均 " + cads.average().toInt()) + " rpm", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_samples_" + ride.id))
+                            HealthOutlinedButton(if (showSamples) "收起逐点" else "查看逐点（前120条）", { showSamples = !showSamples }, Modifier.fillMaxWidth().padding(top = 4.dp).testTag("workout_file_samples_toggle_" + ride.id))
+                            if (showSamples) for (s in samples.take(120)) Text("+" + (s.offsetSec / 60).toString().padStart(2, '0') + ":" + (s.offsetSec % 60).toString().padStart(2, '0') + " · 距离 " + (s.distanceKm?.let { trimNum(it) + " km" } ?: "未提供") + " · 心率 " + (s.heartRateBpm?.toString() ?: "未提供") + " · 踏频 " + (s.cadenceRpm?.toString() ?: "未提供") + " · 功率 " + (s.powerW?.let { "$it W" } ?: "未提供"), fontSize = 10.5.sp, lineHeight = 15.sp, color = cs.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.height(5.dp)); Text("来源为CRC校验通过的FIT；只存本机逐点时间/距离/心率/踏频/功率，不读不存GPS经纬度或设备名。移除本机记录不会删除原FIT文件。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_boundary_" + ride.id))
                         Spacer(Modifier.height(5.dp)); HealthDangerButton("移除这条导入骑行记录", { actionError = null; deletingImportedRide = ride }, Modifier.fillMaxWidth().testTag("workout_file_delete_" + ride.id))
                     }
                 }
                 Column(Modifier.fillMaxWidth().padding(top = 12.dp).testTag("workout_ui_read_card").background(cs.surfaceVariant.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(11.dp)) {
                     Text("小米运动健康界面只读采集（默认关闭）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-                    Text("仅在你授权开启后读取小米运动健康当前可见的心率/睡眠摘要文字，保存在本机健康账本，不上传、不截图、不代点。若记录不是手环来源或没有分期字段，不保存为手环睡眠；跨页未完整时保留顶部/详情已确认部分。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
-                    Text("App内授权：" + (if (uiReadOptIn) "已开启" else "未开启") + " · 系统健康只读服务：" + (if (uiReadSystem) "已启用" else "未启用"), fontSize = 11.5.sp, color = if (uiReadOptIn && uiReadSystem) pal.accentText else cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).testTag("workout_ui_read_status"))
+                    Text("仅在你授权开启后复用衡序现有无障碍服务读取小米运动健康当前可见的心率/睡眠摘要文字，保存在本机健康账本，不上传、不截图、不代点。只需一个无障碍开关，无需另开健康服务。若记录不是手环来源或没有分期字段，不保存为手环睡眠；跨页未完整时保留顶部/详情已确认部分。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+                    Text("App内授权：" + (if (uiReadOptIn) "已开启" else "未开启") + " · 系统无障碍（自动记账共用）：" + (if (uiReadSystem) "已启用" else "未启用"), fontSize = 11.5.sp, color = if (uiReadOptIn && uiReadSystem) pal.accentText else cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).testTag("workout_ui_read_status"))
                     Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         HealthOutlinedButton(if (uiReadOptIn) "暂停界面读取" else "开启界面读取授权", { val r = MiHealthUiReadCapture.setOptedIn(ctx, !uiReadOptIn); if (r) { revision++; actionError = null } else actionError = "界面读取授权未保存，原设置未改动" }, Modifier.weight(1f).testTag("workout_ui_read_toggle"))
                         HealthOutlinedButton("打开系统无障碍设置", { try { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { actionError = "无法打开系统无障碍设置，未改动任何授权" } }, Modifier.weight(1f).testTag("workout_ui_read_settings"))

@@ -73,7 +73,7 @@ class HealthIntakeUiTest {
         setScreen()
         composeRule.onNodeWithText("每日摄入总账").assertIsDisplayed()
         composeRule.onNodeWithTag("intake_unknown").assertTextContains("摄入未知", substring = true)
-        composeRule.onNodeWithText("这一天没有可精校的餐饮外卖支出。可切换其它日期；自动识别估算未上线，可在其它日期的餐次弹层中手动发起公开库估算。").assertIsDisplayed()
+        composeRule.onNodeWithText("这一天没有可精校的餐饮外卖支出。可切换其它日期；这里没有绑定财务单的外卖餐次，可用上方“记录一份自有食物”，或在其它日期的餐次弹层中手动发起公开库估算。").performScrollTo().assertIsDisplayed()
         assertTrue(HealthStore.mealEntries(ctx).isEmpty())
         composeRule.onNodeWithTag("intake_prev_day").performClick()
         composeRule.onNodeWithTag("intake_day").assertTextContains("-", substring = true)

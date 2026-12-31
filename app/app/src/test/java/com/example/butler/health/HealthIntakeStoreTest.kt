@@ -248,4 +248,19 @@ class HealthIntakeStoreTest {
             }
         }
     }
+
+    @Test fun quickOwnFoodAddsIndependentMealInCurrentLedgerAndCanRemoveWithoutTouchingLibrary() {
+        val food = FoodItem("f1", "自制面包", NutritionFacts(45.0, 12.0, 8.0, 300.0), 1L)
+        assertEquals(HealthWriteResult.OK, HealthStore.saveFood(ctx, food))
+        assertEquals(HealthWriteResult.OK, HealthStore.quickLogFood(ctx, "f1", 5000L))
+        assertEquals(HealthWriteResult.OK, HealthStore.quickLogFood(ctx, "f1", 6000L))
+        val rows = HealthStore.mealEntries(ctx)
+        assertEquals(2, rows.size); assertEquals(2, rows.map { it.id }.distinct().size)
+        assertTrue(rows.all { it.txnId == null && it.dishKey == "food:f1" && it.precision == NutritionPrecision.CALIBRATED && it.name == "自制面包" })
+        assertEquals(listOf(5000L, 6000L), rows.map { it.ts }.sorted())
+        assertEquals(HealthWriteResult.OK, HealthStore.removeCalibratedMeal(ctx, rows.first().id))
+        assertEquals(1, HealthStore.mealEntries(ctx).size); assertEquals(1, HealthStore.foodLibrary(ctx).size)
+        assertEquals(HealthWriteResult.FAILED, HealthStore.quickLogFood(ctx, "missing", 7000L))
+        assertEquals(1, HealthStore.mealEntries(ctx).size)
+    }
 }

@@ -40,6 +40,8 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
     var revision by remember { mutableStateOf(0) }
     var selectedDay by rememberSaveable { mutableStateOf(HealthStore.dayKey(System.currentTimeMillis())) }
     var editing by remember { mutableStateOf<IntakeMealRow?>(null) }
+    var quickOpen by remember { mutableStateOf(false) }
+    var quickNotice by remember { mutableStateOf<String?>(null) }
     val entries = remember(revision) { HealthStore.mealEntries(ctx) }
     val orders = remember(revision) { HealthMealSources.fromOrders(AutoBookStore.loadTxns(ctx), HealthStore.mealPortions(ctx)) }
     val rows = remember(orders, entries) { HealthMealSources.bind(orders, entries) }
@@ -71,12 +73,16 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
                 IntakeSummaryCard(summary, pal, cs)
                 Spacer(Modifier.height(9.dp))
                 RecordedEnergyCard(energyRecord, pal, cs)
+                Spacer(Modifier.height(8.dp))
+                HealthOutlinedButton("＋ 记录一份自有食物", { quickOpen = true; quickNotice = null }, Modifier.fillMaxWidth().testTag("intake_quick_food_open"))
+                Text("把食物库中你已设好的四项营养按当前时刻记入总账；例如自己常吃的面包。不写财务支出，不伪造品牌或份量。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                quickNotice?.let { Text(it, fontSize = 11.5.sp, color = cs.error, modifier = Modifier.padding(top = 4.dp).testTag("intake_quick_notice")) }
                 Spacer(Modifier.height(12.dp))
                 Text("这一天的餐饮支出明细", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
                 Text("只列真实有效的餐饮外卖支出；退款、撤销与其它分类不进入。尚未填写的单不算 0 摄入。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 8.dp))
                 if (dayRows.isEmpty()) {
                     Box(Modifier.fillMaxWidth().border(1.dp, pal.cardBorder.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(14.dp)) {
-                        Text("这一天没有可精校的餐饮外卖支出。可切换其它日期；自动识别估算未上线，可在其它日期的餐次弹层中手动发起公开库估算。", fontSize = 12.5.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant)
+                        Text("这一天没有可精校的餐饮外卖支出。可切换其它日期；这里没有绑定财务单的外卖餐次，可用上方“记录一份自有食物”，或在其它日期的餐次弹层中手动发起公开库估算。", fontSize = 12.5.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant)
                     }
                 } else Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     for (row in dayRows) key(row.order.txnId) {
@@ -119,6 +125,26 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
                 LocalFoot("营养事实只写 butler_health_v1，不改财务流水；未填写的单不冒算热量。")
             }
         }
+    }
+    if (quickOpen) {
+        val foods = remember(quickOpen, revision) { HealthStore.foodLibrary(ctx) }
+        HealthBottomSheet(onDismiss = { quickOpen = false }) {
+            SheetHandle(pal)
+            SheetHeader("记录一份自有食物", { quickOpen = false })
+            Text("仅列你自己登记并保存了四项营养的食物。点选即记一份；时间取当前本机时刻，请按实际吃到的份量维护库值。", fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp))
+            if (foods.isEmpty()) Text("食物库为空，请先到“食物 · 补剂 · 达标线”的自有食物页签新增并保存四项营养。", fontSize = 12.5.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("intake_quick_empty"))
+            else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                for (f in foods) {
+                    val fv = f.facts
+                    HealthOutlinedButton(f.name + " · " + trimNum(fv.kcal) + " kcal｜碳" + trimNum(fv.carbG) + " 蛋" + trimNum(fv.proteinG) + " 脂" + trimNum(fv.fatG), {
+                        val rr = HealthStore.quickLogFood(ctx, f.id, System.currentTimeMillis())
+                        if (rr == HealthWriteResult.OK) { revision++; selectedDay = HealthStore.dayKey(System.currentTimeMillis()); quickOpen = false } else quickNotice = HealthNutritionTokens.writeMessage(rr, "自有食物", "记录")
+                    }, Modifier.fillMaxWidth().testTag("intake_quick_food_" + f.id))
+                }
+            }
+        }
+        return
     }
     val target = editing
     if (target != null) IntakeEditorSheet(target, dark, allowSave = target.entry?.txnId == null || target.entry?.txnId in activeIds, suggestion = if (target.entry == null) HealthMealSources.reusableCalibration(target.order, entries) else null, onDismiss = { editing = null }, onSave = { draft, now, asEstimate ->
@@ -246,6 +272,18 @@ private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, allowSave:
     var estimateSource by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf("") }
     var estimateRequest by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf(0) }
     val canEstimate = allowSave && existing.order.reusableKey && PublicFoodCatalog.match(existing.order.dishName) != null && existing.entry?.precision != NutritionPrecision.CALIBRATED
+    val autoEligible = allowSave && existing.entry == null && suggestion == null && WholeMealCatalog.match(existing.order.dishNames) != null
+    var autoBusy by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf(false) }
+    LaunchedEffect(existing.order.txnId, existing.entry?.id, allowSave, suggestion?.id) {
+        if (!autoEligible) return@LaunchedEffect
+        val token = ++estimateRequest; autoBusy = true; estimateNotice = null; actionError = null
+        val res = withContext(Dispatchers.IO) { PublicEstimateCacheService.estimateWholeMeal(ctx, existing.order.dishNames) }
+        if (token != estimateRequest) return@LaunchedEffect
+        autoBusy = false
+        val f = res.facts
+        if (f != null && draft == FoodDraft()) { draft = FoodDraft(carb = estimateInput(f.carbG), protein = estimateInput(f.proteinG), fat = estimateInput(f.fatG), kcal = estimateInput(f.kcal)); asEstimate = true; attempted = false; estimateSource = res.source; estimateNotice = "已自动联网估算整单并预填四项，尚未保存。" + res.reason + " 置信度 " + res.confidence + "（低）。" }
+        else if (f == null) estimateNotice = res.reason
+    }
     val deleteWord = if (existing.entry?.precision == NutritionPrecision.ESTIMATED) "估算" else "精校"
     if (confirmDelete && canDelete) {
         HealthBottomSheet(onDismiss = onDismiss) {
@@ -273,6 +311,9 @@ private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, allowSave:
         Text(existing.order.shop + " · " + existing.order.dishName + " · 支出 ¥" + NumberFormat.fixed(existing.order.displayAmount, 2), fontSize = 12.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = cs.onSurface)
         Text(if (existing.entry == null) "这一单还未填写营养，下面四项都不会预设为 0。可按实际份量手动填写为精校；或主动查询公开库作为低置信估算参考，保存后诚实标为估算、非精校。" else if (isSavedEstimate) "这是你确认保存的公开库估算，始终标为估算·非精校，不会冒充实测。修改只原位更新这一条，不改交易金额/账户，也不重复记一单。" else "精校是你确认过的营养事实。修改只原位更新这一条，不改交易金额/账户，也不会重复记一单。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 8.dp))
         if (suggestion != null) Text("已带入上次同款精校值供参考（上次热量 " + trimNum(suggestion.facts.kcal) + " kcal）。这不是本单已经确认的营养，也不会计入；请按本次实际份量核对再保存。", fontSize = 11.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.padding(bottom = 6.dp).testTag("intake_reuse_hint"))
+        if (autoEligible) {
+            Text(if (autoBusy) "正在自动联网估算整单…（仅发送模板基础食材词，不含店名/订单/金额）" else "整单自动估算已尝试；结果只是模板低置信估算，可修改后主动保存为“估算·非精校”。", fontSize = 11.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.padding(bottom = 6.dp).testTag("intake_auto_estimate_hint"))
+        }
         if (canEstimate) {
             Text("公开库估算（可选）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface, modifier = Modifier.padding(top = 2.dp, bottom = 3.dp))
             Text("只发送本地映射后的通用基础食材英文词（本单：" + existing.order.dishName + "），绝不上传店名、订单、金额或账户。公开库是众包包装数据，不代表这份外卖实测。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant)

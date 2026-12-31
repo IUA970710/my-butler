@@ -11,7 +11,9 @@ data class IntakeMealOrder(
     val dishName: String,
     val dishKey: String,
     val displayAmount: Double,
-    val reusableKey: Boolean
+    val reusableKey: Boolean,
+    /** 整单实际识别到的菜名；用于多菜自动模板求和，不用于同款复用。 */
+    val dishNames: List<String> = emptyList()
 )
 
 data class IntakeMealRow(val order: IntakeMealOrder, val entry: MealEntry?)
@@ -37,7 +39,7 @@ object HealthMealSources {
             val knownSingleDish = distinctNames.size == 1
             val dish = if (knownSingleDish) distinctNames.single() else "订单合计"
             val key = if (knownSingleDish) HealthKeys.dishKey(shop, dish) else HealthKeys.dishKey(shop, "订单合计") + "#txn:" + txn.id
-            IntakeMealOrder(txn.id, txn.ts, shop, dish, key, kotlin.math.abs(txn.amount), knownSingleDish)
+            IntakeMealOrder(txn.id, txn.ts, shop, dish, key, kotlin.math.abs(txn.amount), knownSingleDish, distinctNames)
         }.toList()
 
     /** 新建精校的稳定身份；没有既有记录时也用它构造内存草稿，但绝不以零营养精度冒充已精校。 */

@@ -36,20 +36,24 @@ def test_ui_parser_tests_are_synthetic_and_cover_failure_modes():
     for forbidden in ("/sdcard","private-health-raw","com.mi.health","uiautomator","FitReader"):
         assert forbidden not in t
 
-def test_mi_health_capture_service_is_isolated_opt_in_read_only_and_local():
-    svc=_s(H/"MiHealthReadService.kt");cap=_s(H/"MiHealthUiReadCapture.kt");xml=_s(APP/"main/res/xml/mi_health_read_service.xml");mf=_s(APP/"main/AndroidManifest.xml");ui=_s(APP/"main/java/com/example/butler/ui/WorkoutPlanScreen.kt")
-    assert 'android:packageNames="com.mi.health"' in xml and 'android:canRetrieveWindowContent="true"' in xml and 'android:canTakeScreenshot="false"' in xml and 'android:canPerformGestures="false"' in xml
-    assert 'flagRetrieveInteractiveWindows' not in xml and 'flagRetrieveInteractiveWindows' not in svc
-    for token in ('event?.packageName?.toString() != "com.mi.health"','!MiHealthUiReadCapture.isOptedIn(this)','root.packageName?.toString() != "com.mi.health"','MiHealthUiReadCapture.ingest(applicationContext, nodes, now)','now - lastAt < 1200L'):
-        assert token in svc, f"健康只读服务缺包/授权/节流门：{token}"
-    for forbidden in ('performGlobalAction','performAction','dispatchGesture','takeScreenshot','getWindows','getSharedPreferences','File(','Http','AutoBook'):
-        assert forbidden not in svc, f"健康服务越权或串自动记账：{forbidden}"
-    assert 'android:name=".health.MiHealthReadService"' in mf and 'android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"' in mf and 'android:exported="false"' in mf
-    for token in ('private const val OPT_IN = "mi_health_ui_read_opt_in_v1"','getBoolean(OPT_IN, false)','if (!isOptedIn(c)) return false','private const val PREFS = "butler_health_v1"','Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)','SleepSourceKind.XIAOMI_BAND.name','private const val LIMIT = 64'):
+def test_mi_health_capture_reuses_single_accessibility_service_and_stays_isolated_read_only_local():
+    bridge=_s(H/"MiHealthReadService.kt");auto=_s(APP/"main/java/com/example/butler/autobook/AutoBookService.kt");cap=_s(H/"MiHealthUiReadCapture.kt");mf=_s(APP/"main/AndroidManifest.xml");ui=_s(APP/"main/java/com/example/butler/ui/WorkoutPlanScreen.kt")
+    # 用户2026-12-31要求合并两个无障碍开关：只保留AutoBookService，健康仅复用事件并先隔离返回。
+    assert not (APP/"main/res/xml/mi_health_read_service.xml").exists()
+    assert 'MiHealthReadService' not in mf and '.AutoBookService' in mf
+    assert 'object MiHealthReadBridge' in bridge and 'AccessibilityService' in bridge
+    for token in ('event?.packageName?.toString() != "com.mi.health"','!MiHealthUiReadCapture.isOptedIn(service)','root.packageName?.toString() != "com.mi.health"','MiHealthUiReadCapture.ingest(service.applicationContext, nodes, now)','now - lastAt < 1200L'):
+        assert token in bridge, f"健康只读桥缺包/授权/节流门：{token}"
+    for forbidden in ('performGlobalAction','performAction','dispatchGesture','takeScreenshot','getWindows','getSharedPreferences','File(','Http','AutoBookStore'):
+        assert forbidden not in bridge, f"健康桥越权或串自动记账：{forbidden}"
+    hook='if (com.example.butler.health.MiHealthReadBridge.handle(this, event)) return'
+    assert hook in auto and auto.index(hook)<auto.index('syncMealTestOverlay()',auto.index('override fun onAccessibilityEvent'))
+    for token in ('private const val OPT_IN = "mi_health_ui_read_opt_in_v1"','getBoolean(OPT_IN, false)','if (!isOptedIn(c)) return false','private const val PREFS = "butler_health_v1"','AutoBookService.isEnabled(c)','SleepSourceKind.XIAOMI_BAND.name'):
         assert token in cap, f"本地捕获缺默认关/只读状态/来源确认/界额：{token}"
     for forbidden in ('butler_health_v2','AutoTxn','AssetStore','CloudSync','putStringSet("enabled','Settings.Secure.putString','WRITE_SECURE_SETTINGS'):
         assert forbidden not in cap
-    for token in ('MiHealthUiReadCapture.setOptedIn(ctx, !uiReadOptIn)','Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)','workout_ui_read_toggle','workout_ui_read_settings','非逐点原始流','界面分期汇总，非原始逐点'):
+    for token in ('MiHealthUiReadCapture.setOptedIn(ctx, !uiReadOptIn)','Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)','workout_ui_read_toggle','workout_ui_read_settings','非逐点原始流','界面分期汇总，非原始逐点','只需一个无障碍开关'):
         assert token in ui, f"UI缺显式授权/系统设置/来源说明：{token}"
     t=_s(APP/"test/java/com/example/butler/health/MiHealthUiReadCaptureTest.kt")
     assert 'captureDefaultsOffThenOnlyOptInBandOverviewAndMatchingDetailPersistLocally' in t and '/sdcard' not in t
+

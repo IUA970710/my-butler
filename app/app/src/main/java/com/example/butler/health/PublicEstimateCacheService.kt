@@ -27,6 +27,20 @@ object PublicEstimateCacheService {
     }
     private fun ageText(ms: Long): String = when { ms < 3_600_000L -> (ms / 60_000L).coerceAtLeast(1L).toString() + "分钟前"; ms < 86_400_000L -> (ms / 3_600_000L).toString() + "小时前"; else -> (ms / 86_400_000L).toString() + "天前" }
 
+    /** 自动整单：只按模板标签缓存合计值，绝不缓存原始菜名/商户/交易；查询失败不造数。 */
+    fun estimateWholeMeal(ctx: Context, names: List<String>, nowMs: Long = System.currentTimeMillis(), transport: PublicNutritionTransport = PublicNutritionLookup.transportForQueries ?: HttpsPublicNutritionTransport): EstimateResult {
+        val recipes = WholeMealCatalog.match(names) ?: return PublicNutritionLookup.estimateWholeMeal(names, transport)
+        if (nowMs <= 0L) return PublicNutritionLookup.estimateWholeMeal(names, transport)
+        val cacheKey = PREFIX + "whole:" + recipes.joinToString("+") { it.label }
+        val cached = HealthStore.cachedEstimate(ctx, cacheKey).takeIf(::validCache)
+        val age = cached?.let { nowMs - it.ts } ?: -1L
+        if (cached != null && age in 0..FRESH_MS) return EstimateResult(cached.facts, cached.confidence, cached.source, "使用本机缓存（" + ageText(age) + "自动整单查询成功的公开库低置信估算，非本店实测）；保存前仍需核对。")
+        val remote = PublicNutritionLookup.estimateWholeMeal(names, transport)
+        if (remote.facts != null) { HealthStore.putEstimateCache(ctx, cacheKey, HealthStore.CachedEstimate(remote.facts, remote.confidence, remote.source, nowMs)); return remote }
+        if (cached != null && age in 0..MAX_STALE_MS) return EstimateResult(cached.facts, cached.confidence, cached.source, "本次公开源不可用，使用本机上次成功整单缓存（" + ageText(age) + "，可能已过时；非本店实测）；不会自动保存。")
+        return remote
+    }
+
     /**
      * 仅由用户在摄入弹层点查询后调用。命中新鲜缓存时不联网；网络失败只可回退仍然有界的旧成功缓存并清楚说明；
      * 其它失败保持EstimateResult.facts=null，绝不从坏缓存造数。

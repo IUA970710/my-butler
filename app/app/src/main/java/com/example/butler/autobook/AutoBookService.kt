@@ -473,6 +473,8 @@ class AutoBookService : AccessibilityService() {
             type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             type != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
         val pkg = event.packageName?.toString().orEmpty()
+        // 健康只读复用本服务，仅处理小米运动健康包；先隔离返回，后续支付/外卖逻辑和状态不受该包影响。
+        if (com.example.butler.health.MiHealthReadBridge.handle(this, event)) return
         // 只读前台包名桥接：仅窗口状态切换且非噪声包才更新，避免 SystemUI/输入法事件覆盖真实前台
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg.isNotBlank() &&
             pkg != packageName && !AutoBookWindowGate.isNoisePackage(pkg)) {

@@ -10,7 +10,9 @@ data class FoodDraft(
 )
 
 data class SupplementDraft(
-    val name: String = "", val dosage: String = "", val unit: String = "", val targetAmount: String = ""
+    val name: String = "", val dosage: String = "", val unit: String = "", val targetAmount: String = "",
+    /** 多成分模式每行：成分名|单次剂量|单位|每日目标(可空)。非空时替代旧单成分输入。 */
+    val components: String = ""
 )
 
 data class TargetsDraft(
@@ -85,6 +87,20 @@ object HealthDraftRules {
         val errors = linkedMapOf<String, String>()
         val name = draft.name.trim()
         if (name.isEmpty()) errors["name"] = "请填写补剂名称"
+        if (draft.components.isNotBlank()) {
+            val parsed = draft.components.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { line ->
+                val p = line.split('|').map { it.trim() }
+                if (p.size !in 2..4) { errors["components"] = "每行格式：成分名|单次剂量|单位|每日目标（目标可空）"; return@map null }
+                val d = p[1].toDoubleOrNull(); val t = if (p.size >= 4 && p[3].isNotEmpty()) p[3].toDoubleOrNull() else 0.0
+                if (p[0].isEmpty() || p[2].isEmpty() || d == null || !d.isFinite() || d <= 0.0 || t == null || !t.isFinite() || t < 0.0) { errors["components"] = "多成分需填名称、单位、正数单次剂量和非负每日目标"; return@map null }
+                SupplementComponent(p[0], d, p[2], t)
+            }.filterNotNull()
+            if (errors.containsKey("components")) return DraftValidation(errors = errors)
+            if (parsed.isEmpty() || parsed.map { it.name to it.unit }.distinct().size != parsed.size) { errors["components"] = "至少一个成分，且成分名与单位不可重复"; return DraftValidation(errors = errors) }
+            if (name.isEmpty()) return DraftValidation(errors = errors)
+            val first = parsed.first()
+            return DraftValidation(value = SupplementItem(existing?.id ?: newId(), name, first.dosage, first.unit, first.targetAmount, now, parsed))
+        }
         val (dosage, dosageError) = requiredNumber(draft.dosage, "单次剂量", positive = true)
         if (dosageError != null) errors["dosage"] = dosageError
         val unit = draft.unit.trim()
@@ -150,7 +166,8 @@ object HealthDraftRules {
 
     fun supplementDraft(item: SupplementItem): SupplementDraft = SupplementDraft(
         name = item.name, dosage = editable(item.dosage, false), unit = item.unit,
-        targetAmount = editable(item.targetAmount, true)
+        targetAmount = editable(item.targetAmount, true),
+        components = item.components.joinToString("\n") { it.name + "|" + editable(it.dosage, false) + "|" + it.unit + "|" + editable(it.targetAmount, true) }
     )
 
     fun targetsDraft(v: DailyTargets): TargetsDraft = TargetsDraft(

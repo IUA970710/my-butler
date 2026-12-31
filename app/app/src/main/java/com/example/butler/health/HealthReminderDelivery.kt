@@ -22,8 +22,8 @@ data class HealthRuleMessage(val title: String, val text: String)
 object HealthReminderDelivery {
     private const val CHANNEL = "butler_health_rule_checks"
     fun messageFor(type: ReminderType): HealthRuleMessage? = when (type) {
-        ReminderType.OVEREAT -> HealthRuleMessage("衡序 · 饮食规则提醒", "按你设置的上限，今天已记录的摄入偏多。可回到记录页核对；仅按账面规则提示，不是医疗诊断。")
-        ReminderType.UNDEREAT -> HealthRuleMessage("衡序 · 饮食规则提醒", "已到你设置的核对时刻，今天已记录的摄入低于你的下限。未记录不代表没吃；请按实际需要决定，不替代医疗建议。")
+        ReminderType.OVEREAT -> HealthRuleMessage("衡序 · 饮食规则提醒", "按你设置的上限，今天已记录的热量或碳水/蛋白/脂肪中至少一项超过上限。可回到记录页核对具体项；仅按账面规则提示，不是医疗诊断。")
+        ReminderType.UNDEREAT -> HealthRuleMessage("衡序 · 饮食规则提醒", "已到你设置的核对时刻，今天已记录的热量或碳水/蛋白/脂肪中至少一项低于下限。未记录不代表没吃；请按实际需要决定，不替代医疗建议。")
         ReminderType.EXERCISE_DUE -> HealthRuleMessage("衡序 · 活动规则提醒", "按你设置的间隔，距离上次记录的训练已有一段时间。可考虑按自己的状态安排活动，不必勉强。")
         ReminderType.REST_DUE -> HealthRuleMessage("衡序 · 恢复规则提醒", "连续训练天数和你的主观疲劳都达到了自设门槛。可考虑休息或降低强度；这是规则提醒，不是疾病诊断。")
         else -> null

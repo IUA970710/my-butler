@@ -22,7 +22,9 @@ object WorkoutCalorieRules {
     const val MET_RESISTANCE_TRAINING = 3.5
     const val SOURCE_CALISTHENICS = "COMPENDIUM_2024:02022"
     const val SOURCE_RESISTANCE = "COMPENDIUM_2024:02054"
-    const val FORMULA = "kcal ≈ MET × 3.5 × 体重kg ÷ 200 × 时长分钟"
+    const val FORMULA = "kcal ≈ MET × 3.5 × 体重kg ÷ 200 × 时长分钟；负重另加外功项：额外负重kg×组数×次数×0.000478"
+    const val ASSUMED_ROM_M = 0.5
+    const val ASSUMED_EFFICIENCY = 0.25
     const val DISCLAIMER = "粗略估算，不是实测消耗或医疗/运动处方；未考虑动作强度、休息、年龄和个体差异。"
 
     data class Result(
@@ -32,7 +34,9 @@ object WorkoutCalorieRules {
         val weightKg: Double? = null,
         val minutes: Double? = null,
         val source: String = "",
-        val reason: String = ""
+        val reason: String = "",
+        val volumeLoadKg: Double? = null,
+        val extraWorkKcal: Double? = null
     )
 
     private fun finiteRange(v: Double?, lo: Double, hi: Double): Boolean = v != null && v.isFinite() && v >= lo && v <= hi
@@ -54,13 +58,16 @@ object WorkoutCalorieRules {
         val met = if (draft.type == WorkoutType.BODYWEIGHT) MET_CALISTHENICS_MODERATE else MET_RESISTANCE_TRAINING
         val source = if (draft.type == WorkoutType.BODYWEIGHT) SOURCE_CALISTHENICS else SOURCE_RESISTANCE
         // 十进制计算避免139.65被二进制浮点误舍为139.6；最终只保留一位小数，不展示假精度。
+        val volumeLoad = if (draft.type == WorkoutType.WEIGHTED) BigDecimal.valueOf(draft.weightKg!!).multiply(BigDecimal.valueOf(draft.sets.toLong())).multiply(BigDecimal.valueOf(draft.reps.toLong())) else BigDecimal.ZERO
+        // 外功项仅用于额外负重：W=mg·h、肌肉效率25%时 kcal=W/4184/0.25；0.5m为公开声明的平均动作行程假设，不是实测。
+        val extra = volumeLoad.multiply(BigDecimal.valueOf(ASSUMED_ROM_M)).divide(BigDecimal("4184"), 10, RoundingMode.HALF_UP).divide(BigDecimal.valueOf(ASSUMED_EFFICIENCY), 10, RoundingMode.HALF_UP)
         val kcal = try {
             BigDecimal.valueOf(met).multiply(BigDecimal("3.5")).multiply(BigDecimal.valueOf(bodyWeightKg!!))
-                .multiply(BigDecimal.valueOf(draft.durationMin!!)).divide(BigDecimal("200"))
+                .multiply(BigDecimal.valueOf(draft.durationMin!!)).divide(BigDecimal("200"), 10, RoundingMode.HALF_UP).add(extra)
         } catch (_: Exception) { return Result(reason = "计算结果无效或溢出，本次不估算") }
         if (kcal.signum() <= 0) return Result(reason = "计算结果非正，本次不估算")
         val rounded = kcal.setScale(1, RoundingMode.HALF_UP).toDouble()
         if (!rounded.isFinite() || rounded <= 0.0) return Result(reason = "计算结果溢出或过小，本次不估算")
-        return Result(rounded, WorkoutEnergyBasis.ESTIMATED, met, bodyWeightKg, draft.durationMin, source, DISCLAIMER + " 组次/负重已校验并保留为训练量事实，但不虚构它们对热量的精确增量。")
+        return Result(rounded, WorkoutEnergyBasis.ESTIMATED, met, bodyWeightKg, draft.durationMin, source, DISCLAIMER + " 负重额外项按外功估算（行程0.5m、肌肉效率25%），组数×次数×额外负重参与；属于透明假设，非实测或运动处方。", volumeLoad.toDouble(), extra.toDouble())
     }
 }

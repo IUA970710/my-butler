@@ -193,6 +193,32 @@ object HealthStore {
         saveRows(ctx, KEY_MEAL_ENTRIES, rows)
     }
 
+    /**
+     * P2 精校检查式写入：只能原位修改既有餐次，绝不新增/淘汰/重排或改交易身份。
+     * 旧 addMeal 保持原行为给自动记账/历史兼容；新界面的精校走本门面。
+     * HealthIntakeRules.isCalibrated 只检查输出事实/精度；ESTIMATED 事实未确认不得仅改标签，
+     * 调用方必须经 HealthIntakeRules.calibrate 生成已校验值。
+     */
+    fun saveCalibratedMeal(ctx: Context, v: MealEntry): HealthWriteResult = synchronized(LOCK) {
+        if (!HealthIntakeRules.isCalibrated(v) || !HealthIntakeRules.isUsable(v)) return@synchronized HealthWriteResult.FAILED
+        val calibratedAt = v.calibratedAt
+        if (calibratedAt == null || calibratedAt <= 0L) return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_MEAL_ENTRIES).toMutableList()
+        val index = rows.indexOfFirst { it.firstOrNull() == v.id }
+        if (index < 0) return@synchronized HealthWriteResult.FAILED
+        val old = mealEntries(ctx).firstOrNull { it.id == v.id } ?: return@synchronized HealthWriteResult.FAILED
+        if (old.ts != v.ts || old.txnId != v.txnId || old.dishKey != v.dishKey || old.name.trim() != v.name.trim()) {
+            return@synchronized HealthWriteResult.FAILED
+        }
+        // 新精校必须是新的确认时间；旧精校再改也要晚于上次确认，防旧快照覆盖/仅改精度标签。
+        if (old.calibratedAt != null && calibratedAt <= old.calibratedAt!!) return@synchronized HealthWriteResult.FAILED
+        val row = listOf(v.id, v.ts.toString(), v.txnId.orEmpty(), v.dishKey, v.name.trim(),
+            v.facts.carbG.toString(), v.facts.proteinG.toString(), v.facts.fatG.toString(),
+            v.facts.kcal.toString(), v.precision.name, opt(v.calibratedAt))
+        rows[index] = row
+        commitRows(ctx, KEY_MEAL_ENTRIES, rows)
+    }
+
     // ---- meal_portions（结构化份量；meal_entries 仍只放营养事实，不把未知营养填 0 冒充已估算） ----
     fun mealPortions(ctx: Context): List<MealPortionRecord> =
         loadRows(ctx, KEY_MEAL_PORTIONS).mapNotNull(::portionRecord)

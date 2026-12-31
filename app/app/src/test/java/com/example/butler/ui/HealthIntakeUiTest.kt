@@ -1,0 +1,152 @@
+package com.example.butler.ui
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.core.app.ApplicationProvider
+import com.example.butler.DarkColors
+import com.example.butler.LocalAppDark
+import com.example.butler.autobook.*
+import com.example.butler.data.AssetStore
+import com.example.butler.health.*
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** P2真实Compose：真实财务种子→点外卖明细→四输入精校→同位修改→总账/目标差距；不改财务。 */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp-normal")
+class HealthIntakeUiTest {
+    @get:Rule val composeRule = createComposeRule()
+    private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
+    private val account = "微信钱包"
+    private val now = System.currentTimeMillis()
+
+    @Before fun reset() {
+        ctx.getSharedPreferences("butler_health_v1", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("butler_autobook_v1", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("butler_assets_v1", Context.MODE_PRIVATE).edit().clear().commit()
+        AssetStore.save(ctx, listOf(AssetStore.Item(account, 100.0, "虚拟账户")))
+        AutoBookStore.setManualAccounts(ctx, emptySet())
+        AutoBookStore.setEnabled(ctx, true)
+    }
+
+    private fun txn(id: String = "meal-t1", merchant: String = "老王黄焖鸡") = AutoTxn(
+        id, now, "com.sankuai.meituan", "美团", "支付结果", TxKind.EXPENSE, 32.5, merchant, "餐饮外卖",
+        account, "", listOf(BalanceDelta(account, -32.5)), 90, "dedup-" + id, "支付成功 ¥32.50"
+    )
+
+    private fun seed(txn: AutoTxn = txn()) { assertTrue("测试种子必须真实落账", AutoBookStore.commit(ctx, txn).committed) }
+
+    private fun setScreen(context: Context = ctx) {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppDark provides true, LocalContext provides context) {
+                MaterialTheme(colorScheme = DarkColors) { HealthIntakeScreen(onBack = {}) }
+            }
+        }
+    }
+
+    @Test fun emptyLedgerSaysUnknownNotZeroAndDayNavigationKeepsMissingDayHonest() {
+        setScreen()
+        composeRule.onNodeWithText("每日摄入总账").assertIsDisplayed()
+        composeRule.onNodeWithTag("intake_unknown").assertTextContains("摄入未知", substring = true)
+        composeRule.onNodeWithText("这一天没有可精校的餐饮外卖支出。可切换其它日期；自动估算和打卡尚未上线。").assertIsDisplayed()
+        assertTrue(HealthStore.mealEntries(ctx).isEmpty())
+        composeRule.onNodeWithTag("intake_prev_day").performClick()
+        composeRule.onNodeWithTag("intake_day").assertTextContains("-", substring = true)
+        composeRule.onNodeWithTag("intake_unknown").assertIsDisplayed()
+    }
+
+    @Test fun pendingDiningExpenseCalibrateEditInPlaceAndNeverTouchAutobook() {
+        val real = txn(); seed(real)
+        val beforeTxn = AutoBookStore.loadTxns(ctx)
+        setScreen()
+        composeRule.onNodeWithTag("intake_order_meal-t1").assertTextContains("待精校", substring = true).performClick()
+        composeRule.onNodeWithText("精校这单营养").assertIsDisplayed()
+        // 未填写前不当0、不新增；保存空表单必须报明确字段错误并保留弹层。
+        composeRule.onNodeWithTag("save_intake_button").performScrollTo().performClick()
+        composeRule.onNodeWithText("请填写碳水").assertIsDisplayed()
+        assertTrue(HealthStore.mealEntries(ctx).isEmpty())
+        composeRule.onNodeWithTag("intake_carb").performTextInput("50")
+        composeRule.onNodeWithTag("intake_protein").performTextInput("20")
+        composeRule.onNodeWithTag("intake_fat").performTextInput("10")
+        composeRule.onNodeWithTag("intake_kcal").performTextInput("350")
+        composeRule.onNodeWithTag("save_intake_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val saved = HealthStore.mealEntries(ctx).single()
+        assertEquals("meal-t1", saved.txnId); assertEquals(NutritionPrecision.CALIBRATED, saved.precision)
+        assertEquals(NutritionFacts(50.0, 20.0, 10.0, 350.0), saved.facts)
+        composeRule.onNodeWithTag("intake_order_meal-t1").assertTextContains("已精校", substring = true)
+        composeRule.onNodeWithTag("intake_total_kcal").assertTextContains("350 kcal", substring = true).assertTextContains("达标线未开启", substring = true)
+
+        // 再点同位修改：自动回填原值，不改ID/交易/时间，不新增第二条。
+        composeRule.onNodeWithTag("intake_order_meal-t1").performClick()
+        composeRule.onNodeWithText("修改精校值").assertIsDisplayed()
+        composeRule.onNodeWithTag("intake_carb").assertTextContains("50")
+        composeRule.onNodeWithTag("intake_kcal").performTextReplacement("360")
+        composeRule.onNodeWithTag("save_intake_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val edited = HealthStore.mealEntries(ctx).single()
+        assertEquals(saved.id, edited.id); assertEquals(saved.ts, edited.ts); assertEquals(saved.txnId, edited.txnId)
+        assertEquals(360.0, edited.facts.kcal, 0.0); assertEquals(50.0, edited.facts.carbG, 0.0)
+        assertTrue(edited.calibratedAt!! >= saved.calibratedAt!!)
+        // 只读财务证据/金额/账户均原样；只扣过真实种子那一笔。
+        assertEquals(beforeTxn, AutoBookStore.loadTxns(ctx))
+        assertEquals(67.5, AssetStore.load(ctx).single().amount, 0.001)
+    }
+
+    @Test fun summaryComparesToUserConfiguredTargetsAndShowsGapWithoutDiagnosis() {
+        seed()
+        val pending = HealthMealSources.pendingEntry(HealthMealSources.fromOrders(AutoBookStore.loadTxns(ctx), emptyList()).single())
+        val calibrated = HealthIntakeRules.calibrate(pending, FoodDraft("x", "100", "40", "15", "700"), now).value!!
+        assertEquals(HealthWriteResult.OK, HealthStore.createCalibratedMeal(ctx, calibrated))
+        assertEquals(HealthWriteResult.OK, HealthStore.saveNutritionTargets(ctx, DailyTargets(kcalMin = 1800.0, kcalMax = 2200.0, proteinMin = 100.0, fatMax = 10.0, enabled = true)))
+        setScreen()
+        composeRule.onNodeWithTag("intake_total_kcal").assertTextContains("700 kcal", substring = true).assertTextContains("低于自设下限", substring = true)
+        composeRule.onNodeWithText("距自设下限还差 1100").assertIsDisplayed()
+        composeRule.onNodeWithTag("intake_total_protein").assertTextContains("低于自设下限", substring = true)
+        composeRule.onNodeWithTag("intake_total_fat").assertTextContains("高于自设上限", substring = true)
+        composeRule.onNodeWithText("高于自设上限 5").assertIsDisplayed()
+        composeRule.onNodeWithText("以上仅对照你自设的目标区间，不是医疗诊断；数据来自已保存的估算/精校餐次。").assertIsDisplayed()
+    }
+
+    @Test fun diskFailureKeepsSheetOpenAndShowsHonestErrorWithoutAddingFact() {
+        seed(); setScreen(FailingWriteContext(ctx))
+        composeRule.onNodeWithTag("intake_order_meal-t1").performClick()
+        composeRule.onNodeWithTag("intake_carb").performTextInput("50")
+        composeRule.onNodeWithTag("intake_protein").performTextInput("20")
+        composeRule.onNodeWithTag("intake_fat").performTextInput("10")
+        composeRule.onNodeWithTag("intake_kcal").performTextInput("350")
+        composeRule.onNodeWithTag("save_intake_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存失败，本机数据未改动，请重试").assertIsDisplayed()
+        composeRule.onNodeWithText("精校这单营养").assertIsDisplayed()
+        assertTrue(HealthStore.mealEntries(ctx).isEmpty())
+        assertEquals(HealthIntakeRules.mealIdForTxn("meal-t1"), HealthIntakeRules.mealIdForTxn("meal-t1"))
+    }
+
+    private class FailingWriteContext(base: Context) : ContextWrapper(base) {
+        private val realBase: Context = base
+        override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = FailingPrefs(realBase.getSharedPreferences(name, mode))
+    }
+    private class FailingPrefs(private val base: SharedPreferences) : SharedPreferences by base {
+        override fun edit(): SharedPreferences.Editor {
+            val real = base.edit()
+            return object : SharedPreferences.Editor by real {
+                override fun putString(key: String?, value: String?): SharedPreferences.Editor { real.putString(key, value); return this }
+                override fun commit(): Boolean { real.commit(); return false }
+            }
+        }
+    }
+}

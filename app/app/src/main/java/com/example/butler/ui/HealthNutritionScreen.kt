@@ -277,7 +277,7 @@ private fun EmptyLibraryCard(title: String, line1: String, line2: String, pal: H
 }
 
 @Composable
-private fun LocalFoot(text: String) {
+internal fun LocalFoot(text: String) {
     Text(text, modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
         fontSize = 10.5.sp, lineHeight = 15.sp, textAlign = TextAlign.Center)
 }
@@ -495,7 +495,7 @@ private fun TargetCard(
 }
 
 @Composable
-private fun HealthInputBox(
+internal fun HealthInputBox(
     value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier,
     unit: String? = null, dotColor: Color? = null, placeholder: String? = null, isError: Boolean = false,
     minHeight: Dp = 68.dp, valueSize: TextUnit = 20.sp, keyboardType: KeyboardType = KeyboardType.Decimal,
@@ -561,7 +561,7 @@ private fun HealthNameField(value: String, onValueChange: (String) -> Unit, plac
 }
 
 @Composable
-private fun HealthPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun HealthPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val pal = HealthNutritionTokens.palette(LocalAppDark.current)
     Button(onClick = onClick, modifier = modifier.heightIn(min = 50.dp), shape = RoundedCornerShape(12.dp),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -571,7 +571,7 @@ private fun HealthPrimaryButton(text: String, onClick: () -> Unit, modifier: Mod
 }
 
 @Composable
-private fun HealthOutlinedButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun HealthOutlinedButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     val pal = HealthNutritionTokens.palette(LocalAppDark.current)
     OutlinedButton(onClick = onClick, modifier = modifier.heightIn(min = 50.dp), shape = RoundedCornerShape(12.dp),
@@ -597,7 +597,7 @@ private fun HealthDangerButton(text: String, onClick: () -> Unit, modifier: Modi
 // 整张表单与保存才真正抬到键盘上方（此前Dialog PAN/edge-to-edge RESIZE均被盖住）；仅作用于本轮弹层窗口。
 @Suppress("DEPRECATION")
 @Composable
-private fun HealthBottomSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun HealthBottomSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val cs = MaterialTheme.colorScheme
     val dark = LocalAppDark.current
     val pal = HealthNutritionTokens.palette(dark)
@@ -632,7 +632,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 @Composable
-private fun SheetHandle(pal: HealthNutritionPalette) {
+internal fun SheetHandle(pal: HealthNutritionPalette) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Box(Modifier.width(36.dp).height(4.dp).background(pal.inputBorder, RoundedCornerShape(4.dp)))
     }
@@ -640,7 +640,7 @@ private fun SheetHandle(pal: HealthNutritionPalette) {
 }
 
 @Composable
-private fun SheetHeader(title: String, onDismiss: () -> Unit) {
+internal fun SheetHeader(title: String, onDismiss: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Text(title, modifier = Modifier.weight(1f).padding(top = 7.dp), fontSize = 19.sp, lineHeight = 26.sp,
@@ -653,7 +653,7 @@ private fun SheetHeader(title: String, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun EditorStatus(message: String?, isError: Boolean, pal: HealthNutritionPalette, cs: ColorScheme) {
+internal fun EditorStatus(message: String?, isError: Boolean, pal: HealthNutritionPalette, cs: ColorScheme) {
     if (message != null) {
         Text(message, fontSize = 11.5.sp, lineHeight = 17.sp, color = if (isError) cs.error else pal.accentText,
             modifier = Modifier.padding(start = 1.dp, end = 1.dp, top = 1.dp, bottom = 2.dp))

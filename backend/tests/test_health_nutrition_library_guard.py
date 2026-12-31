@@ -17,14 +17,17 @@ def _s(p: Path) -> str:
     return p.read_text(encoding="utf-8")
 
 
-def test_hub_only_activates_approved_nutrition_entry_with_local_subroute():
+def test_hub_activates_only_completed_nutrition_and_intake_entries_with_local_subroutes():
     hub = _s(UI / "ScreensCategory.kt")
     assert 'HubItem("补", "食物 · 补剂 · 达标线", "自定三项 · 仅存本机", badge = "可用", highlight = true, onClick = onOpenNutrition)' in hub
     assert '"饮食资料库" -> HealthNutritionScreen(onBack = subBack)' in hub
     assert 'onOpenNutrition = { subRoute = "饮食资料库" }' in hub
     assert 'val subBack = { subRoute = null }' in hub
-    # 其它健康规划仍保留且灰显；不能把尚未落地的总账/提醒/训练点亮。
-    for label in ('"摄入总账与精校"', '"补剂打卡与提醒"', '"训练 · 骑行 · 手环"'):
+    # A378 P2 总账/精校已真实接线并行为验收，可以启用；提醒/训练还没落地仍须灰显。
+    assert 'HubItem("食", "摄入总账与精校", "每日碳蛋脂 · 同款复用", badge = "可用", onClick = onOpenIntake)' in hub
+    assert '"摄入总账" -> HealthIntakeScreen(onBack = subBack)' in hub
+    assert 'onOpenIntake = { subRoute = "摄入总账" }' in hub
+    for label in ('"补剂打卡与提醒"', '"训练 · 骑行 · 手环"'):
         row = next(line for line in hub.splitlines() if label in line and line.strip().startswith("HubItem("))
         assert 'badge = "规划中", enabled = false' in row, label
     assert '"身体数据" -> HealthBodyScreen(onBack = subBack)' in hub

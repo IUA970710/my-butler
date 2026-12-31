@@ -111,8 +111,28 @@ def test_p2_real_orders_are_readonly_filtered_and_creation_is_checked_unique():
         assert name in store_t, f"P2首次精校存储测试缺：{name}"
 
 
-def test_incomplete_p2_entry_stays_planned_until_real_ui_done():
-    # 还没到上线关口：总账入口保持规划中，不假称已上线。
-    hub = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
+def test_p2_real_ui_behavior_tests_exist_and_only_p2_entry_is_enabled():
+    ui = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/HealthIntakeScreen.kt")
+    for token in (
+        "AutoBookStore.loadTxns(ctx)", "HealthMealSources.fromOrders(", "HealthMealSources.bind(", "HealthStore.mealEntries(ctx)",
+        "HealthIntakeRules.calibrate(base, draft, System.currentTimeMillis())",
+        "HealthStore.createCalibratedMeal(ctx, value)", "HealthStore.saveCalibratedMeal(ctx, value)",
+        "HealthIntakeRules.summarize(selectedDay, dayEntries, targets)",
+        "暂无有效营养记录：摄入未知，不按 0 计算，也不判断吃多或吃少。",
+        "尚未填写的单不算 0 摄入", "不是医疗诊断",
+    ):
+        assert token in ui, f"P2真实UI缺接线/诚实展示：{token}"
+    for forbidden in ("AutoBookStore.commit", "AutoBookStore.revoke", "AssetStore.save", "HealthStore.addMeal(", "Dialog("):
+        assert forbidden not in ui, f"P2 UI越界写财务/绕过检查式新增/回退独立Dialog：{forbidden}"
+    assert ui.count("HealthBottomSheet(onDismiss = onDismiss)") == 1 and "BackHandler" in _s(HEALTH.parent / "ui/HealthNutritionScreen.kt")
+    ui_t = _s(ROOT / "app/app/src/test/java/com/example/butler/ui/HealthIntakeUiTest.kt")
+    for name in ("emptyLedgerSaysUnknownNotZeroAndDayNavigationKeepsMissingDayHonest", "pendingDiningExpenseCalibrateEditInPlaceAndNeverTouchAutobook",
+                 "summaryComparesToUserConfiguredTargetsAndShowsGapWithoutDiagnosis", "diskFailureKeepsSheetOpenAndShowsHonestErrorWithoutAddingFact"):
+        assert name in ui_t, f"P2真实Compose行为测试缺：{name}"
+    hub = _s(HEALTH.parent / "ui/ScreensCategory.kt")
     row = next(line for line in hub.splitlines() if '"摄入总账与精校"' in line and line.strip().startswith("HubItem("))
-    assert 'badge = "规划中", enabled = false' in row
+    assert 'badge = "可用", onClick = onOpenIntake' in row and 'enabled = false' not in row
+    for label in ('"补剂打卡与提醒"', '"训练 · 骑行 · 手环"'):
+        planned = next(line for line in hub.splitlines() if label in line and line.strip().startswith("HubItem("))
+        assert 'badge = "规划中", enabled = false' in planned, f"未完成项不得提前点亮：{label}"
+

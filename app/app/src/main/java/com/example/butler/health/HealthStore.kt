@@ -36,6 +36,7 @@ object HealthStore {
     const val KEY_DEVICE_VITALS = "device_vitals"
     const val KEY_REMINDER_STATE = "reminder_state"
     const val KEY_SUPPLEMENT_REMINDER_ENABLED = "supplement_reminder_enabled"
+const val KEY_HEALTH_REMINDER_CONFIG = "health_reminder_config_v1"
 
     private val LOCK = Any()
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -591,6 +592,33 @@ object HealthStore {
     fun setSupplementReminderEnabled(ctx: Context, enabled: Boolean): HealthWriteResult = synchronized(LOCK) {
         prefs(ctx).edit().putBoolean(KEY_SUPPLEMENT_REMINDER_ENABLED, enabled).commit().let { if (it) HealthWriteResult.OK else HealthWriteResult.FAILED }
     }
+    /** 读取用户提醒设置；不存在/旧坏串只回安全保守默认（全关），不崩溃、不偷偷回写。 */
+    fun healthReminderConfig(ctx: Context): HealthReminderConfig = synchronized(LOCK) {
+        val f = prefs(ctx).getString(KEY_HEALTH_REMINDER_CONFIG, "").orEmpty().split(FS)
+        if (f.size != 13) return@synchronized HealthReminderConfig()
+        fun b(i: Int): Boolean? = when (f[i]) { "true" -> true; "false" -> false; else -> null }
+        fun i(i: Int): Int? = f[i].toIntOrNull()
+        val c = HealthReminderConfig(
+            overeatEnabled = b(0) ?: return@synchronized HealthReminderConfig(), undereatEnabled = b(1) ?: return@synchronized HealthReminderConfig(),
+            inactivityEnabled = b(2) ?: return@synchronized HealthReminderConfig(), recoveryEnabled = b(3) ?: return@synchronized HealthReminderConfig(),
+            undereatAfterMinute = i(4) ?: return@synchronized HealthReminderConfig(), inactivityDays = i(5) ?: return@synchronized HealthReminderConfig(),
+            recoveryLoadDays = i(6) ?: return@synchronized HealthReminderConfig(), recoveryFatigueThreshold = i(7) ?: return@synchronized HealthReminderConfig(),
+            quietEnabled = b(8) ?: return@synchronized HealthReminderConfig(), quietStartMinute = i(9) ?: return@synchronized HealthReminderConfig(),
+            quietEndMinute = i(10) ?: return@synchronized HealthReminderConfig(), cooldownMinutes = i(11) ?: return@synchronized HealthReminderConfig(),
+            maxPerTypePerDay = i(12) ?: return@synchronized HealthReminderConfig()
+        )
+        if (HealthReminderRules.validate(c).isNotEmpty()) HealthReminderConfig() else c
+    }
+
+    /** 用户点击保存才写；参数无效/写失败一律不改旧设置。这里只存本机，不申请权限或发通知。 */
+    fun saveHealthReminderConfig(ctx: Context, c: HealthReminderConfig): HealthWriteResult = synchronized(LOCK) {
+        if (HealthReminderRules.validate(c).isNotEmpty()) return@synchronized HealthWriteResult.FAILED
+        val payload = listOf(c.overeatEnabled, c.undereatEnabled, c.inactivityEnabled, c.recoveryEnabled, c.undereatAfterMinute, c.inactivityDays, c.recoveryLoadDays, c.recoveryFatigueThreshold, c.quietEnabled, c.quietStartMinute, c.quietEndMinute, c.cooldownMinutes, c.maxPerTypePerDay).joinToString(FS.toString())
+        commitText(ctx, KEY_HEALTH_REMINDER_CONFIG, payload)
+    }
+
+    fun resetHealthReminderConfig(ctx: Context): HealthWriteResult = saveHealthReminderConfig(ctx, HealthReminderConfig())
+
     fun reminderStates(ctx: Context): List<ReminderState> = loadRows(ctx, KEY_REMINDER_STATE).mapNotNull { f ->
         if (f.size < 5) return@mapNotNull null
         ReminderState(reminderType(f[0]), lng(f[1]) ?: 0L, lng(f[2]), lng(f[3]), f[4])

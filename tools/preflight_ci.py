@@ -121,6 +121,7 @@ def check_guards() -> bool:
         "tests/test_health_public_nutrition_guard.py",
         "tests/test_health_supplement_intake_guard.py",
         "tests/test_health_supplement_reminder_guard.py",
+    "tests/test_health_workout_plan_guard.py",
         "tests/test_notification_jump_from_any_screen_guard.py",
         "tests/test_editor_preview_single_source_guard.py",
         "tests/test_notice_filter_guard.py",

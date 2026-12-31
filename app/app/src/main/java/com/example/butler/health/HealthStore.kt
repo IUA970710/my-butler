@@ -496,6 +496,60 @@ object HealthStore {
         saveRows(ctx, KEY_WORKOUT_LOGS, rows)
     }
 
+    private fun workoutPlanRow(v: WorkoutPlan): List<String> = listOf(v.id, v.name.trim(), v.type.name, v.sets.toString(), v.reps.toString(), opt(v.weightKg), v.targetDays, v.note.trim(), v.updatedAt.toString())
+    private fun workoutLogRow(v: WorkoutLog): List<String> = listOf(v.id, v.ts.toString(), v.type.name, v.sets.toString(), v.reps.toString(), opt(v.weightKg), opt(v.durationMin), opt(v.distanceKm), opt(v.kcal), v.source)
+
+    /** P4 用户设定/调整计划：检查式新增或原位更新，不改其它计划/历史完成记录，满额不淘汰。 */
+    fun saveWorkoutPlanChecked(ctx: Context, v: WorkoutPlan): HealthWriteResult = synchronized(LOCK) {
+        val clean = WorkoutPlanRules.normalize(v) ?: return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_WORKOUT_PLANS).toMutableList()
+        val matches = rows.withIndex().filter { it.value.firstOrNull() == clean.id }
+        if (matches.size > 1) return@synchronized HealthWriteResult.FAILED
+        if (matches.size == 1) rows[matches.single().index] = workoutPlanRow(clean) else {
+            if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+            rows.add(workoutPlanRow(clean))
+        }
+        commitRows(ctx, KEY_WORKOUT_PLANS, rows)
+    }
+
+    /** 只删用户计划，历史完成日志保留；不存在/重复ID不写。 */
+    fun deleteWorkoutPlanChecked(ctx: Context, id: String): HealthWriteResult = synchronized(LOCK) {
+        val rows = loadRows(ctx, KEY_WORKOUT_PLANS).toMutableList()
+        val matches = rows.withIndex().filter { it.value.firstOrNull() == id }
+        if (matches.size != 1) return@synchronized HealthWriteResult.FAILED
+        rows.removeAt(matches.single().index)
+        commitRows(ctx, KEY_WORKOUT_PLANS, rows)
+    }
+
+    /**
+     * P4 按用户设定周几对某个本地日期打钩：从当前计划生成一条快照日志，消耗留空不冒充已估算。
+     * 同计划同日幂等（已有该ID返回OK不重写）；无计划/非计划日不记；满额不淘汰。
+     */
+    fun completeWorkoutPlanChecked(ctx: Context, planId: String, date: String, now: Long): HealthWriteResult = synchronized(LOCK) {
+        if (now <= 0L) return@synchronized HealthWriteResult.FAILED
+        val plans = workoutPlans(ctx).filter { it.id == planId }
+        if (plans.size != 1) return@synchronized HealthWriteResult.FAILED
+        val log = WorkoutPlanRules.snapshot(plans.single(), date) ?: return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_WORKOUT_LOGS).toMutableList()
+        if (rows.any { it.firstOrNull() == log.id }) return@synchronized HealthWriteResult.OK
+        if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+        rows.add(workoutLogRow(log))
+        commitRows(ctx, KEY_WORKOUT_LOGS, rows)
+    }
+
+    /** 只撤该计划该日期的打钩，不删计划、不碰其它训练/骑行/手动日志。 */
+    fun undoWorkoutPlanChecked(ctx: Context, planId: String, date: String): HealthWriteResult = synchronized(LOCK) {
+        val id = WorkoutPlanRules.logId(planId, date)
+        val rows = loadRows(ctx, KEY_WORKOUT_LOGS).toMutableList()
+        val matches = rows.withIndex().filter { it.value.firstOrNull() == id }
+        if (matches.size != 1) return@synchronized HealthWriteResult.FAILED
+        val index = matches.single().index
+        val old = rows[index]
+        if (old.getOrNull(9) != "PLAN" || old.getOrNull(2) == WorkoutType.CYCLING.name) return@synchronized HealthWriteResult.FAILED
+        rows.removeAt(index)
+        commitRows(ctx, KEY_WORKOUT_LOGS, rows)
+    }
+
     // ---- device_vitals ----
     fun deviceVitals(ctx: Context): DeviceVitals? = synchronized(LOCK) {
         val f = prefs(ctx).getString(KEY_DEVICE_VITALS, "").orEmpty().split(FS)

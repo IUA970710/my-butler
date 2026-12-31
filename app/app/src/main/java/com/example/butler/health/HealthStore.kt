@@ -573,6 +573,29 @@ const val KEY_HEALTH_REMINDER_CONFIG = "health_reminder_config_v1"
         commitRows(ctx, KEY_WORKOUT_LOGS, rows)
     }
 
+    /** P4 设备不可用/未接入时的诚实手动降级：只新增手动骑行快照，来源MANUAL，不覆盖计划或设备记录。 */
+    fun createManualCyclingLogChecked(ctx: Context, v: WorkoutLog): HealthWriteResult = synchronized(LOCK) {
+        val clean = ManualWorkoutRules.normalizeCycling(v) ?: return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_WORKOUT_LOGS).toMutableList()
+        if (rows.any { it.firstOrNull() == clean.id }) return@synchronized HealthWriteResult.FAILED
+        if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+        rows.add(workoutLogRow(clean))
+        commitRows(ctx, KEY_WORKOUT_LOGS, rows)
+    }
+
+    /** 只撤销用户手动补录的骑行，不碰计划打卡、估算记录、其它手动记录或财务。 */
+    fun removeManualCyclingLogChecked(ctx: Context, id: String): HealthWriteResult = synchronized(LOCK) {
+        if (!id.startsWith("manual-")) return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_WORKOUT_LOGS).toMutableList()
+        val matches = rows.withIndex().filter { it.value.firstOrNull() == id }
+        if (matches.size != 1) return@synchronized HealthWriteResult.FAILED
+        val index = matches.single().index
+        val raw = rows[index]
+        if (raw.getOrNull(9) != "MANUAL" || raw.getOrNull(2) != WorkoutType.CYCLING.name) return@synchronized HealthWriteResult.FAILED
+        rows.removeAt(index)
+        commitRows(ctx, KEY_WORKOUT_LOGS, rows)
+    }
+
     // ---- device_vitals ----
     fun deviceVitals(ctx: Context): DeviceVitals? = synchronized(LOCK) {
         val f = prefs(ctx).getString(KEY_DEVICE_VITALS, "").orEmpty().split(FS)

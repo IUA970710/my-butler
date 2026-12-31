@@ -61,6 +61,26 @@ def test_plan_ui_is_real_compose_checked_and_not_prematurely_claimed_as_estimate
     hub = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     assert "WorkoutPlanScreen(" not in hub, "训练页尚未接齐估算/设备验收，不能提前点亮入口"
 
+def test_manual_cycling_fallback_is_user_reported_not_device_or_formula_and_is_checked_unique():
+    r=_s(HEALTH/"ManualWorkoutRules.kt")
+    for token in ('v.source != "MANUAL"','v.type != WorkoutType.CYCLING','"请选择实际骑行发生时间"','validRange(v.durationMin, 0.1, 1440.0)','validRange(v.distanceKm, 0.001, 1000.0)','validRange(v.kcal, 1.0, 100000.0)','source = "MANUAL"'):
+        assert token in r, f"手动骑行降级缺来源/边界/实际时间：{token}"
+    code="\n".join(l for l in r.splitlines() if not l.lstrip().startswith(("//","/*","*","*/")))
+    for forbidden in ("IGPSPORT","HealthStore","Context","Http","SharedPreferences","WorkoutCalorieRules","70.0"):
+        assert forbidden not in code, f"手动规则不得伪装设备读取或猜值：{forbidden}"
+    store=_s(HEALTH/"HealthStore.kt")
+    seg=store[store.index("fun createManualCyclingLogChecked("):store.index("// ---- device_vitals ----")]
+    for token in ("ManualWorkoutRules.normalizeCycling(v)","rows.any { it.firstOrNull() == clean.id }","if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED","commitRows(ctx, KEY_WORKOUT_LOGS, rows)",'id.startsWith("manual-")','raw.getOrNull(9) != "MANUAL"','raw.getOrNull(2) != WorkoutType.CYCLING.name',"commitRows(ctx, KEY_WORKOUT_LOGS, rows)"):
+        assert token in seg, f"手动骑行检查式新增/撤销缺：{token}"
+    for forbidden in ("saveRows(","rows.clear("):
+        assert forbidden not in seg
+    t=_s(TESTS/"ManualCyclingLogTest.kt")
+    for name in ("manualRideRulesAcceptUnknownKcalAndRejectFakeSourcesOrImpossibleBounds","checkedManualRideNeverOverwritesOtherLogsAndOnlyRemovesItself"):
+        assert name in t
+    energy=_s(HEALTH/"DailyEnergyRules.kt")
+    assert '"MANUAL", "USER_REPORTED" -> WorkoutEnergySourceKind.USER_REPORTED' in energy
+
+
 def test_workout_met_estimate_is_pure_sourced_conservative_and_never_auto_written():
     r = _s(HEALTH / "WorkoutCalorieRules.kt")
     for token in (

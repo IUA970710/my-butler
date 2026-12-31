@@ -54,9 +54,9 @@ def test_plan_ui_is_real_compose_checked_and_not_prematurely_claimed_as_estimate
     for forbidden in ("HealthHooks.", "WorkoutCalorieEstimator", "AlarmManager", "Http", "AutoBookStore", "AssetStore", "HealthStore.upsertWorkoutPlan(", "HealthStore.addWorkoutLog(", "saveRows(", "Dialog("):
         assert forbidden not in ui, f"P4训练UI越界/绕过检查式写入：{forbidden}"
     ui_t = _s(ROOT / "app/app/src/test/java/com/example/butler/ui/WorkoutPlanUiTest.kt")
-    for name in ("userCreatesAdjustsWeightedPlanChecksAndUndoesTodayThenDeletesPreservingHistory", "invalidWeightedZeroAndOutOfRangeInputsNeverOverwriteExistingPlan", "optionalEnergyEstimateNeedsActualDurationShowsMetSourceAndSavesOnlyWhenConfirmed"):
+    for name in ("userCreatesAdjustsWeightedPlanChecksAndUndoesTodayThenDeletesPreservingHistory", "invalidWeightedZeroAndOutOfRangeInputsNeverOverwriteExistingPlan", "optionalEnergyEstimateNeedsActualDurationShowsMetSourceAndSavesOnlyWhenConfirmed", "manualCyclingFallbackIsExplicitlyUserReportedAllowsUnknownValuesAndUndoLeavesPlans", "manualCyclingWithUnknownDistanceAndCaloriesSavesNullNotInventedZero"):
         assert name in ui_t, f"缺少P4真实Compose行为测试：{name}"
-    for token in ("listOf(\"PLAN\", \"PLAN_ESTIMATED\")", "WorkoutCalorieRules.estimate(draft, weight)", "估算消耗", "粗略估算，不是实测", "填写实际时长，估算消耗", "体重默认取身体数据", "不会默认体重、用组数猜时长", "WorkoutCalorieRules.FORMULA", "HealthStore.estimateCompletedWorkoutChecked(ctx, ep.id, selectedDay, weight, duration)"):
+    for token in ("listOf(\"PLAN\", \"PLAN_ESTIMATED\")", "WorkoutCalorieRules.estimate(draft, weight)", "估算消耗", "粗略估算，不是实测", "填写实际时长，估算消耗", "体重默认取身体数据", "不会默认体重、用组数猜时长", "WorkoutCalorieRules.FORMULA", "HealthStore.estimateCompletedWorkoutChecked(ctx, ep.id, selectedDay, weight, duration)", "HealthStore.createManualCyclingLogChecked(ctx, ride)", "HealthStore.removeManualCyclingLogChecked(ctx, ride.id)", "手动上报 · 骑行", "非设备自动读取", "热量未填（不当作0）", "撤销这条手动骑行？", "ManualWorkoutRules.validateCycling(draft)", "workout_manual_summary_"):
         assert token in ui, f"P4真实UI可选MET估算缺透明/受控保存：{token}"
     hub = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     assert "WorkoutPlanScreen(" not in hub, "训练页尚未接齐估算/设备验收，不能提前点亮入口"

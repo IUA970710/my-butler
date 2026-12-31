@@ -22,6 +22,7 @@ import com.example.butler.LocalAppDark
 import com.example.butler.health.*
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
@@ -39,11 +40,14 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
     var selectedDay by rememberSaveable { mutableStateOf(HealthStore.dayKey(System.currentTimeMillis())) }
     var editing by remember { mutableStateOf<Pair<String, WorkoutPlan?>?>(null) }
     var energyPlan by remember { mutableStateOf<WorkoutPlan?>(null) }
+    var showManualRide by remember { mutableStateOf(false) }
+    var deletingRide by remember { mutableStateOf<WorkoutLog?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
     val plans = remember(revision) { HealthStore.workoutPlans(ctx) }
     val logs = remember(revision) { HealthStore.workoutLogs(ctx) }
     val dayLogs = logs.filter { it.source in listOf("PLAN", "PLAN_ESTIMATED") && HealthStore.dayKey(it.ts) == selectedDay }
     val validIds = plans.filter { WorkoutPlanRules.normalize(it) != null }.map { it.id }.toSet()
+    val manualRides = logs.filter { it.source == "MANUAL" && it.type == WorkoutType.CYCLING && HealthStore.dayKey(it.ts) == selectedDay }
     val doneIds = dayLogs.mapNotNull { log -> plans.filter { WorkoutPlanRules.logId(it.id, selectedDay) == log.id }.map { it.id }.firstOrNull() }.toSet()
     val orphanLogs = dayLogs.filter { log -> plans.none { WorkoutPlanRules.logId(it.id, selectedDay) == log.id } }
 
@@ -118,6 +122,21 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(9.dp))
                 HealthOutlinedButton("＋ 新建训练计划", { actionError = null; editing = "new:" + UUID.randomUUID().toString() to null }, Modifier.fillMaxWidth().testTag("workout_new"))
+                Spacer(Modifier.height(7.dp))
+                Text("手动补录骑行（设备未接时的降级）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                Text("可手动填写你自己设备上看到的骑行记录，只标为手动上报，不冒充 iGPSPORT 自动读取或本应用公式估算。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 5.dp))
+                HealthOutlinedButton("＋ 手动补录骑行", { actionError = null; showManualRide = true }, Modifier.fillMaxWidth().testTag("workout_manual_new"))
+                for (ride in manualRides) key("manual-" + ride.id) {
+                    Column(Modifier.fillMaxWidth().padding(top = 7.dp).testTag("workout_manual_card_" + ride.id).background(cs.surfaceVariant.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(11.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("手动上报 · 骑行", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                            Text("非设备自动读取", fontSize = 11.sp, color = cs.onSurfaceVariant)
+                        }
+                        Text(workoutRideClock(ride.ts) + " · 时长 " + trimNum(ride.durationMin ?: 0.0) + " 分钟" + (ride.distanceKm?.let { " · 距离 " + trimNum(it) + " km" } ?: " · 距离未填") + " · " + (ride.kcal?.let { "手动上报 " + trimNum(it) + " kcal（非公式估算）" } ?: "热量未填（不当作0）"), fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).testTag("workout_manual_summary_" + ride.id))
+                        Spacer(Modifier.height(5.dp))
+                        HealthDangerButton("撤销这条手动骑行", { actionError = null; deletingRide = ride }, Modifier.fillMaxWidth().testTag("workout_manual_delete_" + ride.id))
+                    }
+                }
                 if (orphanLogs.isNotEmpty()) {
                     Spacer(Modifier.height(14.dp))
                     Text("已删除计划的历史完成记录", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
@@ -147,6 +166,73 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
             val result = HealthStore.estimateCompletedWorkoutChecked(ctx, ep.id, selectedDay, weight, duration)
             if (result == HealthWriteResult.OK) { revision++; energyPlan = null; null } else "估算未保存，原打卡记录未改动：" + workoutWriteError(result)
         })
+    }
+    if (showManualRide) ManualCyclingSheet(selectedDay, dark, onDismiss = { showManualRide = false }, onSave = { ride ->
+        val result = HealthStore.createManualCyclingLogChecked(ctx, ride)
+        if (result == HealthWriteResult.OK) { revision++; showManualRide = false; null } else "手动骑行未保存，本机原记录未改动：" + workoutWriteError(result)
+    })
+    deletingRide?.let { ride -> HealthBottomSheet(onDismiss = { deletingRide = null }) {
+        SheetHandle(pal)
+        Text("撤销这条手动骑行？", fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+        Spacer(Modifier.height(8.dp))
+        Text("只移除这条明确标为手动上报的骑行记录，不影响训练计划、计划打卡、公式估算、其它骑行或财务。", fontSize = 12.5.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant)
+        Spacer(Modifier.height(10.dp)); EditorStatus(actionError, actionError != null, pal, cs); Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HealthOutlinedButton("保留记录", { deletingRide = null; actionError = null }, Modifier.weight(1f).testTag("workout_manual_delete_cancel"))
+            HealthDangerButton("确认撤销", {
+                val result = HealthStore.removeManualCyclingLogChecked(ctx, ride.id)
+                if (result == HealthWriteResult.OK) { revision++; deletingRide = null; actionError = null } else actionError = "撤销未写入，本机记录未改动：" + workoutWriteError(result)
+            }, Modifier.weight(1f).testTag("workout_manual_delete_confirm"))
+        }
+    } }
+}
+
+private fun workoutRideClock(ts: Long): String = try { SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(ts)) } catch (_: Exception) { "--:--" }
+
+@Composable
+private fun ManualCyclingSheet(initialDay: String, dark: Boolean, onDismiss: () -> Unit, onSave: (WorkoutLog) -> String?) {
+    val cs = MaterialTheme.colorScheme
+    val pal = HealthNutritionTokens.palette(dark)
+    val id = remember { "manual-" + UUID.randomUUID().toString() }
+    var date by remember { mutableStateOf(initialDay) }
+    var time by remember { mutableStateOf("12:00") }
+    var duration by remember { mutableStateOf("") }
+    var distance by remember { mutableStateOf("") }
+    var kcal by remember { mutableStateOf("") }
+    var attempted by remember { mutableStateOf(false) }
+    var inputError by remember { mutableStateOf<String?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    val ts = try { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).apply { isLenient = false }.parse(date.trim() + " " + time.trim())?.time ?: 0L } catch (_: Exception) { 0L }
+    val draft = WorkoutLog(id, ts, WorkoutType.CYCLING, 0, 0, null, duration.trim().toDoubleOrNull(), distance.trim().ifBlank { null }?.toDoubleOrNull(), kcal.trim().ifBlank { null }?.toDoubleOrNull(), "MANUAL")
+    val issues = if (attempted) ManualWorkoutRules.validateCycling(draft) else emptyMap()
+    fun message(): String? = inputError ?: issues.values.firstOrNull() ?: actionError
+    HealthBottomSheet(onDismiss = onDismiss) {
+        SheetHandle(pal)
+        SheetHeader("手动补录骑行", onDismiss)
+        Text("只记录你自己看到的已发生骑行，不自动读取 iGPSPORT、不按公式猜热量。卡路里和距离没有可留空，不会当作0。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HealthInputBox(date, { if (it.length <= 10) { date = it; inputError = null; actionError = null } }, "骑行日期", Modifier.weight(1.15f).testTag("manual_ride_date"), isError = attempted && ts == 0L)
+            HealthInputBox(time, { if (it.length <= 5) { time = it; inputError = null; actionError = null } }, "开始时间", Modifier.weight(0.85f).testTag("manual_ride_time"), isError = attempted && ts == 0L)
+        }
+        if (attempted && ts == 0L) Text("请填写有效的骑行日期和24小时时间（yyyy-MM-dd 与 HH:mm）", fontSize = 11.5.sp, color = cs.error, modifier = Modifier.padding(top = 3.dp))
+        Spacer(Modifier.height(5.dp))
+        HealthInputBox(duration, { if (it.length <= 7) { duration = it; inputError = null; actionError = null } }, "实际骑行时长（必填）", Modifier.fillMaxWidth().testTag("manual_ride_duration"), unit = "分钟", isError = attempted && issues.containsKey("duration"))
+        Spacer(Modifier.height(5.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HealthInputBox(distance, { if (it.length <= 7) { distance = it; inputError = null; actionError = null } }, "距离（可选）", Modifier.weight(1f).testTag("manual_ride_distance"), unit = "km", isError = attempted && (issues.containsKey("distance") || inputError != null))
+            HealthInputBox(kcal, { if (it.length <= 7) { kcal = it; inputError = null; actionError = null } }, "卡路里（可选）", Modifier.weight(1f).testTag("manual_ride_kcal"), unit = "kcal", isError = attempted && (issues.containsKey("kcal") || inputError != null))
+        }
+        Text("距离/热量若填写必须是数字；卡路里可抄设备显示的上报值。组数、负重、时长估算不用于这条手动骑行。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 5.dp))
+        EditorStatus(message(), attempted && message() != null, pal, cs)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HealthOutlinedButton("取消", onDismiss, Modifier.weight(0.75f).testTag("manual_ride_cancel"))
+            HealthPrimaryButton("保存手动骑行", {
+                attempted = true; actionError = null; inputError = null
+                if ((distance.isNotBlank() && draft.distanceKm == null) || (kcal.isNotBlank() && draft.kcal == null)) inputError = "距离或卡路里填写了非数字，请改为有效数值或留空；未保存"
+                else if (ManualWorkoutRules.validateCycling(draft).isEmpty()) actionError = onSave(draft)
+            }, Modifier.weight(1.25f).testTag("manual_ride_save"))
+        }
     }
 }
 

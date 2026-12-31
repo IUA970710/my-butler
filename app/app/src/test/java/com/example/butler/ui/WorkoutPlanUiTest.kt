@@ -119,4 +119,46 @@ class WorkoutPlanUiTest {
         // 身体数据只用于默认预填，测试输入不写回；财务不受影响。
         assertEquals(70.0, HealthStore.bodyProfile(ctx).weightKg!!, 0.0)
     }
+    @Test fun manualCyclingFallbackIsExplicitlyUserReportedAllowsUnknownValuesAndUndoLeavesPlans() {
+        val plan = WorkoutPlan("plan-keep", "不要删的训练", WorkoutType.BODYWEIGHT, 3, 10, null, weekday.toString(), "", 100L)
+        assertEquals(HealthWriteResult.OK, HealthStore.saveWorkoutPlanChecked(ctx, plan))
+        setScreen()
+        composeRule.onNodeWithTag("workout_manual_new").performScrollTo().performClick()
+        composeRule.onNodeWithText("手动补录骑行").assertIsDisplayed()
+        composeRule.onNodeWithText("只记录你自己看到的已发生骑行", substring=true).assertExists()
+        // 空时长必填，不默认为0；只记录必填错误，不写日志。
+        composeRule.onNodeWithTag("manual_ride_save").performScrollTo().performClick(); composeRule.waitForIdle()
+        composeRule.onNodeWithText("骑行时长须大于0且不超过1440分钟").assertExists()
+        assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
+        composeRule.onNodeWithTag("manual_ride_time").performTextClearance(); composeRule.onNodeWithTag("manual_ride_time").performTextInput("06:30")
+        composeRule.onNodeWithTag("manual_ride_duration").performTextInput("33.9")
+        composeRule.onNodeWithTag("manual_ride_distance").performTextInput("abc"); composeRule.onNodeWithTag("manual_ride_kcal").performTextInput("548")
+        composeRule.onNodeWithTag("manual_ride_save").performScrollTo().performClick(); composeRule.waitForIdle()
+        composeRule.onNodeWithText("距离或卡路里填写了非数字，请改为有效数值或留空；未保存").assertExists()
+        assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
+        composeRule.onNodeWithTag("manual_ride_distance").performTextClearance(); composeRule.onNodeWithTag("manual_ride_distance").performTextInput("15.18")
+        composeRule.onNodeWithTag("manual_ride_save").performScrollTo().performClick(); composeRule.waitForIdle()
+        val saved = HealthStore.workoutLogs(ctx).single()
+        assertTrue(saved.id.startsWith("manual-")); assertEquals(WorkoutType.CYCLING,saved.type); assertEquals("MANUAL",saved.source)
+        assertEquals(33.9,saved.durationMin!!,0.0); assertEquals(15.18,saved.distanceKm!!,0.0); assertEquals(548.0,saved.kcal!!,0.0); assertEquals(0,saved.sets); assertEquals(0,saved.reps); assertNull(saved.weightKg)
+        assertEquals(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",java.util.Locale.CHINA).apply{isLenient=false}.parse(today+" 06:30")!!.time,saved.ts)
+        composeRule.onNodeWithTag("workout_manual_card_" + saved.id).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("手动上报 · 骑行").assertExists(); composeRule.onNodeWithText("非设备自动读取").assertExists()
+        composeRule.onNodeWithTag("workout_manual_summary_" + saved.id, useUnmergedTree=true).assertTextContains("06:30", substring=true).assertTextContains("距离 15.18 km", substring=true).assertTextContains("手动上报 548 kcal（非公式估算）", substring=true)
+        composeRule.onNodeWithTag("workout_manual_delete_" + saved.id).performScrollTo().performClick()
+        composeRule.onNodeWithText("撤销这条手动骑行？").assertIsDisplayed()
+        composeRule.onNodeWithTag("workout_manual_delete_cancel").performClick(); composeRule.waitForIdle()
+        assertEquals(listOf(saved),HealthStore.workoutLogs(ctx))
+        composeRule.onNodeWithTag("workout_manual_delete_" + saved.id).performScrollTo().performClick(); composeRule.onNodeWithTag("workout_manual_delete_confirm").performClick(); composeRule.waitForIdle()
+        assertTrue(HealthStore.workoutLogs(ctx).isEmpty()); assertEquals(listOf(plan),HealthStore.workoutPlans(ctx))
+    }
+
+    @Test fun manualCyclingWithUnknownDistanceAndCaloriesSavesNullNotInventedZero() {
+        setScreen()
+        composeRule.onNodeWithTag("workout_manual_new").performScrollTo().performClick()
+        composeRule.onNodeWithTag("manual_ride_duration").performTextInput("45")
+        composeRule.onNodeWithTag("manual_ride_save").performScrollTo().performClick(); composeRule.waitForIdle()
+        val saved=HealthStore.workoutLogs(ctx).single(); assertNull(saved.distanceKm); assertNull(saved.kcal); assertEquals(45.0,saved.durationMin!!,0.0); assertEquals("MANUAL",saved.source)
+        composeRule.onNodeWithTag("workout_manual_summary_"+saved.id, useUnmergedTree=true).performScrollTo().assertTextContains("距离未填",substring=true).assertTextContains("热量未填（不当作0）",substring=true)
+    }
 }

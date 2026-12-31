@@ -1,9 +1,13 @@
 package com.example.butler.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -37,9 +41,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import com.example.butler.LocalAppDark
 import com.example.butler.health.DailyTargets
 import com.example.butler.health.DraftValidation
@@ -592,6 +593,8 @@ private fun HealthDangerButton(text: String, onClick: () -> Unit, modifier: Modi
 
 // ADJUST_RESIZE 在新 SDK 标记 deprecated，但 Compose Dialog 的实测默认 ADJUST_PAN 会盖住输入；
 // 保留该原生窗口模式用于兼容全部 minSdk24+，未来框架统一 advisory resize 后再评估替换。
+// ADJUST_RESIZE 在新SDK标记deprecated，但Android15/小米Sogou真机实证只有切Activity窗口RESIZE后
+// 整张表单与保存才真正抬到键盘上方（此前Dialog PAN/edge-to-edge RESIZE均被盖住）；仅作用于本轮弹层窗口。
 @Suppress("DEPRECATION")
 @Composable
 private fun HealthBottomSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
@@ -599,25 +602,33 @@ private fun HealthBottomSheet(onDismiss: () -> Unit, content: @Composable Column
     val dark = LocalAppDark.current
     val pal = HealthNutritionTokens.palette(dark)
     val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-    // A375真机回归：默认 Compose Dialog 窗口是 ADJUST_PAN（实测32），imePadding 读不到可用IME避让，
-    // Sogou 一弹出就盖住保存按钮。Dialog 自绘全窗（edge-to-edge），并把真实窗口切到 ADJUST_RESIZE；
-    // 这样 IME insets 才会送到 imePadding()，卡片高度按键盘上方剩余空间收缩且内部仍可滚。
-    Dialog(onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect { dialogWindow?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) }
-        BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xAA040709)).imePadding(), contentAlignment = Alignment.BottomCenter) {
-            Box(Modifier.matchParentSize().clickable { onDismiss() })
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = maxHeight * 0.94f).background(cs.surface, shape)
-                    .border(1.dp, pal.inputBorder.copy(alpha = 0.55f), shape)
-                    // 弹层空白区也要消费点按，不能透传到底层遮罩把用户正在填的表单关掉。
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
-                    .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 20.dp),
-                content = content
-            )
-        }
+    // A375真机四轮实证：独立Dialog窗口与默认pan的Activity都被Sogou盖住保存。弹层改同Activity后绘制，
+    // 打开期间把真实Activity窗口切到ADJUST_RESIZE，离开立即恢复原软输入模式；不写系统/全局设置。
+    val activity = LocalView.current.context.findActivity()
+    DisposableEffect(activity) {
+        val window = activity?.window
+        val oldMode = window?.attributes?.softInputMode
+        window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        onDispose { if (window != null && oldMode != null) window.setSoftInputMode(oldMode) }
     }
+    BackHandler(enabled = true, onBack = onDismiss)
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xAA040709)).imePadding(), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.matchParentSize().clickable { onDismiss() })
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = maxHeight * 0.94f).background(cs.surface, shape)
+                .border(1.dp, pal.inputBorder.copy(alpha = 0.55f), shape)
+                // 弹层空白区也要消费点按，不能透传到底层遮罩把用户正在填的表单关掉。
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
+                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 20.dp),
+            content = content
+        )
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable

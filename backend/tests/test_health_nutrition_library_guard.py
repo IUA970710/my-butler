@@ -49,10 +49,13 @@ def test_ui_uses_checked_existing_store_and_never_prepopulates_or_calls_network(
     # 三页签 + 两个编辑弹层 + 删除二次确认 + 写盘失败不关闭表单 + 键盘可滚动。
     for token in ('"食物库 $foodCount"', '"补剂库 $supplementCount"', '"达标线"', "每日达标线",
                   "删除这个食物？", "删除这个补剂？", "确认删除", "删除后无法恢复",
-                  "HealthWriteResult.OK", "HealthNutritionTokens.writeMessage(result", "imePadding()", "verticalScroll(rememberScrollState())",
-                  # A375真机回修：默认Dialog是ADJUST_PAN，imePadding收不到可用避让；必须自绘全窗并切真实窗口RESIZE。
-                  "decorFitsSystemWindows = false", "DialogWindowProvider", "LocalView.current.parent as? DialogWindowProvider", "val dialogWindow =", "dialogWindow?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)"):
+                  "HealthWriteResult.OK", "HealthNutritionTokens.writeMessage(result", "verticalScroll(rememberScrollState())",
+                  # A375真机三轮实证：独立Dialog窗口的PAN/两种RESIZE均被Sogou盖住；改用同Activity覆盖层。
+                  "BackHandler(enabled = true, onBack = onDismiss)", "Modifier.fillMaxSize().background(Color(0xAA040709)).imePadding()",
+                  # 最终真机实证：同一Activity窗口打开弹层时切ADJUST_RESIZE、关闭还原原始mode；不得只靠PAN/独立窗。
+                  "WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE", "window?.setSoftInputMode(", "onDispose { if (window != null && oldMode != null) window.setSoftInputMode(oldMode) }"):
         assert token in screen, f"UI 缺已批准结构/诚实反馈：{token}"
+    assert "Dialog(" not in screen, "编辑表单禁止回退到不接收可用IME避让的独立Dialog窗口"
     assert "object HealthDraftRules" in rules
     assert "val item = validation.value" in screen and "if (item != null)" in screen
     for forbidden in ("CloudSync", "CloudData", "OkHttp", "HttpURLConnection", "URL(", "Socket(",
@@ -129,7 +132,7 @@ def test_rules_and_regression_tests_exist_and_are_wired_to_preflight():
         assert name in store_t, f"存储行为测试缺 {name}"
     for name in ("emptyLibraryShowsNoSeedAndThreeTabsSwitch", "foodAddValidateEditDeleteCancelAndConfirmThroughRealUi",
                  "supplementOptionalTargetValidationEditAndDeleteThroughRealUi", "targetsUiRejectsReversedBoundsThenPersistsManualEnabledValues",
-                 "failedDiskWriteKeepsSheetOpenAndShowsHonestErrorWithoutChangingStore", "shortViewportKeepsSheetScrollableToSaveButton", "modalUsesRealResizeSoftInputModeSoKeyboardCannotCoverTheActions"):
+                 "failedDiskWriteKeepsSheetOpenAndShowsHonestErrorWithoutChangingStore", "shortViewportKeepsSheetScrollableToSaveButton", "editorOverlayUsesActivityWindowAndBackHandlerInsteadOfImeIgnoringDialog"):
         assert name in ui_t, f"真实Compose行为测试缺 {name}"
     pre = _s(ROOT / "tools/preflight_ci.py")
     assert "tests/test_health_nutrition_library_guard.py" in pre, "新健康守卫未挂 preflight"

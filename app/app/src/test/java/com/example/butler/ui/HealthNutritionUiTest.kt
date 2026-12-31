@@ -3,7 +3,6 @@ package com.example.butler.ui
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
-import android.view.WindowManager
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
@@ -225,16 +224,16 @@ class HealthNutritionUiTest {
     }
 
     @Test
-    fun modalUsesRealResizeSoftInputModeSoKeyboardCannotCoverTheActions() {
-        // A375真机发现：仅 imePadding() 在默认 Dialog 窗口里收不到有效IME避让，Sogou弹出直接盖住保存。
-        // 锁定原生 Dialog 窗口的可调整大小模式；decorFitsSystemWindows=false 由源码守卫/真机再验。
+    fun editorOverlayUsesActivityWindowAndBackHandlerInsteadOfImeIgnoringDialog() {
+        // A375真机三轮：独立Dialog窗口在Android15+小米Sogou下默认PAN/两种RESIZE都盖住保存。
+        // 锁定编辑表单不再开独立Dialog窗口，而是同Activity覆盖层 + BackHandler + imePadding（源码守卫）。
         setScreen()
         composeRule.onNodeWithTag("add_food_button").performClick()
         composeRule.waitForIdle()
-        val window = ShadowDialog.getLatestDialog().window
-        assertNotNull(window)
-        assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
-            window!!.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
+        assertTrue(ShadowDialog.getShownDialogs().isEmpty())
+        composeRule.onNodeWithText("新增食物").assertIsDisplayed()
+        composeRule.onNodeWithTag("save_food_button").assertExists()
+        assertTrue(HealthStore.foodLibrary(ctx).isEmpty())
     }
 
     private class FailingWriteContext(base: Context) : ContextWrapper(base) {

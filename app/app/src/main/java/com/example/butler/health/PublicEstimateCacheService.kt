@@ -11,11 +11,14 @@ import java.math.BigDecimal
 object PublicEstimateCacheService {
     const val FRESH_MS = 7L * 86_400_000L
     const val MAX_STALE_MS = 30L * 86_400_000L
-    private const val PREFIX = "off-public-v1:"
+    // 新鲜度和30天上限之外，只保留最多128个最近成功缓存键；超限由最旧淘汰，不承诺无限历史可离线。
+    private const val PREFIX = "off-public-v2:"
+    const val MAX_LOCAL_ROWS = 128
 
-    private fun key(publicTerm: String, grams: Double): String {
+    // 键含本地白名单英文词、当前通用中文标签和确认克重：同一英文词的不同别名不互借来源标签。
+    private fun key(publicTerm: String, label: String, grams: Double): String {
         val g = BigDecimal.valueOf(grams).stripTrailingZeros().toPlainString()
-        return PREFIX + publicTerm + ":" + g
+        return PREFIX + publicTerm + ":" + label + ":" + g
     }
     private fun validCache(c: HealthStore.CachedEstimate?): Boolean {
         if (c == null || !c.confidence.isFinite() || c.confidence <= 0f || c.confidence > 1f) return false
@@ -32,7 +35,7 @@ object PublicEstimateCacheService {
         val q = PublicFoodCatalog.match(dishName)
         if (q == null || grams == null || !grams.isFinite() || grams <= 0.0 || grams > 10_000.0) return PublicNutritionLookup.estimate(dishName, grams, transport)
         if (nowMs <= 0L) return PublicNutritionLookup.estimate(dishName, grams, transport)
-        val cacheKey = key(q.publicTerm, grams)
+        val cacheKey = key(q.publicTerm, q.label, grams)
         val cached = HealthStore.cachedEstimate(ctx, cacheKey).takeIf(::validCache)
         val age = cached?.let { nowMs - it.ts } ?: -1L
         if (cached != null && age in 0..FRESH_MS) return EstimateResult(cached.facts, cached.confidence, cached.source, "使用本机缓存（" + ageText(age) + "查询成功的公开库低置信估算，非本店实测）；保存前仍需你核对克重，不自动保存。")

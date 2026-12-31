@@ -23,6 +23,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** P2真实Compose：真实财务种子→点外卖明细→四输入精校→同位修改→总账/目标差距；不改财务。 */
 @RunWith(RobolectricTestRunner::class)
@@ -340,5 +342,36 @@ class HealthIntakeUiTest {
                 override fun commit(): Boolean { real.commit(); return false }
             }
         }
+    }
+
+    @Test fun changingGramsDuringLookupDiscardsStalePrefillAndLaterQueryFailureNeverLeavesOldEstimateSaveable(){
+        seed(txn(id="meal-egg-race"));linkSingleDish("meal-egg-race","鸡蛋")
+        val entered=CountDownLatch(1);val release=CountDownLatch(1)
+        val body="{\"products\":[{\"code\":\"456\",\"product_name_zh\":\"通用鸡蛋样例\",\"nutriments\":{\"energy-kcal_100g\":150,\"carbohydrates_100g\":1.2,\"proteins_100g\":12.5,\"fat_100g\":10}}]}"
+        PublicNutritionLookup.transportForQueries=object:PublicNutritionTransport{
+            override fun get(url:String):TransportReply{entered.countDown();release.await(10,TimeUnit.SECONDS);return TransportReply(200,body)}
+        }
+        try {
+            setScreen();composeRule.onNodeWithTag("intake_order_meal-egg-race").performClick()
+            composeRule.onNodeWithTag("intake_est_grams").performTextInput("150")
+            composeRule.onNodeWithTag("intake_est_lookup").performScrollTo().performClick()
+            assertTrue("请求应真实进入后台传输",entered.await(5,TimeUnit.SECONDS))
+            // 150g查询在途时用户改成200g：旧结果即使从IO返回也不得填成200g的数值。
+            composeRule.onNodeWithTag("intake_est_grams").performTextClearance();composeRule.onNodeWithTag("intake_est_grams").performTextInput("200")
+            release.countDown()
+            composeRule.waitUntil(5000){HealthStore.cachedEstimate(ctx,"off-public-v2:egg:鸡蛋:150")!=null};composeRule.waitForIdle()
+            composeRule.onNodeWithTag("intake_est_notice",useUnmergedTree=true).assertDoesNotExist()
+            composeRule.onNodeWithTag("intake_est_source",useUnmergedTree=true).assertDoesNotExist()
+            composeRule.onNodeWithTag("save_intake_button").performScrollTo().performClick();composeRule.waitForIdle()
+            assertTrue("废弃的150g结果不得被保存成200g估算",HealthStore.mealEntries(ctx).isEmpty())
+            // 仍保留的旧预填已被清掉：现在200g真离线失败，界面/草稿都不得再留150g的225kcal。
+            PublicNutritionLookup.transportForQueries=FakePublicTransport(TransportReply(0,""))
+            composeRule.onNodeWithTag("intake_est_lookup").performScrollTo().performClick()
+            composeRule.waitUntil(5000){composeRule.onAllNodesWithText("本次查询未取得可用估算",substring=true).fetchSemanticsNodes().isNotEmpty()}
+            composeRule.onNodeWithTag("intake_est_source",useUnmergedTree=true).assertDoesNotExist()
+            assertFalse("旧225预填不能留在当前草稿",composeRule.onNodeWithTag("intake_kcal").fetchSemanticsNode().config.toString().contains("225"))
+            composeRule.onNodeWithTag("save_intake_button").performScrollTo().performClick();composeRule.waitForIdle()
+            assertTrue("失败后旧估算仍不得保存",HealthStore.mealEntries(ctx).isEmpty());assertTrue(HealthStore.mealEntries(ctx).isEmpty())
+        } finally { release.countDown() }
     }
 }

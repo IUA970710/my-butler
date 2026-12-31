@@ -419,11 +419,15 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
                 (num(f[5]) ?: 0.0).toFloat(), f[6], lng(f[7]) ?: 0L)
         }
 
-    fun putEstimateCache(ctx: Context, dishKey: String, v: CachedEstimate) {
+    fun putEstimateCache(ctx: Context, dishKey: String, v: CachedEstimate) = synchronized(LOCK) {
         val rows = loadRows(ctx, KEY_ESTIMATE_CACHE).filter { it.firstOrNull() != dishKey }.toMutableList()
         rows.add(listOf(dishKey, v.facts.carbG.toString(), v.facts.proteinG.toString(),
             v.facts.fatG.toString(), v.facts.kcal.toString(), v.confidence.toString(), v.source, v.ts.toString()))
-        saveRows(ctx, KEY_ESTIMATE_CACHE, rows)
+        // 新公开估算缓存专属上限：只淘汰自己最旧的128条，保留其它精校/同款估算缓存及其顺序。
+        // 整个读改写在同一把锁内，避免两个成功查询交错丢缓存；旧缓存仍best-effort，不承担唯一数据源。
+        val legacy = rows.filter { it.firstOrNull()?.startsWith("off-public-v2:") != true }
+        val own = rows.filter { it.firstOrNull()?.startsWith("off-public-v2:") == true }.takeLast(128)
+        saveRows(ctx, KEY_ESTIMATE_CACHE, legacy + own)
     }
 
     // ---- supplement_logs ----

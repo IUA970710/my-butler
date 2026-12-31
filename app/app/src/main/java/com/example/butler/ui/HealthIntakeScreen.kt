@@ -244,6 +244,7 @@ private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, allowSave:
     var estimating by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf(false) }
     var estimateNotice by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf<String?>(null) }
     var estimateSource by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf("") }
+    var estimateRequest by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf(0) }
     val canEstimate = allowSave && existing.order.reusableKey && PublicFoodCatalog.match(existing.order.dishName) != null && existing.entry?.precision != NutritionPrecision.CALIBRATED
     val deleteWord = if (existing.entry?.precision == NutritionPrecision.ESTIMATED) "估算" else "精校"
     if (confirmDelete && canDelete) {
@@ -276,23 +277,28 @@ private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, allowSave:
             Text("公开库估算（可选）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface, modifier = Modifier.padding(top = 2.dp, bottom = 3.dp))
             Text("只发送本地映射后的通用基础食材英文词（本单：" + existing.order.dishName + "），绝不上传店名、订单、金额或账户。公开库是众包包装数据，不代表这份外卖实测。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant)
             Spacer(Modifier.height(5.dp))
-            HealthInputBox(gramsText, { if (it.length <= 8) { gramsText = it; estimateNotice = null; actionError = null } }, "本次食用克重", Modifier.fillMaxWidth().testTag("intake_est_grams"), unit = "g", minHeight = 58.dp)
+            HealthInputBox(gramsText, { if (it.length <= 8) { gramsText = it; estimateNotice = null; actionError = null; estimateRequest++; estimating = false; estimateSource = ""; if (asEstimate) { draft = FoodDraft(); asEstimate = false; attempted = false } } }, "本次食用克重", Modifier.fillMaxWidth().testTag("intake_est_grams"), unit = "g", minHeight = 58.dp)
             Spacer(Modifier.height(5.dp))
             HealthOutlinedButton(if (estimating) "查询中…" else "按克重查询公开营养库", {
                 if (!estimating) {
                     val grams = gramsText.trim().toDoubleOrNull()
                     if (grams == null) { estimateNotice = "请先输入本次食用的克重（克），再查询；不会发送请求。"; asEstimate = isSavedEstimate }
                     else {
+                        // 每次主动查询都作废旧结果与旧估算预填；请求代次阻止在途旧克重结果回写当前草稿。
+                        estimateRequest++; val token = estimateRequest
+                        if (asEstimate) { draft = FoodDraft(); asEstimate = false; attempted = false }
+                        estimateSource = ""
                         estimating = true; estimateNotice = null; actionError = null
                         scope.launch {
                             val res = withContext(Dispatchers.IO) { PublicEstimateCacheService.query(ctx, existing.order.dishName, grams) }
+                            if (token != estimateRequest) return@launch
                             estimating = false
                             val f = res.facts
                             if (f != null) {
                                 draft = FoodDraft(carb = estimateInput(f.carbG), protein = estimateInput(f.proteinG), fat = estimateInput(f.fatG), kcal = estimateInput(f.kcal))
                                 asEstimate = true; attempted = false; estimateSource = res.source
                                 estimateNotice = "已预填四项，尚未保存。公开库估算置信度 " + res.confidence + "（低）：" + res.reason + " 来源：" + res.source
-                            } else { estimateNotice = res.reason + "。未预填、未保存任何数值。" }
+                            } else { estimateSource = ""; estimateNotice = res.reason + "。本次查询未取得可用估算，未用查询结果预填或自动保存任何数值。" }
                         }
                     }
                 }

@@ -239,6 +239,20 @@ object HealthStore {
         commitRows(ctx, KEY_MEAL_ENTRIES, rows)
     }
 
+    /**
+     * P2 撤销一次用户精校：只删这条 CALIBRATED 事实，不删财务交易/其它餐次/手工资料，不改任何金额。
+     * 不存在的ID或估算/异常行一律FAILED；失败回滚沿用commitText，旧值不留到后续写入。
+     */
+    fun removeCalibratedMeal(ctx: Context, id: String): HealthWriteResult = synchronized(LOCK) {
+        val rows = loadRows(ctx, KEY_MEAL_ENTRIES).toMutableList()
+        val index = rows.indexOfFirst { it.firstOrNull() == id }
+        if (index < 0) return@synchronized HealthWriteResult.FAILED
+        val old = mealEntries(ctx).firstOrNull { it.id == id } ?: return@synchronized HealthWriteResult.FAILED
+        if (!HealthIntakeRules.isUsable(old) || !HealthIntakeRules.isCalibrated(old)) return@synchronized HealthWriteResult.FAILED
+        rows.removeAt(index)
+        commitRows(ctx, KEY_MEAL_ENTRIES, rows)
+    }
+
     // ---- meal_portions（结构化份量；meal_entries 仍只放营养事实，不把未知营养填 0 冒充已估算） ----
     fun mealPortions(ctx: Context): List<MealPortionRecord> =
         loadRows(ctx, KEY_MEAL_PORTIONS).mapNotNull(::portionRecord)

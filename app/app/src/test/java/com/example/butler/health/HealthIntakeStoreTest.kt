@@ -132,6 +132,43 @@ class HealthIntakeStoreTest {
         assertTrue(HealthStore.mealEntries(ctx).none { it.txnId == "tx-over" })
     }
 
+    @Test fun removeCalibratedMealOnlyRemovesThatFactKeepsFinanceSourceAndAllowsCleanRecalibration() {
+        val created = newCalibrated("tx-new")
+        seed(est)
+        assertEquals(HealthWriteResult.OK, HealthStore.createCalibratedMeal(ctx, created))
+        assertEquals(HealthWriteResult.OK, HealthStore.removeCalibratedMeal(ctx, created.id))
+        assertEquals(listOf(est), HealthStore.mealEntries(ctx))
+        assertNull(HealthStore.calibratedMealFor(ctx, created.dishKey))
+        // 撤销的是营养事实，不是财务流水；真实交易仍可作为新精校来源。
+        assertEquals(created.txnId, "tx-new")
+        val again = newCalibrated("tx-new", 20000L)
+        assertEquals(HealthWriteResult.OK, HealthStore.createCalibratedMeal(ctx, again))
+        assertEquals(listOf(est, again), HealthStore.mealEntries(ctx))
+    }
+
+    @Test fun removeCalibratedMealNeverDeletesUnknownEstimateOrUnknownId() {
+        seed(est, other)
+        assertEquals(HealthWriteResult.FAILED, HealthStore.removeCalibratedMeal(ctx, est.id))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.removeCalibratedMeal(ctx, "ghost"))
+        val created = newCalibrated("tx-new")
+        assertEquals(HealthWriteResult.OK, HealthStore.createCalibratedMeal(ctx, created))
+        val before = HealthStore.mealEntries(ctx)
+        assertEquals(HealthWriteResult.FAILED, HealthStore.removeCalibratedMeal(ctx, "ghost"))
+        assertEquals(before, HealthStore.mealEntries(ctx))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.saveCalibratedMeal(ctx, created))
+        assertEquals(before, HealthStore.mealEntries(ctx))
+    }
+
+    @Test fun removeCalibratedCommitFailureRestoresFactAndLaterWriteDoesNotLeakDeletion() {
+        val created = newCalibrated("tx-new")
+        assertEquals(HealthWriteResult.OK, HealthStore.createCalibratedMeal(ctx, created))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.removeCalibratedMeal(FailingWriteContext(ctx), created.id))
+        assertEquals(listOf(created), HealthStore.mealEntries(ctx))
+        val after = newCalibrated("tx-after")
+        assertEquals(HealthWriteResult.OK, HealthStore.createCalibratedMeal(ctx, after))
+        assertEquals(listOf(created, after), HealthStore.mealEntries(ctx))
+    }
+
     private class FailingWriteContext(base: Context) : ContextWrapper(base) {
         private val realBase: Context = base
         override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =

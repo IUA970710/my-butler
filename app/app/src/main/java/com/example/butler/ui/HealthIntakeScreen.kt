@@ -103,6 +103,12 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
             val result = if (target.entry == null) HealthStore.createCalibratedMeal(ctx, value) else HealthStore.saveCalibratedMeal(ctx, value)
             if (result == HealthWriteResult.OK) { revision++; editing = null; null } else HealthNutritionTokens.writeMessage(result, "摄入总账", "保存")
         }
+    }, onDelete = { row ->
+        val entry = row.entry
+        if (entry == null) "当前没有可撤销的精校记录" else {
+            val result = HealthStore.removeCalibratedMeal(ctx, entry.id)
+            if (result == HealthWriteResult.OK) { revision++; editing = null; null } else HealthNutritionTokens.writeMessage(result, "摄入总账", "撤销")
+        }
     })
 }
 
@@ -157,7 +163,7 @@ private fun nutrientRows(t: NutritionFacts): List<NutrientView> = listOf(
 private object NumberFormat { fun fixed(v: Double, digits: Int): String = String.format(Locale.US, "%." + digits + "f", v) }
 
 @Composable
-private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, onDismiss: () -> Unit, onSave: (FoodDraft, Long) -> String?) {
+private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, onDismiss: () -> Unit, onSave: (FoodDraft, Long) -> String?, onDelete: (IntakeMealRow) -> String?) {
     val cs = MaterialTheme.colorScheme
     val pal = HealthNutritionTokens.palette(dark)
     val initial = existing.entry?.takeIf(HealthIntakeRules::isUsable)?.let(HealthIntakeRules::calibrationDraft) ?: FoodDraft()
@@ -166,7 +172,28 @@ private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, onDismiss:
     var actionError by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf<String?>(null) }
     val base = existing.entry ?: HealthMealSources.pendingEntry(existing.order)
     val validation = HealthIntakeRules.calibrate(base, draft, System.currentTimeMillis())
+    var confirmDelete by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf(false) }
     val errors = if (attempted) validation.errors else emptyMap()
+    val canDelete = existing.entry?.let { HealthIntakeRules.isUsable(it) && HealthIntakeRules.isCalibrated(it) } == true
+    if (confirmDelete && canDelete) {
+        HealthBottomSheet(onDismiss = onDismiss) {
+            SheetHandle(pal)
+            Text("撤销这次精校？", fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+            Spacer(Modifier.height(8.dp))
+            Text("将移除「" + existing.order.shop + " · " + existing.order.dishName + "」这一天的营养精校值，原财务支出保留，不会删除或退款。撤销后该单回到待精校，可重新填写；其它餐次不受影响。", fontSize = 12.5.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant)
+            Spacer(Modifier.height(9.dp))
+            EditorStatus(actionError, true, pal, cs)
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                HealthOutlinedButton("保留精校", { confirmDelete = false; actionError = null }, Modifier.weight(1f).testTag("cancel_delete_intake"))
+                HealthDangerButton("确认撤销", {
+                    val error = onDelete(existing)
+                    if (error != null) { actionError = error; confirmDelete = false }
+                }, Modifier.weight(1f).testTag("confirm_delete_intake"))
+            }
+        }
+        return
+    }
     HealthBottomSheet(onDismiss = onDismiss) {
         SheetHandle(pal)
         SheetHeader(if (existing.entry == null) "精校这单营养" else "修改精校值", onDismiss)
@@ -188,7 +215,8 @@ private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, onDismiss:
         EditorStatus(actionError ?: errors.values.firstOrNull(), actionError != null || (attempted && errors.isNotEmpty()), pal, cs)
         if (errors.isEmpty() && actionError == null) Text("四项须完整非负；没有吃到的项目请明确填 0。热量与宏量分别按你确认的值保存。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            HealthOutlinedButton("取消", onDismiss, Modifier.weight(0.72f).testTag("cancel_intake_button"))
+            if (canDelete) HealthDangerButton("撤销精校", { confirmDelete = true; actionError = null }, Modifier.weight(0.82f).testTag("delete_intake_button"))
+            else HealthOutlinedButton("取消", onDismiss, Modifier.weight(0.72f).testTag("cancel_intake_button"))
             HealthPrimaryButton("保存精校", {
                 attempted = true; actionError = null
                 val value = validation.value

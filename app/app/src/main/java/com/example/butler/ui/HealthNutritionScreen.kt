@@ -582,7 +582,7 @@ internal fun HealthOutlinedButton(text: String, onClick: () -> Unit, modifier: M
 }
 
 @Composable
-private fun HealthDangerButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun HealthDangerButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val pal = HealthNutritionTokens.palette(LocalAppDark.current)
     Button(onClick = onClick, modifier = modifier.heightIn(min = 50.dp), shape = RoundedCornerShape(12.dp),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), border = BorderStroke(1.dp, pal.dangerBorder),

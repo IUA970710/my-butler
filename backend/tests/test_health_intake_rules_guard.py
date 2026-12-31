@@ -72,6 +72,15 @@ def test_p2_jvm_and_robolectric_tests_cover_matrix_and_guard_is_wired():
                  "editingAtLimitKeepsExistingAndDoesNotEvictOthers"):
         assert name in st, f"P2持久化行为测试缺：{name}"
     assert "private class FailingWriteContext" in st and "real.commit(); return false" in st, "故障注入必须commit先改内存再返回false"
+    for name in ("removeCalibratedMealOnlyRemovesThatFactKeepsFinanceSourceAndAllowsCleanRecalibration", "removeCalibratedMealNeverDeletesUnknownEstimateOrUnknownId",
+                 "removeCalibratedCommitFailureRestoresFactAndLaterWriteDoesNotLeakDeletion"):
+        assert name in st, f"P2撤销精校存储行为测试缺：{name}"
+    store = _s(HEALTH / "HealthStore.kt")
+    undo = store[store.index("fun removeCalibratedMeal("):store.index("// ---- meal_portions")]
+    for token in ("if (!HealthIntakeRules.isUsable(old) || !HealthIntakeRules.isCalibrated(old))", "rows.removeAt(index)", "commitRows(ctx, KEY_MEAL_ENTRIES, rows)"):
+        assert token in undo, f"P2撤销精校缺检查式契约：{token}"
+    for forbidden in ("rows.clear(", "removeAt(0)", "saveRows(", ".apply()", "AutoBookStore", "AssetStore"):
+        assert forbidden not in undo, f"撤销精校不得误删/绕过回滚/改财务：{forbidden}"
     pre = _s(ROOT / "tools/preflight_ci.py")
     assert "tests/test_health_intake_rules_guard.py" in pre, "P2新守卫未挂preflight"
 def test_p2_real_orders_are_readonly_filtered_and_creation_is_checked_unique():
@@ -89,7 +98,7 @@ def test_p2_real_orders_are_readonly_filtered_and_creation_is_checked_unique():
     for forbidden in ("AutoBookStore.", "AssetStore.", ".commit(", ".apply()", "Http", "Notification", "AlarmManager"):
         assert forbidden not in src, f"财务只读适配越界：{forbidden}"
     store = _s(HEALTH / "HealthStore.kt")
-    method = store[store.index("fun createCalibratedMeal("):store.index("// ---- meal_portions")]
+    method = store[store.index("fun createCalibratedMeal("):store.index("fun removeCalibratedMeal(")]
     for token in (
         "if (txnId.isBlank() || txnId != txnId.trim() || v.id != HealthIntakeRules.mealIdForTxn(txnId))",
         "if (rows.any { it.firstOrNull() == v.id || it.getOrNull(2) == txnId })",
@@ -119,15 +128,18 @@ def test_p2_real_ui_behavior_tests_exist_and_only_p2_entry_is_enabled():
         "HealthStore.createCalibratedMeal(ctx, value)", "HealthStore.saveCalibratedMeal(ctx, value)",
         "HealthIntakeRules.summarize(selectedDay, dayEntries, targets)",
         "暂无有效营养记录：摄入未知，不按 0 计算，也不判断吃多或吃少。",
-        "尚未填写的单不算 0 摄入", "不是医疗诊断",
+        "尚未填写的单不算 0 摄入", "不是医疗诊断", "撤销这次精校？",
+        "HealthStore.removeCalibratedMeal(ctx, entry.id)", "原财务支出保留，不会删除或退款",
     ):
         assert token in ui, f"P2真实UI缺接线/诚实展示：{token}"
     for forbidden in ("AutoBookStore.commit", "AutoBookStore.revoke", "AssetStore.save", "HealthStore.addMeal(", "Dialog("):
         assert forbidden not in ui, f"P2 UI越界写财务/绕过检查式新增/回退独立Dialog：{forbidden}"
-    assert ui.count("HealthBottomSheet(onDismiss = onDismiss)") == 1 and "BackHandler" in _s(HEALTH.parent / "ui/HealthNutritionScreen.kt")
+    assert ui.count("HealthBottomSheet(onDismiss = onDismiss)") == 2 and "if (confirmDelete && canDelete)" in ui
+    assert "BackHandler" in _s(HEALTH.parent / "ui/HealthNutritionScreen.kt")
     ui_t = _s(ROOT / "app/app/src/test/java/com/example/butler/ui/HealthIntakeUiTest.kt")
     for name in ("emptyLedgerSaysUnknownNotZeroAndDayNavigationKeepsMissingDayHonest", "pendingDiningExpenseCalibrateEditInPlaceAndNeverTouchAutobook",
-                 "summaryComparesToUserConfiguredTargetsAndShowsGapWithoutDiagnosis", "diskFailureKeepsSheetOpenAndShowsHonestErrorWithoutAddingFact"):
+                 "summaryComparesToUserConfiguredTargetsAndShowsGapWithoutDiagnosis", "diskFailureKeepsSheetOpenAndShowsHonestErrorWithoutAddingFact",
+                 "undoCalibrationNeedsConfirmationKeepsFinanceAndAllowsCleanReentry"):
         assert name in ui_t, f"P2真实Compose行为测试缺：{name}"
     hub = _s(HEALTH.parent / "ui/ScreensCategory.kt")
     row = next(line for line in hub.splitlines() if '"摄入总账与精校"' in line and line.strip().startswith("HubItem("))

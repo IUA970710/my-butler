@@ -136,6 +136,44 @@ class HealthIntakeUiTest {
         assertEquals(HealthIntakeRules.mealIdForTxn("meal-t1"), HealthIntakeRules.mealIdForTxn("meal-t1"))
     }
 
+    @Test fun undoCalibrationNeedsConfirmationKeepsFinanceAndAllowsCleanReentry() {
+        seed()
+        val pending = HealthMealSources.pendingEntry(HealthMealSources.fromOrders(AutoBookStore.loadTxns(ctx), emptyList()).single())
+        val original = HealthIntakeRules.calibrate(pending, FoodDraft("x", "50", "20", "10", "350"), now).value!!
+        assertEquals(HealthWriteResult.OK, HealthStore.createCalibratedMeal(ctx, original))
+        val financeBefore = AutoBookStore.loadTxns(ctx)
+        setScreen()
+        composeRule.onNodeWithTag("intake_order_meal-t1").performClick()
+        composeRule.onNodeWithTag("delete_intake_button").performScrollTo().performClick()
+        composeRule.onNodeWithText("撤销这次精校？").assertIsDisplayed()
+        composeRule.onNodeWithText("原财务支出保留，不会删除或退款", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("cancel_delete_intake").performClick()
+        composeRule.onNodeWithText("修改精校值").assertIsDisplayed()
+        assertEquals(listOf(original), HealthStore.mealEntries(ctx))
+        // 真正确认后才删营养事实；财务流水/资产原样。
+        composeRule.onNodeWithTag("delete_intake_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("confirm_delete_intake").performClick()
+        composeRule.waitForIdle()
+        assertTrue(HealthStore.mealEntries(ctx).isEmpty())
+        assertEquals(financeBefore, AutoBookStore.loadTxns(ctx))
+        assertEquals(67.5, AssetStore.load(ctx).single().amount, 0.001)
+        composeRule.onNodeWithTag("intake_order_meal-t1").assertTextContains("待精校", substring = true).performClick()
+        composeRule.onNodeWithText("精校这单营养").assertIsDisplayed()
+        composeRule.onNodeWithTag("intake_carb").performTextInput("60")
+        composeRule.onNodeWithTag("intake_protein").performTextInput("25")
+        composeRule.onNodeWithTag("intake_fat").performTextInput("12")
+        composeRule.onNodeWithTag("intake_kcal").performTextInput("420")
+        composeRule.onNodeWithTag("save_intake_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val again = HealthStore.mealEntries(ctx).single()
+        assertEquals(original.id, again.id); assertEquals("meal-t1", again.txnId)
+        assertEquals(NutritionFacts(60.0, 25.0, 12.0, 420.0), again.facts)
+        assertEquals(NutritionPrecision.CALIBRATED, again.precision)
+        assertEquals(financeBefore, AutoBookStore.loadTxns(ctx))
+        composeRule.onNodeWithTag("intake_order_meal-t1").assertTextContains("已精校", substring = true)
+        composeRule.onNodeWithTag("intake_total_kcal").assertTextContains("420 kcal", substring = true)
+    }
+
     private class FailingWriteContext(base: Context) : ContextWrapper(base) {
         private val realBase: Context = base
         override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = FailingPrefs(realBase.getSharedPreferences(name, mode))

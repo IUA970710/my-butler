@@ -43,6 +43,24 @@ def test_p5_settings_real_compose_is_user_tunable_honest_and_not_yet_wired_to_no
     hub=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     assert "HealthReminderSettingsScreen(" not in hub, "P5生产通知/证据录入/总账未完成前不提前点亮设置入口"
 
+def test_recovery_self_report_inputs_stay_optional_honest_and_not_auto_filled():
+    rules=_s(HEALTH/"RecoveryCheckInRules.kt")
+    for token in ("data class RecoveryCheckIn(","val consecutiveTrainingDays: Int? = null","val fatigueScore: Int? = null",'v.consecutiveTrainingDays !in 0..365','v.fatigueScore !in 0..10','v.consecutiveTrainingDays == null && v.fatigueScore == null','if (v == null) (null to null)',"缺失保持null","任一项没填，就不判断恢复提醒"):
+        assert token in rules, f"恢复自述缺可选/边界/诚实说明：{token}"
+    for forbidden in ("Context","SharedPreferences","Http","AlarmManager","Notification","HealthHooks","?: 0"):
+        assert forbidden not in rules, f"恢复纯规则越界/默认补值：{forbidden}"
+    store=_s(HEALTH/"HealthStore.kt")
+    seg=store[store.index("fun recoveryCheckIns("):store.index("fun reminderStates(")]
+    for token in ("RecoveryCheckInRules.normalize(v)","if (matches.size > 1) return@synchronized HealthWriteResult.FAILED","if (matches.size == 1) rows[matches.single().index] = row",'if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED',"commitRows(ctx, KEY_RECOVERY_CHECKINS, rows)","rows.removeAt(matches.single().index)"):
+        assert token in seg, f"恢复自述存储缺检查式/边界：{token}"
+    for forbidden in ("saveRows(","rows.clear(",".apply()"):
+        assert forbidden not in seg
+    t=_s(TESTS/"RecoveryCheckInStoreTest.kt")
+    for name in ("missingOrBadScoresNeverBecomeZeroAndPartialEntriesKeepMissingNull","savingSameDayUpdatesInPlaceAndDoesNotAlterConfigTargetsOrOtherDays","malformedStoredRowsAreIgnoredNotCoercedToZeroAndRulesActuallyGateInsufficientData"):
+        assert name in t
+    assert "RecoveryCheckIn" not in _s(ROOT/"app/app/src/main/java/com/example/butler/ui/WorkoutPlanScreen.kt"), "未接恢复录入UI前不偷偷用训练/手环猜自我疲劳"
+
+
 def test_p5_daily_energy_record_is_honest_partial_and_wired_read_only_into_intake_ledger():
     src=_s(HEALTH/"DailyEnergyRules.kt")
     for token in ("enum class EnergyRecordStatus { KNOWN, NO_RECORDS, INCOMPLETE }","enum class WorkoutEnergySourceKind","sourceKind(log.source)","EnergyRecordStatus.NO_RECORDS","if (missing > 0 || unrecognized > 0) return WorkoutEnergyTotal(EnergyRecordStatus.INCOMPLETE, null","if (intakeKcal != null && activity.status == EnergyRecordStatus.KNOWN && activity.totalKcal != null)","setScale(1, RoundingMode.HALF_UP)","未计算基础代谢或全天总消耗","不是医学结论或热量缺口处方","it > 0.0 && it <= 100_000.0"):

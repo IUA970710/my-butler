@@ -37,6 +37,7 @@ object HealthStore {
     const val KEY_REMINDER_STATE = "reminder_state"
     const val KEY_SUPPLEMENT_REMINDER_ENABLED = "supplement_reminder_enabled"
 const val KEY_HEALTH_REMINDER_CONFIG = "health_reminder_config_v1"
+const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
 
     private val LOCK = Any()
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -641,6 +642,37 @@ const val KEY_HEALTH_REMINDER_CONFIG = "health_reminder_config_v1"
     }
 
     fun resetHealthReminderConfig(ctx: Context): HealthWriteResult = saveHealthReminderConfig(ctx, HealthReminderConfig())
+
+    /** 每日恢复自述：只读本机、坏行不冒充有效输入，缺失的字段保持null。 */
+    fun recoveryCheckIns(ctx: Context): List<RecoveryCheckIn> = loadRows(ctx, KEY_RECOVERY_CHECKINS).mapNotNull { f ->
+        if (f.size < 5) return@mapNotNull null
+        val v = RecoveryCheckIn(f[0], f[1].ifBlank { null }?.toIntOrNull(), f[2].ifBlank { null }?.toIntOrNull(), f[3], lng(f[4]) ?: 0L)
+        RecoveryCheckInRules.normalize(v)
+    }
+    fun recoveryCheckInFor(ctx: Context, day: String): RecoveryCheckIn? = recoveryCheckIns(ctx).firstOrNull { it.day == day }
+
+    /** 每日一条，用户明确保存才写；同一天原位更新，不触碰提醒配置/训练/营养/财务。 */
+    fun saveRecoveryCheckInChecked(ctx: Context, v: RecoveryCheckIn): HealthWriteResult = synchronized(LOCK) {
+        val clean = RecoveryCheckInRules.normalize(v) ?: return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_RECOVERY_CHECKINS).toMutableList()
+        val matches = rows.withIndex().filter { it.value.firstOrNull() == clean.day }
+        if (matches.size > 1) return@synchronized HealthWriteResult.FAILED
+        val row = listOf(clean.day, opt(clean.consecutiveTrainingDays), opt(clean.fatigueScore), clean.note, clean.updatedAt.toString())
+        if (matches.size == 1) rows[matches.single().index] = row else {
+            if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+            rows.add(row)
+        }
+        commitRows(ctx, KEY_RECOVERY_CHECKINS, rows)
+    }
+
+    /** 只删指定日期的一条恢复自述，不触碰营养目标/其它日期/提醒配置/训练日志。 */
+    fun removeRecoveryCheckInChecked(ctx: Context, day: String): HealthWriteResult = synchronized(LOCK) {
+        val rows = loadRows(ctx, KEY_RECOVERY_CHECKINS).toMutableList()
+        val matches = rows.withIndex().filter { it.value.firstOrNull() == day }
+        if (matches.size != 1) return@synchronized HealthWriteResult.FAILED
+        rows.removeAt(matches.single().index)
+        commitRows(ctx, KEY_RECOVERY_CHECKINS, rows)
+    }
 
     fun reminderStates(ctx: Context): List<ReminderState> = loadRows(ctx, KEY_REMINDER_STATE).mapNotNull { f ->
         if (f.size < 5) return@mapNotNull null

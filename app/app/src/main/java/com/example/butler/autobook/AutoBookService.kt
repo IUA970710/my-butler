@@ -705,9 +705,30 @@ class AutoBookService : AccessibilityService() {
             )
             val refs = items.filter { it.name in autoNames }.map { AccountRef(it.name, it.amount, it.group) }
             val cfg = AutoBookStore.config(this)
+            // 微信可见会话列表给原内存待补补账户：树完整也能读，不能只在树<3的OCR回调里处理。
+            // 严格复用已支付同额+唯一银行提醒；没有可信待补就结束此帧，不把会话列表当支付结果。
+            if (probe.pkg == "com.tencent.mm") {
+                val wechatHint = AutoBookWechatHint.parse(lines)
+                if (wechatHint.isChatList) {
+                    val recovered = commitWithChatListHint(wechatHint, refs, cfg)
+                    if (!recovered) trace("会话列表补证未完成", "微信待补缺失、超时或银行/金额不唯一")
+                    return@execute
+                }
+            }
             try {
                 val result = AutoBookRules.analyze(lines, probe.pkg, refs, cfg.minConfidence)
+                // 与OCR同一唯一缺账户判定：完整树结果页若能读金额但缺扣款账户，也进入原180秒内存待补。
+                var queuedWechatPending = false
+                if (!result.ok && probe.pkg == "com.tencent.mm") {
+                    AutoBookWechatHint.pendingAmountForMissingAccount(lines, probe.pkg, result)?.let { amt ->
+                        pendingWechat = PendingWechat(amt, lines, System.currentTimeMillis())
+                        queuedWechatPending = true
+                        trace("待补付款账户", probe.pkg)
+                    }
+                }
                 if (result.ok && result.txn != null) {
+                    // 这一路已取得真实完整支付结果，旧的内存待补不得留到之后的会话列表再次补账。
+                    if (probe.pkg == "com.tencent.mm") pendingWechat = null
                     // 完整树结果优先于OCR驻留，但必须与OCR共用完整京东结果页重访闸：先树已记账后回旧页，窗口变化不能再次提交。
                     if (blockReceiptReplay(result.txn)) return@execute
                     ocrPageHold = null
@@ -724,7 +745,8 @@ class AutoBookService : AccessibilityService() {
                 if (snapRule == null) {
                     // 非目标页静默：只留本机诊断，不弹「未落账」提示。
                     val evidence = lines.joinToString(" | ").take(240)
-                    recordSkippedOnce(probe.pkg, result.reason, evidence)
+                    // 已进入内存待补不是最终失败：返回会话列表成功补全后不得仍在“未落账诊断”里留假失败。
+                    if (!queuedWechatPending) recordSkippedOnce(probe.pkg, result.reason, evidence)
                     if (supplementalOcr) requestOcrFallback(probe.pkg, probe.windowId, capture.imageRects, lines)
                     return@execute
                 }
@@ -818,7 +840,11 @@ class AutoBookService : AccessibilityService() {
                 return false
             }
             val txn = if (result.ok) result.txn else null
-            if (txn == null) return false
+            if (txn == null) {
+                // 非缺账户的可疑失败保留阶段原因（不含金额/OCR原文）；正常加载帧不刷未落账队列。
+                if (result.reason != "非结果页（未命中场景信号）") trace("OCR未落账", "$pkg ${result.reason}".take(100))
+                return false
+            }
             // 驻留只拦同一笔OCR复读，不按整包/粗金额拦截：不同金额、账户或回执引用是真正新单，先解除旧驻留再正常提交。
             when (AutoBookRules.ocrHoldVerdict(ocrPageHold, pkg, txn)) {
                 AutoBookRules.OcrHoldVerdict.SAME_PAGE_DUPLICATE -> {
@@ -832,6 +858,7 @@ class AutoBookService : AccessibilityService() {
             if (blockReceiptReplay(txn)) return true
             // 正式OCR支付一律登记驻留（含树为空的纯自绘/小程序页）：只按具体交易去重，不依赖树文本存在。
             handleResolved(txn, pkg)
+            if (pkg == "com.tencent.mm") pendingWechat = null
             trace("OCR支付已解析", pkg)
             true
         } catch (e: Exception) {
@@ -859,8 +886,22 @@ class AutoBookService : AccessibilityService() {
             trace("跨屏账户补全失败", result.reason.take(60))
             return false
         }
+        // 补全结果与OCR直付共用同一驻留/完整结果页回访闸：先完成过、返回会话列表再补，也不能跨过Store时间窗重复提交。
+        when (AutoBookRules.ocrHoldVerdict(ocrPageHold, "com.tencent.mm", txn)) {
+            AutoBookRules.OcrHoldVerdict.SAME_PAGE_DUPLICATE -> {
+                pendingWechat = null
+                trace("同页已记账", "微信补全命中已记账交易，不重复提交")
+                return true
+            }
+            AutoBookRules.OcrHoldVerdict.NEW_TRANSACTION -> ocrPageHold = null
+            AutoBookRules.OcrHoldVerdict.NONE -> Unit
+        }
+        if (blockReceiptReplay(txn)) {
+            pendingWechat = null
+            return true
+        }
         pendingWechat = null
-        handleResolved(txn)
+        handleResolved(txn, "com.tencent.mm")
         trace("OCR支付已解析", "com.tencent.mm+chatlist")
         return true
     }

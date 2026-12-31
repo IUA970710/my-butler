@@ -1,7 +1,9 @@
 package com.example.butler.autobook
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -20,6 +22,14 @@ class AutoBookOcrTerminalCallbackTest {
         AutoBookOcr.request(service(), AutoBookDeliveryEta.MEITUAN_PKG, -1, onResult = { result = it }, onError = { error = it }, manual = true)
         assertEquals("当前系统或页面不支持OCR", error)
         assertNull(result)
+    }
+
+    @Test fun wechatTransparentLiteUsesCompositedDisplayNotWindowOnlyCapture() {
+        // 微信支付结果由 WxaLiteAppTransparentLiteUI 透明壳承载，按窗口截图可能只有透明层；
+        // 微信固定用整屏合成截图，普通外卖/京东继续用更精确的窗口范围，不改权限或OCR模型。
+        assertFalse(AutoBookOcr.windowScopedCaptureAllowed("com.tencent.mm"))
+        assertTrue(AutoBookOcr.windowScopedCaptureAllowed("com.jingdong.app.mall"))
+        assertTrue(AutoBookOcr.windowScopedCaptureAllowed("com.sankuai.meituan.takeoutnew"))
     }
 
     @Test fun foregroundAlreadyChangedReturnsTerminalErrorAndDoesNotStartRequest() {

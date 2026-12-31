@@ -100,6 +100,52 @@ class AutoBookWechatHintTest {
     }
 
     @Test
+    fun onlyUniqueMissingAccountQueuesPendingForBothTreeAndOcr() {
+        val page = listOf("支付成功", "示例航空", "￥4,321.50", "摇一摇，有优惠", "返回商家")
+        val missing = AutoBookRules.analyze(page, "com.tencent.mm", accounts)
+        assertEquals(4321.50, AutoBookWechatHint.pendingAmountForMissingAccount(page, "com.tencent.mm", missing) ?: -1.0, 0.001)
+        // 有歧义金额/付款前页/其它App/已能解析都不得靠待补猜。
+        val ambiguousLines = listOf("支付成功", "示例航空", "4,321.50", "12.00")
+        val ambiguous = AutoBookRules.analyze(ambiguousLines, "com.tencent.mm", accounts)
+        assertFalse("两个不同裸金额应保留歧义拒绝，reason=${ambiguous.reason}", ambiguous.ok)
+        assertNull(AutoBookRules.extractedAmount(ambiguousLines))
+        assertNull(AutoBookWechatHint.pendingAmountForMissingAccount(ambiguousLines, "com.tencent.mm", ambiguous))
+        assertNull(AutoBookWechatHint.pendingAmountForMissingAccount(page, "com.eg.android.AlipayGphone", missing))
+        assertNull(AutoBookWechatHint.pendingAmountForMissingAccount(page + "支付方式：中国银行储蓄卡", "com.tencent.mm", ParseResult(true)))
+        assertNull(AutoBookWechatHint.pendingAmountForMissingAccount(listOf("加载中..."), "com.tencent.mm", ParseResult(false, "非结果页（未命中场景信号）")))
+        // 待补成功后，正常可见树里的会话列表也可给 OCR 回调同一严格银行证据补全；无待补或金额不一致仍不落账。
+        val chatList = listOf("微信", "服务号", "[2条通知]中国银行微银行: 交易成功提醒", "微信支付", "[2条] 已支付￥4,321.50", "通讯录", "发现")
+        val hint = AutoBookWechatHint.parse(chatList)
+        assertTrue(hint.isChatList)
+        assertEquals(4321.50, hint.payAmount ?: -1.0, 0.001)
+        assertEquals("中国银行储蓄卡", AutoBookWechatHint.resolveAccount(hint.banks, accounts))
+    }
+
+    @Test
+    fun visiblePaymentResultWithWechatPayWordNeverGetsSwallowedAsChatList() {
+        // 独立复审反例：结果页可能同时含渠道词「微信支付」与合法标题「已支付¥金额」。
+        // 有显式付款方式时应直接走通用规则；缺付款方式时仍应保留待补，不能被聊天列表分支吃掉。
+        val paid = listOf("微信支付", "支付成功", "已支付￥4,321.50", "付款方式：微信零钱", "返回商家")
+        val hint = AutoBookWechatHint.parse(paid)
+        assertFalse("真实结果页不能被误分类为会话列表", hint.isChatList)
+        assertNull(hint.payAmount)
+        val ok = AutoBookRules.analyze(paid, "com.tencent.mm", accounts)
+        assertTrue("reason=${ok.reason}", ok.ok)
+        assertEquals(4321.50, ok.txn!!.amount, 0.001)
+        assertEquals("微信零钱", ok.txn!!.fromAccount)
+        val missing = paid.filterNot { it.startsWith("付款方式") }
+        val missingHint = AutoBookWechatHint.parse(missing)
+        assertFalse(missingHint.isChatList)
+        val failed = AutoBookRules.analyze(missing, "com.tencent.mm", accounts)
+        assertFalse(failed.ok)
+        assertTrue(failed.reason.startsWith("付款账户无法唯一匹配"))
+        assertEquals(4321.50, AutoBookWechatHint.pendingAmountForMissingAccount(missing, "com.tencent.mm", failed) ?: -1.0, 0.001)
+        // 正常会话列表仍是严格补证形状，不受上面结果页优先级修复影响。
+        val list = listOf("微信", "微信支付", "已支付￥4,321.50", "中国银行微银行: 交易成功提醒", "通讯录")
+        assertTrue(AutoBookWechatHint.parse(list).isChatList)
+    }
+
+    @Test
     fun combinedLinesResolveAccountWithExistingRules() {
         val base = listOf("支付成功", "杭州深度求索", "¥10.00", "完成")
         val failed = AutoBookRules.analyze(base, "com.tencent.mm", accounts)

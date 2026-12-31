@@ -1072,6 +1072,26 @@ class AutoBookRulesTest {
 
 
     @Test
+    fun wechatFlightResultWithCurrencyAmountQueuesPendingAndClassifiesTransport() {
+        // 合成脱敏机票结果页：大字带千分位货币实付、未标商户名、摇一摇促销与返回商家。
+        // 页面本身没有付款账户，必须先进入内存待补，不能猜零钱；唯一银行提醒补齐后落正确交通出行。
+        val resultPage = listOf("支付成功", "示例航空", "￥4,321.50", "摇一摇，有优惠", "返回商家")
+        assertEquals(4321.50, AutoBookRules.extractedAmount(resultPage) ?: -1.0, 0.001)
+        val missing = AutoBookRules.analyze(resultPage, "com.tencent.mm", accounts)
+        assertFalse("缺付款账户必须拒绝，reason=${missing.reason}", missing.ok)
+        assertTrue("应是唯一缺账户，reason=${missing.reason}", missing.reason.startsWith("付款账户无法唯一匹配"))
+        assertEquals(4321.50, AutoBookWechatHint.pendingAmountForMissingAccount(resultPage, "com.tencent.mm", missing) ?: -1.0, 0.001)
+        val ok = AutoBookRules.analyze(resultPage + "支付方式：中国银行储蓄卡", "com.tencent.mm", accounts)
+        assertTrue("补齐唯一账户后应能落账，reason=${ok.reason}", ok.ok)
+        val tx = ok.txn!!
+        assertEquals(4321.50, tx.amount, 0.001)
+        assertEquals("中国银行储蓄卡", tx.fromAccount)
+        assertEquals("交通出行", tx.category)
+        assertEquals(listOf(BalanceDelta("中国银行储蓄卡", -4321.50)), tx.deltas)
+        assertEquals(TxKind.EXPENSE, tx.kind)
+    }
+
+    @Test
     fun orderOnlyOcrDriftKeepsSamePaymentDedupKeyButDifferentReceiptRefDoesNot() {
         val myAccounts = accounts + AccountRef("美团月付", -100.0, "信用账户（负债）")
         val ref = "0123456789abcdef0123456789abcdef"

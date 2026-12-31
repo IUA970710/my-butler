@@ -849,6 +849,62 @@ def test_wechat_payment_success_ocr_currency_loss_still_reaches_account_suppleme
         assert name in test, f'缺真机OCR行JVM回归 {name}'
 
 
+def test_wechat_transparent_lite_flight_result_uses_composited_ocr_and_tree_hint():
+    """2026-12-31 微信机票支付成功页未记账：透明Lite壳整屏合成采集 + 树/OCR共同待补，不猜账户/不把截图或普通页当支付。
+
+    真机证据仅说明当时微信树只读到加载中、支付结果由透明Lite窗承载；测试全部使用合成脱敏的航空/金额。
+    既有微信OCR唯一待补、图片发送门、树优先、价格分层与去重保持；以下新增跨入口防再断链。
+    """
+    ocr = _s(AB / "AutoBookOcr.kt")
+    hint = _s(AB / "AutoBookWechatHint.kt")
+    svc = _s(AB / "AutoBookService.kt")
+    rules = _s(AB / "AutoBookRules.kt")
+    rules_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookRulesTest.kt")
+    hint_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookWechatHintTest.kt")
+    ocr_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookOcrTerminalCallbackTest.kt")
+    # 微信透明壳必须用整屏合成截图，普通包仍保留窗口定向截图及原树优先/节流/错误回退。
+    assert 'internal fun windowScopedCaptureAllowed(pkg: String): Boolean = pkg != "com.tencent.mm"' in ocr
+    assert 'useWindow = Build.VERSION.SDK_INT >= 34 && windowId > 0 && windowScopedCaptureAllowed(pkg)' in ocr
+    assert 'takeScreenshotOfWindow(req.windowId, shotExec, cb)' in ocr and 'service.takeScreenshot(Display.DEFAULT_DISPLAY, shotExec, cb)' in ocr
+    assert 'MIN_GAP_MS = 2000L' in ocr and 'TIMEOUT_MS = 2600L' in ocr
+    # 待补只认微信“已失败且正是缺唯一付款账户”，金额仍走同一唯一提取；树、OCR、会话列表补证使用同一严格合同。
+    pending = hint[hint.find('fun pendingAmountForMissingAccount('):hint.find('private fun compact(')]
+    for required in ('packageName != "com.tencent.mm"', 'result.ok', 'startsWith("付款账户无法唯一匹配")', 'AutoBookRules.extractedAmount(lines)'):
+        assert required in pending, f'微信缺账户待补门缺少约束: {required}'
+    assert 'GROUPED_PAY_AMOUNT' in hint and '.replace(",", "")?.toDoubleOrNull()' in hint
+    # 复审P1：真实结果页可含「微信支付」字样，必须保留独立结果标题优先，不得被聊天列表早返吞掉。
+    assert 'CONFIRMED_RESULT_TITLES' in hint and 'hasConfirmedPaymentResult(lines)' in hint
+    assert 'chatLike && !hasConfirmedPaymentResult(lines)' in hint
+    assert 'visiblePaymentResultWithWechatPayWordNeverGetsSwallowedAsChatList' in hint_test
+    handle = svc[svc.find('private fun handleCapture('):svc.find('private fun requestOcrFallback(')]
+    assert 'val wechatHint = AutoBookWechatHint.parse(lines)' in handle
+    assert 'if (wechatHint.isChatList)' in handle and 'commitWithChatListHint(wechatHint, refs, cfg)' in handle
+    assert 'AutoBookWechatHint.pendingAmountForMissingAccount(lines, probe.pkg, result)' in handle
+    assert handle.index('val result = AutoBookRules.analyze(lines, probe.pkg, refs, cfg.minConfidence)') < handle.index('AutoBookWechatHint.pendingAmountForMissingAccount(lines, probe.pkg, result)')
+    # 原OCR入口待补代码保持，树路径新增同源判定；不能删原截图安全门、唯一金额/银行/金额一致/180秒内存窗。
+    assert 'if (!result.ok && result.reason.startsWith("付款账户无法唯一匹配"))' in svc
+    assert 'pendingWechat = PendingWechat(amt, lines, System.currentTimeMillis())' in svc
+    assert 'abs(payAmount - pending.amount) > 0.005' in svc and 'WECHAT_PENDING_MS = 180_000L' in svc
+    # 复审P1：补全提交也须过OCR驻留/回访闸；任一成功直付清旧pending，不能跨过Store时间窗再补一笔。
+    bridge = svc[svc.find('private fun commitWithChatListHint('):svc.find('private fun syncMealTestOverlay(')]
+    assert 'AutoBookRules.ocrHoldVerdict(ocrPageHold, "com.tencent.mm", txn)' in bridge
+    assert 'if (blockReceiptReplay(txn))' in bridge
+    assert bridge.index('AutoBookRules.ocrHoldVerdict(ocrPageHold, "com.tencent.mm", txn)') < bridge.index('handleResolved(txn, "com.tencent.mm")')
+    assert bridge.count('pendingWechat = null') >= 4, '补全命中同页/回访/提交与过期/不匹配路径必须清理待补'
+    assert 'if (pkg == "com.tencent.mm") pendingWechat = null' in svc
+    assert 'if (probe.pkg == "com.tencent.mm") pendingWechat = null' in svc
+    # 航司名称无「机票」字样也归交通出行，不按某一家航司写死。
+    cat = rules[rules.find('CATEGORY_RULES'):rules.find('fun evidenceOf(')]
+    for word in ('"航空"', '"航班"', '"民航"', '"航司"'):
+        assert word in cat, f'航司类商户缺交通分类词 {word}'
+    for name in ('wechatFlightResultWithCurrencyAmountQueuesPendingAndClassifiesTransport',):
+        assert name in rules_test
+    for name in ('onlyUniqueMissingAccountQueuesPendingForBothTreeAndOcr',):
+        assert name in hint_test
+    for name in ('wechatTransparentLiteUsesCompositedDisplayNotWindowOnlyCapture',):
+        assert name in ocr_test
+
+
 def test_wechat_cross_screen_account_hint_never_guesses_or_persists():
     """微信会话列表银行提醒只补唯一账户，金额与时间窗双校验，不落盘、不监听通知栏。"""
     hint = _s(AB / "AutoBookWechatHint.kt")

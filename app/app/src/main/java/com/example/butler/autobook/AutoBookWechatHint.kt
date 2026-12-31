@@ -6,6 +6,8 @@ package com.example.butler.autobook
  */
 object AutoBookWechatHint {
     private val PAY_AMOUNT = Regex("""已支付\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)""")
+    /** 微信预览可显示千分位（大额机票等）；只接受标准三位分组，去掉分隔符后仍走同一金额±0.005匹配。 */
+    private val GROUPED_PAY_AMOUNT = Regex("""已支付\s*[¥￥]?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)""")
     private val BANKS = listOf(
         "中国银行", "工商银行", "建设银行", "农业银行", "招商银行", "交通银行",
         "邮储银行", "邮政储蓄", "平安银行", "中信银行", "民生银行", "浦发银行",
@@ -23,13 +25,32 @@ object AutoBookWechatHint {
         val found = LinkedHashSet<String>()
         val windows = lines.mapIndexed { i, l -> l + " " + lines.getOrNull(i + 1).orEmpty() }
         for (w in windows) {
-            PAY_AMOUNT.find(w)?.groupValues?.get(1)?.toDoubleOrNull()?.let { amount = it }
+            (GROUPED_PAY_AMOUNT.find(w) ?: PAY_AMOUNT.find(w))?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()?.let { amount = it }
             if (REMINDER.any { w.contains(it) }) {
                 for (b in BANKS) if (w.contains(b)) found.add(b)
             }
         }
-        val chatLike = lines.any { l -> CHAT_SIGNALS.any { l.contains(it) } }
-        return if (chatLike) Hint(amount, found.toList()) else Hint(null, emptyList())
+        val chatLike = lines.any { l -> CHAT_SIGNALS.any { it -> l.contains(it) } }
+        // 「微信支付」可以是结果页的渠道字样，不能仅凭它就当会话列表。真正独立的支付成功/交易成功等标题
+        // 优先走通用结果解析；只有单独的已支付预览（旧真机列表/旧夹具）仍保留聊天列表语义，不能吞真实结果页。
+        return if (chatLike && !hasConfirmedPaymentResult(lines)) Hint(amount, found.toList()) else Hint(null, emptyList())
+    }
+
+    private val CONFIRMED_RESULT_TITLES = listOf(
+        "支付成功", "交易成功", "付款成功", "支付完成", "购买成功",
+        "还款成功", "转账成功", "收款成功", "退款成功", "订单支付成功"
+    )
+
+    private fun hasConfirmedPaymentResult(lines: List<String>): Boolean =
+        lines.any { line -> CONFIRMED_RESULT_TITLES.any { line.contains(it) } && AutoBookRules.isPaymentResultHeading(line) }
+
+    /**
+     * 微信自绘结果页只允许在“唯一缺少付款账户、但已读出唯一实付”时进入原内存待补。
+     * 树路径与OCR路径共用同一判定；金额歧义/未确证结果/其它包/已可解析均不得猜测补账。
+     */
+    fun pendingAmountForMissingAccount(lines: List<String>, packageName: String, result: ParseResult): Double? {
+        if (packageName != "com.tencent.mm" || result.ok || !result.reason.startsWith("付款账户无法唯一匹配")) return null
+        return AutoBookRules.extractedAmount(lines)?.takeIf { it > 0.0 }
     }
 
     private fun compact(raw: String): String = raw.replace(Regex("""\s+"""), "")

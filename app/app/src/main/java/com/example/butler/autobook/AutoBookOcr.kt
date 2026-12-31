@@ -64,6 +64,12 @@ object AutoBookOcr {
 
     fun isSupported(pkg: String): Boolean = pkg in SUPPORTED
 
+    /**
+     * API34+ 精确按窗口截图对外卖/京东更干净；微信支付结果可能是透明的 WxaLiteAppTransparentLiteUI，
+     * 单窗口只抓透明承载层会漏掉用户真实看到的合成文字。微信改用系统整屏合成截图（不新增权限、不改模型/节流）。
+     */
+    internal fun windowScopedCaptureAllowed(pkg: String): Boolean = pkg != "com.tencent.mm"
+
     /** 请求一帧识别；结果回调在 OCR 线程，回调为空列表表示本帧没有可用文本。 */
     private var lastSkipLogAt = 0L
 
@@ -117,7 +123,7 @@ object AutoBookOcr {
         if (busy) { onError("OCR忙"); return }
         req.timeout = Runnable { finish(req, null) }
         main.postDelayed(req.timeout, TIMEOUT_MS)
-        shoot(service, req, useWindow = Build.VERSION.SDK_INT >= 34 && windowId > 0, retry = 0)
+        shoot(service, req, useWindow = Build.VERSION.SDK_INT >= 34 && windowId > 0 && windowScopedCaptureAllowed(pkg), retry = 0)
     }
 
     private fun skipLog(service: AccessibilityService, stage: String, detail: String) {

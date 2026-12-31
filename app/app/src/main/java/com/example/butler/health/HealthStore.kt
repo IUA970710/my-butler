@@ -715,9 +715,19 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
      */
     fun recordHealthRuleFired(ctx: Context, type: ReminderType, nowMs: Long): HealthWriteResult = synchronized(LOCK) {
         if (type == ReminderType.SUPPLEMENT || nowMs <= 0L) return@synchronized HealthWriteResult.FAILED
-        val key = "health-rule:" + type.name + ":" + dayKey(nowMs) + ":" + nowMs
+        // 与设置写入共用同一锁：提交前最后复查该类仍由用户开启，避免 Worker 读旧配置后用户已关闭还提醒。
+        val cfg = healthReminderConfig(ctx)
+        val enabled = when (type) { ReminderType.OVEREAT -> cfg.overeatEnabled; ReminderType.UNDEREAT -> cfg.undereatEnabled; ReminderType.EXERCISE_DUE -> cfg.inactivityEnabled; ReminderType.REST_DUE -> cfg.recoveryEnabled; else -> false }
+        if (!enabled) return@synchronized HealthWriteResult.FAILED
+        val today = dayKey(nowMs)
+        val key = "health-rule:" + type.name + ":" + today + ":" + nowMs
         val rows = loadRows(ctx, KEY_REMINDER_STATE).toMutableList()
         if (rows.any { it.size >= 5 && it[0] == type.name && it[4] == key }) return@synchronized HealthWriteResult.OK
+        // 只压缩我们自己写的旧健康规则行，补剂与未知行原样保留。今天每类最多保留真实日上限内条数用于计数，
+        // 历史日期每类只留最近一次用于跨午夜冷却，因此健康提醒不会把共享2000行上限耗光连累补剂。
+        fun oldHealth(row: List<String>): Boolean = row.size >= 5 && row[4].startsWith("health-rule:") && row[0] != ReminderType.SUPPLEMENT.name && (lng(row[2])?.let { it > 0L && dayKey(it) != today } == true)
+        val keepPrior = rows.filter(::oldHealth).groupBy { it[0] }.values.mapNotNull { group -> group.maxByOrNull { lng(it[2]) ?: 0L }?.get(4) }.toSet()
+        rows.removeAll { oldHealth(it) && it[4] !in keepPrior }
         if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
         rows.add(listOf(type.name, nowMs.toString(), nowMs.toString(), "", key))
         commitRows(ctx, KEY_REMINDER_STATE, rows)

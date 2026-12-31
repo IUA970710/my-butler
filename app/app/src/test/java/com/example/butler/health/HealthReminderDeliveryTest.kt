@@ -31,16 +31,16 @@ class HealthReminderDeliveryTest {
         val c=enableOvereat()
         var posts=mutableListOf<Pair<ReminderType,String>>()
         val poster={_:Context,t:ReminderType,_:String,m:HealthRuleMessage,_:Long->posts.add(t to m.text);true}
-        assertEquals("缺餐次不能因开启而发",0,HealthReminderDelivery.deliverDue(ctx,noon,poster)); assertTrue(posts.isEmpty());assertTrue(HealthStore.reminderStates(ctx).isEmpty())
+        assertEquals("缺餐次不能因开启而发",0,HealthReminderDelivery.deliverDue(ctx,noon,poster=poster)); assertTrue(posts.isEmpty());assertTrue(HealthStore.reminderStates(ctx).isEmpty())
         HealthStore.saveHealthReminderConfig(ctx,c.copy(overeatEnabled=false)); meal(2300.0)
-        assertEquals("关闭不投递",0,HealthReminderDelivery.deliverDue(ctx,noon,poster));assertTrue(HealthStore.reminderStates(ctx).isEmpty())
+        assertEquals("关闭不投递",0,HealthReminderDelivery.deliverDue(ctx,noon,poster=poster));assertTrue(HealthStore.reminderStates(ctx).isEmpty())
         HealthStore.saveHealthReminderConfig(ctx,c)
-        assertEquals(1,HealthReminderDelivery.deliverDue(ctx,noon,poster)); assertEquals(listOf(ReminderType.OVEREAT),posts.map{it.first})
+        assertEquals(1,HealthReminderDelivery.deliverDue(ctx,noon,poster=poster)); assertEquals(listOf(ReminderType.OVEREAT),posts.map{it.first})
         assertFalse("通知正文不泄露热量等原始记录",posts.single().second.contains("2300"));assertTrue(posts.single().second.contains("不是医疗诊断"))
         val first=HealthStore.reminderStates(ctx).single();assertEquals(ReminderType.OVEREAT,first.type);assertEquals(noon,first.firedAt);assertEquals(noon,first.scheduledAt);assertNull(first.ackedAt)
-        assertEquals("冷却内不重复",0,HealthReminderDelivery.deliverDue(ctx,noon+179*60_000L,poster));assertEquals(1,posts.size)
-        assertEquals("冷却满且未到每日上限可第二次",1,HealthReminderDelivery.deliverDue(ctx,noon+180*60_000L,poster));assertEquals(2,HealthStore.reminderStates(ctx).size)
-        assertEquals("达到用户每日2次后不再打扰",0,HealthReminderDelivery.deliverDue(ctx,noon+400*60_000L,poster));assertEquals(2,HealthStore.reminderStates(ctx).size)
+        assertEquals("冷却内不重复",0,HealthReminderDelivery.deliverDue(ctx,noon+179*60_000L,poster=poster));assertEquals(1,posts.size)
+        assertEquals("冷却满且未到每日上限可第二次",1,HealthReminderDelivery.deliverDue(ctx,noon+180*60_000L,poster=poster));assertEquals(2,HealthStore.reminderStates(ctx).size)
+        assertEquals("达到用户每日2次后不再打扰",0,HealthReminderDelivery.deliverDue(ctx,noon+400*60_000L,poster=poster));assertEquals(2,HealthStore.reminderStates(ctx).size)
     }
 
     @Test fun systemPosterPostsOneRealNotificationAndDeniedPermissionOrPostingFailureNeverLiesAboutRetries(){
@@ -54,18 +54,58 @@ class HealthReminderDeliveryTest {
         allow()
         val next=noon+180*60_000L;var thrown=0
         val badPoster={_:Context,_:ReminderType,_:String,_:HealthRuleMessage,_:Long->thrown++;throw RuntimeException("post fail")}
-        assertEquals("提交投递意图后异常不循环轰炸",1,HealthReminderDelivery.deliverDue(ctx,next,badPoster));assertEquals(1,thrown);assertEquals(size+1,HealthStore.reminderStates(ctx).size)
-        assertEquals("失败也未重置冷却计数，不立即重发",0,HealthReminderDelivery.deliverDue(ctx,next,badPoster));assertEquals(1,thrown)
+        assertEquals("提交投递意图后异常不循环轰炸",1,HealthReminderDelivery.deliverDue(ctx,next,poster=badPoster));assertEquals(1,thrown);assertEquals(size+1,HealthStore.reminderStates(ctx).size)
+        assertEquals("失败也未重置冷却计数，不立即重发",0,HealthReminderDelivery.deliverDue(ctx,next,poster=badPoster));assertEquals(1,thrown)
     }
 
     @Test fun storeCheckedRecordOnlyForHealthRulesAndDoesNotTouchSupplementEvidence(){
         assertEquals(HealthWriteResult.FAILED,HealthStore.recordHealthRuleFired(ctx,ReminderType.SUPPLEMENT,noon));assertTrue(HealthStore.reminderStates(ctx).isEmpty())
+        assertEquals("用户未开启不得直接落已触发证据",HealthWriteResult.FAILED,HealthStore.recordHealthRuleFired(ctx,ReminderType.REST_DUE,noon));assertTrue(HealthStore.reminderStates(ctx).isEmpty())
+        assertEquals(HealthWriteResult.OK,HealthStore.saveHealthReminderConfig(ctx,HealthReminderConfig(recoveryEnabled=true)))
         assertEquals(HealthWriteResult.FAILED,HealthStore.recordHealthRuleFired(ctx,ReminderType.OVEREAT,0L));assertTrue(HealthStore.reminderStates(ctx).isEmpty())
         assertEquals(HealthWriteResult.OK,HealthStore.recordHealthRuleFired(ctx,ReminderType.REST_DUE,noon));assertEquals(HealthWriteResult.OK,HealthStore.recordHealthRuleFired(ctx,ReminderType.REST_DUE,noon))
         assertEquals("同毫秒重入幂等",1,HealthStore.reminderStates(ctx).size);assertEquals("health-rule:REST_DUE:"+HealthStore.dayKey(noon)+":"+noon,HealthStore.reminderStates(ctx).single().dedupKey)
         val supplement=ReminderState(ReminderType.SUPPLEMENT,noon+5000,null,null,"supplement:keep")
         HealthStore.saveReminderState(ctx,supplement)
+        assertEquals(HealthWriteResult.OK,HealthStore.saveHealthReminderConfig(ctx,HealthReminderConfig(overeatEnabled=true)))
         assertEquals(HealthWriteResult.OK,HealthStore.recordHealthRuleFired(ctx,ReminderType.OVEREAT,noon+1))
         assertTrue(HealthStore.reminderStates(ctx).any{it.dedupKey=="supplement:keep" && it.firedAt==null})
+    }
+
+    @Test fun closedHealthChannelIsUnavailableAndDoesNotConsumeCooldownOrClearExistingSupplements(){
+        enableOvereat();meal(2300.0)
+        val nm=ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(android.app.NotificationChannel("butler_health_rule_checks","健康规则提醒",NotificationManager.IMPORTANCE_NONE))
+        var posts=0
+        assertEquals("应用权限虽开但健康渠道被单独关闭：不判定可用",0,HealthReminderDelivery.deliverDue(ctx,noon,poster={_,_,_,_,_->posts++;true}))
+        assertTrue(HealthStore.reminderStates(ctx).isEmpty());assertEquals(0,posts);assertTrue(HealthReminderDelivery.progressText(ctx).contains("健康规则通知渠道被关闭"))
+    }
+
+    @Test fun configClosedOrWorkerStoppedRetainsNoFalseNotification(){
+        val c=enableOvereat();meal(2300.0)
+        var gate=0
+        val changedOnCheck={gate++;if(gate==2)HealthStore.saveHealthReminderConfig(ctx,c.copy(overeatEnabled=false));true}
+        var posts=0
+        assertEquals("上下文组装后用户全关，提交前重读最新规则，不再发",0,HealthReminderDelivery.deliverDue(ctx,noon,shouldContinue=changedOnCheck,poster={_,_,_,_,_->posts++;true}))
+        assertTrue(HealthStore.reminderStates(ctx).isEmpty());assertEquals(0,posts)
+        HealthStore.saveHealthReminderConfig(ctx,c)
+        gate=0;val stopAfterCommit={gate++;gate<3}
+        assertEquals("提交意图后Worker被停止：至多意图保留不通知",1,HealthReminderDelivery.deliverDue(ctx,noon,shouldContinue=stopAfterCommit,poster={_,_,_,_,_->posts++;true}))
+        assertEquals(1,HealthStore.reminderStates(ctx).size);assertEquals(0,posts)
+    }
+
+    @Test fun healthEvidencePrunesOnlyOwnOldDaysToLatestForCooldownAndNeverHitsSharedLimitOrDropsSupplements(){
+        assertEquals(HealthWriteResult.OK,HealthStore.saveHealthReminderConfig(ctx,HealthReminderConfig(recoveryEnabled=true)))
+        val day=86_400_000L
+        val supplement=ReminderState(ReminderType.SUPPLEMENT,noon+5000,null,null,"supplement:keep-forever")
+        HealthStore.saveReminderState(ctx,supplement)
+        for(i in 0 until 150){val at=noon-(149-i)*day;assertEquals("第"+i+"天不应因旧健康行占满共享上限失败",HealthWriteResult.OK,HealthStore.recordHealthRuleFired(ctx,ReminderType.REST_DUE,at))}
+        val rest=HealthStore.reminderStates(ctx).filter{it.type==ReminderType.REST_DUE}
+        assertEquals("只保留今天+历史最近一次，旧历史不能无限堆积",2,rest.size)
+        assertEquals(setOf(noon-1*day),rest.filter{HealthStore.dayKey(it.firedAt!!)!=HealthStore.dayKey(noon)}.map{it.firedAt}.toSet())
+        assertTrue(HealthStore.reminderStates(ctx).any{it.dedupKey=="supplement:keep-forever" && it.firedAt==null})
+        assertEquals("新一天开始仍保留跨午夜最近一次",HealthWriteResult.OK,HealthStore.recordHealthRuleFired(ctx,ReminderType.REST_DUE,noon+day))
+        val next=HealthStore.reminderStates(ctx).filter{it.type==ReminderType.REST_DUE}
+        assertEquals("新一天仍只保留新当天+前一日最近一次",2,next.size);assertEquals(setOf(noon,noon+day),next.map{it.firedAt}.toSet())
     }
 }

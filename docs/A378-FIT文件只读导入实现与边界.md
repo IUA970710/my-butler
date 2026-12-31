@@ -19,17 +19,18 @@
 - ID=`igpsport-fit-<本地录入日期>-<原文件 SHA-256 前16位hex>`。相同字节稳定ID，重导幂等不增行；已有相同ID时直接返回成功，即使输入字段不同也不覆盖旧行。64位截断哈希有理论碰撞可能，碰撞时宁可跳过也不覆盖。
 - 满2000条返回 LIMIT_REACHED，失败不写半行。缺少热量/距离可存 null，不造 0；合法零值热量按未知。
 - `DailyEnergyRules.sourceKind("IGPSPORT_FIT")=REPORTED_DEVICE`，每日总账只当已记录设备上报，不当本应用估算或用户手填；分组识别持久日期避免单纯依赖聊天时区回算。
-- 这一版**没有做导入记录的逐条删除/撤销**；不会用旧“撤销手动骑行”删掉设备文件记录。误选/撤销路径留待后续，不冒充已有。
+- 已提供仅限导入记录的误录移除：`removeImportedCyclingLogChecked`严格核验来源ID/唯一匹配/`IGPSPORT_FIT`+骑行类型后才在锁内移除单行并commit；旧“撤销手动骑行”仍不能删导入，导入移除也不能删计划/手动/其它导入/不存在ID。旧API/旧确认表未改。
+- 导入卡提供“移除这条导入骑行记录”与独立确认/取消表，明确只删本机健康账本汇总，**不删除或修改手机里的原FIT文件**，不影响财务等其它数据；移除后再次主动选择同一文件可重新导入。取消/失败不删不改。
 
 ## 实测证据（不泄露原始测量/轨迹/序列号）
 - 私有授权 FIT（37900字节，已有证据文件）用最终解析器做本机临时冒烟：CRC/汇总解析成功，严格只接受骑行2、生成本地日期加16hex的导入ID。结果只输出布尔/长度，临时测试含私有绝对路径，跑完已删除，不入库。
 - `FitCyclingImporterTest` 3项合成行为：有效骑行单位/稳定哈希与本地日期、CRC/头/截断/尾附加/空/超限拒绝、非骑行/未来/零时长/超1440/多session/超1000距离拒绝。
-- `ManualCyclingLogTest` 新增1项：非法来源/格式/ID日期/未来/组次拒绝且原账不动；合法导入来源设备上报、同ID重导不改值、原计划保留、旧手动撤销不能删导入、未知热量保持null。
-- `WorkoutPlanUiTest` 新增1项真实点击系统选取器；为支持 `ActivityResultRegistryOwner`，测试宿主改 `createAndroidComposeRule<ComponentActivity>` 并显式注入真实Activity注册表，旧8项UI断言未改全部通过。
-- 本轮最终健康域定向 **177 tests / failures0 / errors0 / skipped0**（30个测试类XML）；原七组守卫29 passed + 新 `test_health_fit_import_guard.py` 4 passed = **33 passed**。
-- 截至本记录尚未跑最新全工程全量/完整 preflight/release/新APK安装；不将 JVM/Robolectric 通过写成真机验收。
+- `ManualCyclingLogTest` 扩展FIT导入用例：非法来源/格式/ID日期/未来/组次拒绝且原账不动；合法导入来源设备上报、同ID重导不改值、原计划保留、旧手动撤销不能删导入、未知热量保持null；导入专用移除拒绝计划/手动/不存在/非法ID、只删一条保留其它、原账字节不变、重复移除失败、删后同文件可重导。
+- `WorkoutPlanUiTest` 新增2项：①真实点击系统选取器且未选择不写账；②导入卡显示来源/单位/原FIT不动说明，点移除弹出独立确认，取消不删，确认后仅删本机一条并显示原文件未改，随后存储可重新导入。为支持 `ActivityResultRegistryOwner`，测试宿主改 `createAndroidComposeRule<ComponentActivity>` 并显式注入真实Activity注册表，旧8项UI断言未改全部通过。
+- 本轮最终健康域定向 **178 tests / failures0 / errors0 / skipped0**（30个测试类XML）；原七组守卫29 passed + 新 `test_health_fit_import_guard.py` 4 passed = **33 passed**。
+- 追加误录移除后复验：强制全量 `./gradlew testDebugUnitTest --rerun-tasks` **500 tests / failures0 / errors0 / skipped0（59类）**；完整 `tools/preflight_ci.py` **ALL PASS（363 passed）**。仍未运行 release/新APK安装；不将 JVM/Robolectric 通过写成真机验收。
 
 ## 仍未验证 / 不支持
-- 新APK真机：主界面点入口→真实 DocumentsUI选择→授权回调→后台读→落库→重新进入显示、拒绝损坏文件、取消/权限拒绝、4MiB大文件内存/耗时、MIUI文件提供器差异、进程被杀恢复等均未在新装APK实测。
+- 新APK真机：主界面点入口→真实 DocumentsUI选择→授权回调→后台读→落库→重新进入显示→移除确认→原应用Download里的授权FIT仍存在→重导、拒绝损坏文件、取消/权限拒绝、4MiB大文件内存/耗时、MIUI文件提供器差异、进程被杀恢复等均未在新装APK实测。
 - 不解析 GPX/TCX，不导入逐点样本，不展示地图/心率曲线，不支持多session/大端/池化或开发字段的业务语义；未知字段仅按长度跳过。非所有有效FIT文件都能导入，错误文本明确拒绝。
 - iGPSPORT/小米运动健康自动采集仍未实现；“骑/手环”入口继续规划中灰显。没有未经授权修改第三方设置、账号、记录或同步行为。

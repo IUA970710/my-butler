@@ -47,6 +47,24 @@ class WorkoutPlanUiTest {
         assertTrue("不请求写原文件授权",(chooser.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)==0);assertEquals("取消或尚未返回绝不写日志",0,HealthStore.workoutLogs(ctx).size)
     }
 
+    @Test fun importedFitSummaryRequiresExplicitConfirmationToRemoveOnlyLedgerRecordAndCanBeReimported() {
+        val ts=System.currentTimeMillis();val day=HealthStore.dayKey(ts);val id="igpsport-fit-"+day+"-0123456789abcdef"
+        val imported=WorkoutLog(id,ts,WorkoutType.CYCLING,0,0,null,33.9,15.18,548.0,"IGPSPORT_FIT")
+        assertEquals(HealthWriteResult.OK,HealthStore.importDeviceCyclingLogChecked(ctx,imported))
+        setScreen()
+        composeRule.onNodeWithTag("workout_file_card_"+id).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("workout_file_summary_"+id,useUnmergedTree=true).assertTextContains("时长 33.9 分钟",substring=true).assertTextContains("距离 15.18 km",substring=true).assertTextContains("设备上报 548 kcal（非本应用公式）",substring=true)
+        composeRule.onNodeWithTag("workout_file_boundary_"+id,useUnmergedTree=true).assertTextContains("移除本机汇总不会删除手机里的原FIT文件",substring=true)
+        composeRule.onNodeWithTag("workout_file_delete_"+id).performScrollTo().performClick()
+        composeRule.onNodeWithText("移除这条FIT导入记录？").assertIsDisplayed();composeRule.onNodeWithText("不影响训练计划、手动骑行、其它导入或财务",substring=true).assertExists()
+        composeRule.onNodeWithTag("workout_file_delete_cancel").performClick();composeRule.waitForIdle()
+        assertEquals("取消确认绝不删账",listOf(imported),HealthStore.workoutLogs(ctx))
+        composeRule.onNodeWithTag("workout_file_delete_"+id).performScrollTo().performClick();composeRule.onNodeWithTag("workout_file_delete_confirm").performClick();composeRule.waitForIdle()
+        assertTrue(HealthStore.workoutLogs(ctx).isEmpty());composeRule.onNodeWithTag("workout_file_card_"+id).assertDoesNotExist()
+        composeRule.onNodeWithTag("workout_fit_import_notice").performScrollTo().assertTextContains("手机里的原FIT文件未改动",substring=true)
+        assertEquals("移除本机汇总后再次选同一文件可重新导入",HealthWriteResult.OK,HealthStore.importDeviceCyclingLogChecked(ctx,imported));assertEquals(listOf(imported),HealthStore.workoutLogs(ctx))
+    }
+
     @Test fun userCreatesAdjustsWeightedPlanChecksAndUndoesTodayThenDeletesPreservingHistory() {
         setScreen(); composeRule.onNodeWithText("训练计划与打卡").assertIsDisplayed()
         composeRule.onNodeWithText("还没有训练计划。可以新建徒手或负重计划，自己决定练什么、练多少、哪天练；应用不会根据体重或手环替你开训练处方。").assertIsDisplayed()

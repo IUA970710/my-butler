@@ -619,6 +619,22 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
         commitRows(ctx, KEY_WORKOUT_LOGS, rows)
     }
 
+    /**
+     * 误选/错误文件导入的显式移除：只删一条本机IGPSPORT_FIT骑行汇总，不改原FIT、手动、计划或财务。
+     * 删除成功后同一文件可重新由选择器导入；不存在、重复ID或来源/类型不符均不写。
+     */
+    fun removeImportedCyclingLogChecked(ctx: Context, id: String): HealthWriteResult = synchronized(LOCK) {
+        if (!id.matches(Regex("^igpsport-fit-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9a-f]{16}$"))) return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_WORKOUT_LOGS).toMutableList()
+        val matches = rows.withIndex().filter { it.value.firstOrNull() == id }
+        if (matches.size != 1) return@synchronized HealthWriteResult.FAILED
+        val index = matches.single().index
+        val raw = rows[index]
+        if (raw.getOrNull(9) != "IGPSPORT_FIT" || raw.getOrNull(2) != WorkoutType.CYCLING.name) return@synchronized HealthWriteResult.FAILED
+        rows.removeAt(index)
+        commitRows(ctx, KEY_WORKOUT_LOGS, rows)
+    }
+
     // ---- device_vitals ----
     fun deviceVitals(ctx: Context): DeviceVitals? = synchronized(LOCK) {
         val f = prefs(ctx).getString(KEY_DEVICE_VITALS, "").orEmpty().split(FS)

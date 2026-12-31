@@ -78,6 +78,7 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
     var energyPlan by remember { mutableStateOf<WorkoutPlan?>(null) }
     var showManualRide by remember { mutableStateOf(false) }
     var deletingRide by remember { mutableStateOf<WorkoutLog?>(null) }
+    var deletingImportedRide by remember { mutableStateOf<WorkoutLog?>(null) }
     var showRecoveryEditor by remember { mutableStateOf(false) }
     LaunchedEffect(today) { if (selectedDay > today) selectedDay = today }
     LaunchedEffect(selectedDay) { if (selectedDay > HealthStore.dayKey(System.currentTimeMillis())) selectedDay = HealthStore.dayKey(System.currentTimeMillis()) }
@@ -181,7 +182,8 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                     Column(Modifier.fillMaxWidth().padding(top = 7.dp).testTag("workout_file_card_" + ride.id).background(cs.surfaceVariant.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(11.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text("iGPSPORT FIT 文件导入 · 骑行", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface); Text("设备上报 · 非公式估算", fontSize = 11.sp, color = cs.onSurfaceVariant) }
                         Text(workoutRideClock(ride.ts) + " · 时长 " + trimNum(ride.durationMin ?: 0.0) + " 分钟" + (ride.distanceKm?.let { " · 距离 " + trimNum(it) + " km" } ?: " · 距离文件未提供") + " · " + (ride.kcal?.let { "设备上报 " + trimNum(it) + " kcal（非本应用公式）" } ?: "热量文件未提供（不当作0）"), fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).testTag("workout_file_summary_" + ride.id))
-                        Spacer(Modifier.height(5.dp)); Text("来源为CRC校验通过的FIT汇总；只存本机骑行事实，原始GPS/逐点序列未入账。此文件回读删除不在本版。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_boundary_" + ride.id))
+                        Spacer(Modifier.height(5.dp)); Text("来源为CRC校验通过的FIT汇总；只存本机骑行事实，原始GPS/逐点序列未入账。移除本机汇总不会删除手机里的原FIT文件。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_boundary_" + ride.id))
+                        Spacer(Modifier.height(5.dp)); HealthDangerButton("移除这条导入骑行记录", { actionError = null; deletingImportedRide = ride }, Modifier.fillMaxWidth().testTag("workout_file_delete_" + ride.id))
                     }
                 }
                 for (ride in manualRides) key("manual-" + ride.id) {
@@ -238,6 +240,20 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
         val result = HealthStore.createManualCyclingLogChecked(ctx, ride)
         if (result == HealthWriteResult.OK) { revision++; showManualRide = false; null } else "手动骑行未保存，本机原记录未改动：" + workoutWriteError(result)
     })
+    deletingImportedRide?.let { ride -> HealthBottomSheet(onDismiss = { deletingImportedRide = null }) {
+        SheetHandle(pal)
+        Text("移除这条FIT导入记录？", fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+        Spacer(Modifier.height(8.dp))
+        Text("只移除本机健康账本中这次文件导入的骑行汇总，不删除或修改手机里的原FIT文件，不影响训练计划、手动骑行、其它导入或财务。移除后再次选择同一文件可重新导入。", fontSize = 12.5.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant)
+        Spacer(Modifier.height(10.dp)); EditorStatus(actionError, actionError != null, pal, cs); Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HealthOutlinedButton("保留记录", { deletingImportedRide = null; actionError = null }, Modifier.weight(1f).testTag("workout_file_delete_cancel"))
+            HealthDangerButton("确认移除", {
+                val result = HealthStore.removeImportedCyclingLogChecked(ctx, ride.id)
+                if (result == HealthWriteResult.OK) { revision++; deletingImportedRide = null; actionError = null; importNotice = "已移除本机导入汇总；手机里的原FIT文件未改动。" } else actionError = "移除未写入，本机记录未改动：" + workoutWriteError(result)
+            }, Modifier.weight(1f).testTag("workout_file_delete_confirm"))
+        }
+    } }
     deletingRide?.let { ride -> HealthBottomSheet(onDismiss = { deletingRide = null }) {
         SheetHandle(pal)
         Text("撤销这条手动骑行？", fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)

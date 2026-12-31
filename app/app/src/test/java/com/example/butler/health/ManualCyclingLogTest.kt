@@ -74,5 +74,14 @@ class ManualCyclingLogTest {
         assertEquals(548.0,HealthStore.workoutLogs(ctx).single{it.id==saved.id}.kcal!!,0.0);assertEquals(planned,HealthStore.workoutLogs(ctx).single{it.id==planned.id});assertEquals(2,HealthStore.workoutLogs(ctx).size)
         assertEquals(HealthWriteResult.FAILED,HealthStore.removeManualCyclingLogChecked(ctx,saved.id));assertEquals(2,HealthStore.workoutLogs(ctx).size)
         val unknown=HealthStore.importDeviceCyclingLogChecked(ctx,device(idSuffix="fedcba9876543210",k=null));assertEquals(HealthWriteResult.OK,unknown);assertNull(HealthStore.workoutLogs(ctx).single{it.id.endsWith("fedcba9876543210")}.kcal)
+        val manual=ride(id="manual-keep").copy(ts=System.currentTimeMillis()-120_000L);assertEquals(HealthWriteResult.OK,HealthStore.createManualCyclingLogChecked(ctx,manual))
+        val rawBeforeRemove=prefs.getString(HealthStore.KEY_WORKOUT_LOGS,"")
+        for(id in listOf(planned.id,manual.id,"igpsport-fit-bad",device(idSuffix="aaaaaaaaaaaaaaaa").id)) assertEquals("导入专用撤销不得删计划/手动/无效/不存在ID",HealthWriteResult.FAILED,HealthStore.removeImportedCyclingLogChecked(ctx,id))
+        assertEquals(rawBeforeRemove,prefs.getString(HealthStore.KEY_WORKOUT_LOGS,""))
+        assertEquals(HealthWriteResult.OK,HealthStore.removeImportedCyclingLogChecked(ctx,saved.id));assertTrue(HealthStore.workoutLogs(ctx).none{it.id==saved.id})
+        assertEquals("删一条不得动计划/其它导入/手动",setOf(planned.id,device(idSuffix="fedcba9876543210").id,manual.id),HealthStore.workoutLogs(ctx).map{it.id}.toSet())
+        assertEquals("已删除但合法的ID再删不重复成功",HealthWriteResult.FAILED,HealthStore.removeImportedCyclingLogChecked(ctx,saved.id))
+        assertEquals("移除后同文件可再次主动导入",HealthWriteResult.OK,HealthStore.importDeviceCyclingLogChecked(ctx,device()));assertEquals(548.0,HealthStore.workoutLogs(ctx).single{it.id==saved.id}.kcal!!,0.0)
+        assertEquals(HealthWriteResult.OK,HealthStore.removeImportedCyclingLogChecked(ctx,device(idSuffix="fedcba9876543210").id));assertNull(HealthStore.workoutLogs(ctx).firstOrNull{it.id.endsWith("fedcba9876543210")});assertEquals(manual,HealthStore.workoutLogs(ctx).single{it.id==manual.id})
     }
 }

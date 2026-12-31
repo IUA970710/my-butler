@@ -24,12 +24,18 @@ def test_store_only_adds_checked_device_ride_keeps_identity_and_old_manual_apis_
         assert forbidden not in seg, f"导入不得绕过提交/越权：{forbidden}"
     code="\n".join(l for l in _s(HEALTH/"DailyEnergyRules.kt").splitlines() if not l.lstrip().startswith(("//","*","/*")))
     assert '"IGPSPORT", "IGPSPORT_FIT", "DEVICE_REPORTED", "REPORTED" -> WorkoutEnergySourceKind.REPORTED_DEVICE' in code
+    assert 'fun removeImportedCyclingLogChecked(ctx: Context, id: String)' in s
+    ra=s.index("fun removeImportedCyclingLogChecked(");rb=s.index("// ---- device_vitals ----",ra);rem=s[ra:rb]
+    for token in ('Regex("^igpsport-fit-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9a-f]{16}$")','if (matches.size != 1) return@synchronized HealthWriteResult.FAILED','raw.getOrNull(9) != "IGPSPORT_FIT" || raw.getOrNull(2) != WorkoutType.CYCLING.name','rows.removeAt(index)','commitRows(ctx, KEY_WORKOUT_LOGS, rows)'):
+        assert token in rem, f"误导入移除缺身份/来源/提交校验：{token}"
+    for forbidden in ("saveRows(","rows.clear(","removeAt(0)","MediaStore","deleteDocument","File("):
+        assert forbidden not in rem, f"导入撤销不得动原文件/绕过提交/误删他行：{forbidden}"
     rules=_s(HEALTH/"WorkoutPlanRules.kt")
     assert 'log.source == "IGPSPORT_FIT"' in rules and 'log.id.startsWith("igpsport-fit-")' in rules
 
 def test_ui_is_explicit_user_picked_read_only_and_leaves_automatic_device_collection_gray():
     u=_s(UI/"WorkoutPlanScreen.kt")
-    for token in ('ActivityResultContracts.OpenDocument()','fitPicker.launch(arrayOf("*/*"))','ctx.contentResolver.openInputStream(uri)','total > FitCyclingImporter.MAX_BYTES','val fit = FitCyclingImporter.inspect(bytes, now)','HealthStore.importDeviceCyclingLogChecked(ctx, FitCyclingImporter.logFor(parsed))','只读汇总，不自动同步','设备上报 · 非公式估算','不保存GPS轨迹或逐点心率到健康账本','原始GPS/逐点序列未入账','App自动采集尚未开放'):
+    for token in ('ActivityResultContracts.OpenDocument()','fitPicker.launch(arrayOf("*/*"))','ctx.contentResolver.openInputStream(uri)','total > FitCyclingImporter.MAX_BYTES','val fit = FitCyclingImporter.inspect(bytes, now)','HealthStore.importDeviceCyclingLogChecked(ctx, FitCyclingImporter.logFor(parsed))','只读汇总，不自动同步','设备上报 · 非公式估算','不保存GPS轨迹或逐点心率到健康账本','原始GPS/逐点序列未入账','移除本机汇总不会删除手机里的原FIT文件','移除这条导入骑行记录','移除这条FIT导入记录？','只移除本机健康账本中这次文件导入的骑行汇总，不删除或修改手机里的原FIT文件，不影响训练计划、手动骑行、其它导入或财务。移除后再次选择同一文件可重新导入。','手机里的原FIT文件未改动','App自动采集尚未开放'):
         assert token in u, f"FIT真实导入入口缺用户主动/有界只读/来源诚实说明：{token}"
     for forbidden in ("takePersistableUriPermission","FLAG_GRANT_WRITE_URI_PERMISSION","openOutputStream","deleteDocument","MediaStore","READ_EXTERNAL_STORAGE","MANAGE_EXTERNAL_STORAGE","File("):
         assert forbidden not in u, f"不得广泛读存储/改原文件：{forbidden}"
@@ -42,7 +48,8 @@ def test_behavior_and_picker_tests_exist():
     p=_s(TESTS/"health/FitCyclingImporterTest.kt")
     for name in ("validCyclingSummaryExtractsStableHashUnitsAndLocalDateWithoutRawSamples","corruptCrcTruncationOrTrailingBytesNeverImport","nonCyclingFutureZeroDurationOrMultipleSessionsAreRejectedNotLabelledAsRides"):
         assert name in p
-    s=_s(TESTS/"health/ManualCyclingLogTest.kt");assert "checkedFitImportIsDeviceReportedIdempotentNeverOverwritesAndNotManualUndo" in s
+    s=_s(TESTS/"health/ManualCyclingLogTest.kt");assert "checkedFitImportIsDeviceReportedIdempotentNeverOverwritesAndNotManualUndo" in s;assert "removeImportedCyclingLogChecked" in s
+    assert "importedFitSummaryRequiresExplicitConfirmationToRemoveOnlyLedgerRecordAndCanBeReimported" in _s(TESTS/"ui/WorkoutPlanUiTest.kt")
     u=_s(TESTS/"ui/WorkoutPlanUiTest.kt")
     for token in ("explicitFitImportButtonOpensReadOnlySystemChooserWithoutTouchingLogs","Intent.ACTION_OPEN_DOCUMENT","LocalActivityResultRegistryOwner provides composeRule.activity"):
         assert token in u, f"缺真实选择器/注册表宿主测试：{token}"

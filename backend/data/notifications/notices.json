@@ -2496,5 +2496,15 @@
     "level": "info",
     "created_at": "2026-12-31T08:35:59+08:00",
     "consumed": false
+  },
+  {
+    "id": "20261231123116-6440ff25-custom-mxy6j68l",
+    "decision_id": "20261231123116-6440ff25",
+    "task_id": "custom-mxy6j68l",
+    "title": "天气早报 · 12-31",
+    "body": "今日不宜骑行，详见天气报告窗口建议；AQI 80。点通知看天气报告。",
+    "level": "info",
+    "created_at": "2026-12-31T12:31:27+08:00",
+    "consumed": false
   }
 ]

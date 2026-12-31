@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="auto_book_service_desc">衡序自动记账：读取支付结果页文字以在本机识别金额与付款方式，进而修正账本余额。不模拟点击、不上传云端。</string>
+    <string name="mi_health_read_service_desc">衡序健康只读采集：仅当你在衡序开启授权且启用本服务时，读取小米运动健康当前可见页面中的心率/睡眠摘要文字并保存在本机；不截图、不模拟点击、不上传云端。</string>
 </resources>

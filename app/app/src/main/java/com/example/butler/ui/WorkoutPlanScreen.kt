@@ -1,5 +1,7 @@
 package com.example.butler.ui
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -88,6 +90,10 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
     val validIds = plans.filter { WorkoutPlanRules.normalize(it) != null }.map { it.id }.toSet()
     val manualRides = logs.filter { it.source == "MANUAL" && it.type == WorkoutType.CYCLING && WorkoutPlanRules.storedLocalDate(it) == selectedDay }
     val fileRides = logs.filter { it.source == "IGPSPORT_FIT" && it.type == WorkoutType.CYCLING && WorkoutPlanRules.storedLocalDate(it) == selectedDay }
+    val uiReadOptIn = remember(revision) { MiHealthUiReadCapture.isOptedIn(ctx) }
+    val uiReadSystem = remember(revision) { MiHealthUiReadCapture.isSystemServiceEnabled(ctx) }
+    val uiHearts = remember(revision) { MiHealthUiReadCapture.heartRecords(ctx) }
+    val uiSleeps = remember(revision) { MiHealthUiReadCapture.sleepRecords(ctx) }
     val recoveryCheckIn = remember(revision, selectedDay) { HealthStore.recoveryCheckInFor(ctx, selectedDay) }
     val doneIds = dayLogs.mapNotNull { log -> plans.filter { WorkoutPlanRules.logId(it.id, selectedDay) == log.id }.map { it.id }.firstOrNull() }.toSet()
     val orphanLogs = dayLogs.filter { log -> plans.none { WorkoutPlanRules.logId(it.id, selectedDay) == log.id } }
@@ -185,6 +191,19 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                         Spacer(Modifier.height(5.dp)); Text("来源为CRC校验通过的FIT汇总；只存本机骑行事实，原始GPS/逐点序列未入账。移除本机汇总不会删除手机里的原FIT文件。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_boundary_" + ride.id))
                         Spacer(Modifier.height(5.dp)); HealthDangerButton("移除这条导入骑行记录", { actionError = null; deletingImportedRide = ride }, Modifier.fillMaxWidth().testTag("workout_file_delete_" + ride.id))
                     }
+                }
+                Column(Modifier.fillMaxWidth().padding(top = 12.dp).testTag("workout_ui_read_card").background(cs.surfaceVariant.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(11.dp)) {
+                    Text("小米运动健康界面只读采集（默认关闭）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                    Text("仅在你授权开启后读取小米运动健康当前可见的心率/睡眠摘要文字，保存在本机健康账本，不上传、不截图、不代点。若记录不是手环来源或没有分期字段，不保存为手环睡眠；跨页未完整时保留顶部/详情已确认部分。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+                    Text("App内授权：" + (if (uiReadOptIn) "已开启" else "未开启") + " · 系统健康只读服务：" + (if (uiReadSystem) "已启用" else "未启用"), fontSize = 11.5.sp, color = if (uiReadOptIn && uiReadSystem) pal.accentText else cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).testTag("workout_ui_read_status"))
+                    Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HealthOutlinedButton(if (uiReadOptIn) "暂停界面读取" else "开启界面读取授权", { val r = MiHealthUiReadCapture.setOptedIn(ctx, !uiReadOptIn); if (r) { revision++; actionError = null } else actionError = "界面读取授权未保存，原设置未改动" }, Modifier.weight(1f).testTag("workout_ui_read_toggle"))
+                        HealthOutlinedButton("打开系统无障碍设置", { try { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { actionError = "无法打开系统无障碍设置，未改动任何授权" } }, Modifier.weight(1f).testTag("workout_ui_read_settings"))
+                    }
+                    for (h in uiHearts.takeLast(2)) Text("心率界面摘要 " + h.measuredAtLabel + " · 顶部读数 " + h.topBpm + " 次/分 · 当日范围 " + h.rangeMinBpm + "–" + h.rangeMaxBpm + " · 平均 " + h.avgBpm + " · 静息 " + h.restingBpm + "（非逐点原始流）", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).testTag("workout_ui_read_heart"))
+                    for (s in uiSleeps.takeLast(2)) Text("手环睡眠界面摘要 " + s.dateLabel + " · 全天 " + s.totalMinutes + " 分钟 · 清醒 " + s.awakeCount + " 次/" + s.awakeMinutes + " 分钟 · 快速眼动 " + s.remPercent + "%/" + s.remMinutes + " 分钟 · 浅睡 " + s.lightPercent + "%/" + s.lightMinutes + " 分钟 · 深睡 " + s.deepPercent + "%/" + s.deepMinutes + " 分钟 · 效率 " + s.efficiencyPercent + "%（界面分期汇总，非原始逐点）", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).testTag("workout_ui_read_sleep"))
+                    if (uiHearts.isEmpty() && uiSleeps.isEmpty()) Text("本机还没有经你授权读取的界面摘要；未启用时不会采集。", fontSize = 11.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).testTag("workout_ui_read_empty"))
+                    HealthOutlinedButton("刷新界面读取结果", { revision++ }, Modifier.fillMaxWidth().padding(top = 5.dp).testTag("workout_ui_read_refresh"))
                 }
                 for (ride in manualRides) key("manual-" + ride.id) {
                     Column(Modifier.fillMaxWidth().padding(top = 7.dp).testTag("workout_manual_card_" + ride.id).background(cs.surfaceVariant.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(11.dp)) {

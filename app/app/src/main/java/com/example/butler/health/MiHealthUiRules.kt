@@ -60,6 +60,8 @@ object MiHealthUiRules {
         val value = candidates.singleOrNull()?.text?.trim()?.let { BigDecimal(it) } ?: return null
         return value.takeIf { it >= BigDecimal.ZERO && it <= BigDecimal("100") }
     }
+    /** 可见树里若恰有一个合法睡眠日期则返回；仅用于关联同一页面的顶部/详情快照，不凭猜测补日期。 */
+    fun visibleSleepDate(nodes: List<TextNode>): String? = nodes.map { it.text.trim() }.filter { SLEEP_DATE.matches(it) }.distinct().singleOrNull()
     enum class SleepSourceKind { XIAOMI_BAND }
     /** 仅睡眠页顶部“全天睡眠”可见快照；只归类来源，不保存设备名/账号。 */
     data class SleepDayOverview(val dateLabel: String, val totalMinutes: Int, val sourceKind: SleepSourceKind, val source: String = SOURCE_SLEEP_OVERVIEW)

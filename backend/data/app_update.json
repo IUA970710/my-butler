@@ -1,8 +1,8 @@
 {
-  "versionCode": 275,
-  "versionName": "0.5.54",
+  "versionCode": 276,
+  "versionName": "0.5.55",
   "asset": "haodong.apk",
-  "sha256": "ee068a9da0f70d1026d9c3987f5a23b0f0df218226e4afbfa181059df8cc5fb8",
-  "size": 46289151,
-  "notes": "整包携带P1-P5健康能力、iGPSPORT导出FIT骑行汇总本地只读导入及误录移除、小米运动健康心率/睡眠界面摘要授权只读采集（默认关闭，需App授权并启用健康专用无障碍服务）。设备原始逐点序列与财务不变；发布后需真机启用验收。"
+  "sha256": "d3cfcbcaf56e508e9ebe34d6989e00338dc9a83a67b452fd0c8091add0e0e871",
+  "size": 46289147,
+  "notes": "修复删除旧机票任务后新建返程任务(custom-*)已正确抓取返程，但APP仍按旧固定id选择报告导致机票页显示深圳到哈尔滨旧去程。现统一按任务tags flight/return与启停状态选择；保留去返程互斥。云端返程任务与报告已正确更新，升级后即显示哈尔滨到深圳返程。"
 }

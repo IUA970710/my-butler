@@ -7,6 +7,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.WorkManager
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.butler.DarkColors
 import com.example.butler.LocalAppDark
 import com.example.butler.health.*
@@ -25,17 +27,17 @@ import org.robolectric.annotation.GraphicsMode
 class HealthReminderSettingsUiTest {
     @get:Rule val composeRule = createComposeRule()
     private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
-    @Before fun reset() { ctx.getSharedPreferences("butler_health_v1", Context.MODE_PRIVATE).edit().clear().commit() }
+    @Before fun reset() { ctx.getSharedPreferences("butler_health_v1", Context.MODE_PRIVATE).edit().clear().commit(); WorkManagerTestInitHelper.initializeTestWorkManager(ctx) }
     private fun setScreen() { composeRule.setContent { CompositionLocalProvider(LocalAppDark provides true, LocalContext provides ctx) { MaterialTheme(colorScheme=DarkColors) { HealthReminderSettingsScreen(onBack={}) } } } }
     private fun replace(tag: String, value: String) { composeRule.onNodeWithTag(tag).performScrollTo().performTextClearance(); composeRule.onNodeWithTag(tag).performTextInput(value) }
     private fun toggle(tag: String) { composeRule.onNodeWithTag(tag).performScrollTo().performClick(); composeRule.waitForIdle() }
 
-    @Test fun userAdjustsAllThresholdsSavesOnlySettingsAndHonestlySaysNotificationNotWired() {
+    @Test fun userAdjustsAllThresholdsSavesAndArrangesPeriodicChecksWithHonestDeliveryBoundary() {
         val targets = DailyTargets(kcalMin=1500.0,kcalMax=2200.0,enabled=true)
         assertEquals(HealthWriteResult.OK, HealthStore.saveNutritionTargets(ctx,targets))
         setScreen()
         composeRule.onNodeWithText("提醒规则设置").assertIsDisplayed()
-        composeRule.onNodeWithTag("reminder_not_wired_notice").assertTextContains("保存设置不会立即产生系统提醒", substring=true).assertTextContains("训练页的恢复自述",substring=true).assertTextContains("手环恢复数据尚未接入",substring=true).assertTextContains("不会自动用自述触发通知",substring=true)
+        composeRule.onNodeWithTag("reminder_not_wired_notice").assertTextContains("间隔至少15分钟", substring=true).assertTextContains("可能因省电/后台限制延迟",substring=true).assertTextContains("预览本身不发通知",substring=true).assertTextContains("训练页的恢复自述",substring=true).assertTextContains("手环恢复数据尚未接入",substring=true).assertTextContains("填写自述不会立即触发通知",substring=true)
         composeRule.onNodeWithText("你的热量上限：2200 kcal", substring=true).assertExists()
         assertEquals(HealthReminderConfig(), HealthStore.healthReminderConfig(ctx))
         for (tag in listOf("rem_enable_overeat","rem_enable_undereat","rem_enable_inactivity","rem_enable_recovery")) toggle(tag)
@@ -49,7 +51,10 @@ class HealthReminderSettingsUiTest {
         val saved = HealthStore.healthReminderConfig(ctx)
         assertTrue(saved.overeatEnabled); assertTrue(saved.undereatEnabled); assertTrue(saved.inactivityEnabled); assertTrue(saved.recoveryEnabled); assertTrue(saved.quietEnabled)
         assertEquals(20*60+30,saved.undereatAfterMinute); assertEquals(10,saved.inactivityDays); assertEquals(4,saved.recoveryLoadDays); assertEquals(8,saved.recoveryFatigueThreshold); assertEquals(90,saved.cooldownMinutes); assertEquals(3,saved.maxPerTypePerDay)
-        composeRule.onNodeWithTag("reminder_saved_message", useUnmergedTree=true).assertTextContains("当前仍未接入自动发通知", substring=true)
+        composeRule.onNodeWithTag("reminder_saved_message", useUnmergedTree=true).assertTextContains("规则已保存", substring=true).assertTextContains("后台检查已",substring=true)
+        composeRule.onNodeWithTag("reminder_notification_settings").assertExists()
+        val infos=WorkManager.getInstance(ctx).getWorkInfosForUniqueWork(HealthReminderWorker.WORK_NAME).get()
+        assertEquals("真实保存后应入队一条周期检查",1,infos.size); assertFalse(infos.single().state.isFinished)
         // 设置页不偷改营养目标、不写其它证据。
         assertEquals(targets, HealthStore.dailyTargets(ctx)); assertTrue(HealthStore.reminderStates(ctx).isEmpty())
     }
@@ -92,6 +97,8 @@ class HealthReminderSettingsUiTest {
         assertEquals(HealthReminderConfig(),HealthStore.healthReminderConfig(ctx)); assertEquals(targets,HealthStore.dailyTargets(ctx)); assertEquals("existing-evidence",prefs.getString(HealthStore.KEY_REMINDER_STATE,""))
         composeRule.onNodeWithTag("reminder_saved_message",useUnmergedTree=true).assertTextContains("已恢复默认", substring=true)
         composeRule.onNodeWithTag("rem_enable_overeat").performScrollTo().assertTextContains("未开启", substring=true)
+        val cancelled=WorkManager.getInstance(ctx).getWorkInfosForUniqueWork(HealthReminderWorker.WORK_NAME).get()
+        assertTrue("恢复默认应取消后台检查，不继续周期请求",cancelled.all{it.state.isFinished})
     }
     @Test fun savedRulesCanPreviewAgainstRealRecordsWithoutSendingOrRecordingDelivery() {
         val now=System.currentTimeMillis()

@@ -35,17 +35,17 @@ def test_p5_settings_storage_is_checked_and_behaviour_tests_exist_but_not_wired(
 
 def test_p5_settings_real_compose_is_user_tunable_honest_and_not_yet_wired_to_notifications():
     ui=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/HealthReminderSettingsScreen.kt")
-    for token in ("HealthStore.healthReminderConfig(ctx)","HealthStore.saveHealthReminderConfig(ctx, candidate)","HealthStore.resetHealthReminderConfig(ctx)","HealthStore.dailyTargets(ctx)","HealthReminderRules.validate(candidate)","if (ua == null || qs == null || qe == null)","HH:mm（00:00–23:59）","必须是完整整数","rem_enable_overeat","rem_enable_undereat","rem_enable_inactivity","rem_enable_recovery","rem_enable_quiet","rem_undereat_after","rem_inactivity_days","rem_recovery_days","rem_fatigue_threshold","rem_quiet_start","rem_quiet_end","rem_cooldown","rem_daily_cap","confirmReset","不会改你的热量/营养目标、身体数据、训练或消费记录，也不会删除已保存的提醒证据","保存设置不会立即产生系统提醒","恢复默认提醒设置？","不是医疗诊断"):
+    for token in ("HealthStore.healthReminderConfig(ctx)","HealthStore.saveHealthReminderConfig(ctx, candidate)","HealthStore.resetHealthReminderConfig(ctx)","HealthStore.dailyTargets(ctx)","HealthReminderRules.validate(candidate)","if (ua == null || qs == null || qe == null)","HH:mm（00:00–23:59）","必须是完整整数","rem_enable_overeat","rem_enable_undereat","rem_enable_inactivity","rem_enable_recovery","rem_enable_quiet","rem_undereat_after","rem_inactivity_days","rem_recovery_days","rem_fatigue_threshold","rem_quiet_start","rem_quiet_end","rem_cooldown","rem_daily_cap","confirmReset","不会改你的热量/营养目标、身体数据、训练或消费记录，也不会删除已保存的提醒证据","间隔至少15分钟","恢复默认提醒设置？","不是医疗诊断"):
         assert token in ui, f"P5设置真实UI缺可调/校验/恢复/诚实说明：{token}"
     for forbidden in ("saveNutritionTargets","saveDailyTargets","HealthStore.saveBodyProfile","HealthStore.addWorkoutLog","AutoBookStore","AssetStore","AlarmManager","NotificationManager","requestPermission","Http","HealthHooks."):
         assert forbidden not in ui, f"P5设置UI越界：{forbidden}"
     hub=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     assert 'HubItem("练", "训练计划与消耗", "徒手/负重 · 按日打钩 · 可选MET估算 · 手动骑行", badge = "可用", onClick = onOpenWorkout)' in hub
     train=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/WorkoutPlanScreen.kt")
-    assert "HealthReminderSettingsScreen(onBack = { showReminderSettings = false })" in train and "workout_open_reminder_settings" in train and "提醒规则设置（仅保存规则，未接自动通知）" in train, "已可用的训练入口应让用户真正到达规则设置，并诚实标注未接自动通知"
-    assert "reminderRulesAreReachableFromTrainingPageAndStayHonestlyNotWired" in _s(ROOT/"app/app/src/test/java/com/example/butler/ui/WorkoutPlanUiTest.kt")
+    assert "HealthReminderSettingsScreen(onBack = { showReminderSettings = false })" in train and "workout_open_reminder_settings" in train and "提醒规则与后台检查设置（周期检查，不保证准点）" in train, "已可用的训练入口应让用户真正到达规则设置，并诚实标注周期检查不保证准点"
+    assert "reminderRulesAreReachableFromTrainingPageAndStatePeriodicBestEffortBoundary" in _s(ROOT/"app/app/src/test/java/com/example/butler/ui/WorkoutPlanUiTest.kt")
     t=_s(ROOT/"app/app/src/test/java/com/example/butler/ui/HealthReminderSettingsUiTest.kt")
-    for name in ("userAdjustsAllThresholdsSavesOnlySettingsAndHonestlySaysNotificationNotWired","invalidClockOrNonIntegerNeverOverwritesPreviouslySavedRules","resetRequiresConfirmationAndRestoresDefaultsWithoutTouchingTargetsOrEvidence"):
+    for name in ("userAdjustsAllThresholdsSavesAndArrangesPeriodicChecksWithHonestDeliveryBoundary","invalidClockOrNonIntegerNeverOverwritesPreviouslySavedRules","resetRequiresConfirmationAndRestoresDefaultsWithoutTouchingTargetsOrEvidence"):
         assert name in t, f"缺P5设置真实Compose行为测试：{name}"
     hub=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     assert "HealthReminderSettingsScreen(" not in hub, "P5生产通知/证据录入/总账未完成前不提前点亮设置入口"
@@ -87,9 +87,9 @@ def test_p5_settings_preview_is_read_only_and_never_claims_notification_delivery
     for token in ('按已保存规则和当前记录预览（不发通知）','本次预览仅判断是否建议提醒，不会发通知，也不写入已提醒记录。','HealthReminderRules.evaluate(saved, HealthReminderContextBuilder.build(ctx, System.currentTimeMillis(), saved))','reminder_preview_result','reminderDecisionLabel(d.status)'):
         assert token in p, f"设置预览缺只读上下文/明确不发通知边界：{token}"
     assert 'preview = null; previewError = "读取当前本机记录失败，本次不判断也不发提醒"' in p
-    # 已交付的恢复自述入口不能被新的"尚未接通录入"旧文案抹掉；真实投递仍未接通也绝不能误称已接。
-    assert "训练页的恢复自述中手动填写" in p and "自动后台发通知仍未接通" in p and "不会自动用自述触发通知" in p
-    assert "连续训练/自我疲劳的日常录入" not in p and "自动发通知、连续训练" not in p
+    # 已交付的恢复自述入口不能被旧文案抹掉；已接周期检查但绝不能声称准点/已展示/自动由自述立即触发。
+    assert "训练页的恢复自述中手动填写" in p and "填写自述不会立即触发通知" in p and "间隔至少15分钟" in p and "可能因省电/后台限制延迟" in p and "预览本身不发通知" in p
+    assert "连续训练/自我疲劳的日常录入" not in p and "当前仍未接入自动发通知" not in p and "自动后台发通知仍未接通" not in p
     handler=UI/"WorkoutPlanScreen.kt"
     ws=_s(handler)
     assert "workout_recovery_card" in ws and "RecoverySelfReportSheet(" in ws and "当日恢复自述（由你自己填写）" in ws, "训练页应仍为恢复自述真实可达入口"
@@ -98,7 +98,33 @@ def test_p5_settings_preview_is_read_only_and_never_claims_notification_delivery
     for token in ('assertTrue("预览不能写提醒证据或发通知",HealthStore.reminderStates(ctx).isEmpty())','HealthStore.healthReminderConfig(ctx)','HealthStore.mealEntries(ctx).single().facts.kcal'):
         assert token in t
 
-
+def test_p5_periodic_worker_is_wired_but_only_commits_permitted_due_user_enabled_rules_at_most_once():
+    ui=_s(UI/"HealthReminderSettingsScreen.kt")
+    for token in ("HealthStore.saveHealthReminderConfig(ctx, candidate)","HealthReminderWorker.sync(ctx)","HealthReminderDelivery.progressText(ctx)","后台检查安排/取消失败","HealthStore.resetHealthReminderConfig(ctx)","四类均关闭，后台检查已取消","Settings.ACTION_APP_NOTIFICATION_SETTINGS","reminder_notification_settings"):
+        assert token in ui, f"P5设置未真正接调度/取消/权限状态：{token}"
+    w=_s(HEALTH/"HealthReminderWorker.kt")
+    for token in ("class HealthReminderWorker(","HealthReminderDelivery.deliverDue(applicationContext, System.currentTimeMillis())","Result.retry()","const val WORK_NAME = \"butler_health_rule_checks_v1\"","PeriodicWorkRequestBuilder<HealthReminderWorker>(15, TimeUnit.MINUTES)","ExistingPeriodicWorkPolicy.UPDATE","wm.cancelUniqueWork(WORK_NAME)","catch (_: Exception) { false }"):
+        assert token in w, f"P5后台检查缺独立周期/失败返回/取消防爆：{token}"
+    for forbidden in ("setExact","PollWorker(","enqueueUniqueWork(","SupplementReminderScheduler.schedule","AutoBookService","sendBroadcast"):
+        assert forbidden not in w, f"P5后台检查不得改旧精准补剂或云端链路：{forbidden}"
+    d=_s(HEALTH/"HealthReminderDelivery.kt")
+    for token in ("if (!(config.overeatEnabled || config.undereatEnabled || config.inactivityEnabled || config.recoveryEnabled)) return 0","SupplementReminderScheduler.notificationsAllowed(ctx)","HealthReminderRules.evaluate(config, input)","if (decision.status != ReminderDecisionStatus.SEND) continue","HealthStore.recordHealthRuleFired(ctx, decision.type, nowMs) != HealthWriteResult.OK","poster(ctx, decision.type, key, msg, nowMs)","setVisibility(NotificationCompat.VISIBILITY_PRIVATE)","不保证用户实际看见","不重试以免重复打扰","不是医疗诊断"):
+        assert token in d, f"P5真实投递缺用户开启/权限/完整到期/先落意图后通知/隐私与不保证看见：{token}"
+    assert d.index("HealthStore.recordHealthRuleFired(ctx, decision.type, nowMs)") < d.index("poster(ctx, decision.type, key, msg, nowMs)"), "必须先提交投递意图再通知"
+    for forbidden in ("setExact","PeriodicWorkRequest","WorkManager","Http","URL(","AutoBookStore.commit","AssetStore","CloudSync","saveNutritionTargets","addWorkoutLog"):
+        assert forbidden not in d, f"P5投递核心越界联网/写财务目标/抢旧调度：{forbidden}"
+    store=_s(HEALTH/"HealthStore.kt")
+    seg=store[store.index("fun recordHealthRuleFired("):store.index("private fun workType(")]
+    for token in ("if (type == ReminderType.SUPPLEMENT || nowMs <= 0L) return@synchronized HealthWriteResult.FAILED","if (rows.any {","return@synchronized HealthWriteResult.OK","if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED","commitRows(ctx, KEY_REMINDER_STATE, rows)"):
+        assert token in seg, f"P5投递意图落库缺非补剂/幂等/满额/事务：{token}"
+    tests=_s(TESTS/"HealthReminderDeliveryTest.kt")
+    for name in ("onlyUserEnabledCompleteDueRuleCommitsIntentAndPostsPrivateGenericTextThenCooldownDailyCapApply","systemPosterPostsOneRealNotificationAndDeniedPermissionOrPostingFailureNeverLiesAboutRetries","storeCheckedRecordOnlyForHealthRulesAndDoesNotTouchSupplementEvidence"):
+        assert name in tests
+    ut=_s(UI_TESTS/"HealthReminderSettingsUiTest.kt")
+    for token in ("WorkManagerTestInitHelper.initializeTestWorkManager(ctx)","assertEquals(\"真实保存后应入队一条周期检查\",1,infos.size)","assertTrue(\"恢复默认应取消后台检查，不继续周期请求\",cancelled.all{it.state.isFinished})"):
+        assert token in ut, f"P5真实Compose未验证周期入队/取消：{token}"
+    gradle=_s(ROOT/"app/app/build.gradle.kts")
+    assert 'testImplementation("androidx.work:work-testing:2.9.1")' in gradle
 
 
 def test_p5_daily_energy_record_is_honest_partial_and_wired_read_only_into_intake_ledger():

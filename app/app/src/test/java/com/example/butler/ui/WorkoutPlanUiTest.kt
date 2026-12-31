@@ -189,11 +189,11 @@ class WorkoutPlanUiTest {
         composeRule.onNodeWithTag("recovery_clear").performScrollTo().performClick(); composeRule.onNodeWithTag("recovery_clear_confirm").performClick(); composeRule.waitForIdle()
         assertNull(HealthStore.recoveryCheckInFor(ctx,today)); assertEquals(plan,HealthStore.workoutPlans(ctx).single()); assertEquals(config,HealthStore.healthReminderConfig(ctx)); assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
     }
-    @Test fun reminderRulesAreReachableFromTrainingPageAndStayHonestlyNotWired() {
+    @Test fun reminderRulesAreReachableFromTrainingPageAndStatePeriodicBestEffortBoundary() {
         setScreen()
         composeRule.onNodeWithTag("workout_open_reminder_settings").performScrollTo().performClick(); composeRule.waitForIdle()
         composeRule.onNodeWithText("提醒规则设置").assertIsDisplayed()
-        composeRule.onNodeWithTag("reminder_not_wired_notice").assertTextContains("保存设置不会立即产生系统提醒",substring=true)
+        composeRule.onNodeWithTag("reminder_not_wired_notice").assertTextContains("间隔至少15分钟",substring=true).assertTextContains("预览本身不发通知",substring=true).assertTextContains("填写自述不会立即触发通知",substring=true)
         composeRule.onNodeWithText("我的训练计划").assertDoesNotExist()
         assertEquals(HealthReminderConfig(),HealthStore.healthReminderConfig(ctx)); assertTrue(HealthStore.reminderStates(ctx).isEmpty()); assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
     }

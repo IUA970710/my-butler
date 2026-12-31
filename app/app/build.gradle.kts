@@ -114,5 +114,6 @@ dependencies {
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.30.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.30.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("androidx.work:work-testing:2.9.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

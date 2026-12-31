@@ -708,6 +708,21 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
         commitRows(ctx, KEY_REMINDER_STATE, rows)
     }
 
+    /**
+     * P5 自动提醒：在工作线程锁内只追加健康规则已触发证据，不修改补剂 pending 行。
+     * 同类型同毫秒重入幂等；满额/提交失败不落半截。只有非补剂四类可写。
+     * firedAt 表示已提交投递意图（at-most-once）；系统是否展示不等于这里已确认用户看见。
+     */
+    fun recordHealthRuleFired(ctx: Context, type: ReminderType, nowMs: Long): HealthWriteResult = synchronized(LOCK) {
+        if (type == ReminderType.SUPPLEMENT || nowMs <= 0L) return@synchronized HealthWriteResult.FAILED
+        val key = "health-rule:" + type.name + ":" + dayKey(nowMs) + ":" + nowMs
+        val rows = loadRows(ctx, KEY_REMINDER_STATE).toMutableList()
+        if (rows.any { it.size >= 5 && it[0] == type.name && it[4] == key }) return@synchronized HealthWriteResult.OK
+        if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+        rows.add(listOf(type.name, nowMs.toString(), nowMs.toString(), "", key))
+        commitRows(ctx, KEY_REMINDER_STATE, rows)
+    }
+
     private fun workType(s: String): WorkoutType =
         runCatching { WorkoutType.valueOf(s) }.getOrDefault(WorkoutType.PLAN)
 

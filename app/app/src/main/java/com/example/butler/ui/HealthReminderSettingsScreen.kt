@@ -1,5 +1,7 @@
 package com.example.butler.ui
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,7 +31,7 @@ private fun parseClock(s: String): Int? {
 
 /**
  * P5 用户可调提醒设置真实界面。
- * 本页只读写本机设置，不请求通知/闹钟权限、不发送提醒、不自动改用户营养目标。
+ * 本页保存规则后仅安排系统周期检查；预览不发送通知。是否投递由权限、有效记录与规则决定，不自动改用户营养目标。
  */
 @Composable
 fun HealthReminderSettingsScreen(onBack: () -> Unit) {
@@ -66,10 +68,10 @@ fun HealthReminderSettingsScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(12.dp)); AppBackButton(onBack = onBack); Spacer(Modifier.height(2.dp))
             Text("提醒规则设置", style = MaterialTheme.typography.headlineSmall, color = cs.onSurface)
             Spacer(Modifier.height(3.dp))
-            Text("只保存你的提醒规则 · 默认全关 · 阈值由你调整 · 不是医疗处方", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant)
+            Text("由你开启才检查提醒 · 默认全关 · 阈值可调 · 不是医疗处方", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 18.dp)) {
-                Text("当前已可保存和预览规则；连续训练天数与自我疲劳由你在训练页的恢复自述中手动填写，手环恢复数据尚未接入，自动后台发通知仍未接通；保存设置不会立即产生系统提醒，也不会自动用自述触发通知。", fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.fillMaxWidth().background(cs.surfaceVariant.copy(alpha=0.45f), RoundedCornerShape(10.dp)).padding(10.dp).testTag("reminder_not_wired_notice"))
+                Text("保存并开启规则后会安排系统周期检查（间隔至少15分钟，可能因省电/后台限制延迟，不是准点闹钟）；预览本身不发通知。还需在系统设置允许衡序通知，未授权或关闭时不投递。连续训练天数与自我疲劳由你在训练页的恢复自述中手动填写；手环恢复数据尚未接入，填写自述不会立即触发通知。", fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.fillMaxWidth().background(cs.surfaceVariant.copy(alpha=0.45f), RoundedCornerShape(10.dp)).padding(10.dp).testTag("reminder_not_wired_notice"))
                 Spacer(Modifier.height(7.dp))
                 Text(HealthReminderConfig.EXPLANATION, fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant)
 
@@ -129,6 +131,7 @@ fun HealthReminderSettingsScreen(onBack: () -> Unit) {
                     for (d in preview!!) Text(reminderLabel(d.type) + "：" + reminderDecisionLabel(d.status) + " · " + d.reason, fontSize=11.5.sp, lineHeight=17.sp, color=if(d.status==ReminderDecisionStatus.SEND) pal.accentText else cs.onSurfaceVariant, modifier=Modifier.padding(vertical=1.dp).testTag("reminder_preview_"+d.type.name))
                 }
                 previewError?.let { Text(it, fontSize=11.5.sp, color=cs.error, modifier=Modifier.padding(bottom=3.dp).testTag("reminder_preview_error")) }
+                HealthOutlinedButton("打开系统通知权限/状态设置", { actionError = null; savedMessage = null; try { ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); savedMessage = "已打开系统通知设置；返回后是否可提醒取决于系统权限，后台检查仍需规则已开启并保存。" } catch (_: Exception) { actionError = "此设备未能打开通知设置，请手动到系统应用设置允许衡序通知" } }, Modifier.fillMaxWidth().testTag("reminder_notification_settings"))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     HealthOutlinedButton("恢复默认", { confirmReset = true; actionError = null; savedMessage = null }, Modifier.weight(0.85f).testTag("reminder_reset"))
                     HealthPrimaryButton("保存设置", {
@@ -142,12 +145,12 @@ fun HealthReminderSettingsScreen(onBack: () -> Unit) {
                             val issues = HealthReminderRules.validate(candidate)
                             if (issues.isNotEmpty()) actionError = issues.first() else {
                                 val r = HealthStore.saveHealthReminderConfig(ctx, candidate)
-                                if (r == HealthWriteResult.OK) { saved = candidate; savedMessage = "已保存到本机；当前仍未接入自动发通知。" } else actionError = HealthNutritionTokens.writeMessage(r, "提醒设置", "保存")
+                                if (r == HealthWriteResult.OK) { saved = candidate; val any=candidate.overeatEnabled||candidate.undereatEnabled||candidate.inactivityEnabled||candidate.recoveryEnabled; val arranged=HealthReminderWorker.sync(ctx); savedMessage = if (!arranged) "规则已保存到本机，但后台检查安排/取消失败；本次界面不保证周期检查生效，请稍后重新保存规则。预览仍只读。" else if (any) "规则已保存。" + HealthReminderDelivery.progressText(ctx) else "已保存到本机；四类提醒均关闭，并已取消后台提醒检查，不会发送系统通知。" } else actionError = HealthNutritionTokens.writeMessage(r, "提醒设置", "保存")
                             }
                         }
                     }, Modifier.weight(1.15f).testTag("reminder_save"))
                 }
-                Spacer(Modifier.height(10.dp)); LocalFoot("提醒规则只写本机 butler_health_v1，不改营养目标、不写财务或云；未接入实际通知前不会产生系统提醒。")
+                Spacer(Modifier.height(10.dp)); LocalFoot("提醒规则只写本机 butler_health_v1，不改营养目标、不写财务或云；实际提醒由系统调度，仅当规则开启、权限允许、记录完整且命中条件且不在静默/冷却/日上限内时尝试投递；投递意图落本机，不代表用户已看见。")
             }
         }
     }
@@ -161,7 +164,7 @@ fun HealthReminderSettingsScreen(onBack: () -> Unit) {
             HealthOutlinedButton("保留当前", { confirmReset = false; actionError = null }, Modifier.weight(1f).testTag("reminder_reset_cancel"))
             HealthPrimaryButton("确认恢复默认", {
                 val r = HealthStore.resetHealthReminderConfig(ctx)
-                if (r == HealthWriteResult.OK) { saved = HealthReminderConfig(); confirmReset = false; savedMessage = "已恢复默认并保留其它记录。" } else { actionError = HealthNutritionTokens.writeMessage(r, "提醒设置", "恢复默认"); confirmReset = false }
+                if (r == HealthWriteResult.OK) { saved = HealthReminderConfig(); confirmReset = false; val arranged=HealthReminderWorker.sync(ctx); savedMessage = if(arranged) "已恢复默认并保留其它记录；四类均关闭，后台检查已取消。" else "已恢复默认并保留其它记录；规则全关不会投递，但后台检查取消请求未确认，请稍后重新保存关闭状态。" } else { actionError = HealthNutritionTokens.writeMessage(r, "提醒设置", "恢复默认"); confirmReset = false }
             }, Modifier.weight(1f).testTag("reminder_reset_confirm"))
         }
     }

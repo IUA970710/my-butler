@@ -1,8 +1,8 @@
 {
-  "versionCode": 276,
-  "versionName": "0.5.55",
+  "versionCode": 277,
+  "versionName": "0.5.56",
   "asset": "haodong.apk",
-  "sha256": "d3cfcbcaf56e508e9ebe34d6989e00338dc9a83a67b452fd0c8091add0e0e871",
-  "size": 46289147,
-  "notes": "修复删除旧机票任务后新建返程任务(custom-*)已正确抓取返程，但APP仍按旧固定id选择报告导致机票页显示深圳到哈尔滨旧去程。现统一按任务tags flight/return与启停状态选择；保留去返程互斥。云端返程任务与报告已正确更新，升级后即显示哈尔滨到深圳返程。"
+  "sha256": "6559f591cb7205d0737943eb39b7d051f7edaa4bc5a8071f8dbb3dfb08398294",
+  "size": 46287503,
+  "notes": "合并衡序无障碍开关；自有食物快速记录；常见外卖整单自动估算；补剂多成分；四项营养提醒；负重外功透明估算；FIT逐点明细。详见交付说明与待办边界。"
 }

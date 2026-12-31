@@ -2506,5 +2506,27 @@
     "level": "info",
     "created_at": "2026-12-31T12:31:27+08:00",
     "consumed": false
+  },
+  {
+    "id": "20261231160116-01d318ea-custom-mxo2n7d8",
+    "decision_id": "20261231160116-01d318ea",
+    "task_id": "custom-mxo2n7d8",
+    "title": "机票监控",
+    "body": "机票监控 执行成功（耗时 45.8s）",
+    "level": "info",
+    "created_at": "2026-12-31T16:02:01+08:00",
+    "consumed": false
+  },
+  {
+    "id": "flight-hit-20261231160201",
+    "decision_id": "20261231160201-flighthit",
+    "task_id": "flight_hit",
+    "title": "含税 ¥800（龙江航空） 共 11 天达标",
+    "body": "16:00档比价：【机会分 40 · 常规】机会分 40 · 距除夕 24 天；\n首选 01-12 含税 ¥800（龙江航空），\n距除夕 24 天；\n最低含税 ¥800（龙江航空 01-12）。\n已达出手基准，建议查看。",
+    "level": "warn",
+    "created_at": "2026-12-31T16:02:01+08:00",
+    "consumed": false,
+    "opportunity_score": 40.1,
+    "opportunity_level": "warn"
   }
 ]

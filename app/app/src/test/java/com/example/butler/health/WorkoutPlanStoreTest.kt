@@ -65,4 +65,26 @@ class WorkoutPlanStoreTest {
         assertEquals(HealthWriteResult.OK, HealthStore.undoWorkoutPlanChecked(ctx, "p1", "2026-01-05"))
         assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
     }
+    @Test fun estimateAttachesOnlyToOwnedPlanCheckinAndMissingInputsOrUndoNeverLeaveBogusCalories() {
+        assertEquals(HealthWriteResult.OK, HealthStore.saveWorkoutPlanChecked(ctx, plan(type=WorkoutType.WEIGHTED, weight=20.0, days="1")))
+        // 未打卡不能凭计划直接写估算日志。
+        assertEquals(HealthWriteResult.FAILED, HealthStore.estimateCompletedWorkoutChecked(ctx, "p1", "2026-01-05", 80.0, 45.0))
+        assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
+        assertEquals(HealthWriteResult.OK, HealthStore.completeWorkoutPlanChecked(ctx, "p1", "2026-01-05", 1000L))
+        val base = HealthStore.workoutLogs(ctx).single(); assertNull(base.kcal); assertEquals("PLAN", base.source)
+        for ((w, m) in listOf<Pair<Double?, Double?>>(null to 45.0, 0.0 to 45.0, 80.0 to null, 80.0 to 0.0, Double.NaN to 45.0, 80.0 to 1440.1)) {
+            assertEquals(HealthWriteResult.FAILED, HealthStore.estimateCompletedWorkoutChecked(ctx, "p1", "2026-01-05", w, m))
+            assertEquals(listOf(base), HealthStore.workoutLogs(ctx))
+        }
+        assertEquals(HealthWriteResult.FAILED, HealthStore.estimateCompletedWorkoutChecked(ctx, "p1", "2026-01-06", 80.0, 45.0))
+        assertEquals(HealthWriteResult.OK, HealthStore.estimateCompletedWorkoutChecked(ctx, "p1", "2026-01-05", 80.0, 45.0))
+        val estimated = HealthStore.workoutLogs(ctx).single()
+        assertEquals(220.5, estimated.kcal!!, 0.0); assertEquals(45.0, estimated.durationMin!!, 0.0); assertEquals("PLAN_ESTIMATED", estimated.source)
+        assertEquals(base.id, estimated.id); assertEquals(base.sets, estimated.sets); assertEquals(base.reps, estimated.reps); assertEquals(20.0, estimated.weightKg!!, 0.0)
+        // 用户纠正时长：原位重算，仍保留同计划和快照组次。
+        assertEquals(HealthWriteResult.OK, HealthStore.estimateCompletedWorkoutChecked(ctx, "p1", "2026-01-05", 80.0, 60.0))
+        val corrected = HealthStore.workoutLogs(ctx).single(); assertEquals(294.0, corrected.kcal!!, 0.0); assertEquals(60.0, corrected.durationMin!!, 0.0)
+        assertEquals(HealthWriteResult.OK, HealthStore.undoWorkoutPlanChecked(ctx, "p1", "2026-01-05"))
+        assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
+    }
 }

@@ -27,7 +27,7 @@ def test_plan_rules_are_pure_user_selected_and_do_not_invent_calories_or_prescri
     assert "rows.removeAt(matches.single().index)" in delete and "commitRows(ctx, KEY_WORKOUT_PLANS, rows)" in delete
     for token in ("if (now <= 0L)", "val plans = workoutPlans(ctx).filter { it.id == planId }", "if (plans.size != 1)", "WorkoutPlanRules.snapshot(plans.single(), date)", "rows.any { it.firstOrNull() == log.id }", "return@synchronized HealthWriteResult.OK", "rows.add(workoutLogRow(log))", "commitRows(ctx, KEY_WORKOUT_LOGS, rows)"):
         assert token in complete, f"按日打钩缺：{token}"
-    for token in ("WorkoutPlanRules.logId(planId, date)", "if (matches.size != 1)", 'old.getOrNull(9) != "PLAN"', "old.getOrNull(2) == WorkoutType.CYCLING.name", "rows.removeAt(index)", "commitRows(ctx, KEY_WORKOUT_LOGS, rows)"):
+    for token in ("WorkoutPlanRules.logId(planId, date)", "if (matches.size != 1)", 'old.getOrNull(9) !in listOf("PLAN", "PLAN_ESTIMATED")', "old.getOrNull(2) == WorkoutType.CYCLING.name", "rows.removeAt(index)", "commitRows(ctx, KEY_WORKOUT_LOGS, rows)"):
         assert token in undo, f"撤销打钩缺：{token}"
     assert "fun upsertWorkoutPlan(ctx: Context, v: WorkoutPlan)" in store and "fun addWorkoutLog(ctx: Context, v: WorkoutLog)" in store, "旧兼容写入接口不能被删除"
 
@@ -48,13 +48,37 @@ def test_plan_ui_is_real_compose_checked_and_not_prematurely_claimed_as_estimate
         "HealthStore.undoWorkoutPlanChecked(ctx, clean.id, selectedDay)", "HealthStore.saveWorkoutPlanChecked(ctx, plan)",
         "HealthStore.deleteWorkoutPlanChecked(ctx, plan.id)", "WorkoutPlanRules.validate(draft)", "if (confirmDelete && existing != null)",
         "不会删除过去已发生的打卡历史", "不根据它们开处方", "不在计划日的日期不能打卡",
-        "没有热量估算", "消耗未估算", "if (scheduled)", "workout_edit_", "workout_toggle_",
+        "没有时长时就不显示热量", "消耗未估算", "粗略估算，不是实测", "if (scheduled)", "workout_edit_", "workout_toggle_",
     ):
         assert token in ui, f"P4真实UI缺检查式接线/诚实说明：{token}"
     for forbidden in ("HealthHooks.", "WorkoutCalorieEstimator", "AlarmManager", "Http", "AutoBookStore", "AssetStore", "HealthStore.upsertWorkoutPlan(", "HealthStore.addWorkoutLog(", "saveRows(", "Dialog("):
         assert forbidden not in ui, f"P4训练UI越界/绕过检查式写入：{forbidden}"
     ui_t = _s(ROOT / "app/app/src/test/java/com/example/butler/ui/WorkoutPlanUiTest.kt")
-    for name in ("userCreatesAdjustsWeightedPlanChecksAndUndoesTodayThenDeletesPreservingHistory", "invalidWeightedZeroAndOutOfRangeInputsNeverOverwriteExistingPlan"):
+    for name in ("userCreatesAdjustsWeightedPlanChecksAndUndoesTodayThenDeletesPreservingHistory", "invalidWeightedZeroAndOutOfRangeInputsNeverOverwriteExistingPlan", "optionalEnergyEstimateNeedsActualDurationShowsMetSourceAndSavesOnlyWhenConfirmed"):
         assert name in ui_t, f"缺少P4真实Compose行为测试：{name}"
+    for token in ("listOf(\"PLAN\", \"PLAN_ESTIMATED\")", "WorkoutCalorieRules.estimate(draft, weight)", "估算消耗", "粗略估算，不是实测", "填写实际时长，估算消耗", "体重默认取身体数据", "不会默认体重、用组数猜时长", "WorkoutCalorieRules.FORMULA", "HealthStore.estimateCompletedWorkoutChecked(ctx, ep.id, selectedDay, weight, duration)"):
+        assert token in ui, f"P4真实UI可选MET估算缺透明/受控保存：{token}"
     hub = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     assert "WorkoutPlanScreen(" not in hub, "训练页尚未接齐估算/设备验收，不能提前点亮入口"
+
+def test_workout_met_estimate_is_pure_sourced_conservative_and_never_auto_written():
+    r = _s(HEALTH / "WorkoutCalorieRules.kt")
+    for token in (
+        "MET_CALISTHENICS_MODERATE = 3.8", "MET_RESISTANCE_TRAINING = 3.5", "SOURCE_CALISTHENICS = \"COMPENDIUM_2024:02022\"", "SOURCE_RESISTANCE = \"COMPENDIUM_2024:02054\"",
+        "BigDecimal.valueOf(met).multiply(BigDecimal(\"3.5\"))", ".setScale(1, RoundingMode.HALF_UP)", "WorkoutEnergyBasis.REPORTED", "WorkoutEnergyBasis.ESTIMATED", "不默认体重", "不用组数猜时长", "不会把负重当0或按徒手计算", "不虚构", "不是实测消耗或医疗/运动处方",
+    ):
+        assert token in r, f"MET估算缺依据/边界/诚实披露：{token}"
+    for forbidden in ("Http", "Context", "SharedPreferences", "AlarmManager", "HealthHooks", "WorkoutCalorieRules" + ".estimate" + "(draft, bodyWeightKg) = "):
+        assert forbidden not in r, f"估算纯规则越界：{forbidden}"
+    assert "70.0" not in r, "不得内置默认体重"
+    t = _s(TESTS / "WorkoutCalorieRulesTest.kt")
+    for name in ("reportedValueIsPassedThroughAndNeverMislabeledAsFormulaEstimate", "bodyweightAndWeightedUseDocumentedMetWeightAndActualDurationOnly", "missingOrInvalidWeightSetsRepsLoadDurationReportedNeverDefaultOrInvent", "cyclingWithoutReportedOrPlanNeverPretendsMetEstimate"):
+        assert name in t, f"缺MET规则行为测试：{name}"
+    store = _s(HEALTH / "HealthStore.kt")
+    seg = store[store.index("fun estimateCompletedWorkoutChecked("):store.index("fun undoWorkoutPlanChecked(")]
+    for token in ("rows.withIndex().filter { it.value.firstOrNull() == id }", "if (matches.size != 1)", 'raw.getOrNull(9) != "PLAN" && raw.getOrNull(9) != "PLAN_ESTIMATED"', "WorkoutDraft(old.type, old.sets, old.reps, old.weightKg, durationMin)", "WorkoutCalorieRules.estimate(draft, bodyWeightKg)", "if (r.basis != WorkoutEnergyBasis.ESTIMATED || kcal == null)", 'rows[index] = workoutLogRow(old.copy(durationMin = durationMin, kcal = kcal, source = "PLAN_ESTIMATED"))', "commitRows(ctx, KEY_WORKOUT_LOGS, rows)"):
+        assert token in seg, f"估算更新缺检查式/身份/降级契约：{token}"
+    for forbidden in ("saveRows(", "rows.clear(", "WorkoutCalorieRules.estimate(draft, " + "70.0", '"MANUAL"', '"IGPSPORT"'):
+        assert forbidden not in seg, f"估算更新不得越权/默认体重：{forbidden}"
+    assert "estimateCompletedWorkoutChecked" in _s(TESTS / "WorkoutPlanStoreTest.kt") or "estimateAttachesOnlyToOwnedPlanCheckinAndMissingInputsOrUndoNeverLeaveBogusCalories" in _s(TESTS / "WorkoutPlanStoreTest.kt")
+

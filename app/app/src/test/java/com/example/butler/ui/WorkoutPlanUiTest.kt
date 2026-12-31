@@ -88,4 +88,35 @@ class WorkoutPlanUiTest {
         composeRule.onNodeWithTag("workout_delete").performScrollTo().performClick(); composeRule.onNodeWithTag("workout_delete_cancel").performClick(); composeRule.waitForIdle()
         assertEquals(listOf(original), HealthStore.workoutPlans(ctx))
     }
+    @Test fun optionalEnergyEstimateNeedsActualDurationShowsMetSourceAndSavesOnlyWhenConfirmed() {
+        HealthStore.saveBodyProfile(ctx, BodyProfile(heightCm=175.0, weightKg=70.0, updatedAt=100L))
+        val plan = WorkoutPlan("p-energy", "自重训练", WorkoutType.BODYWEIGHT, 3, 10, null, weekday.toString(), "", 100L)
+        assertEquals(HealthWriteResult.OK, HealthStore.saveWorkoutPlanChecked(ctx, plan))
+        setScreen()
+        composeRule.onNodeWithTag("workout_toggle_p-energy").performScrollTo().performClick(); composeRule.waitForIdle()
+        val base = HealthStore.workoutLogs(ctx).single(); assertNull("打卡不得自动估算", base.kcal); assertEquals("PLAN", base.source)
+        composeRule.onNodeWithTag("workout_energy_status_p-energy", useUnmergedTree = true).performScrollTo().assertTextContains("消耗未估算", substring=true)
+        composeRule.onNodeWithTag("workout_energy_edit_p-energy").performScrollTo().performClick()
+        composeRule.onNodeWithText("估算这次训练消耗（可选）").assertIsDisplayed()
+        composeRule.onNodeWithTag("workout_energy_weight").assertTextContains("70", substring=true)
+        // 没有实际时长：展示不可用，不默认/不猜，不写0 kcal。
+        composeRule.onNodeWithTag("workout_energy_unavailable", useUnmergedTree = true).performScrollTo().assertTextContains("不用组数猜时长", substring=true)
+        composeRule.onNodeWithTag("workout_energy_save").performScrollTo().performClick(); composeRule.waitForIdle()
+        assertEquals(listOf(base), HealthStore.workoutLogs(ctx))
+        composeRule.onNodeWithTag("workout_energy_duration").performScrollTo().performTextInput("30"); composeRule.waitForIdle()
+        composeRule.onNodeWithTag("workout_energy_preview", useUnmergedTree = true).performScrollTo().assertTextContains("139.7", substring=true)
+        composeRule.onNodeWithTag("workout_energy_disclaimer", useUnmergedTree = true).performScrollTo().assertTextContains("不是实测消耗", substring=true)
+        composeRule.onNodeWithText("MET=3.8（COMPENDIUM_2024:02022）", substring=true).assertExists()
+        // 未确认保存前仍是未估算。
+        assertNull(HealthStore.workoutLogs(ctx).single().kcal)
+        composeRule.onNodeWithTag("workout_energy_save").performScrollTo().performClick(); composeRule.waitForIdle()
+        val estimated = HealthStore.workoutLogs(ctx).single()
+        assertEquals(base.id, estimated.id); assertEquals(139.7, estimated.kcal!!, 0.0); assertEquals(30.0, estimated.durationMin!!, 0.0); assertEquals("PLAN_ESTIMATED", estimated.source)
+        assertEquals(3, estimated.sets); assertEquals(10, estimated.reps); assertNull(estimated.weightKg)
+        composeRule.waitUntil(5000) { composeRule.onAllNodesWithText("粗略估算，不是实测", substring=true).fetchSemanticsNodes().isNotEmpty() }
+        composeRule.onNodeWithText("粗略估算，不是实测", substring=true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("workout_energy_edit_p-energy").performScrollTo().assertTextContains("重新估算", substring=true)
+        // 身体数据只用于默认预填，测试输入不写回；财务不受影响。
+        assertEquals(70.0, HealthStore.bodyProfile(ctx).weightKg!!, 0.0)
+    }
 }

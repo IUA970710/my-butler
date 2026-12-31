@@ -537,6 +537,28 @@ object HealthStore {
         commitRows(ctx, KEY_WORKOUT_LOGS, rows)
     }
 
+    /**
+     * 用户确认实际时长后，为已完成的计划打钩附加透明MET粗估算。
+     * 只更新该计划该日、本来就是PLAN来源的行；保留组次/负重快照，来源改PLAN_ESTIMATED；不猜上报值。
+     * 缺有效体重/时长/不支持的记录一律FAILED不改，不冒充已估算。
+     */
+    fun estimateCompletedWorkoutChecked(ctx: Context, planId: String, date: String, bodyWeightKg: Double?, durationMin: Double?): HealthWriteResult = synchronized(LOCK) {
+        val id = WorkoutPlanRules.logId(planId, date)
+        val rows = loadRows(ctx, KEY_WORKOUT_LOGS).toMutableList()
+        val matches = rows.withIndex().filter { it.value.firstOrNull() == id }
+        if (matches.size != 1) return@synchronized HealthWriteResult.FAILED
+        val index = matches.single().index
+        val raw = rows[index]
+        if (raw.getOrNull(9) != "PLAN" && raw.getOrNull(9) != "PLAN_ESTIMATED") return@synchronized HealthWriteResult.FAILED
+        val old = workoutLogs(ctx).singleOrNull { it.id == id && it.source == raw.getOrNull(9) } ?: return@synchronized HealthWriteResult.FAILED
+        val draft = WorkoutDraft(old.type, old.sets, old.reps, old.weightKg, durationMin)
+        val r = WorkoutCalorieRules.estimate(draft, bodyWeightKg)
+        val kcal = r.kcal
+        if (r.basis != WorkoutEnergyBasis.ESTIMATED || kcal == null) return@synchronized HealthWriteResult.FAILED
+        rows[index] = workoutLogRow(old.copy(durationMin = durationMin, kcal = kcal, source = "PLAN_ESTIMATED"))
+        commitRows(ctx, KEY_WORKOUT_LOGS, rows)
+    }
+
     /** 只撤该计划该日期的打钩，不删计划、不碰其它训练/骑行/手动日志。 */
     fun undoWorkoutPlanChecked(ctx: Context, planId: String, date: String): HealthWriteResult = synchronized(LOCK) {
         val id = WorkoutPlanRules.logId(planId, date)
@@ -545,7 +567,7 @@ object HealthStore {
         if (matches.size != 1) return@synchronized HealthWriteResult.FAILED
         val index = matches.single().index
         val old = rows[index]
-        if (old.getOrNull(9) != "PLAN" || old.getOrNull(2) == WorkoutType.CYCLING.name) return@synchronized HealthWriteResult.FAILED
+        if (old.getOrNull(9) !in listOf("PLAN", "PLAN_ESTIMATED") || old.getOrNull(2) == WorkoutType.CYCLING.name) return@synchronized HealthWriteResult.FAILED
         rows.removeAt(index)
         commitRows(ctx, KEY_WORKOUT_LOGS, rows)
     }

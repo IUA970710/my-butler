@@ -38,10 +38,11 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
     var revision by remember { mutableStateOf(0) }
     var selectedDay by rememberSaveable { mutableStateOf(HealthStore.dayKey(System.currentTimeMillis())) }
     var editing by remember { mutableStateOf<Pair<String, WorkoutPlan?>?>(null) }
+    var energyPlan by remember { mutableStateOf<WorkoutPlan?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
     val plans = remember(revision) { HealthStore.workoutPlans(ctx) }
     val logs = remember(revision) { HealthStore.workoutLogs(ctx) }
-    val dayLogs = logs.filter { it.source == "PLAN" && HealthStore.dayKey(it.ts) == selectedDay }
+    val dayLogs = logs.filter { it.source in listOf("PLAN", "PLAN_ESTIMATED") && HealthStore.dayKey(it.ts) == selectedDay }
     val validIds = plans.filter { WorkoutPlanRules.normalize(it) != null }.map { it.id }.toSet()
     val doneIds = dayLogs.mapNotNull { log -> plans.filter { WorkoutPlanRules.logId(it.id, selectedDay) == log.id }.map { it.id }.firstOrNull() }.toSet()
     val orphanLogs = dayLogs.filter { log -> plans.none { WorkoutPlanRules.logId(it.id, selectedDay) == log.id } }
@@ -72,6 +73,7 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                         val clean = WorkoutPlanRules.normalize(plan)
                         val duplicate = plans.count { it.id == plan.id } > 1
                         val completed = plan.id in doneIds
+                        val doneLog = dayLogs.firstOrNull { it.id == WorkoutPlanRules.logId(plan.id, selectedDay) }
                         val scheduled = clean?.let { WorkoutPlanRules.appliesOn(it, selectedDay) } == true
                         Column(Modifier.fillMaxWidth().testTag("workout_plan_" + plan.id).background(cs.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(12.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -86,6 +88,10 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                                 Text((if (clean.type == WorkoutType.WEIGHTED) "负重训练" else "徒手训练") + load, fontSize = 12.sp, color = cs.onSurfaceVariant)
                                 Text(clean.sets.toString() + " 组 × " + clean.reps.toString() + " 次 · 每周 " + workoutDayLabel(clean.targetDays), fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
                                 if (clean.note.isNotBlank()) Text(clean.note, fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                                if (completed) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(doneLog?.kcal?.let { "估算消耗 " + trimNum(it) + " kcal · " + trimNum(doneLog.durationMin ?: 0.0) + " 分钟 · 粗略估算，不是实测" } ?: "消耗未估算：打卡只记录计划事实，可自行填写实际时长获取参考估算。", fontSize = 11.5.sp, lineHeight = 17.sp, color = if (doneLog?.kcal != null) pal.accentText else cs.onSurfaceVariant, modifier = Modifier.testTag("workout_energy_status_" + clean.id))
+                                }
                                 Spacer(Modifier.height(7.dp))
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     HealthOutlinedButton("调整计划", { actionError = null; editing = "edit:" + clean.id to clean }, Modifier.weight(0.9f).testTag("workout_edit_" + clean.id))
@@ -102,6 +108,10 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                                         }
                                     }, Modifier.weight(1.1f).testTag("workout_toggle_" + clean.id))
                                 }
+                                if (completed) {
+                                    Spacer(Modifier.height(6.dp))
+                                    HealthOutlinedButton(if (doneLog?.kcal != null) "按当前体重/时长重新估算" else "填写实际时长，估算消耗", { actionError = null; energyPlan = clean }, Modifier.fillMaxWidth().testTag("workout_energy_edit_" + clean.id))
+                                }
                             }
                         }
                     }
@@ -111,14 +121,14 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                 if (orphanLogs.isNotEmpty()) {
                     Spacer(Modifier.height(14.dp))
                     Text("已删除计划的历史完成记录", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-                    Text("这些是过去真实打过的卡，不随计划删除而消失；不计入当前计划的完成状态，也没有热量估算。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 6.dp))
+                    Text("这些是过去真实做过的训练，不随计划删除而消失；不计入当前计划的完成状态。有估算值时保留并明确标为粗略估算，不是实测消耗；没有时长时就不显示热量。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 6.dp))
                     for (log in orphanLogs) key(log.id) {
                         val raw = log.id.removePrefix("plan:").substringBeforeLast(":")
-                        Text("已删除计划「" + raw + "」 · " + log.sets + " 组 × " + log.reps + " 次" + (log.weightKg?.let { " · " + trimNum(it) + " kg" } ?: " · 徒手") + " · 消耗未估算", fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(vertical = 3.dp).testTag("workout_history_" + log.id))
+                        Text("已删除计划「" + raw + "」 · " + log.sets + " 组 × " + log.reps + " 次" + (log.weightKg?.let { " · " + trimNum(it) + " kg" } ?: " · 徒手") + (if (log.source == "PLAN_ESTIMATED" && log.kcal != null) " · 估算消耗 " + trimNum(log.kcal) + " kcal（粗略估算，不是实测）" else " · 消耗未估算"), fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(vertical = 3.dp).testTag("workout_history_" + log.id))
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                LocalFoot("训练计划只写 butler_health_v1，不改财务、不读系统健康权限；自动消耗估算与设备导入尚未开放。")
+                LocalFoot("训练计划只写本机健康数据，不改财务、不读系统健康权限；消耗只在用户填实际时长后按公开MET参考估算，设备自动导入尚未开放。")
             }
         }
     }
@@ -130,6 +140,57 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
             val result = HealthStore.deleteWorkoutPlanChecked(ctx, plan.id)
             if (result == HealthWriteResult.OK) { revision++; editing = null; null } else "删除未写入，本机计划仍保留：" + workoutWriteError(result)
         })
+    }
+    energyPlan?.let { ep ->
+        val existingLog = logs.firstOrNull { it.id == WorkoutPlanRules.logId(ep.id, selectedDay) }
+        WorkoutEnergySheet(ep, existingLog, dark, onDismiss = { energyPlan = null }, onSave = { weight, duration ->
+            val result = HealthStore.estimateCompletedWorkoutChecked(ctx, ep.id, selectedDay, weight, duration)
+            if (result == HealthWriteResult.OK) { revision++; energyPlan = null; null } else "估算未保存，原打卡记录未改动：" + workoutWriteError(result)
+        })
+    }
+}
+
+@Composable
+private fun WorkoutEnergySheet(plan: WorkoutPlan, existingLog: WorkoutLog?, dark: Boolean, onDismiss: () -> Unit, onSave: (Double?, Double?) -> String?) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val pal = HealthNutritionTokens.palette(dark)
+    val key = plan.id + "|" + existingLog?.id
+    var durationText by remember(key) { mutableStateOf(existingLog?.durationMin?.let(::trimNum).orEmpty()) }
+    var weightText by remember(key) { mutableStateOf(HealthStore.bodyProfile(ctx).weightKg?.let(::trimNum).orEmpty()) }
+    var actionError by remember(key) { mutableStateOf<String?>(null) }
+    val weight = weightText.trim().toDoubleOrNull()
+    val duration = durationText.trim().toDoubleOrNull()
+    val draft = WorkoutDraft(plan.type, plan.sets, plan.reps, plan.weightKg, duration)
+    val preview = WorkoutCalorieRules.estimate(draft, weight)
+    HealthBottomSheet(onDismiss = onDismiss) {
+        SheetHandle(pal)
+        SheetHeader("估算这次训练消耗（可选）", onDismiss)
+        Text("只估算「" + plan.name + "」这次已完成的训练，不修改计划或其它日志。不会自动联网、读手环或使用上报值；仅按下列公开MET条目、体重和实际时长计算。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+        HealthInputBox(durationText, { if (it.length <= 7) { durationText = it; actionError = null } }, "本次实际训练时长", Modifier.fillMaxWidth().testTag("workout_energy_duration"), unit = "分钟")
+        Spacer(Modifier.height(5.dp))
+        HealthInputBox(weightText, { if (it.length <= 6) { weightText = it; actionError = null } }, "用于估算的体重", Modifier.fillMaxWidth().testTag("workout_energy_weight"), unit = "kg")
+        Text("体重默认取身体数据；这里修改只用于本次估算，不会写回身体数据。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+        Spacer(Modifier.height(7.dp))
+        val kcal = preview.kcal
+        if (preview.basis == WorkoutEnergyBasis.ESTIMATED && kcal != null) {
+            Text("估算参考 " + trimNum(kcal) + " kcal", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = pal.accentText, modifier = Modifier.testTag("workout_energy_preview"))
+            Text(WorkoutCalorieRules.FORMULA + " · MET=" + trimNum(preview.met ?: 0.0) + "（" + preview.source + "）", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+            Text(preview.reason, fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp).testTag("workout_energy_disclaimer"))
+        } else {
+            Text(preview.reason, fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.error, modifier = Modifier.padding(top = 2.dp).testTag("workout_energy_unavailable"))
+            Text("不会默认体重、用组数猜时长或写入0 kcal；原打卡仍保留为未估算。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+        }
+        Spacer(Modifier.height(6.dp))
+        EditorStatus(actionError, actionError != null, pal, cs)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HealthOutlinedButton("暂不估算", onDismiss, Modifier.weight(0.8f).testTag("workout_energy_cancel"))
+            HealthPrimaryButton("保存为估算消耗", {
+                actionError = null
+                if (preview.basis != WorkoutEnergyBasis.ESTIMATED || kcal == null) actionError = preview.reason else actionError = onSave(weight, duration)
+            }, Modifier.weight(1.2f).testTag("workout_energy_save"))
+        }
     }
 }
 

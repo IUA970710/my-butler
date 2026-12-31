@@ -30,3 +30,16 @@ def test_p5_settings_storage_is_checked_and_behaviour_tests_exist_but_not_wired(
     assert "tests/test_health_p5_reminder_rules_guard.py" in pre
     hub=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     assert "HealthReminderSettingsScreen(" not in hub and "WorkoutPlanScreen(" not in hub, "P5设置/提醒生产接线未完成时不得提前点亮占位"
+
+def test_p5_settings_real_compose_is_user_tunable_honest_and_not_yet_wired_to_notifications():
+    ui=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/HealthReminderSettingsScreen.kt")
+    for token in ("HealthStore.healthReminderConfig(ctx)","HealthStore.saveHealthReminderConfig(ctx, candidate)","HealthStore.resetHealthReminderConfig(ctx)","HealthStore.dailyTargets(ctx)","HealthReminderRules.validate(candidate)","if (ua == null || qs == null || qe == null)","HH:mm（00:00–23:59）","必须是完整整数","rem_enable_overeat","rem_enable_undereat","rem_enable_inactivity","rem_enable_recovery","rem_enable_quiet","rem_undereat_after","rem_inactivity_days","rem_recovery_days","rem_fatigue_threshold","rem_quiet_start","rem_quiet_end","rem_cooldown","rem_daily_cap","confirmReset","不会改你的热量/营养目标、身体数据、训练或消费记录，也不会删除已保存的提醒证据","保存设置不会立即产生系统提醒","恢复默认提醒设置？","不是医疗诊断"):
+        assert token in ui, f"P5设置真实UI缺可调/校验/恢复/诚实说明：{token}"
+    for forbidden in ("saveNutritionTargets","saveDailyTargets","HealthStore.saveBodyProfile","HealthStore.addWorkoutLog","AutoBookStore","AssetStore","AlarmManager","NotificationManager","requestPermission","Http","HealthHooks."):
+        assert forbidden not in ui, f"P5设置UI越界：{forbidden}"
+    t=_s(ROOT/"app/app/src/test/java/com/example/butler/ui/HealthReminderSettingsUiTest.kt")
+    for name in ("userAdjustsAllThresholdsSavesOnlySettingsAndHonestlySaysNotificationNotWired","invalidClockOrNonIntegerNeverOverwritesPreviouslySavedRules","resetRequiresConfirmationAndRestoresDefaultsWithoutTouchingTargetsOrEvidence"):
+        assert name in t, f"缺P5设置真实Compose行为测试：{name}"
+    hub=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
+    assert "HealthReminderSettingsScreen(" not in hub, "P5生产通知/证据录入/总账未完成前不提前点亮设置入口"
+

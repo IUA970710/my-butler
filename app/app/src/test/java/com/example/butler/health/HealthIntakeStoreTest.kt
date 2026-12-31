@@ -170,6 +170,27 @@ class HealthIntakeStoreTest {
         assertEquals(listOf(created, after), HealthStore.mealEntries(ctx))
     }
 
+    @Test fun publicEstimateStoresOnlyConfirmedEstimatedFactsAndNeverClaimsCalibrated() {
+        val facts = NutritionFacts(carbG = 21.0, proteinG = 9.0, fatG = 6.0, kcal = 168.0)
+        val e = MealEntry("meal-txn-tx-public", 3000L, "tx-public", "店|鸡蛋", "鸡蛋", facts, NutritionPrecision.ESTIMATED)
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createEstimatedMeal(ctx, e.copy(precision = NutritionPrecision.CALIBRATED)))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createEstimatedMeal(ctx, e.copy(facts = facts.copy(kcal = Double.NaN))))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createEstimatedMeal(ctx, e.copy(facts = NutritionFacts())))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createEstimatedMeal(ctx, e.copy(id = "wrong")))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createEstimatedMeal(ctx, e.copy(txnId = " tx-public ")))
+        assertEquals(HealthWriteResult.OK, HealthStore.createEstimatedMeal(ctx, e))
+        assertEquals(listOf(e), HealthStore.mealEntries(ctx))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.createEstimatedMeal(ctx, e.copy(facts = facts.copy(kcal = 200.0)))) // 同交易已有事实不得重复新增
+        val edit = e.copy(facts = facts.copy(kcal = 175.0))
+        assertEquals(HealthWriteResult.OK, HealthStore.saveEstimatedMeal(ctx, edit))
+        assertEquals(listOf(edit), HealthStore.mealEntries(ctx))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.saveEstimatedMeal(ctx, edit.copy(precision = NutritionPrecision.CALIBRATED)))
+        assertEquals(HealthWriteResult.FAILED, HealthStore.removeCalibratedMeal(ctx, e.id))
+        assertEquals(listOf(edit), HealthStore.mealEntries(ctx))
+        assertEquals(HealthWriteResult.OK, HealthStore.removeEstimatedMeal(ctx, e.id))
+        assertTrue(HealthStore.mealEntries(ctx).isEmpty())
+    }
+
     private fun rawRows(rows: List<List<String>>): String = rows.joinToString("\u0001") { it.joinToString("\u0002") }
     private fun storeRaw(rows: List<List<String>>) { assertTrue(prefs.edit().putString(HealthStore.KEY_MEAL_ENTRIES, rawRows(rows)).commit()) }
 

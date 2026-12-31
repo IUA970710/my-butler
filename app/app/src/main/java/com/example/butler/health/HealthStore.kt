@@ -266,6 +266,45 @@ object HealthStore {
         commitRows(ctx, KEY_MEAL_ENTRIES, rows)
     }
 
+    /** P3 公开库低置信估算：只保存用户确认后的可用四项，精度必须是ESTIMATED，绝不冒充精校。 */
+    private fun estimatedRow(v: MealEntry): Boolean =
+        HealthIntakeRules.isUsable(v) && v.precision == NutritionPrecision.ESTIMATED && v.calibratedAt == null
+
+    /** 首次保存用户确认的估算；与精校共用一笔交易一条事实的约束，已有任何事实都拒绝，改走绑定后原位更新。 */
+    fun createEstimatedMeal(ctx: Context, v: MealEntry): HealthWriteResult = synchronized(LOCK) {
+        val txnId = v.txnId ?: return@synchronized HealthWriteResult.FAILED
+        if (!estimatedRow(v) || txnId.isBlank() || txnId != txnId.trim() || v.id != HealthIntakeRules.mealIdForTxn(txnId)) return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_MEAL_ENTRIES).toMutableList()
+        if (rows.any { it.firstOrNull() == v.id || it.getOrNull(2) == txnId }) return@synchronized HealthWriteResult.FAILED
+        if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+        rows.add(listOf(v.id, v.ts.toString(), txnId, v.dishKey, v.name.trim(), v.facts.carbG.toString(), v.facts.proteinG.toString(), v.facts.fatG.toString(), v.facts.kcal.toString(), NutritionPrecision.ESTIMATED.name, ""))
+        commitRows(ctx, KEY_MEAL_ENTRIES, rows)
+    }
+
+    /** 只原位更新本来就是未精校估算的行；不改变身份/交易/菜名，不降级CALIBRATED，歧义或坏旧行不冒改。 */
+    fun saveEstimatedMeal(ctx: Context, v: MealEntry): HealthWriteResult = synchronized(LOCK) {
+        if (!estimatedRow(v)) return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_MEAL_ENTRIES).toMutableList()
+        val matches = mealRowsWithIndex(rows).filter { it.second.id == v.id }
+        if (matches.size != 1) return@synchronized HealthWriteResult.FAILED
+        val (index, old) = matches.single()
+        if (old.precision != NutritionPrecision.ESTIMATED || old.calibratedAt != null) return@synchronized HealthWriteResult.FAILED
+        if (old.ts != v.ts || old.txnId != v.txnId || old.dishKey != v.dishKey || old.name.trim() != v.name.trim()) return@synchronized HealthWriteResult.FAILED
+        rows[index] = listOf(v.id, v.ts.toString(), v.txnId.orEmpty(), v.dishKey, v.name.trim(), v.facts.carbG.toString(), v.facts.proteinG.toString(), v.facts.fatG.toString(), v.facts.kcal.toString(), NutritionPrecision.ESTIMATED.name, "")
+        commitRows(ctx, KEY_MEAL_ENTRIES, rows)
+    }
+
+    /** 只撤销用户确认保存的可用估算事实，不碰精校、坏行、财务交易或其它餐次。 */
+    fun removeEstimatedMeal(ctx: Context, id: String): HealthWriteResult = synchronized(LOCK) {
+        val rows = loadRows(ctx, KEY_MEAL_ENTRIES).toMutableList()
+        val matches = mealRowsWithIndex(rows).filter { it.second.id == id }
+        if (matches.size != 1) return@synchronized HealthWriteResult.FAILED
+        val (index, old) = matches.single()
+        if (!estimatedRow(old)) return@synchronized HealthWriteResult.FAILED
+        rows.removeAt(index)
+        commitRows(ctx, KEY_MEAL_ENTRIES, rows)
+    }
+
     // ---- meal_portions（结构化份量；meal_entries 仍只放营养事实，不把未知营养填 0 冒充已估算） ----
     fun mealPortions(ctx: Context): List<MealPortionRecord> =
         loadRows(ctx, KEY_MEAL_PORTIONS).mapNotNull(::portionRecord)

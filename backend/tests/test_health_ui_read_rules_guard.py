@@ -1,0 +1,22 @@
+# -*- coding: utf-8 -*-
+"""A378 P1 小米运动健康心率日页可见文本解析底座守卫；仅纯规则+合成测试，尚未接无障碍/真机自动采集/存储/发布。"""
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[2]
+APP=ROOT/"app/app/src"
+H=APP/"main/java/com/example/butler/health"
+def _s(p): return p.read_text(encoding="utf-8")
+
+def test_mi_heart_ui_parser_is_pure_requires_all_anchors_and_never_estimates():
+    r=_s(H/"MiHealthUiRules.kt")
+    for token in ('object MiHealthUiRules','data class TextNode(val text: String, val left: Int, val top: Int, val right: Int, val bottom: Int)','const val SOURCE_HEART_DAY = "MI_HEALTH_UI_HEART_DAY"','private const val MAX_BPM = 300','label(nodes, "心率")','label(nodes, "今日概览")','for (tab in listOf("日", "周", "月"))','it.bottom <= overview.top && it.top > title.bottom','hits.singleOrNull()','candidates.minOfOrNull','return nearest.singleOrNull()?.second','val avg = bpmValueAbove(nodes, avgLabel) ?: return Outcome(error = "缺少唯一且无歧义的平均心率值")','val resting = bpmValueAbove(nodes, restingLabel) ?: return Outcome(error = "缺少唯一且无歧义的静息心率值")','if (avg !in min..max) return Outcome(error = "平均心率不在所显示今日范围内，界面不一致不导入")','return Outcome(summary = HeartDaySummary(stamp, top, min, max, avg, resting))'):
+        assert token in r, f"UI纯解析缺完整性/歧义拒绝/不猜值：{token}"
+    for forbidden in ("android.","Context","AccessibilityService","SharedPreferences","HealthStore","FitCyclingImporter","Http","Socket","Notification","AlarmManager","WorkoutCalorie","70.0","parseDouble","toDoubleOrNull","runCatching","coerce"):
+        assert forbidden not in r, f"当前纯解析底座不得接系统/存储/网络或静默修正：{forbidden}"
+
+def test_ui_parser_tests_are_synthetic_and_cover_failure_modes():
+    t=_s(APP/"test/java/com/example/butler/health/MiHealthUiRulesTest.kt")
+    for name in ("completeVisibleHeartDayFieldsAreParsedFromTextAndBoundsWithoutRawSamples","incompleteAmbiguousOrWrongPageNeverReturnsPartialSummary","malformedImpossibleOrInconsistentDisplayedValuesAreRejectedNotCoerced"):
+        assert name in t
+    assert "明显合成的界面定位夹具" in t
+    for forbidden in ("/sdcard","private-health-raw","com.mi.health","uiautomator","FitReader"):
+        assert forbidden not in t

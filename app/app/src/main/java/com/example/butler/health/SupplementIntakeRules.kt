@@ -1,6 +1,9 @@
 package com.example.butler.health
 
 import java.math.BigDecimal
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 enum class SupplementCheckState { NOT_TAKEN, TAKEN_NO_TARGET, BELOW, ACHIEVED, UNKNOWN }
 
@@ -15,6 +18,11 @@ data class SupplementDaySummary(val date: String, val rows: List<SupplementDayRo
 object SupplementIntakeRules {
     private val datePattern = Regex("^\\d{4}-\\d{2}-\\d{2}$")
     fun validDate(date: String): Boolean = datePattern.matches(date)
+    fun shiftDay(date: String, delta: Int): String {
+        if (!validDate(date)) return date
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
+        return try { val cal = Calendar.getInstance(); fmt.parse(date)?.let { cal.time = it } ?: return date; cal.timeInMillis; cal.add(Calendar.DAY_OF_MONTH, delta); fmt.format(cal.time) } catch (_: Exception) { date }
+    }
     fun validItem(item: SupplementItem): Boolean = item.id.isNotBlank() && item.name.isNotBlank() && item.unit.isNotBlank() &&
         item.dosage.isFinite() && item.dosage > 0.0 && item.targetAmount.isFinite() && item.targetAmount >= 0.0
     fun validLog(item: SupplementItem, log: SupplementLog): Boolean = log.date == log.date.trim() && log.supplementId == item.id && log.takenAt > 0L &&

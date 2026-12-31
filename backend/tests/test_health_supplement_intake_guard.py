@@ -42,4 +42,15 @@ def test_supplement_behavior_tests_exist_and_ui_remains_planned():
     pre=_s(ROOT/"tools/preflight_ci.py"); assert "tests/test_health_supplement_intake_guard.py" in pre
     hub=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     row=next(l for l in hub.splitlines() if '"补剂打卡与提醒"' in l and l.strip().startswith("HubItem("))
-    assert 'badge = "规划中", enabled = false' in row, "补剂UI/提醒未完成前不能点亮"
+    assert 'badge = "规划中", enabled = false' in row, "补剂提醒未完成前不能点亮"
+    ui = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/SupplementIntakeScreen.kt")
+    for token in ("HealthStore.supplementLibrary(ctx)", "HealthStore.supplementLogs(ctx)", "HealthStore.logSupplementTaken(ctx, row.item.id, day, System.currentTimeMillis())",
+                  "HealthStore.removeSupplementTaken(ctx, day, row.item.id)", "SupplementIntakeRules.dailySummary(day, items, logs)",
+                  "未设目标不算达标", "不推荐剂量", "送达提醒尚未接入", "supp_summary_text"):
+        assert token in ui, f"补剂真实UI缺契约：{token}"
+    for forbidden in ("AlarmManager", "Notification", "HealthHooks", "CloudSync", "performGlobalAction", "FoodItem("):
+        assert forbidden not in ui, f"补剂UI越界：{forbidden}"
+    ui_t = _s(ROOT / "app/app/src/test/java/com/example/butler/ui/SupplementIntakeUiTest.kt")
+    for name in ("emptyLibraryShowsNoSeedAndNoCheckIn", "checkInUsesOwnDoseUndoRemovesOnlyThatLogAndSameDayCannotDouble",
+                 "reachingSelfSetTargetAchievesAndDaySwitchKeepsOtherDayUntaken", "failedCheckedLogKeepsHonestNoticeAndNoLog"):
+        assert name in ui_t, f"补剂真实Compose测试缺：{name}"

@@ -97,13 +97,14 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
                 if (orphanEntries.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
                     Text("来源已撤销或不在当前账本的营养记录", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-                    Text("这些原精校值不计入当天总账，也不会自动删除；可点开撤销这条营养记录。财务账是否退款/撤销由财务侧为准。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 7.dp))
+                    Text("这些记录不计入当天总账，也不会自动删除；可点开查看，已确认精校可撤销。财务账是否退款/撤销由财务侧为准。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 7.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         for (e in orphanEntries) key("orphan-" + e.id) {
                             val orphanRow = IntakeMealRow(IntakeMealOrder(e.txnId.orEmpty(), e.ts, e.name.ifBlank { "历史餐次" }, "来源已撤销或不在账本", e.dishKey, 0.0, false), e)
                             Column(Modifier.fillMaxWidth().testTag("intake_orphan_" + e.id).background(cs.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).clickable { editing = orphanRow }.padding(12.dp)) {
                                 Text(e.name.ifBlank { "历史餐次" }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-                                Text("来源支出已撤销或不在当前账本 · 不计入总账 · 点开撤销 ›", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                                val undoable = HealthIntakeRules.isUsable(e) && HealthIntakeRules.isCalibrated(e)
+                                Text(if (undoable) "原精校来源已失效 · 不计入总账 · 点开撤销 ›" else "来源失效且非已确认精校 · 不计入总账 · 仅可查看 ›", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                             }
                         }
                     }
@@ -198,7 +199,8 @@ private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, allowSave:
             SheetHandle(pal)
             Text("撤销这次精校？", fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
             Spacer(Modifier.height(8.dp))
-            Text("将移除「" + existing.order.shop + " · " + existing.order.dishName + "」这一天的营养精校值，原财务支出保留，不会删除或退款。撤销后该单回到待精校，可重新填写；其它餐次不受影响。", fontSize = 12.5.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant)
+            val afterText = if (allowSave) "撤销后该单回到待精校，可重新填写；其它餐次不受影响。" else "来源已失效，撤销后不会恢复为可填写餐次；其它餐次不受影响。"
+            Text("将移除「" + existing.order.shop + " · " + existing.order.dishName + "」这一天的营养精校值，原财务支出保留，不会删除或退款。" + afterText, fontSize = 12.5.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant)
             Spacer(Modifier.height(9.dp))
             EditorStatus(actionError, true, pal, cs)
             Spacer(Modifier.height(12.dp))

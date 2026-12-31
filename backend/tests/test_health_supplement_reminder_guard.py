@@ -44,15 +44,20 @@ def test_reminder_edge_tests_exist_and_real_reminder_is_not_yet_wired():
     for token in ("fun canScheduleExact(ctx: Context)", "if (!canScheduleExact(ctx)) return false", "setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, state.scheduledAt", "catch (_: SecurityException) { false }", "class SupplementReminderReceiver : BroadcastReceiver()", "class SupplementReminderBootReceiver : BroadcastReceiver()", "Intent.ACTION_BOOT_COMPLETED", "if (!notificationsAllowed(ctx)) return false", "if (SupplementReminderRules.shouldFire(state, key, nowMs) != ReminderFireDecision.DELIVER) return false", "if (HealthStore.applyReminderChanges(ctx, ReminderTransition(listOf(fired), emptySet(), false)) != HealthWriteResult.OK) return false", "setSmallIcon(R.drawable.ic_stat_hengxu)", "但默认关闭，只有用户明确开启且授权后才注册"):
         assert token in android, f"提醒实际组件缺边界/诚实契约：{token}"
     assert "HealthHooks." not in android and "AutoBookService" not in android and "setRepeating(" not in android, "不得偷启用/改用重复不精确闹钟"
+    assert "Intent(ctx, SupplementIntakeActivity::class.java)" in android and "MainActivity" not in android, "补剂通知应直达自己的打卡页，不得回首页或占本地任务跳转"
+    manifest=_s(ROOT/"app/app/src/main/AndroidManifest.xml")
+    assert '.ui.SupplementIntakeActivity' in manifest, "补剂打卡Activity须注册"
+    at_st=_s(TESTS/"SupplementReminderAndroidTest.kt")
+    assert "SupplementIntakeActivity::class.java.name, shadowOf(posted.contentIntent).savedIntent.component?.className" in at_st
+    activity=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/SupplementIntakeActivity.kt")
+    assert "SupplementIntakeScreen(onBack = { finish() })" in activity and "Http" not in activity and "AutoBookStore" not in activity
     assert "HealthStore.supplementReminderEnabled(ctx)" in android and "fun onMealDetected(ctx: Context, shop: String, dish: String, pkg: String, etaAtMs: Long, nowMs: Long, stableOrderKey: String? = null)" in android
     svc=_s(ROOT/"app/app/src/main/java/com/example/butler/autobook/AutoBookService.kt")
     assert "com.example.butler.health.SupplementReminderCoordinator.onMealDetected(this, eta.shop, eta.dish, pkg, eta.etaAtMs, now, eta.orderKey)" in svc, "送达hook应传同单稳定orderKey，不能ETA变即重复提醒"
-    at_st=_s(TESTS/"SupplementReminderAndroidTest.kt")
     assert "coordinatorDefaultOffDoesNothingAndEnabledEtaChangeReplacesSameStableOrderPlan" in at_st
     assert "explicitCanceledOrderWithdrawsOnlyOwnPendingAndNeverDeletesOtherOrderOrFiredEvidence" in at_st
     assert "if (ended.phase == DeliveryPhase.CANCELED) try { com.example.butler.health.SupplementReminderCoordinator.cancelOrder(this, ended.orderKey) } catch (_: Exception) { }" in svc, "只有明确CANCELED终态才可撤本单pending"
     assert "fun cancelOrder(ctx: Context, stableOrderKey: String): Boolean" in android and "if (tr.removeKeys.isEmpty()) return false" in android
-    manifest=_s(ROOT/"app/app/src/main/AndroidManifest.xml")
     assert '.health.SupplementReminderReceiver' in manifest and '.health.SupplementReminderBootReceiver' in manifest
     at=_s(TESTS/"SupplementReminderAndroidTest.kt")
     for name in ("duePendingDeliversOnceMarksFiredAndRepeatedAlarmDoesNotNotifyAgain", "earlyOrCancelledKeyNeverFiresOrForksUnknownNotification", "missingPostNotificationPermissionNeverMarksFiredOrPosts"):

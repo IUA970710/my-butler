@@ -13,7 +13,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.example.butler.MainActivity
+import com.example.butler.ui.SupplementIntakeActivity
 import com.example.butler.R
 
 /** P3真实通道组件；已由送达hook调用协调器，但默认关闭，只有用户明确开启且授权后才注册。 */
@@ -44,7 +44,7 @@ object SupplementReminderScheduler {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (nm.getNotificationChannel(CHANNEL) == null) nm.createNotificationChannel(NotificationChannel(CHANNEL, "补剂提醒", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "送达后按自己的计划打卡，不推荐剂量" })
         }
-        val open = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val open = Intent(ctx, SupplementIntakeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val tap = PendingIntent.getActivity(ctx, 0x5356, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_stat_hengxu).setContentTitle("补剂提醒").setContentText("外卖已送到一段时间了，记得按自己的计划打卡。").setPriority(NotificationCompat.PRIORITY_DEFAULT).setAutoCancel(true).setContentIntent(tap).build()
         NotificationManagerCompat.from(ctx).notify(key.hashCode(), n)

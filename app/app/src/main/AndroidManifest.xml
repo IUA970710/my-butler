@@ -72,6 +72,10 @@
             android:exported="false" />
 
         <!-- P3补剂提醒独立通道；当前未在生产入口启用前不会主动注册闹钟。 -->
+        <!-- 补剂通知直达本机打卡页；不导出，不影响原首页/其他通知跳转。 -->
+        <activity
+            android:name=".ui.SupplementIntakeActivity"
+            android:exported="false" />
         <receiver
             android:name=".health.SupplementReminderReceiver"
             android:enabled="true"

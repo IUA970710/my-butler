@@ -33,6 +33,9 @@ class SupplementReminderAndroidTest {
         assertEquals(now + 1, fired.firedAt); assertNull(fired.ackedAt)
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         assertEquals(1, shadowOf(nm).allNotifications.size)
+        val posted = shadowOf(nm).allNotifications.single()
+        assertEquals("补剂提醒", posted.extras.getString("android.title"))
+        assertEquals(com.example.butler.ui.SupplementIntakeActivity::class.java.name, shadowOf(posted.contentIntent).savedIntent.component?.className)
         assertFalse("重复广播不得二次通知", SupplementReminderScheduler.deliver(app, s.dedupKey, now + 2))
         assertEquals(1, shadowOf(nm).allNotifications.size)
         assertEquals(now + 1, HealthStore.reminderStates(app).single().firedAt)

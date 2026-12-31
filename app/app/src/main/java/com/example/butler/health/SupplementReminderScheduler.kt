@@ -1,0 +1,75 @@
+package com.example.butler.health
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.example.butler.MainActivity
+import com.example.butler.R
+
+/** P3真实通道组件；当前尚无生产调用方，只有后续明确启用补剂提醒开关后才应注册。 */
+object SupplementReminderScheduler {
+    const val ACTION_FIRE = "com.example.butler.health.action.SUPPLEMENT_REMINDER"
+    const val EXTRA_KEY = "reminder_key"
+    private const val CHANNEL = "butler_health_supplement"
+    private fun manager(ctx: Context) = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    private fun pi(ctx: Context, key: String): PendingIntent {
+        val intent = Intent(ctx, SupplementReminderReceiver::class.java).setAction(ACTION_FIRE)
+            .setData(Uri.Builder().scheme("hengxu-health").authority("supplement-reminder").appendPath(key).build())
+        return PendingIntent.getBroadcast(ctx, 0x5355, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+    fun canScheduleExact(ctx: Context): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || manager(ctx).canScheduleExactAlarms()
+    /** 不降级为不精确闹钟假装准点；权限缺失/系统拒绝返回false，由调用方保留pending并如实提示。 */
+    fun schedule(ctx: Context, state: ReminderState): Boolean {
+        if (state.type != ReminderType.SUPPLEMENT || state.scheduledAt <= 0L || state.firedAt != null || state.ackedAt != null) return false
+        if (!canScheduleExact(ctx)) return false
+        return try { manager(ctx).setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, state.scheduledAt, pi(ctx, state.dedupKey)); true } catch (_: SecurityException) { false } catch (_: Exception) { false }
+    }
+    fun cancel(ctx: Context, key: String) { try { manager(ctx).cancel(pi(ctx, key)) } catch (_: Exception) {} }
+    /** 开机/进程重建后仅重排仍pending的真实状态；计数为成功注册数，不等于已送达。 */
+    fun reschedulePending(ctx: Context): Int = HealthStore.reminderStates(ctx).count { it.type == ReminderType.SUPPLEMENT && it.firedAt == null && it.ackedAt == null && it.scheduledAt > 0L && schedule(ctx, it) }
+    fun notificationsAllowed(ctx: Context): Boolean = NotificationManagerCompat.from(ctx).areNotificationsEnabled() && (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(ctx, "android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED)
+    private fun post(ctx: Context, key: String) {
+        if (!notificationsAllowed(ctx)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(CHANNEL) == null) nm.createNotificationChannel(NotificationChannel(CHANNEL, "补剂提醒", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "送达后按自己的计划打卡，不推荐剂量" })
+        }
+        val open = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val tap = PendingIntent.getActivity(ctx, 0x5356, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_stat_hengxu).setContentTitle("补剂提醒").setContentText("外卖已送到一段时间了，记得按自己的计划打卡。").setPriority(NotificationCompat.PRIORITY_DEFAULT).setAutoCancel(true).setContentIntent(tap).build()
+        NotificationManagerCompat.from(ctx).notify(key.hashCode(), n)
+    }
+    /** 先验证当前状态和权限，再把firedAt提交成功，最后发通知；任一前置失败不假装触发。 */
+    fun deliver(ctx: Context, key: String, nowMs: Long): Boolean {
+        if (!notificationsAllowed(ctx)) return false
+        val state = HealthStore.reminderStates(ctx).firstOrNull { it.type == ReminderType.SUPPLEMENT && it.dedupKey == key } ?: return false
+        if (SupplementReminderRules.shouldFire(state, key, nowMs) != ReminderFireDecision.DELIVER) return false
+        val fired = SupplementReminderRules.markFired(state, key, nowMs) ?: return false
+        if (HealthStore.applyReminderChanges(ctx, ReminderTransition(listOf(fired), emptySet(), false)) != HealthWriteResult.OK) return false
+        return try { post(ctx, key); true } catch (_: SecurityException) { false } catch (_: Exception) { false }
+    }
+}
+
+class SupplementReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != SupplementReminderScheduler.ACTION_FIRE) return
+        val key = intent.data?.lastPathSegment ?: return
+        try { SupplementReminderScheduler.deliver(context, key, System.currentTimeMillis()) } catch (_: Exception) {}
+    }
+}
+
+class SupplementReminderBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) { try { SupplementReminderScheduler.reschedulePending(context) } catch (_: Exception) {} }
+    }
+}

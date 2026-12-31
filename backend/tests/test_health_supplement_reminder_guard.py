@@ -40,6 +40,15 @@ def test_reminder_edge_tests_exist_and_real_reminder_is_not_yet_wired():
         assert token in apply, f"提醒事务缺契约：{token}"
     for forbidden in ("saveRows(", ".apply()", "rows.clear(", "takeLast("):
         assert forbidden not in apply, f"提醒事务不得绕过回滚/淘汰/清整表：{forbidden}"
+    android=_s(HEALTH/"SupplementReminderScheduler.kt")
+    for token in ("fun canScheduleExact(ctx: Context)", "if (!canScheduleExact(ctx)) return false", "setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, state.scheduledAt", "catch (_: SecurityException) { false }", "class SupplementReminderReceiver : BroadcastReceiver()", "class SupplementReminderBootReceiver : BroadcastReceiver()", "Intent.ACTION_BOOT_COMPLETED", "if (!notificationsAllowed(ctx)) return false", "if (SupplementReminderRules.shouldFire(state, key, nowMs) != ReminderFireDecision.DELIVER) return false", "if (HealthStore.applyReminderChanges(ctx, ReminderTransition(listOf(fired), emptySet(), false)) != HealthWriteResult.OK) return false", "setSmallIcon(R.drawable.ic_stat_hengxu)", "当前尚无生产调用方"):
+        assert token in android, f"提醒实际组件缺边界/诚实契约：{token}"
+    assert "HealthHooks." not in android and "AutoBookService" not in android and "setRepeating(" not in android, "不得偷启用/改用重复不精确闹钟"
+    manifest=_s(ROOT/"app/app/src/main/AndroidManifest.xml")
+    assert '.health.SupplementReminderReceiver' in manifest and '.health.SupplementReminderBootReceiver' in manifest
+    at=_s(TESTS/"SupplementReminderAndroidTest.kt")
+    for name in ("duePendingDeliversOnceMarksFiredAndRepeatedAlarmDoesNotNotifyAgain", "earlyOrCancelledKeyNeverFiresOrForksUnknownNotification", "missingPostNotificationPermissionNeverMarksFiredOrPosts"):
+        assert name in at, f"提醒实际通道测试缺：{name}"
     pre=_s(ROOT/"tools/preflight_ci.py"); assert "tests/test_health_supplement_reminder_guard.py" in pre
     hook=_s(HEALTH/"HealthContracts.kt")
     assert "object NoOpReminderSink : ReminderSink" in hook and "var reminderSink: ReminderSink = NoOpReminderSink" in hook, "提醒未接实际通道不得默认改生产钩子"

@@ -93,4 +93,19 @@ class HealthReminderSettingsUiTest {
         composeRule.onNodeWithTag("reminder_saved_message",useUnmergedTree=true).assertTextContains("已恢复默认", substring=true)
         composeRule.onNodeWithTag("rem_enable_overeat").performScrollTo().assertTextContains("未开启", substring=true)
     }
+    @Test fun savedRulesCanPreviewAgainstRealRecordsWithoutSendingOrRecordingDelivery() {
+        val now=System.currentTimeMillis()
+        val saved=HealthReminderConfig(overeatEnabled=true,recoveryEnabled=true,inactivityEnabled=false,quietEnabled=false)
+        assertEquals(HealthWriteResult.OK,HealthStore.saveHealthReminderConfig(ctx,saved))
+        val targets=DailyTargets(kcalMax=2200.0,enabled=true); assertEquals(HealthWriteResult.OK,HealthStore.saveNutritionTargets(ctx,targets))
+        HealthStore.addMeal(ctx,MealEntry("m-preview",now,null,"manual|rice","米饭",NutritionFacts(50.0,15.0,10.0,2300.0),NutritionPrecision.CALIBRATED,now))
+        setScreen()
+        composeRule.onNodeWithTag("reminder_preview").performScrollTo().performClick(); composeRule.waitForIdle()
+        composeRule.onNodeWithTag("reminder_preview_OVEREAT",useUnmergedTree=true).assertTextContains("规则上建议提醒",substring=true).assertTextContains("超过你设置的上限",substring=true)
+        composeRule.onNodeWithTag("reminder_preview_UNDEREAT",useUnmergedTree=true).assertTextContains("未开启",substring=true)
+        composeRule.onNodeWithTag("reminder_preview_REST_DUE",useUnmergedTree=true).assertTextContains("数据不足或无效，不判断",substring=true)
+        composeRule.onNodeWithText("本次预览仅判断是否建议提醒，不会发通知，也不写入已提醒记录。").assertExists()
+        assertTrue("预览不能写提醒证据或发通知",HealthStore.reminderStates(ctx).isEmpty()); assertEquals(saved,HealthStore.healthReminderConfig(ctx)); assertEquals(targets,HealthStore.dailyTargets(ctx))
+        assertEquals(2300.0,HealthStore.mealEntries(ctx).single().facts.kcal,0.0)
+    }
 }

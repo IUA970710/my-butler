@@ -5,6 +5,8 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 HEALTH=ROOT/"app/app/src/main/java/com/example/butler/health"
 TESTS=ROOT/"app/app/src/test/java/com/example/butler/health"
+UI=ROOT/"app/app/src/main/java/com/example/butler/ui"
+UI_TESTS=ROOT/"app/app/src/test/java/com/example/butler/ui"
 def _s(p): return p.read_text(encoding="utf-8")
 
 def test_p5_reminder_config_and_rules_are_user_tunable_pure_and_never_diagnose():
@@ -79,6 +81,17 @@ def test_p5_context_builder_reads_only_real_known_inputs_and_does_not_deliver_no
     t=_s(TESTS/"HealthReminderContextBuilderTest.kt")
     for name in ("missingMealsStayUnknownAndCompleteRealMealCanTriggerUserEnabledOvereatWithCooldownEvidence","workoutAndRecoveryComeOnlyFromRealLogsAndUserSelfReportNeverFootstepsOrMissingZero"):
         assert name in t
+
+def test_p5_settings_preview_is_read_only_and_never_claims_notification_delivery():
+    p=_s(UI/"HealthReminderSettingsScreen.kt")
+    for token in ('按已保存规则和当前记录预览（不发通知）','本次预览仅判断是否建议提醒，不会发通知，也不写入已提醒记录。','HealthReminderRules.evaluate(saved, HealthReminderContextBuilder.build(ctx, System.currentTimeMillis(), saved))','reminder_preview_result','reminderDecisionLabel(d.status)'):
+        assert token in p, f"设置预览缺只读上下文/明确不发通知边界：{token}"
+    assert 'preview = null; previewError = "读取当前本机记录失败，本次不判断也不发提醒"' in p
+    t=_s(UI_TESTS/"HealthReminderSettingsUiTest.kt")
+    assert 'savedRulesCanPreviewAgainstRealRecordsWithoutSendingOrRecordingDelivery' in t
+    for token in ('assertTrue("预览不能写提醒证据或发通知",HealthStore.reminderStates(ctx).isEmpty())','HealthStore.healthReminderConfig(ctx)','HealthStore.mealEntries(ctx).single().facts.kcal'):
+        assert token in t
+
 
 
 

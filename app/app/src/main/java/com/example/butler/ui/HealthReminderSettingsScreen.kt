@@ -49,6 +49,8 @@ fun HealthReminderSettingsScreen(onBack: () -> Unit) {
     var dailyCap by remember(saved) { mutableStateOf(saved.maxPerTypePerDay.toString()) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var savedMessage by remember { mutableStateOf<String?>(null) }
+    var preview by remember { mutableStateOf<List<ReminderDecision>?>(null) }
+    var previewError by remember { mutableStateOf<String?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     val targets = remember { HealthStore.dailyTargets(ctx) }
 
@@ -118,6 +120,15 @@ fun HealthReminderSettingsScreen(onBack: () -> Unit) {
                 savedMessage?.let { Text(it, fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.padding(bottom = 5.dp).testTag("reminder_saved_message")) }
                 Text("默认数值只是可恢复的保守起点，不是官方诊断截点。每周成人活动基线参考WHO（150–300分钟中等强度或75–150分钟高强度有氧，并至少2天肌肉强化）；恢复需综合连续多天负荷与主观疲劳等，本应用不将未达标当疾病，也不凭单日数据推断过度训练。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 7.dp).testTag("reminder_evidence_note"))
 
+                HealthOutlinedButton("按已保存规则和当前记录预览（不发通知）", {
+                    actionError = null; savedMessage = null; previewError = null
+                    try { preview = HealthReminderRules.evaluate(saved, HealthReminderContextBuilder.build(ctx, System.currentTimeMillis(), saved)) } catch (_: Exception) { preview = null; previewError = "读取当前本机记录失败，本次不判断也不发提醒" }
+                }, Modifier.fillMaxWidth().testTag("reminder_preview"))
+                if (preview != null) Column(Modifier.fillMaxWidth().padding(top=5.dp, bottom=3.dp).testTag("reminder_preview_result")) {
+                    Text("本次预览仅判断是否建议提醒，不会发通知，也不写入已提醒记录。", fontSize=11.sp, lineHeight=16.sp, color=cs.onSurfaceVariant, modifier=Modifier.padding(bottom=3.dp))
+                    for (d in preview!!) Text(reminderLabel(d.type) + "：" + reminderDecisionLabel(d.status) + " · " + d.reason, fontSize=11.5.sp, lineHeight=17.sp, color=if(d.status==ReminderDecisionStatus.SEND) pal.accentText else cs.onSurfaceVariant, modifier=Modifier.padding(vertical=1.dp).testTag("reminder_preview_"+d.type.name))
+                }
+                previewError?.let { Text(it, fontSize=11.5.sp, color=cs.error, modifier=Modifier.padding(bottom=3.dp).testTag("reminder_preview_error")) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     HealthOutlinedButton("恢复默认", { confirmReset = true; actionError = null; savedMessage = null }, Modifier.weight(0.85f).testTag("reminder_reset"))
                     HealthPrimaryButton("保存设置", {
@@ -155,6 +166,9 @@ fun HealthReminderSettingsScreen(onBack: () -> Unit) {
         }
     }
 }
+
+private fun reminderLabel(t: ReminderType): String = when (t) { ReminderType.OVEREAT -> "吃多提示"; ReminderType.UNDEREAT -> "吃少提示"; ReminderType.EXERCISE_DUE -> "久未训练提示"; ReminderType.REST_DUE -> "恢复休息提示"; else -> "提醒" }
+private fun reminderDecisionLabel(s: ReminderDecisionStatus): String = when (s) { ReminderDecisionStatus.SEND -> "规则上建议提醒"; ReminderDecisionStatus.SKIP_DISABLED -> "未开启"; ReminderDecisionStatus.SKIP_NOT_DUE -> "尚未达到你的条件"; ReminderDecisionStatus.SKIP_INSUFFICIENT_DATA -> "数据不足或无效，不判断"; ReminderDecisionStatus.SKIP_NO_TARGET -> "未设有效目标"; ReminderDecisionStatus.SKIP_QUIET -> "处于你的静默时段"; ReminderDecisionStatus.SKIP_COOLDOWN -> "同类冷却未满"; ReminderDecisionStatus.SKIP_DAILY_CAP -> "已达每日次数上限" }
 
 @Composable
 private fun ReminderSection(title: String, desc: String, enabled: Boolean, tag: String, onToggle: () -> Unit, pal: HealthNutritionPalette, cs: androidx.compose.material3.ColorScheme, body: @Composable () -> Unit) {

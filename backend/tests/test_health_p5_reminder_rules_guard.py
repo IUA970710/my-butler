@@ -70,6 +70,17 @@ def test_recovery_self_report_inputs_stay_optional_honest_and_not_auto_filled():
         assert forbidden not in ui, f"恢复自述UI不得自动推断、改训练或擅自发通知：{forbidden}"
     assert "dailyRecoverySelfReportStaysUserEnteredPartialAndNeverChangesPlansOrSettings" in _s(ROOT/"app/app/src/test/java/com/example/butler/ui/WorkoutPlanUiTest.kt")
 
+def test_p5_context_builder_reads_only_real_known_inputs_and_does_not_deliver_notifications():
+    b=_s(HEALTH/"HealthReminderContextBuilder.kt")
+    for token in ("HealthMealSources.fromOrders(AutoBookStore.loadTxns(ctx), HealthStore.mealPortions(ctx))","it.txnId == null || it.txnId in active","if (summary.isComplete) summary.totals else null","HealthStore.workoutLogs(ctx)","t > 0L && t <= nowMs","HealthStore.recoveryCheckInFor(ctx, day)","RecoveryCheckInRules.inputFor(recovery)","it.type != ReminderType.SUPPLEMENT","it.firedAt != null && it.firedAt!! > 0L","HealthStore.dayKey(it.firedAt!!) == day","HealthReminderInput(nowMs, minute, day, intake"):
+        assert token in b, f"P5生产上下文缺只读已知/用户自述/冷却边界：{token}"
+    for forbidden in ("Http","NotificationManager","AlarmManager","sendBroadcast","HealthHooks.","saveReminderState(","saveRecoveryCheckInChecked(","addMeal(","AutoBookStore.commit","addWorkoutLog(","update("):
+        assert forbidden not in b, f"P5上下文组装越界写/发通知/联网：{forbidden}"
+    t=_s(TESTS/"HealthReminderContextBuilderTest.kt")
+    for name in ("missingMealsStayUnknownAndCompleteRealMealCanTriggerUserEnabledOvereatWithCooldownEvidence","workoutAndRecoveryComeOnlyFromRealLogsAndUserSelfReportNeverFootstepsOrMissingZero"):
+        assert name in t
+
+
 
 def test_p5_daily_energy_record_is_honest_partial_and_wired_read_only_into_intake_ledger():
     src=_s(HEALTH/"DailyEnergyRules.kt")

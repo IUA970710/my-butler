@@ -400,6 +400,32 @@ object HealthStore {
     fun takenSupplementIds(ctx: Context, date: String): Set<String> =
         supplementLogs(ctx).filter { it.date == date }.map { it.supplementId }.toSet()
 
+    /** P3检查式打卡：从本机真实补剂库取剂量与单位，不信任界面旧值；同补剂同日最多一条，编辑原位不增行。 */
+    fun logSupplementTaken(ctx: Context, supplementId: String, date: String, takenAt: Long): HealthWriteResult = synchronized(LOCK) {
+        val item = supplementLibrary(ctx).firstOrNull { it.id == supplementId } ?: return@synchronized HealthWriteResult.FAILED
+        if (!SupplementIntakeRules.validDate(date) || takenAt <= 0L || !SupplementIntakeRules.validItem(item)) return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_SUPPLEMENT_LOGS).toMutableList()
+        val indexes = rows.mapIndexedNotNull { i, f -> if (f.getOrNull(0) == date && f.getOrNull(1) == supplementId) i else null }
+        if (indexes.size > 1) return@synchronized HealthWriteResult.FAILED
+        val row = listOf(date, supplementId, takenAt.toString(), item.dosage.toString())
+        if (indexes.size == 1) rows[indexes.single()] = row
+        else {
+            if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+            rows.add(row)
+        }
+        commitRows(ctx, KEY_SUPPLEMENT_LOGS, rows)
+    }
+
+    /** P3撤销一次打卡：只删该日该补剂唯一日志，不删补剂库；无日志/歧义拒绝，失败回滚由commitText保障。 */
+    fun removeSupplementTaken(ctx: Context, date: String, supplementId: String): HealthWriteResult = synchronized(LOCK) {
+        if (!SupplementIntakeRules.validDate(date) || supplementId.isBlank()) return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_SUPPLEMENT_LOGS).toMutableList()
+        val indexes = rows.mapIndexedNotNull { i, f -> if (f.getOrNull(0) == date && f.getOrNull(1) == supplementId) i else null }
+        if (indexes.size != 1) return@synchronized HealthWriteResult.FAILED
+        rows.removeAt(indexes.single())
+        commitRows(ctx, KEY_SUPPLEMENT_LOGS, rows)
+    }
+
     // ---- workout_plans ----
     fun workoutPlans(ctx: Context): List<WorkoutPlan> = loadRows(ctx, KEY_WORKOUT_PLANS).mapNotNull { f ->
         if (f.size < 9) return@mapNotNull null

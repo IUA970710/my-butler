@@ -73,6 +73,15 @@ object SupplementReminderCoordinator {
         tr.upserts.forEach { SupplementReminderScheduler.schedule(ctx, it) }
         return tr.schedule
     }
+    /** 仅明确CANCELED终态调用；只撤同单未触发计划，已触发/确认证据保留，不动其它单。 */
+    fun cancelOrder(ctx: Context, stableOrderKey: String): Boolean {
+        if (stableOrderKey.isBlank()) return false
+        val tr = SupplementReminderRules.onCancelled(HealthStore.reminderStates(ctx), stableOrderKey)
+        if (tr.removeKeys.isEmpty()) return false
+        if (HealthStore.applyReminderChanges(ctx, tr) != HealthWriteResult.OK) return false
+        tr.removeKeys.forEach { SupplementReminderScheduler.cancel(ctx, it) }
+        return true
+    }
     fun setEnabled(ctx: Context, enabled: Boolean): HealthWriteResult {
         if (enabled && (!SupplementReminderScheduler.canScheduleExact(ctx) || !SupplementReminderScheduler.notificationsAllowed(ctx))) return HealthWriteResult.FAILED
         val r = HealthStore.setSupplementReminderEnabled(ctx, enabled)

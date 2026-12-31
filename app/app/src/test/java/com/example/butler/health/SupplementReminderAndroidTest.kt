@@ -69,6 +69,22 @@ class SupplementReminderAndroidTest {
         assertFalse(SupplementReminderCoordinator.onMealDetected(app, "店2", "餐2", "pkg", eta, now + 2000L, "pkg|order-other"))
     }
 
+    @Test fun explicitCanceledOrderWithdrawsOnlyOwnPendingAndNeverDeletesOtherOrderOrFiredEvidence() {
+        assertEquals(HealthWriteResult.OK, HealthStore.setSupplementReminderEnabled(app, true))
+        val eta = now + 600_000L
+        assertTrue(SupplementReminderCoordinator.onMealDetected(app, "店", "餐", "pkg", eta, now, "pkg|order-a"))
+        assertTrue(SupplementReminderCoordinator.onMealDetected(app, "店", "餐", "pkg", eta, now, "pkg|order-b"))
+        val a = HealthStore.reminderStates(app).single { SupplementReminderRules.dedupKey("pkg|order-a", eta + SupplementReminderRules.DELAY_MS) == it.dedupKey }
+        val fired = SupplementReminderRules.markFired(a, a.dedupKey, a.scheduledAt + 1)!!
+        assertEquals(HealthWriteResult.OK, HealthStore.applyReminderChanges(app, ReminderTransition(listOf(fired), emptySet(), false)))
+        assertFalse("已触发证据不能随取消删除", SupplementReminderCoordinator.cancelOrder(app, "pkg|order-a"))
+        assertEquals(2, HealthStore.reminderStates(app).size)
+        assertTrue(SupplementReminderCoordinator.cancelOrder(app, "pkg|order-b"))
+        val left = HealthStore.reminderStates(app).single()
+        assertEquals(fired, left)
+        assertFalse(SupplementReminderCoordinator.cancelOrder(app, "pkg|order-unknown"))
+    }
+
     @Test fun missingPostNotificationPermissionNeverMarksFiredOrPosts() {
         val s = seed()
         shadowOf(app as Application).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)

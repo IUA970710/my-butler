@@ -49,6 +49,9 @@ def test_reminder_edge_tests_exist_and_real_reminder_is_not_yet_wired():
     assert "com.example.butler.health.SupplementReminderCoordinator.onMealDetected(this, eta.shop, eta.dish, pkg, eta.etaAtMs, now, eta.orderKey)" in svc, "送达hook应传同单稳定orderKey，不能ETA变即重复提醒"
     at_st=_s(TESTS/"SupplementReminderAndroidTest.kt")
     assert "coordinatorDefaultOffDoesNothingAndEnabledEtaChangeReplacesSameStableOrderPlan" in at_st
+    assert "explicitCanceledOrderWithdrawsOnlyOwnPendingAndNeverDeletesOtherOrderOrFiredEvidence" in at_st
+    assert "if (ended.phase == DeliveryPhase.CANCELED) try { com.example.butler.health.SupplementReminderCoordinator.cancelOrder(this, ended.orderKey) } catch (_: Exception) { }" in svc, "只有明确CANCELED终态才可撤本单pending"
+    assert "fun cancelOrder(ctx: Context, stableOrderKey: String): Boolean" in android and "if (tr.removeKeys.isEmpty()) return false" in android
     manifest=_s(ROOT/"app/app/src/main/AndroidManifest.xml")
     assert '.health.SupplementReminderReceiver' in manifest and '.health.SupplementReminderBootReceiver' in manifest
     at=_s(TESTS/"SupplementReminderAndroidTest.kt")

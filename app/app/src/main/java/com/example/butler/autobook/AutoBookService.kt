@@ -1198,6 +1198,7 @@ class AutoBookService : AccessibilityService() {
                 dismissedFollow.suppress(ended, now, TERMINAL_FOLLOW_HOLD_MS)
                 AutoBookStore.saveEta(this, ended)
             }
+            if (ended.phase == DeliveryPhase.CANCELED) try { com.example.butler.health.SupplementReminderCoordinator.cancelOrder(this, ended.orderKey) } catch (_: Exception) { }
             cancelIslandMealRecognitionForPageChange()
             etaIsland?.show(ended) { followGen == etaFollowGeneration }
             trace("订单终态已同步", "$pkg ${ended.phase}")

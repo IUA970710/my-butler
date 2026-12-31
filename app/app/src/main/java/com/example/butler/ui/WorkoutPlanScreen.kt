@@ -1,0 +1,228 @@
+package com.example.butler.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.butler.LocalAppDark
+import com.example.butler.health.*
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.UUID
+
+/**
+ * P4 训练计划/按日打卡真实入口（未发布）。
+ * 计划内容完全由用户设定；勾选只记事实，不在本页猜消耗、不读设备或系统权限。
+ */
+@Composable
+fun WorkoutPlanScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val dark = LocalAppDark.current
+    val pal = HealthNutritionTokens.palette(dark)
+    var revision by remember { mutableStateOf(0) }
+    var selectedDay by rememberSaveable { mutableStateOf(HealthStore.dayKey(System.currentTimeMillis())) }
+    var editing by remember { mutableStateOf<Pair<String, WorkoutPlan?>?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    val plans = remember(revision) { HealthStore.workoutPlans(ctx) }
+    val logs = remember(revision) { HealthStore.workoutLogs(ctx) }
+    val dayLogs = logs.filter { it.source == "PLAN" && HealthStore.dayKey(it.ts) == selectedDay }
+    val validIds = plans.filter { WorkoutPlanRules.normalize(it) != null }.map { it.id }.toSet()
+    val doneIds = dayLogs.mapNotNull { log -> plans.filter { WorkoutPlanRules.logId(it.id, selectedDay) == log.id }.map { it.id }.firstOrNull() }.toSet()
+    val orphanLogs = dayLogs.filter { log -> plans.none { WorkoutPlanRules.logId(it.id, selectedDay) == log.id } }
+
+    Box(Modifier.fillMaxSize()) {
+        ThemeDecor(dark = dark, ink = cs.onSurface)
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            Spacer(Modifier.height(12.dp))
+            AppBackButton(onBack = onBack)
+            Spacer(Modifier.height(2.dp))
+            Text("训练计划与打卡", style = MaterialTheme.typography.headlineSmall, color = cs.onSurface)
+            Spacer(Modifier.height(3.dp))
+            Text("动作、组次与星期都由你设定 · 仅存本机 · 完成只记事实，不冒算消耗", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("‹ 前一天", Modifier.testTag("workout_prev_day").clickable { selectedDay = shiftWorkoutDay(selectedDay, -1); actionError = null }.padding(8.dp), color = pal.accentText, fontWeight = FontWeight.SemiBold)
+                Text(selectedDay, Modifier.testTag("workout_day"), fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                Text("后一天 ›", Modifier.testTag("workout_next_day").clickable { selectedDay = shiftWorkoutDay(selectedDay, 1); actionError = null }.padding(8.dp), color = pal.accentText, fontWeight = FontWeight.SemiBold)
+            }
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 18.dp)) {
+                actionError?.let { Text(it, fontSize = 12.sp, lineHeight = 18.sp, color = cs.error, modifier = Modifier.padding(bottom = 6.dp).testTag("workout_action_error")) }
+                Text("我的训练计划", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                Text("按这里的星期自己安排；不在计划日的日期不能打卡。调整或删除计划不会改写过去已完成的记录。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 8.dp))
+                if (plans.isEmpty()) {
+                    Text("还没有训练计划。可以新建徒手或负重计划，自己决定练什么、练多少、哪天练；应用不会根据体重或手环替你开训练处方。", fontSize = 12.5.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant, modifier = Modifier.fillMaxWidth().border(1.dp, pal.cardBorder.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(14.dp).testTag("workout_empty"))
+                } else Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    for (plan in plans) key(plan.id) {
+                        val clean = WorkoutPlanRules.normalize(plan)
+                        val duplicate = plans.count { it.id == plan.id } > 1
+                        val completed = plan.id in doneIds
+                        val scheduled = clean?.let { WorkoutPlanRules.appliesOn(it, selectedDay) } == true
+                        Column(Modifier.fillMaxWidth().testTag("workout_plan_" + plan.id).background(cs.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(12.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(plan.name.ifBlank { "未命名计划" }, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                                Text(if (clean == null || duplicate) "计划数据异常 · 只读" else if (completed) "已完成" else if (scheduled) "今日可打卡" else "非计划日", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (completed) pal.accentText else cs.onSurfaceVariant)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            if (clean == null || duplicate) {
+                                Text("这条计划有空值、越界或重复编号，不能用于打卡；请修正后再试，不会当作消耗或达标。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant)
+                            } else {
+                                val load = if (clean.type == WorkoutType.WEIGHTED) " · 负重 " + trimNum(clean.weightKg ?: 0.0) + " kg" else " · 徒手无额外负重"
+                                Text((if (clean.type == WorkoutType.WEIGHTED) "负重训练" else "徒手训练") + load, fontSize = 12.sp, color = cs.onSurfaceVariant)
+                                Text(clean.sets.toString() + " 组 × " + clean.reps.toString() + " 次 · 每周 " + workoutDayLabel(clean.targetDays), fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                                if (clean.note.isNotBlank()) Text(clean.note, fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                                Spacer(Modifier.height(7.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    HealthOutlinedButton("调整计划", { actionError = null; editing = "edit:" + clean.id to clean }, Modifier.weight(0.9f).testTag("workout_edit_" + clean.id))
+                                    if (completed) HealthOutlinedButton("撤销打卡", {
+                                        actionError = null
+                                        val result = HealthStore.undoWorkoutPlanChecked(ctx, clean.id, selectedDay)
+                                        if (result == HealthWriteResult.OK) { revision++; actionError = null } else actionError = "撤销未写入，本机记录未改动：" + workoutWriteError(result)
+                                    }, Modifier.weight(1.1f).testTag("workout_toggle_" + clean.id))
+                                    else HealthPrimaryButton(if (scheduled) "完成打卡" else "非计划日", {
+                                        actionError = null
+                                        if (scheduled) {
+                                            val result = HealthStore.completeWorkoutPlanChecked(ctx, clean.id, selectedDay, System.currentTimeMillis())
+                                            if (result == HealthWriteResult.OK) { revision++; actionError = null } else actionError = "打卡未写入，本机记录未改动：" + workoutWriteError(result)
+                                        }
+                                    }, Modifier.weight(1.1f).testTag("workout_toggle_" + clean.id))
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(9.dp))
+                HealthOutlinedButton("＋ 新建训练计划", { actionError = null; editing = "new:" + UUID.randomUUID().toString() to null }, Modifier.fillMaxWidth().testTag("workout_new"))
+                if (orphanLogs.isNotEmpty()) {
+                    Spacer(Modifier.height(14.dp))
+                    Text("已删除计划的历史完成记录", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                    Text("这些是过去真实打过的卡，不随计划删除而消失；不计入当前计划的完成状态，也没有热量估算。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 6.dp))
+                    for (log in orphanLogs) key(log.id) {
+                        val raw = log.id.removePrefix("plan:").substringBeforeLast(":")
+                        Text("已删除计划「" + raw + "」 · " + log.sets + " 组 × " + log.reps + " 次" + (log.weightKg?.let { " · " + trimNum(it) + " kg" } ?: " · 徒手") + " · 消耗未估算", fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(vertical = 3.dp).testTag("workout_history_" + log.id))
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                LocalFoot("训练计划只写 butler_health_v1，不改财务、不读系统健康权限；自动消耗估算与设备导入尚未开放。")
+            }
+        }
+    }
+    editing?.let { (token, existing) ->
+        WorkoutEditorSheet(token, existing, dark, onDismiss = { editing = null }, onSave = { plan ->
+            val result = HealthStore.saveWorkoutPlanChecked(ctx, plan)
+            if (result == HealthWriteResult.OK) { revision++; editing = null; null } else "保存未写入，本机原计划未改动：" + workoutWriteError(result)
+        }, onDelete = { plan ->
+            val result = HealthStore.deleteWorkoutPlanChecked(ctx, plan.id)
+            if (result == HealthWriteResult.OK) { revision++; editing = null; null } else "删除未写入，本机计划仍保留：" + workoutWriteError(result)
+        })
+    }
+}
+
+private fun workoutWriteError(r: HealthWriteResult): String = when (r) { HealthWriteResult.LIMIT_REACHED -> "已达健康记录数量上限，请先整理不用的旧记录"; else -> "请检查输入后重试" }
+private fun shiftWorkoutDay(day: String, delta: Int): String {
+    return try {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).apply { isLenient = false }
+        val cal = Calendar.getInstance(); cal.time = fmt.parse(day) ?: return day; cal.add(Calendar.DAY_OF_MONTH, delta); fmt.format(cal.time)
+    } catch (_: Exception) { day }
+}
+private fun workoutDayLabel(days: String): String = days.split(',').mapNotNull { it.toIntOrNull() }.joinToString("、") { listOf("周一","周二","周三","周四","周五","周六","周日").getOrNull(it - 1) ?: "" }
+
+@Composable
+private fun WorkoutEditorSheet(token: String, existing: WorkoutPlan?, dark: Boolean, onDismiss: () -> Unit, onSave: (WorkoutPlan) -> String?, onDelete: (WorkoutPlan) -> String?) {
+    val cs = MaterialTheme.colorScheme
+    val pal = HealthNutritionTokens.palette(dark)
+    val id = existing?.id ?: token.substringAfter("new:")
+    var type by remember(token) { mutableStateOf(if (existing?.type == WorkoutType.WEIGHTED) WorkoutType.WEIGHTED else WorkoutType.BODYWEIGHT) }
+    var name by remember(token) { mutableStateOf(existing?.name.orEmpty()) }
+    var sets by remember(token) { mutableStateOf(existing?.sets?.toString().orEmpty()) }
+    var reps by remember(token) { mutableStateOf(existing?.reps?.toString().orEmpty()) }
+    var weight by remember(token) { mutableStateOf(existing?.weightKg?.let(::trimNum).orEmpty()) }
+    var note by remember(token) { mutableStateOf(existing?.note.orEmpty()) }
+    var days by remember(token) { mutableStateOf(existing?.targetDays?.split(',')?.mapNotNull { it.trim().toIntOrNull() }?.filter { it in 1..7 }?.toSet() ?: emptySet()) }
+    var attempted by remember(token) { mutableStateOf(false) }
+    var actionError by remember(token) { mutableStateOf<String?>(null) }
+    var confirmDelete by remember(token) { mutableStateOf(false) }
+    if (confirmDelete && existing != null) {
+        HealthBottomSheet(onDismiss = onDismiss) {
+            SheetHandle(pal)
+            Text("删除这个训练计划？", fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+            Spacer(Modifier.height(8.dp))
+            Text("将移除「" + existing.name.ifBlank { "未命名计划" } + "」及以后的可打卡安排；不会删除过去已发生的打卡历史，也不会改财务或设备数据。", fontSize = 12.5.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp)); EditorStatus(actionError, true, pal, cs); Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HealthOutlinedButton("保留计划", { confirmDelete = false; actionError = null }, Modifier.weight(1f).testTag("workout_delete_cancel"))
+                HealthDangerButton("确认删除", { val error = onDelete(existing); if (error != null) { actionError = error; confirmDelete = false } }, Modifier.weight(1f).testTag("workout_delete_confirm"))
+            }
+        }
+        return
+    }
+    val draft = WorkoutPlan(id, name, type, sets.toIntOrNull() ?: 0, reps.toIntOrNull() ?: 0, if (type == WorkoutType.WEIGHTED) weight.trim().toDoubleOrNull() else null, days.sorted().joinToString(","), note, System.currentTimeMillis())
+    val issues = if (attempted) WorkoutPlanRules.validate(draft) else emptyMap()
+    fun fieldIssue(key: String) = if (attempted) issues[key] else null
+    HealthBottomSheet(onDismiss = onDismiss) {
+        SheetHandle(pal)
+        SheetHeader(if (existing == null) "新建训练计划" else "调整训练计划", onDismiss)
+        Text("这些数字由你按自己的训练习惯设定；应用只记录，不根据它们开处方或判断健康。负重填的是每组使用的额外重量。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((t, label) in listOf(WorkoutType.BODYWEIGHT to "徒手", WorkoutType.WEIGHTED to "负重")) HealthOutlinedButton(label, { type = t; actionError = null }, Modifier.weight(1f).testTag("workout_type_" + t.name))
+        }
+        Spacer(Modifier.height(6.dp))
+        HealthInputBox(name, { if (it.length <= 60) { name = it; actionError = null } }, "计划名称", Modifier.fillMaxWidth().testTag("workout_input_name"), isError = fieldIssue("name") != null)
+        fieldIssue("name")?.let { Text(it, fontSize = 11.5.sp, color = cs.error) }
+        Spacer(Modifier.height(5.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HealthInputBox(sets, { if (it.length <= 4) { sets = it; actionError = null } }, "组数", Modifier.weight(1f).testTag("workout_input_sets"), unit = "组", isError = fieldIssue("sets") != null)
+            HealthInputBox(reps, { if (it.length <= 5) { reps = it; actionError = null } }, "每组次数", Modifier.weight(1f).testTag("workout_input_reps"), unit = "次", isError = fieldIssue("reps") != null)
+        }
+        (fieldIssue("sets") ?: fieldIssue("reps"))?.let { Text(it, fontSize = 11.5.sp, color = cs.error, modifier = Modifier.padding(top = 2.dp)) }
+        if (type == WorkoutType.WEIGHTED) {
+            Spacer(Modifier.height(5.dp))
+            HealthInputBox(weight, { if (it.length <= 8) { weight = it; actionError = null } }, "每组负重", Modifier.fillMaxWidth().testTag("workout_input_weight"), unit = "kg", isError = fieldIssue("weightKg") != null)
+            fieldIssue("weightKg")?.let { Text(it, fontSize = 11.5.sp, color = cs.error, modifier = Modifier.padding(top = 2.dp)) }
+        }
+        Spacer(Modifier.height(7.dp))
+        Text("每周练哪几天（可多选，由你调整）", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for ((d, label) in listOf(1 to "一", 2 to "二", 3 to "三", 4 to "四", 5 to "五", 6 to "六", 7 to "日")) {
+                val on = d in days
+                Box(Modifier.weight(1f).testTag("workout_day_chip_" + d).background(if (on) pal.accentText.copy(alpha = 0.18f) else cs.surfaceVariant.copy(alpha = 0.4f), RoundedCornerShape(8.dp)).border(1.dp, if (on) pal.accentText else pal.cardBorder, RoundedCornerShape(8.dp)).clickable { days = if (on) days - d else days + d; actionError = null }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    Text(label, fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) pal.accentText else cs.onSurface)
+                }
+            }
+        }
+        fieldIssue("targetDays")?.let { Text(it, fontSize = 11.5.sp, color = cs.error, modifier = Modifier.padding(top = 3.dp)) }
+        Spacer(Modifier.height(5.dp))
+        HealthInputBox(note, { if (it.length <= 300) { note = it; actionError = null } }, "备注（可选）", Modifier.fillMaxWidth().testTag("workout_input_note"), isError = fieldIssue("note") != null)
+        fieldIssue("note")?.let { Text(it, fontSize = 11.5.sp, color = cs.error) }
+        Spacer(Modifier.height(6.dp))
+        EditorStatus(actionError ?: issues.values.firstOrNull(), actionError != null || (attempted && issues.isNotEmpty()), pal, cs)
+        if (issues.isEmpty() && actionError == null) Text("保存前不会改任何记录；完成后可单独调整或删除计划，历史打卡仍保留为当时的事实。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 5.dp))
+        if (existing != null) {
+            HealthDangerButton("删除计划", { confirmDelete = true; actionError = null }, Modifier.fillMaxWidth().testTag("workout_delete"))
+            Spacer(Modifier.height(6.dp))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HealthOutlinedButton("取消", onDismiss, Modifier.weight(0.75f).testTag("workout_editor_cancel"))
+            HealthPrimaryButton(if (existing == null) "保存计划" else "保存调整", {
+                attempted = true; actionError = null
+                if (WorkoutPlanRules.validate(draft).isEmpty()) actionError = onSave(draft)
+            }, Modifier.weight(1.25f).testTag("workout_editor_save"))
+        }
+    }
+}

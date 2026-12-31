@@ -39,3 +39,22 @@ def test_plan_behavior_tests_exist_and_training_entry_stays_planned_until_ui_rea
     hub = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     row = next(l for l in hub.splitlines() if '"训练 · 骑行 · 手环"' in l and l.strip().startswith("HubItem("))
     assert 'badge = "规划中", enabled = false' in row, "训练真实UI/估算/设备未完成前不得点亮"
+
+def test_plan_ui_is_real_compose_checked_and_not_prematurely_claimed_as_estimated():
+    ui = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/WorkoutPlanScreen.kt")
+    for token in (
+        "HealthStore.workoutPlans(ctx)", "HealthStore.workoutLogs(ctx)", "WorkoutPlanRules.normalize(it) != null",
+        "HealthStore.completeWorkoutPlanChecked(ctx, clean.id, selectedDay, System.currentTimeMillis())",
+        "HealthStore.undoWorkoutPlanChecked(ctx, clean.id, selectedDay)", "HealthStore.saveWorkoutPlanChecked(ctx, plan)",
+        "HealthStore.deleteWorkoutPlanChecked(ctx, plan.id)", "WorkoutPlanRules.validate(draft)", "if (confirmDelete && existing != null)",
+        "不会删除过去已发生的打卡历史", "不根据它们开处方", "不在计划日的日期不能打卡",
+        "没有热量估算", "消耗未估算", "if (scheduled)", "workout_edit_", "workout_toggle_",
+    ):
+        assert token in ui, f"P4真实UI缺检查式接线/诚实说明：{token}"
+    for forbidden in ("HealthHooks.", "WorkoutCalorieEstimator", "AlarmManager", "Http", "AutoBookStore", "AssetStore", "HealthStore.upsertWorkoutPlan(", "HealthStore.addWorkoutLog(", "saveRows(", "Dialog("):
+        assert forbidden not in ui, f"P4训练UI越界/绕过检查式写入：{forbidden}"
+    ui_t = _s(ROOT / "app/app/src/test/java/com/example/butler/ui/WorkoutPlanUiTest.kt")
+    for name in ("userCreatesAdjustsWeightedPlanChecksAndUndoesTodayThenDeletesPreservingHistory", "invalidWeightedZeroAndOutOfRangeInputsNeverOverwriteExistingPlan"):
+        assert name in ui_t, f"缺少P4真实Compose行为测试：{name}"
+    hub = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
+    assert "WorkoutPlanScreen(" not in hub, "训练页尚未接齐估算/设备验收，不能提前点亮入口"

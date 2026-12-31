@@ -226,6 +226,7 @@ private object NumberFormat { fun fixed(v: Double, digits: Int): String = String
 @Composable
 private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, allowSave: Boolean, suggestion: MealEntry?, onDismiss: () -> Unit, onSave: (FoodDraft, Long, Boolean) -> String?, onDelete: (IntakeMealRow) -> String?) {
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val pal = HealthNutritionTokens.palette(dark)
     val initial = existing.entry?.takeIf(HealthIntakeRules::isUsable)?.let(HealthIntakeRules::calibrationDraft) ?: suggestion?.let(HealthIntakeRules::calibrationDraft) ?: FoodDraft()
@@ -284,7 +285,7 @@ private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, allowSave:
                     else {
                         estimating = true; estimateNotice = null; actionError = null
                         scope.launch {
-                            val res = withContext(Dispatchers.IO) { PublicNutritionLookup.queryByUser(existing.order.dishName, grams) }
+                            val res = withContext(Dispatchers.IO) { PublicEstimateCacheService.query(ctx, existing.order.dishName, grams) }
                             estimating = false
                             val f = res.facts
                             if (f != null) {

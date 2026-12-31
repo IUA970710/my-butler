@@ -29,7 +29,7 @@ def test_only_whitelisted_generic_queries_are_sent_over_https_without_credential
     assert "HealthHooks.nutritionEstimator =" not in src, "底层查询器不应偷自注入全局钩子"
     ui = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/HealthIntakeScreen.kt")
     for token in (
-        "PublicNutritionLookup.queryByUser(existing.order.dishName, grams)", "withContext(Dispatchers.IO)",
+        "PublicEstimateCacheService.query(ctx, existing.order.dishName, grams)", "withContext(Dispatchers.IO)",
         "if (canEstimate)", "PublicFoodCatalog.match(existing.order.dishName) != null && existing.entry?.precision != NutritionPrecision.CALIBRATED",
         "if (!estimating)", "请先输入本次食用的克重", "绝不上传店名", "不代表这份外卖实测", "低置信", "已预填四项，尚未保存", "未预填、未保存任何数值",
         "asEstimate = true", "checked.copy(precision = NutritionPrecision.ESTIMATED, calibratedAt = null)",
@@ -42,6 +42,14 @@ def test_only_whitelisted_generic_queries_are_sent_over_https_without_credential
     ui_t = _s(ROOT / "app/app/src/test/java/com/example/butler/ui/HealthIntakeUiTest.kt")
     for name in ("publicEstimateOnlyOnUserRequestShowsLowConfidenceAndSavesSeparateEstimatedFactNotCalibration", "compositeDishOfflineOrBadGramsNeverQueryOrInventFacts", "badWeightOrOfflineShowsReasonNeverPrefillsOrSaves"):
         assert name in ui_t, f"缺少真实Compose公开估算验证：{name}"
+    cache=_s(HEALTH/"PublicEstimateCacheService.kt")
+    for token in ("FRESH_MS = 7L * 86_400_000L","MAX_STALE_MS = 30L * 86_400_000L","if (q == null || grams == null || !grams.isFinite() || grams <= 0.0 || grams > 10_000.0) return PublicNutritionLookup.estimate(dishName, grams, transport)","age in 0..FRESH_MS","HealthStore.putEstimateCache(ctx, cacheKey, HealthStore.CachedEstimate(remote.facts, remote.confidence, remote.source, nowMs))","age in 0..MAX_STALE_MS","可能已过时","不会自动保存","HealthIntakeRules.isUsable(MealEntry(","c.confidence <= 0f || c.confidence > 1f"):
+        assert token in cache, f"公开估算缓存缺成功才写/新鲜或过期明示/坏缓存拒绝：{token}"
+    for forbidden in ("import android.util.Log","URLEncoder.encode(dishName","URL(","txnId","merchant","Cookie","Authorization"):
+        assert forbidden not in cache, f"缓存不得含原文/个人标识或另发网络：{forbidden}"
+    ct=_s(TESTS/"PublicEstimateCacheServiceTest.kt")
+    for name in ("userRequestedSuccessCachesLocallyFreshHitOfflineAndExplicitOldFallbackOnlyAfterTtl","failuresInvalidTermsOrGramsDoNotCacheAndCorruptCacheCannotInventEstimate"):
+        assert name in ct
 
 
 def test_missing_macros_never_default_zero_and_failures_never_invent_estimates():

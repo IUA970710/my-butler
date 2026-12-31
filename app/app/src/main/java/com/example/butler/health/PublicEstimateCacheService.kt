@@ -1,0 +1,47 @@
+package com.example.butler.health
+
+import android.content.Context
+import java.math.BigDecimal
+
+/**
+ * P3 公开估算的本机缓存门面：只缓存用户主动查询后成功拿到的四项通用基础食材估算。
+ * 键含白名单通用词+用户确认的克重；绝不缓存原始菜名/商户/交易，访问失败不写。
+ * 默认新鲜7天、最多保留可离线参考30天并明确标旧；超过不冒充当前。
+ */
+object PublicEstimateCacheService {
+    const val FRESH_MS = 7L * 86_400_000L
+    const val MAX_STALE_MS = 30L * 86_400_000L
+    private const val PREFIX = "off-public-v1:"
+
+    private fun key(publicTerm: String, grams: Double): String {
+        val g = BigDecimal.valueOf(grams).stripTrailingZeros().toPlainString()
+        return PREFIX + publicTerm + ":" + g
+    }
+    private fun validCache(c: HealthStore.CachedEstimate?): Boolean {
+        if (c == null || !c.confidence.isFinite() || c.confidence <= 0f || c.confidence > 1f) return false
+        if (!c.source.startsWith("OFF_PUBLIC:")) return false
+        return HealthIntakeRules.isUsable(MealEntry("cache-probe", 1L, null, "probe", "cached", c.facts))
+    }
+    private fun ageText(ms: Long): String = when { ms < 3_600_000L -> (ms / 60_000L).coerceAtLeast(1L).toString() + "分钟前"; ms < 86_400_000L -> (ms / 3_600_000L).toString() + "小时前"; else -> (ms / 86_400_000L).toString() + "天前" }
+
+    /**
+     * 仅由用户在摄入弹层点查询后调用。命中新鲜缓存时不联网；网络失败只可回退仍然有界的旧成功缓存并清楚说明；
+     * 其它失败保持EstimateResult.facts=null，绝不从坏缓存造数。
+     */
+    fun query(ctx: Context, dishName: String, grams: Double?, nowMs: Long = System.currentTimeMillis(), transport: PublicNutritionTransport = PublicNutritionLookup.transportForQueries ?: HttpsPublicNutritionTransport): EstimateResult {
+        val q = PublicFoodCatalog.match(dishName)
+        if (q == null || grams == null || !grams.isFinite() || grams <= 0.0 || grams > 10_000.0) return PublicNutritionLookup.estimate(dishName, grams, transport)
+        if (nowMs <= 0L) return PublicNutritionLookup.estimate(dishName, grams, transport)
+        val cacheKey = key(q.publicTerm, grams)
+        val cached = HealthStore.cachedEstimate(ctx, cacheKey).takeIf(::validCache)
+        val age = cached?.let { nowMs - it.ts } ?: -1L
+        if (cached != null && age in 0..FRESH_MS) return EstimateResult(cached.facts, cached.confidence, cached.source, "使用本机缓存（" + ageText(age) + "查询成功的公开库低置信估算，非本店实测）；保存前仍需你核对克重，不自动保存。")
+        val remote = PublicNutritionLookup.estimate(dishName, grams, transport)
+        if (remote.facts != null) {
+            HealthStore.putEstimateCache(ctx, cacheKey, HealthStore.CachedEstimate(remote.facts, remote.confidence, remote.source, nowMs))
+            return remote
+        }
+        if (cached != null && age in 0..MAX_STALE_MS) return EstimateResult(cached.facts, cached.confidence, cached.source, "本次公开源不可用，使用本机上次成功缓存（" + ageText(age) + "，可能已过时；非本店实测）。已知旧值仅供参考，不会自动保存；可稍后重试或手动精校。")
+        return remote
+    }
+}

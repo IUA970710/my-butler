@@ -87,6 +87,12 @@ def test_p5_settings_preview_is_read_only_and_never_claims_notification_delivery
     for token in ('按已保存规则和当前记录预览（不发通知）','本次预览仅判断是否建议提醒，不会发通知，也不写入已提醒记录。','HealthReminderRules.evaluate(saved, HealthReminderContextBuilder.build(ctx, System.currentTimeMillis(), saved))','reminder_preview_result','reminderDecisionLabel(d.status)'):
         assert token in p, f"设置预览缺只读上下文/明确不发通知边界：{token}"
     assert 'preview = null; previewError = "读取当前本机记录失败，本次不判断也不发提醒"' in p
+    # 已交付的恢复自述入口不能被新的"尚未接通录入"旧文案抹掉；真实投递仍未接通也绝不能误称已接。
+    assert "训练页的恢复自述中手动填写" in p and "自动后台发通知仍未接通" in p and "不会自动用自述触发通知" in p
+    assert "连续训练/自我疲劳的日常录入" not in p and "自动发通知、连续训练" not in p
+    handler=UI/"WorkoutPlanScreen.kt"
+    ws=_s(handler)
+    assert "workout_recovery_card" in ws and "RecoverySelfReportSheet(" in ws and "当日恢复自述（由你自己填写）" in ws, "训练页应仍为恢复自述真实可达入口"
     t=_s(UI_TESTS/"HealthReminderSettingsUiTest.kt")
     assert 'savedRulesCanPreviewAgainstRealRecordsWithoutSendingOrRecordingDelivery' in t
     for token in ('assertTrue("预览不能写提醒证据或发通知",HealthStore.reminderStates(ctx).isEmpty())','HealthStore.healthReminderConfig(ctx)','HealthStore.mealEntries(ctx).single().facts.kcal'):

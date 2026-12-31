@@ -69,7 +69,7 @@ fun HealthReminderSettingsScreen(onBack: () -> Unit) {
             Text("只保存你的提醒规则 · 默认全关 · 阈值由你调整 · 不是医疗处方", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 18.dp)) {
-                Text("当前仅完成规则和设置保存；自动发通知、连续训练/自我疲劳的日常录入和手环恢复数据尚未接通，因此保存设置不会立即产生系统提醒。", fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.fillMaxWidth().background(cs.surfaceVariant.copy(alpha=0.45f), RoundedCornerShape(10.dp)).padding(10.dp).testTag("reminder_not_wired_notice"))
+                Text("当前已可保存和预览规则；连续训练天数与自我疲劳由你在训练页的恢复自述中手动填写，手环恢复数据尚未接入，自动后台发通知仍未接通；保存设置不会立即产生系统提醒，也不会自动用自述触发通知。", fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.fillMaxWidth().background(cs.surfaceVariant.copy(alpha=0.45f), RoundedCornerShape(10.dp)).padding(10.dp).testTag("reminder_not_wired_notice"))
                 Spacer(Modifier.height(7.dp))
                 Text(HealthReminderConfig.EXPLANATION, fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant)
 

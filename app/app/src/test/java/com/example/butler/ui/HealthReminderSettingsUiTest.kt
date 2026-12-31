@@ -35,7 +35,7 @@ class HealthReminderSettingsUiTest {
         assertEquals(HealthWriteResult.OK, HealthStore.saveNutritionTargets(ctx,targets))
         setScreen()
         composeRule.onNodeWithText("提醒规则设置").assertIsDisplayed()
-        composeRule.onNodeWithTag("reminder_not_wired_notice").assertTextContains("保存设置不会立即产生系统提醒", substring=true)
+        composeRule.onNodeWithTag("reminder_not_wired_notice").assertTextContains("保存设置不会立即产生系统提醒", substring=true).assertTextContains("训练页的恢复自述",substring=true).assertTextContains("手环恢复数据尚未接入",substring=true).assertTextContains("不会自动用自述触发通知",substring=true)
         composeRule.onNodeWithText("你的热量上限：2200 kcal", substring=true).assertExists()
         assertEquals(HealthReminderConfig(), HealthStore.healthReminderConfig(ctx))
         for (tag in listOf("rem_enable_overeat","rem_enable_undereat","rem_enable_inactivity","rem_enable_recovery")) toggle(tag)

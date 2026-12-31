@@ -33,6 +33,11 @@ import java.util.UUID
 @Composable
 fun WorkoutPlanScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    var showReminderSettings by remember { mutableStateOf(false) }
+    if (showReminderSettings) {
+        HealthReminderSettingsScreen(onBack = { showReminderSettings = false })
+        return
+    }
     val cs = MaterialTheme.colorScheme
     val dark = LocalAppDark.current
     val pal = HealthNutritionTokens.palette(dark)
@@ -157,6 +162,8 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                HealthOutlinedButton("提醒规则设置（仅保存规则，未接自动通知）", { showReminderSettings = true }, Modifier.fillMaxWidth().testTag("workout_open_reminder_settings"))
+                Spacer(Modifier.height(8.dp))
                 LocalFoot("训练计划只写本机健康数据，不改财务、不读系统健康权限；消耗只在用户填实际时长后按公开MET参考估算，设备自动导入尚未开放。")
             }
         }

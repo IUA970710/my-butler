@@ -37,6 +37,11 @@ def test_p5_settings_real_compose_is_user_tunable_honest_and_not_yet_wired_to_no
         assert token in ui, f"P5设置真实UI缺可调/校验/恢复/诚实说明：{token}"
     for forbidden in ("saveNutritionTargets","saveDailyTargets","HealthStore.saveBodyProfile","HealthStore.addWorkoutLog","AutoBookStore","AssetStore","AlarmManager","NotificationManager","requestPermission","Http","HealthHooks."):
         assert forbidden not in ui, f"P5设置UI越界：{forbidden}"
+    hub=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
+    assert 'HubItem("练", "训练计划与消耗", "徒手/负重 · 按日打钩 · 可选MET估算 · 手动骑行", badge = "可用", onClick = onOpenWorkout)' in hub
+    train=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/WorkoutPlanScreen.kt")
+    assert "HealthReminderSettingsScreen(onBack = { showReminderSettings = false })" in train and "workout_open_reminder_settings" in train and "提醒规则设置（仅保存规则，未接自动通知）" in train, "已可用的训练入口应让用户真正到达规则设置，并诚实标注未接自动通知"
+    assert "reminderRulesAreReachableFromTrainingPageAndStayHonestlyNotWired" in _s(ROOT/"app/app/src/test/java/com/example/butler/ui/WorkoutPlanUiTest.kt")
     t=_s(ROOT/"app/app/src/test/java/com/example/butler/ui/HealthReminderSettingsUiTest.kt")
     for name in ("userAdjustsAllThresholdsSavesOnlySettingsAndHonestlySaysNotificationNotWired","invalidClockOrNonIntegerNeverOverwritesPreviouslySavedRules","resetRequiresConfirmationAndRestoresDefaultsWithoutTouchingTargetsOrEvidence"):
         assert name in t, f"缺P5设置真实Compose行为测试：{name}"

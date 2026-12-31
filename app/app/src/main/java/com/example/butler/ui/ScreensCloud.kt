@@ -305,6 +305,13 @@ internal fun isFlight(t: CloudTask): Boolean =
 
 internal fun isOutbound(t: CloudTask): Boolean = isFlight(t) && !isReturn(t)
 
+/** 报告选择必须与任务编辑同一口径：返程按tags(return)识别，不能只认旧固定id；新建返程id是custom-*。 */
+internal fun flightReportKeyFor(tasks: List<CloudTask>): String {
+    val outboundEnabled = tasks.any { it.enabled && isOutbound(it) }
+    val returnEnabled = tasks.any { it.enabled && isFlight(it) && isReturn(it) }
+    return if (returnEnabled && !outboundEnabled) "flight_return" else "flight"
+}
+
 /** A77：轻量日期格式校验（YYYY-MM-DD），不引入 java.time——minSdk24 上 java.time 会崩。 */
 internal fun isDateOk(s: String): Boolean =
     Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(s) &&

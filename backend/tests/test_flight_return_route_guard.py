@@ -111,8 +111,9 @@ def test_app_flight_page_dynamic_report_and_routing():
     assert '1, 2, 3 -> ReportPage(' in scr, '报告页应为 3 个（天气/ETF/机票监控）'
     assert '4 -> CloudTaskList(' in scr, '云端任务页索引应为 4'
     assert 'coerceIn(0, 2)' in scr, '报告 tab clamp 应为 2（3 份报告）'
-    assert 'val flightActiveKey = if (returnEnabled && !outboundEnabled) "flight_return" else "flight"' in scr, \
-        '机票页未按任务启用状态动态选去程/返程报告'
+    cloud_scr = _read(ROOT / 'app/app/src/main/java/com/example/butler/ui/ScreensCloud.kt')
+    assert 'val flightActiveKey = flightReportKeyFor(tasks)' in scr, '机票页未用统一任务标签选择报告'
+    assert 'internal fun flightReportKeyFor(tasks: List<CloudTask>): String' in cloud_scr and 'it.enabled && isOutbound(it)' in cloud_scr and 'it.enabled && isFlight(it) && isReturn(it)' in cloud_scr, '返程报告必须按tags识别custom-*，同时保持去返程互斥'
     assert 'if (page == 3) flightActiveKey else REPORT_KEYS[page - 1]' in scr, \
         '机票页未用动态 key'
     notifier = _read(NOTIFIER)

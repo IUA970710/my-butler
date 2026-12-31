@@ -130,9 +130,7 @@ fun ResultsScreen(
     // 顶层三 Tab 与报告子三 Tab 都是这个 5 页 Pager 的「视图」：点击 → animateScrollToPage，
     // 滑动 → 用 settledPage 反推两个 Tab 的选中态，双向联动。
     // 去程/返程选择：只有返程任务启用且去程任务全停时才显示返程报告，否则显示去程。
-    val outboundEnabled = tasks.any { it.id.startsWith("flight_") && !it.id.contains("return") && it.enabled }
-    val returnEnabled = tasks.any { it.id == "flight_return" && it.enabled }
-    val flightActiveKey = if (returnEnabled && !outboundEnabled) "flight_return" else "flight"
+    val flightActiveKey = flightReportKeyFor(tasks)
     val startPage = when {
         initialTab == 2 -> 4                              // 云端任务直达（首页卡片）
         initialReportTab >= 0 -> 1 + initialReportTab.coerceIn(0, 2) // 报告直达（通知，3 份报告）

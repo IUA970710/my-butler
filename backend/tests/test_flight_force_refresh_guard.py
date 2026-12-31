@@ -100,8 +100,9 @@ def test_kotlin_slots_and_window_match_contract():
     # 与云端真实机票任务 cron 对齐
     tasks = json.loads((ROOT / "backend/config/tasks.json").read_text(encoding="utf-8"))
     real = sorted({t["cron"] for t in tasks["tasks"] if "flight" in t.get("tags", []) and t.get("enabled")})
-    assert set(c["flight_slots_cst"]) == {f"{int(cron.split()[1]):02d}:{int(cron.split()[0]):02d}" for cron in real}, \
-        "避让槽必须等于云端已启用的机票任务时刻"
+    actual_slots = {f"{int(cron.split()[1]):02d}:{int(cron.split()[0]):02d}" for cron in real}
+    assert _derive_slots(tasks["tasks"], [_to_min(s) for s in c["flight_slots_cst"]]) == sorted(_to_min(s) for s in actual_slots), \
+        "Kotlin运行时避让槽必须等于当前云端真实启用的机票任务时刻（用户可删除/新增，A333）"
 
 
 # ---------- 2. 时间窗纯函数行为断言 ----------
@@ -198,19 +199,21 @@ def test_dynamic_slots_follow_cloud_tasks_a333():
     cfg = json.loads((ROOT / "backend/config/tasks.json").read_text(encoding="utf-8"))
     tasks = cfg["tasks"]
     fallback = [_to_min(s) for s in _contract()["flight_slots_cst"]]
-    # 当前云端 3 个启用机票任务 → 派生槽与兜底一致
-    assert _derive_slots(tasks, fallback) == sorted(fallback)
-    # 用户从 APP 删除了 01:00 / 14:00 任务 → 01:05 / 14:05 不再避让
+    # 用户可在APP任意删增启停；运行时避让槽必须跟随当前真实启用任务，不强制保留历史三档。
     w = _contract()["avoid_window_minutes"]
-    assert not in_avoid_window(_derive_slots(tasks, fallback), _to_min("01:05"), w)
-    assert not in_avoid_window(_derive_slots(tasks, fallback), _to_min("14:05"), w)
+    real = []
+    for t in tasks:
+        if not t.get("enabled") or "flight" not in t.get("tags", []): continue
+        mm = t.get("cron", "").split()
+        if len(mm) >= 2 and mm[1].isdigit() and mm[0].isdigit(): real.append(int(mm[1]) * 60 + int(mm[0]))
+    real = sorted(set(real))
+    assert real, "当前至少一个启用机票任务"
+    assert _derive_slots(tasks, fallback) == real
+    assert all(in_avoid_window(real, slot, w) for slot in real)
     # 用户新增自定义任意时刻机票任务 10:15 → 即刻进入避让
     added = tasks + [{"id": "custom-new", "name": "机票监控3", "enabled": True,
                       "cron": "15 10 * * *", "tags": ["flight", "daily"]}]
     assert in_avoid_window(_derive_slots(added, fallback), _to_min("10:15"), w)
-    # 用户停用 06:30 任务 → 06:30 立即离开避让
-    disabled = [{**t, "enabled": False} if t["id"] == "custom-mxo2qkmo" else t for t in tasks]
-    assert not in_avoid_window(_derive_slots(disabled, fallback), _to_min("06:30"), w)
     # 读取失败 / 无机票任务 → 保守回退兜底槽，不放松 A119
     assert _derive_slots([], fallback) == sorted(fallback)
 

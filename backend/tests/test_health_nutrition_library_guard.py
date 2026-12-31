@@ -27,7 +27,8 @@ def test_hub_activates_only_completed_nutrition_and_intake_entries_with_local_su
     assert 'HubItem("食", "摄入总账与精校", "每日碳蛋脂 · 同款复用", badge = "可用", onClick = onOpenIntake)' in hub
     assert '"摄入总账" -> HealthIntakeScreen(onBack = subBack)' in hub
     assert 'onOpenIntake = { subRoute = "摄入总账" }' in hub
-    for label in ('"补剂打卡与提醒"', '"训练 · 骑行 · 手环"'):
+    assert 'HubItem("打", "补剂打卡与提醒", "送达 +30 分钟", badge = "可用", onClick = onOpenSupplements)' in hub
+    for label in ('"训练 · 骑行 · 手环"',):
         row = next(line for line in hub.splitlines() if label in line and line.strip().startswith("HubItem("))
         assert 'badge = "规划中", enabled = false' in row, label
     assert '"身体数据" -> HealthBodyScreen(onBack = subBack)' in hub

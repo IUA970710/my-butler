@@ -67,4 +67,4 @@ def test_reminder_edge_tests_exist_and_real_reminder_is_not_yet_wired():
     assert "object NoOpReminderSink : ReminderSink" in hook and "var reminderSink: ReminderSink = NoOpReminderSink" in hook, "提醒未接实际通道不得默认改生产钩子"
     hub=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     row=next(l for l in hub.splitlines() if '"补剂打卡与提醒"' in l and l.strip().startswith("HubItem("))
-    assert 'badge = "规划中", enabled = false' in row
+    assert 'badge = "可用", onClick = onOpenSupplements' in row and 'enabled = false' not in row, "仅补剂真实闭环可点亮；训练等其它未完成入口仍灰显"

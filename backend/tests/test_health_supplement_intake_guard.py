@@ -42,7 +42,8 @@ def test_supplement_behavior_tests_exist_and_ui_remains_planned():
     pre=_s(ROOT/"tools/preflight_ci.py"); assert "tests/test_health_supplement_intake_guard.py" in pre
     hub=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     row=next(l for l in hub.splitlines() if '"补剂打卡与提醒"' in l and l.strip().startswith("HubItem("))
-    assert 'badge = "规划中", enabled = false' in row, "补剂提醒未完成前不能点亮"
+    assert 'badge = "可用", onClick = onOpenSupplements' in row and 'enabled = false' not in row, "补剂打卡与提醒真实接线后应可用"
+    assert '"补剂打卡" -> SupplementIntakeScreen(onBack = subBack)' in hub and 'onOpenSupplements = { subRoute = "补剂打卡" }' in hub
     ui = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/SupplementIntakeScreen.kt")
     for token in ("HealthStore.supplementLibrary(ctx)", "HealthStore.supplementLogs(ctx)", "HealthStore.logSupplementTaken(ctx, row.item.id, day, System.currentTimeMillis())",
                   "HealthStore.removeSupplementTaken(ctx, day, row.item.id)", "SupplementIntakeRules.dailySummary(day, items, logs)",

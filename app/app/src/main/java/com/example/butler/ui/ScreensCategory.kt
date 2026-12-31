@@ -58,6 +58,7 @@ fun CategoryHubScreen(
     onOpenBody: () -> Unit,
     onOpenNutrition: () -> Unit,
     onOpenIntake: () -> Unit,
+    onOpenSupplements: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenUpdate: () -> Unit,
     updateInfo: UpdateInfo? = null
@@ -78,7 +79,7 @@ fun CategoryHubScreen(
                 HubItem("身", "身体数据", "出生日期 · 身高体重 · BMI", badge = "先做", onClick = onOpenBody),
                 HubItem("食", "摄入总账与精校", "每日碳蛋脂 · 同款复用", badge = "可用", onClick = onOpenIntake),
                 HubItem("补", "食物 · 补剂 · 达标线", "自定三项 · 仅存本机", badge = "可用", highlight = true, onClick = onOpenNutrition),
-                HubItem("打", "补剂打卡与提醒", "送达 +30 分钟", badge = "规划中", enabled = false),
+                HubItem("打", "补剂打卡与提醒", "送达 +30 分钟", badge = "可用", onClick = onOpenSupplements),
                 HubItem("练", "训练 · 骑行 · 手环", "计划打钩 · iGPSPORT · 心率睡眠", badge = "规划中", enabled = false)
             ))
         )
@@ -218,6 +219,7 @@ fun CategoryRouteScreen(
         "身体数据" -> HealthBodyScreen(onBack = subBack)
         "饮食资料库" -> HealthNutritionScreen(onBack = subBack)
         "摄入总账" -> HealthIntakeScreen(onBack = subBack)
+        "补剂打卡" -> SupplementIntakeScreen(onBack = subBack)
         else -> CategoryHubScreen(
             category = route, onBack = onBack,
             onOpenFinance = onOpenFinance, onOpenGold = onOpenGold,
@@ -228,6 +230,7 @@ fun CategoryRouteScreen(
             onOpenBody = { subRoute = "身体数据" },
             onOpenNutrition = { subRoute = "饮食资料库" },
             onOpenIntake = { subRoute = "摄入总账" },
+            onOpenSupplements = { subRoute = "补剂打卡" },
             onCheckUpdate = onCheckUpdate, onOpenUpdate = onOpenUpdate,
             updateInfo = updateInfo
         )

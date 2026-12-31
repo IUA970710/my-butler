@@ -57,6 +57,6 @@ def test_lookup_matrix_tests_exist_and_guard_wired_to_preflight_with_p3_still_pl
     pre = _s(ROOT / "tools/preflight_ci.py")
     assert "tests/test_health_public_nutrition_guard.py" in pre, "公开源守卫未挂preflight"
     hub = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
-    for label in ('"补剂打卡与提醒"', '"训练 · 骑行 · 手环"'):
+    for label in ('"训练 · 骑行 · 手环"',):
         row = next(line for line in hub.splitlines() if label in line and line.strip().startswith("HubItem("))
         assert 'badge = "规划中", enabled = false' in row, f"P3/P4未完成仍须灰显：{label}"

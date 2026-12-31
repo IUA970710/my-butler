@@ -155,7 +155,7 @@ def test_p2_real_ui_behavior_tests_exist_and_only_p2_entry_is_enabled():
     hub = _s(HEALTH.parent / "ui/ScreensCategory.kt")
     row = next(line for line in hub.splitlines() if '"摄入总账与精校"' in line and line.strip().startswith("HubItem("))
     assert 'badge = "可用", onClick = onOpenIntake' in row and 'enabled = false' not in row
-    for label in ('"补剂打卡与提醒"', '"训练 · 骑行 · 手环"'):
+    for label in ('"训练 · 骑行 · 手环"',):
         planned = next(line for line in hub.splitlines() if label in line and line.strip().startswith("HubItem("))
         assert 'badge = "规划中", enabled = false' in planned, f"未完成项不得提前点亮：{label}"
 

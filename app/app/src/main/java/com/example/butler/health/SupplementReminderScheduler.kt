@@ -60,6 +60,26 @@ object SupplementReminderScheduler {
     }
 }
 
+/** 生产事件适配边界；默认关闭时零副作用，开启时才把送达ETA计划落库并注册精确闹钟。 */
+object SupplementReminderCoordinator {
+    fun onMealDetected(ctx: Context, shop: String, dish: String, pkg: String, etaAtMs: Long, nowMs: Long): Boolean {
+        if (!HealthStore.supplementReminderEnabled(ctx) || pkg.isBlank() || shop.isBlank() || etaAtMs <= 0L) return false
+        val capture = HealthKeys.mealCaptureId(pkg, shop, etaAtMs, nowMs, HealthStore::dayKey)
+        val tr = SupplementReminderRules.onDetected(HealthStore.reminderStates(ctx), capture, etaAtMs, nowMs)
+        for (key in tr.removeKeys) SupplementReminderScheduler.cancel(ctx, key)
+        if (tr.upserts.isEmpty() && tr.removeKeys.isEmpty()) return false
+        if (HealthStore.applyReminderChanges(ctx, tr) != HealthWriteResult.OK) return false
+        tr.upserts.forEach { SupplementReminderScheduler.schedule(ctx, it) }
+        return tr.schedule
+    }
+    fun setEnabled(ctx: Context, enabled: Boolean): HealthWriteResult {
+        if (enabled && (!SupplementReminderScheduler.canScheduleExact(ctx) || !SupplementReminderScheduler.notificationsAllowed(ctx))) return HealthWriteResult.FAILED
+        val r = HealthStore.setSupplementReminderEnabled(ctx, enabled)
+        if (r == HealthWriteResult.OK && !enabled) HealthStore.reminderStates(ctx).filter { it.type == ReminderType.SUPPLEMENT && it.firedAt == null && it.ackedAt == null }.forEach { SupplementReminderScheduler.cancel(ctx, it.dedupKey) }
+        return r
+    }
+}
+
 class SupplementReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != SupplementReminderScheduler.ACTION_FIRE) return

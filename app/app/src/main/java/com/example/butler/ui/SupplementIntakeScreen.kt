@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -31,6 +32,7 @@ fun SupplementIntakeScreen(onBack: () -> Unit) {
     var revision by remember { mutableStateOf(0) }
     var day by rememberSaveable { mutableStateOf(HealthStore.dayKey(System.currentTimeMillis())) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var reminderOn by remember { mutableStateOf(HealthStore.supplementReminderEnabled(ctx)) }
     val items = remember(revision) { HealthStore.supplementLibrary(ctx) }
     val logs = remember(revision) { HealthStore.supplementLogs(ctx) }
     val summary = remember(items, logs, day) { SupplementIntakeRules.summarize(day, items, logs) }
@@ -41,6 +43,20 @@ fun SupplementIntakeScreen(onBack: () -> Unit) {
             AppBackButton(onBack = onBack)
             Text("补剂打卡", style = MaterialTheme.typography.headlineSmall, color = cs.onSurface)
             Text("只记录自己实际吃过的补剂与剂量 · 仅存本机 · 不推荐剂量", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("送达后约 30 分钟提醒", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                    Text("默认关闭 · 只按自己的补剂计划打卡，不推荐剂量 · 可随时关闭", fontSize = 10.5.sp, lineHeight = 15.sp, color = cs.onSurfaceVariant)
+                }
+                Switch(checked = reminderOn, onCheckedChange = { want ->
+                    notice = null
+                    when {
+                        want && !SupplementReminderScheduler.notificationsAllowed(ctx) -> notice = "尚未允许通知：请先在系统设置允许衡序通知，提醒尚未开启。"
+                        want && !SupplementReminderScheduler.canScheduleExact(ctx) -> notice = "尚未允许精确闹钟：请在系统设置允许衡序闹钟，提醒尚未开启。"
+                        else -> { val r = SupplementReminderCoordinator.setEnabled(ctx, want); if (r == HealthWriteResult.OK) reminderOn = want else notice = "提醒开关未能保存或尚未授权，当前仍未开启，请重试。" }
+                    }
+                }, modifier = Modifier.testTag("supp_reminder_switch"))
+            }
             Spacer(Modifier.height(7.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("‹ 前一天", Modifier.testTag("supp_prev_day").clickable { day = SupplementIntakeRules.shiftDay(day, -1); notice = null }.padding(8.dp), color = pal.accentText, fontWeight = FontWeight.SemiBold)

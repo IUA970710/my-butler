@@ -35,6 +35,7 @@ object HealthStore {
     const val KEY_WORKOUT_LOGS = "workout_logs"
     const val KEY_DEVICE_VITALS = "device_vitals"
     const val KEY_REMINDER_STATE = "reminder_state"
+    const val KEY_SUPPLEMENT_REMINDER_ENABLED = "supplement_reminder_enabled"
 
     private val LOCK = Any()
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -470,6 +471,11 @@ object HealthStore {
     }
 
     // ---- reminder_state ----
+    /** P3提醒默认关闭；只有用户在界面明确开启并具备通知/精确闹钟权限后才可为true。 */
+    fun supplementReminderEnabled(ctx: Context): Boolean = synchronized(LOCK) { prefs(ctx).getBoolean(KEY_SUPPLEMENT_REMINDER_ENABLED, false) }
+    fun setSupplementReminderEnabled(ctx: Context, enabled: Boolean): HealthWriteResult = synchronized(LOCK) {
+        prefs(ctx).edit().putBoolean(KEY_SUPPLEMENT_REMINDER_ENABLED, enabled).commit().let { if (it) HealthWriteResult.OK else HealthWriteResult.FAILED }
+    }
     fun reminderStates(ctx: Context): List<ReminderState> = loadRows(ctx, KEY_REMINDER_STATE).mapNotNull { f ->
         if (f.size < 5) return@mapNotNull null
         ReminderState(reminderType(f[0]), lng(f[1]) ?: 0L, lng(f[2]), lng(f[3]), f[4])

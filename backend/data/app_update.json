@@ -1,8 +1,8 @@
 {
-  "versionCode": 280,
-  "versionName": "0.5.59",
+  "versionCode": 281,
+  "versionName": "0.5.60",
   "asset": "haodong.apk",
-  "sha256": "1e5aa8aeccd49870097f067039e15e4f23fcb8bf10128c1947f1660a2b66736e",
-  "size": 46336839,
-  "notes": "久坐提醒按用户指示整体取消；新增每日净平衡估算卡（BMR/TDEE/净平衡，缺项保持未知）、体脂体重样本与趋势、FIT逐点速度字段与全量分页曲线、外卖整单白名单成分分解回退（残余一律拒绝）、补剂按送达终态确认实际到手、手环心率睡眠摘要只作参考展示"
+  "sha256": "f5e2201a284678638d11cd9399a178834bbc86a58b7c8f472513769e82727c85",
+  "size": 46336711,
+  "notes": "修复：在摄入总账与精校页食物库非空时点「＋ 记录一份自有食物」闪退（弹层内再套一层verticalScroll导致Compose测量抛IllegalStateException）；改为随共享弹层滚动，并新增真Compose回归与静态守卫。其余功能不变。"
 }

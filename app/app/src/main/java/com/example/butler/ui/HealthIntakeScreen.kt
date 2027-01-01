@@ -139,7 +139,10 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
             Text("仅列你自己登记并保存了四项营养的食物。点选即记一份；时间取当前本机时刻，请按实际吃到的份量维护库值。", fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant)
             Spacer(Modifier.height(10.dp))
             if (foods.isEmpty()) Text("食物库为空，请先到“食物 · 补剂 · 达标线”的自有食物页签新增并保存四项营养。", fontSize = 12.5.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("intake_quick_empty"))
-            else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            // 根治 v277 起真机点击「记录一份自有食物」闪退：HealthBottomSheet 外层 Column 已自带 verticalScroll，
+            // 这里再嵌套 verticalScroll 会让内层拿到无限最大高度约束，Compose 测量直接抛 IllegalStateException（非空食物库才触发）。
+            // 列表随弹层本身滚动即可，不另起第二层滚动容器。
+            else Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 for (f in foods) {
                     val fv = f.facts
                     HealthOutlinedButton(f.name + " · " + trimNum(fv.kcal) + " kcal｜碳" + trimNum(fv.carbG) + " 蛋" + trimNum(fv.proteinG) + " 脂" + trimNum(fv.fatG), {

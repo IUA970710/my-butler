@@ -416,6 +416,31 @@ class HealthIntakeUiTest {
         assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
     }
 
+    /**
+     * 真机 v277–v280 崩溃回归：食物库非空时点「＋ 记录一份自有食物」会闪退。
+     * 根因是 HealthBottomSheet 外层 Column 已自带 verticalScroll，弹层内列表又套了一层 verticalScroll，
+     * 内层在测量时拿到无限最大高度约束，Compose 直接抛 IllegalStateException。
+     * 本测试真实走「库里已有食物 → 点开弹层 → 点选一份」：必须能打开、能记入一份、不崩。
+     */
+    @Test fun quickLogFoodSheetWithNonEmptyLibraryOpensWithoutNestedScrollCrashAndLogsOneServing() {
+        val bread = FoodItem("f-bread", "自制全麦面包", NutritionFacts(carbG = 35.0, proteinG = 12.0, fatG = 3.0, kcal = 250.0), updatedAt = now)
+        assertEquals("食物库种子必须真实落盘", HealthWriteResult.OK, HealthStore.saveFood(ctx, bread))
+        setScreen()
+        composeRule.onNodeWithTag("intake_quick_food_open").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        // 弹层标题与食物按钮都要真实出现（闪退时根本走不到这一步）。
+        composeRule.onNodeWithText("记录一份自有食物").assertExists()
+        composeRule.onNodeWithTag("intake_quick_food_f-bread").assertExists().performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val entries = HealthStore.mealEntries(ctx)
+        assertEquals("点选后应真实记一份自有食物", 1, entries.size)
+        assertEquals("自制全麦面包", entries.single().name)
+        assertEquals(250.0, entries.single().facts.kcal, 0.001)
+        assertEquals("自有食物快速记录必须仍为精校事实", NutritionPrecision.CALIBRATED, entries.single().precision)
+        assertTrue("不应写任何财务流水", AutoBookStore.loadTxns(ctx).isEmpty())
+        assertEquals("食物库本身不被改写", 1, HealthStore.foodLibrary(ctx).size)
+    }
+
     /** 生成「今天正好 age 周岁」的出生日期：生日已过一天，避免 2/29 之类边界把年龄算小一岁。 */
     private fun birthDateForAge(age: Int): String {
         val cal = java.util.Calendar.getInstance()

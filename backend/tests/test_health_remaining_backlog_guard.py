@@ -147,3 +147,26 @@ def test_new_capabilities_are_reachable_in_real_ui():
         assert token in workout, f"训练页缺逐点曲线分页/速度摘要入口：{token}"
     for token in ("workout_band_reference_card", "仅作参考"):
         assert token in workout, f"训练页缺手环只作参考展示：{token}"
+
+
+def test_quick_food_sheet_never_nests_a_second_vertical_scroll_inside_shared_bottom_sheet():
+    """真机 v277–v280 崩溃根治守卫：点「＋ 记录一份自有食物」闪退。
+
+    根因：共享 HealthBottomSheet 的外层 Column 已自带 verticalScroll；弹层内容里的自有食物列表
+    又套了一层 Modifier.verticalScroll，内层在被测量时拿到无限最大高度约束，Compose 直接抛
+    IllegalStateException（只有食物库非空时才组合那层列表，所以空库时不崩）。
+    这里锁两件事：共享弹层本体保持唯一滚动容器；自有食物弹层内容区不得再出现任何垂直滚动容器。
+    """
+    shared = _s(UI / "HealthNutritionScreen.kt")
+    seg = shared[shared.index("internal fun HealthBottomSheet("):]
+    seg = seg[:seg.index("private tailrec fun Context.findActivity")]
+    assert ".verticalScroll(rememberScrollState())" in _code_only(seg), "共享弹层自身应是唯一垂直滚动容器"
+    intake = _s(UI / "HealthIntakeScreen.kt")
+    start = intake.index("if (quickOpen) {")
+    end = intake.index("return", start)
+    body = _code_only(intake[start:end])
+    for forbidden in ("verticalScroll", "LazyColumn", "LazyRow", "horizontalScroll"):
+        assert forbidden not in body, f"自有食物弹层内容不得再嵌套滚动容器（会拿到无限高度约束而崩）：{forbidden}"
+    assert "Column(verticalArrangement = Arrangement.spacedBy(7.dp))" in body, "自有食物列表应随共享弹层滚动"
+    t = _s(ROOT / "app/app/src/test/java/com/example/butler/ui/HealthIntakeUiTest.kt")
+    assert "quickLogFoodSheetWithNonEmptyLibraryOpensWithoutNestedScrollCrashAndLogsOneServing" in t, "缺非空食物库打开弹层的真Compose回归测试"

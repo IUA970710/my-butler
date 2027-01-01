@@ -1,8 +1,8 @@
 {
-  "versionCode": 278,
-  "versionName": "0.5.57",
+  "versionCode": 279,
+  "versionName": "0.5.58",
   "asset": "haodong.apk",
-  "sha256": "38b4fd9361ea569a9304a49602900552a55f57a532c11212f302f84de0ae065a",
-  "size": 46287567,
-  "notes": "美团支付快路提速与顶部成功灵动岛确认态；ETF数据补齐至12-31"
+  "sha256": "481052f09197a8390a5d52cbbac8a4407e3d4e71d4a273b2522f4589a1e64094",
+  "size": 46304075,
+  "notes": "本地出包"
 }

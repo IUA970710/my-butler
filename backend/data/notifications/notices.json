@@ -2580,5 +2580,27 @@
     "level": "info",
     "created_at": "2027-01-01T12:31:31+08:00",
     "consumed": false
+  },
+  {
+    "id": "20270101213105-214a1f4f-custom-mybctuux",
+    "decision_id": "20270101213105-214a1f4f",
+    "task_id": "custom-mybctuux",
+    "title": "返程机票",
+    "body": "返程机票 执行成功（耗时 81.2s）",
+    "level": "info",
+    "created_at": "2027-01-01T21:32:27+08:00",
+    "consumed": false
+  },
+  {
+    "id": "flight-hit-return-20270101213227",
+    "decision_id": "20270101213227-flighthit-return",
+    "task_id": "flight_hit_return",
+    "title": "含税 ¥860（春秋航空） 共 5 天达标",
+    "body": "21:30档比价：【机会分 30 · 常规】机会分 30 · 距除夕 0 天；\n首选 02-28 含税 ¥860（春秋航空），\n距回深日 0 天；\n最低含税 ¥860（春秋航空 02-28）。\n已达出手基准，建议查看。",
+    "level": "warn",
+    "created_at": "2027-01-01T21:32:27+08:00",
+    "consumed": false,
+    "opportunity_score": 30.5,
+    "opportunity_level": "warn"
   }
 ]

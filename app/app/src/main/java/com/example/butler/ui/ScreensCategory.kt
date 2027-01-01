@@ -12,15 +12,23 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.butler.data.LocalTask
 import com.example.butler.data.UpdateInfo
+import com.example.butler.health.ActivityLevel
+import com.example.butler.health.BiologicalSex
+import com.example.butler.health.BodyFatSample
+import com.example.butler.health.BodyFatTrendRules
 import com.example.butler.health.BodyMetrics
+import com.example.butler.health.HealthMetabolismRules
 import com.example.butler.health.HealthStore
+import com.example.butler.health.HealthWriteResult
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -293,25 +301,122 @@ fun LocalTasksScreen(
     }
 }
 
-/** 身体数据页：只存出生日期，年龄实时派生；身高/体重/BMI 复用 HealthStore。 */
+/** 身体数据页：只存出生日期，年龄实时派生；身高/体重/BMI 复用 HealthStore。
+ *  A378 P2：性别三态 + 活动水平四档、体脂/体重手工样本、趋势卡（缺项一律未知，不按 0）。
+ * 数据只写本机 butler_health_v1，不联网、不碰财务与通知链路。 */
 @Composable
 fun HealthBodyScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     var profile by remember { mutableStateOf(HealthStore.bodyProfile(ctx)) }
     var editing by remember { mutableStateOf<String?>(null) } // birthDate | heightCm | weightKg | bodyFatPct
+    // 性别三态：男 / 女 / null（未设置）；活动水平四档：null = 未设置（显示按久坐的默认系数）
+    var sexChoice by remember { mutableStateOf(profile.sex) }
+    var activityChoice by remember { mutableStateOf(profile.activityLevel) }
+    var profileSaved by remember { mutableStateOf(false) }
+    // 体脂/体重样本：手工记录本机数值，缺失保持未知
+    var samples by remember { mutableStateOf(HealthStore.bodyFatSamples(ctx)) }
+    var sampleDate by remember { mutableStateOf(HealthStore.dayKey(System.currentTimeMillis())) }
+    var sampleFatText by remember { mutableStateOf("") }
+    var sampleWeightText by remember { mutableStateOf("") }
+    var sampleError by remember { mutableStateOf<String?>(null) }
+    var sampleNote by remember { mutableStateOf<String?>(null) }
 
     fun save(updated: com.example.butler.health.BodyProfile) {
         HealthStore.saveBodyProfile(ctx, updated.copy(age = null, updatedAt = System.currentTimeMillis()))
         profile = HealthStore.bodyProfile(ctx)
     }
 
+    /** 性别与活动水平：只写这两个字段与 updatedAt；未选过的活动水平保持未设置（null），不替用户写死久坐。 */
+    fun saveSexActivity(updated: com.example.butler.health.BodyProfile, sex: String?, activity: String?) {
+        HealthStore.saveBodyProfile(ctx, updated.copy(sex = sex, activityLevel = activity, updatedAt = System.currentTimeMillis(), age = null))
+        profile = HealthStore.bodyProfile(ctx)
+        profileSaved = true
+    }
+
+    /** 体脂/体重样本：按日期原位更新同一条；非法日期或越界值按规则返回的原因如实提示，不写库。 */
+    fun saveSample() {
+        val date = sampleDate.trim()
+        val fatText = sampleFatText.trim()
+        val weightText = sampleWeightText.trim()
+        val fat = if (fatText.isEmpty()) null else fatText.toDoubleOrNull()
+        val weight = if (weightText.isEmpty()) null else weightText.toDoubleOrNull()
+        if (fatText.isNotEmpty() && fat == null) {
+            sampleError = "体脂率请填写数字（%），留空表示这条不记体脂"
+            sampleNote = null
+            return
+        }
+        if (weightText.isNotEmpty() && weight == null) {
+            sampleError = "体重请填写数字（kg），留空表示这条不记体重"
+            sampleNote = null
+            return
+        }
+        val candidate = BodyFatSample(date, fat, weight)
+        val problems = BodyFatTrendRules.validate(candidate)
+        if (problems.isNotEmpty()) {
+            sampleError = problems.values.joinToString("；")
+            sampleNote = null
+            return
+        }
+        val result = HealthStore.saveBodyFatSampleChecked(ctx, candidate)
+        if (result == HealthWriteResult.OK) {
+            samples = HealthStore.bodyFatSamples(ctx)
+            sampleError = null
+            sampleNote = "已记录 $date 的体脂/体重"
+        } else {
+            sampleError = "保存失败，本机数据未改动，请重试"
+            sampleNote = null
+        }
+    }
+
+    fun removeSample(date: String) {
+        val result = HealthStore.removeBodyFatSampleChecked(ctx, date)
+        if (result == HealthWriteResult.OK) {
+            samples = HealthStore.bodyFatSamples(ctx)
+            sampleError = null
+            sampleNote = "已删除 $date 的记录"
+        } else {
+            sampleError = "删除失败，本机数据未改动，请重试"
+            sampleNote = null
+        }
+    }
+
     val cs = MaterialTheme.colorScheme
     val appDark = com.example.butler.LocalAppDark.current
+    val pal = HealthNutritionTokens.palette(appDark)
     val today = Calendar.getInstance()
     val age = BodyMetrics.ageAt(profile.birthDate, today)
     val bmi = profile.bmi()
     val updatedText = if (profile.updatedAt > 0L)
         SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(profile.updatedAt)) else "未记录"
+
+    val orderedSamples = samples.sortedBy { it.date }
+    val latestSample = orderedSamples.lastOrNull()
+    // 基础代谢：体脂率优先取档案值，其次取最近一条手工记录的体脂率；都没有就保持未知。
+    val latestSampleFat = latestSample?.bodyFatPct
+    val latestSampleDate = latestSample?.date
+    val bodyFatForBmr = profile.bodyFatPct ?: latestSampleFat
+    val bodyFatSource = when {
+        profile.bodyFatPct != null -> "身体档案"
+        latestSampleFat != null && latestSampleDate != null -> "$latestSampleDate 的记录"
+        else -> "未设置"
+    }
+    val bmr = HealthMetabolismRules.basalMetabolicRate(
+        HealthMetabolismRules.BmrInput(
+            bodyWeightKg = profile.weightKg,
+            heightCm = profile.heightCm,
+            ageYears = age,
+            sex = when (profile.sex) {
+                "男" -> BiologicalSex.MALE
+                "女" -> BiologicalSex.FEMALE
+                else -> BiologicalSex.UNKNOWN
+            },
+            bodyFatPct = bodyFatForBmr
+        )
+    )
+    // 活动水平未设置时按显示默认「久坐」，但档案里仍保持未设置，用户自己选过才写真值。
+    val activity = activityOf(profile.activityLevel)
+    val tdee = HealthMetabolismRules.tdeeKcal(bmr.kcal, activity)
+    val trend = BodyFatTrendRules.trend(orderedSamples)
 
     Box(Modifier.fillMaxSize()) {
         ThemeDecor(dark = appDark, ink = cs.onSurface)
@@ -353,6 +458,143 @@ fun HealthBodyScreen(onBack: () -> Unit) {
                         style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                 }
             }
+            Spacer(Modifier.height(14.dp))
+
+            // ---- A. 性别与活动水平 ----
+            BodySectionCard("性别与活动水平", cs, appDark, pal) {
+                Text("性别（男 / 女 / 未设置）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BodyChoiceChip("男", sexChoice == "男", "body_sex_male", cs, pal) { sexChoice = "男" }
+                    BodyChoiceChip("女", sexChoice == "女", "body_sex_female", cs, pal) { sexChoice = "女" }
+                    BodyChoiceChip("未设置", sexChoice == null, "body_sex_unknown", cs, pal) { sexChoice = null }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("活动水平（每日消耗的活动系数）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    BodyChoiceChip("久坐", (activityChoice ?: "久坐") == "久坐", "body_activity_sedentary", cs, pal) { activityChoice = "久坐" }
+                    BodyChoiceChip("轻度活动", activityChoice == "轻度活动", "body_activity_light", cs, pal) { activityChoice = "轻度活动" }
+                    BodyChoiceChip("中等活动", activityChoice == "中等活动", "body_activity_moderate", cs, pal) { activityChoice = "中等活动" }
+                    BodyChoiceChip("高活动", activityChoice == "高活动", "body_activity_active", cs, pal) { activityChoice = "高活动" }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(if (activityChoice == null)
+                    "活动水平未设置 · 显示按「久坐」呈现（系数 ×${ActivityLevel.SEDENTARY.factor}）；保存时仍记为未设置，不替你写死久坐"
+                    else
+                    "已选择：$activityChoice（系数 ×${activityOf(activityChoice).factor}）",
+                    fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant,
+                    modifier = Modifier.testTag("body_activity_hint"))
+                Spacer(Modifier.height(8.dp))
+                Text("性别只用于 Mifflin-St Jeor 公式；填了体脂率时走 Katch-McArdle（与性别无关）。未设置性别且没有体脂率时，基础代谢保持未知，不按 0 计算。",
+                    fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant)
+                Spacer(Modifier.height(10.dp))
+                HealthPrimaryButton("保存性别与活动水平",
+                    { saveSexActivity(profile, sexChoice, activityChoice) },
+                    Modifier.fillMaxWidth().testTag("body_profile_save"))
+                if (profileSaved) {
+                    Spacer(Modifier.height(5.dp))
+                    Text("已保存到本机",
+                        fontSize = 11.5.sp, lineHeight = 17.sp, color = pal.accentText,
+                        modifier = Modifier.testTag("body_profile_saved"))
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("档案当前：性别 ${profile.sex ?: "未设置"} · 活动水平 ${profile.activityLevel ?: "未设置"}",
+                    fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant,
+                    modifier = Modifier.testTag("body_profile_summary"))
+            }
+            Spacer(Modifier.height(14.dp))
+
+            // ---- 基础代谢 / 每日消耗（估算，缺项保持未知） ----
+            BodySectionCard("基础代谢与每日消耗（估算）", cs, appDark, pal) {
+                Text("基础代谢 BMR", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                Text(if (bmr.kcal == null) "未知" else String.format(Locale.CHINA, "%.1f kcal", bmr.kcal),
+                    fontSize = 26.sp, fontWeight = FontWeight.Bold, color = cs.onSurface,
+                    modifier = Modifier.testTag("body_bmr_value"))
+                Text("公式：" + if (bmr.formula.isBlank()) "未确定（缺项保持未知）" else bmr.formula,
+                    fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant,
+                    modifier = Modifier.testTag("body_bmr_formula"))
+                if (bmr.reason.isNotBlank()) {
+                    Text(bmr.reason, fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant,
+                        modifier = Modifier.testTag("body_bmr_reason"))
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("每日消耗 TDEE", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                Text(if (tdee == null) "未知" else String.format(Locale.CHINA, "%.1f kcal", tdee),
+                    fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface,
+                    modifier = Modifier.testTag("body_tdee_value"))
+                Text("活动系数：${activity.label}（×${activity.factor}） · 体脂率来源：$bodyFatSource",
+                    fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant)
+                Text("以上按已保存的档案估算，是公开公式的估算值、不是实测；缺项保持未知，不按 0 计算，也不做健康判断。",
+                    fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(14.dp))
+
+            // ---- B. 体脂/体重样本录入 ----
+            BodySectionCard("体脂 / 体重记录（手工录入）", cs, appDark, pal) {
+                Text("体脂暂无测量工具接入，这里只是手工记录你在本机看到的数值；不是设备实测数据。",
+                    fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                HealthInputBox(sampleDate, { sampleDate = it.take(10) }, "日期 yyyy-MM-dd",
+                    Modifier.fillMaxWidth().testTag("body_sample_date"),
+                    placeholder = "2026-01-31", keyboardType = KeyboardType.Text, minHeight = 54.dp)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HealthInputBox(sampleFatText, { sampleFatText = it.filter { c -> c.isDigit() || c == '.' }.take(5) },
+                        "体脂率 %（可选）", Modifier.weight(1f).testTag("body_sample_fat"),
+                        minHeight = 54.dp, valueSize = 16.sp)
+                    HealthInputBox(sampleWeightText, { sampleWeightText = it.filter { c -> c.isDigit() || c == '.' }.take(5) },
+                        "体重 kg（可选）", Modifier.weight(1f).testTag("body_sample_weight"),
+                        minHeight = 54.dp, valueSize = 16.sp)
+                }
+                Spacer(Modifier.height(10.dp))
+                HealthPrimaryButton("记录这一条", { saveSample() },
+                    Modifier.fillMaxWidth().testTag("body_sample_save"))
+                if (sampleError != null) {
+                    Spacer(Modifier.height(5.dp))
+                    Text(sampleError.orEmpty(), fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.error,
+                        modifier = Modifier.testTag("body_sample_error"))
+                }
+                if (sampleNote != null) {
+                    Spacer(Modifier.height(5.dp))
+                    Text(sampleNote.orEmpty(), fontSize = 11.5.sp, lineHeight = 17.sp, color = pal.accentText,
+                        modifier = Modifier.testTag("body_sample_note"))
+                }
+                Spacer(Modifier.height(10.dp))
+                if (orderedSamples.isEmpty()) {
+                    Text("还没有记录。日期 + 体脂率或体重至少填一项；同一天再记会覆盖那一条。",
+                        fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant,
+                        modifier = Modifier.testTag("body_sample_empty"))
+                } else {
+                    for (s in orderedSamples) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(s.date, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface,
+                                    modifier = Modifier.testTag("body_sample_row_${s.date}"))
+                                Text("体脂 ${fmtOptional(s.bodyFatPct, "%")} · 体重 ${fmtOptional(s.weightKg, "kg")}",
+                                    fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { removeSample(s.date) },
+                                modifier = Modifier.testTag("body_sample_delete_${s.date}")) {
+                                Text("删除", fontSize = 12.sp, color = cs.error)
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+
+            // ---- C. 体脂/体重趋势 ----
+            BodySectionCard("体脂 / 体重趋势", cs, appDark, pal) {
+                BodyTrendRow("最新体脂", fmtTrend(trend.latestBodyFatPct, "%"), "body_trend_latest_fat", cs)
+                BodyTrendRow("最新体重", fmtTrend(trend.latestWeightKg, " kg"), "body_trend_latest_weight", cs)
+                BodyTrendRow("体脂变化", fmtTrendDelta(trend.bodyFatChangePct, " 个百分点"), "body_trend_fat_change", cs)
+                BodyTrendRow("体重变化", fmtTrendDelta(trend.weightChangeKg, " kg"), "body_trend_weight_change", cs)
+                BodyTrendRow("方向", trend.direction, "body_trend_direction", cs)
+                Spacer(Modifier.height(8.dp))
+                Text(BodyFatTrendRules.EXPLANATION, fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant,
+                    modifier = Modifier.testTag("body_trend_explanation"))
+            }
             Spacer(Modifier.height(60.dp))
         }
     }
@@ -391,6 +633,29 @@ private fun formatNum(v: Double?): String = when {
     else -> String.format(Locale.CHINA, "%.1f", v)
 }
 
+/** 样本列表里的单项：没填的那一项显示「未记录」，不补 0。 */
+private fun fmtOptional(v: Double?, unit: String): String =
+    if (v == null) "未记录" else String.format(Locale.CHINA, "%.1f%s", v, unit)
+
+/** 趋势卡里的取值：缺失一律「未知」，不是 0。 */
+private fun fmtTrend(v: Double?, unit: String): String =
+    if (v == null) "未知" else String.format(Locale.CHINA, "%.1f%s", v, unit)
+
+/** 趋势卡里的变化量：缺失一律「未知」，不是 0。 */
+private fun fmtTrendDelta(v: Double?, unit: String): String = when {
+    v == null -> "未知"
+    v > 0 -> String.format(Locale.CHINA, "+%.1f%s", v, unit)
+    else -> String.format(Locale.CHINA, "%.1f%s", v, unit)
+}
+
+/** 活动水平字符串 → 枚举；未设置时按显示默认「久坐」呈现（不代表用户已选）。 */
+private fun activityOf(label: String?): ActivityLevel = when (label) {
+    "轻度活动" -> ActivityLevel.LIGHT
+    "中等活动" -> ActivityLevel.MODERATE
+    "高活动" -> ActivityLevel.ACTIVE
+    else -> ActivityLevel.SEDENTARY
+}
+
 @Composable
 private fun BodyRow(
     label: String, hint: String, value: String,
@@ -419,6 +684,71 @@ private fun BodyRow(
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** 身体数据页的分区卡片：与 BMI 卡同一套配色与圆角。 */
+@Composable
+private fun BodySectionCard(
+    title: String,
+    cs: ColorScheme,
+    appDark: Boolean,
+    pal: HealthNutritionPalette,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card(
+        Modifier.fillMaxWidth().border(1.dp,
+            pal.cardBorder,
+            RoundedCornerShape(14.dp)),
+        colors = CardDefaults.cardColors(containerColor = cs.surface.copy(
+            alpha = if (appDark) HomeCardTokens.CardSurfaceAlpha else HomeCardTokens.CardSurfaceAlphaLight)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text(title, style = MaterialTheme.typography.labelMedium, color = cs.secondary)
+            Spacer(Modifier.height(10.dp))
+            content()
+        }
+    }
+}
+
+/** 可点选的单个选项（性别 / 活动水平）：选中用 accent 描边与文字，未选中保持中性。 */
+@Composable
+private fun RowScope.BodyChoiceChip(
+    label: String,
+    selected: Boolean,
+    tag: String,
+    cs: ColorScheme,
+    pal: HealthNutritionPalette,
+    onClick: () -> Unit
+) {
+    Box(
+        Modifier.weight(1f).background(
+            if (selected) pal.accentSoft else cs.surfaceVariant.copy(alpha = 0.35f),
+            RoundedCornerShape(9.dp))
+            .border(1.dp, if (selected) pal.accentBorder else pal.cardBorder.copy(alpha = 0.7f),
+                RoundedCornerShape(9.dp))
+            .clickable { onClick() }
+            .testTag(tag)
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) pal.accentText else cs.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** 趋势卡的一行：左标签、右取值，缺失端显示「未知」。 */
+@Composable
+private fun BodyTrendRow(label: String, value: String, tag: String, cs: ColorScheme) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), fontSize = 12.5.sp, color = cs.onSurfaceVariant)
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface,
+            modifier = Modifier.testTag(tag))
     }
 }
 

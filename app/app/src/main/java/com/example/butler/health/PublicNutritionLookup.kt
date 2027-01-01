@@ -14,7 +14,12 @@ object PublicFoodCatalog {
         "牛奶" to Query("milk", "牛奶"), "酸奶" to Query("yogurt", "酸奶"), "米饭" to Query("rice", "米饭"), "米粉" to Query("rice noodles", "米粉"),
         "米线" to Query("rice noodles", "米线"), "面包" to Query("bread", "面包"), "燕麦" to Query("oats", "燕麦"), "香蕉" to Query("banana", "香蕉"),
         "苹果" to Query("apple", "苹果"), "土豆" to Query("potato", "土豆"), "番茄" to Query("tomato", "番茄"), "西红柿" to Query("tomato", "西红柿"),
-        "植物油" to Query("vegetable oil", "植物油"), "面条" to Query("wheat noodles", "面条"), "小麦粉" to Query("wheat flour", "小麦粉"), "花生" to Query("peanut", "花生")
+        "植物油" to Query("vegetable oil", "植物油"), "面条" to Query("wheat noodles", "面条"), "小麦粉" to Query("wheat flour", "小麦粉"), "花生" to Query("peanut", "花生"),
+        // A378 P0 未知复合菜分解用：仍只认「整条名称就是通用基础食材」，不做子串猜测；
+        // 这里新增的只是常见单一蔬菜基础食材，供整单白名单分解使用，不改变单菜匹配口径。
+        "西兰花" to Query("broccoli", "西兰花"), "生菜" to Query("lettuce", "生菜"), "豆芽" to Query("bean sprouts", "豆芽"),
+        "胡萝卜" to Query("carrot", "胡萝卜"), "黄瓜" to Query("cucumber", "黄瓜"), "青椒" to Query("green pepper", "青椒"),
+        "洋葱" to Query("onion", "洋葱"), "茄子" to Query("eggplant", "茄子")
     )
     /**
      * 只认“整条名称就是通用基础食材”（忽略首尾空白/大小写），不做子串猜测。
@@ -113,21 +118,41 @@ object PublicNutritionLookup {
 
     /** 用户确认的通用词+克重才查询；返回按克重折算的估算，confidence低且来源公开透明。 */
     /** 自动整单：无需输入克重；每个菜品模板分别查公开库后求和，任一成分失败则整单不估算。 */
+    /** 模板未命中时回退「白名单分解」：只有整单菜名能被基础食材完全解释才估算；残余（品牌/隐藏配料/酱料）一律拒绝。 */
     fun estimateWholeMeal(names: List<String>, transport: PublicNutritionTransport = HttpsPublicNutritionTransport): EstimateResult {
-        val recipes = WholeMealCatalog.match(names) ?: return EstimateResult(null, 0f, "OFF_PUBLIC", "整单含未收录菜品或多菜无法确认，未自动套模板；请按实际配料手动精校")
+        val recipes = WholeMealCatalog.match(names)
+        if (recipes != null) {
+            var total = NutritionFacts()
+            val codes = mutableListOf<String>()
+            for (recipe in recipes) for ((query, grams) in recipe.components) {
+                val one = estimate(query.label, grams, transport)
+                val f = one.facts ?: return EstimateResult(null, 0f, "OFF_PUBLIC", "整单自动估算未完成（" + query.label + "）：" + one.reason + "；未写入任何数值")
+                total += f; codes.add(one.source)
+            }
+            if (!HealthIntakeRules.isUsable(MealEntry("probe", 0L, null, "probe", "整单", total))) return EstimateResult(null, 0f, "OFF_PUBLIC", "整单估算结果异常，不采用")
+            return EstimateResult(total, 0.25f, "OFF_PUBLIC:whole:" + codes.joinToString(","), "已按常见做法模板自动查询公开库并合计整单（" + recipes.joinToString("+") { it.label } + "）；份量为模板假设、非商家实测，保存前请核对并可按实际修改")
+        }
+        // 模板未命中：白名单分解回退。只认「整条菜名能被基础食材/载体完全解释」；解释不了的残余（品牌/隐藏配料/酱料）一律拒绝。
+        val decomp = WholeMealDecomposer.match(names)
+            ?: return EstimateResult(null, 0f, "OFF_PUBLIC", "整单菜名无法完全按基础食材解释（可能含隐藏配料/酱料/品牌项），未自动估算；请按实际配料手动精校")
         var total = NutritionFacts()
         val codes = mutableListOf<String>()
-        for (recipe in recipes) for ((query, grams) in recipe.components) {
-            val one = estimate(query.label, grams, transport)
+        for (recipe in decomp) for ((query, grams) in recipe.components) {
+            val one = estimateQuery(query, grams, transport)
             val f = one.facts ?: return EstimateResult(null, 0f, "OFF_PUBLIC", "整单自动估算未完成（" + query.label + "）：" + one.reason + "；未写入任何数值")
             total += f; codes.add(one.source)
         }
         if (!HealthIntakeRules.isUsable(MealEntry("probe", 0L, null, "probe", "整单", total))) return EstimateResult(null, 0f, "OFF_PUBLIC", "整单估算结果异常，不采用")
-        return EstimateResult(total, 0.25f, "OFF_PUBLIC:whole:" + codes.joinToString(","), "已按常见做法模板自动查询公开库并合计整单（" + recipes.joinToString("+") { it.label } + "）；份量为模板假设、非商家实测，保存前请核对并可按实际修改")
+        return EstimateResult(total, 0.25f, "OFF_PUBLIC:whole-decomp:" + codes.joinToString(","), "已按本地白名单把整单拆成基础食材并查询公开库合计（" + decomp.joinToString("+") { it.label } + "）；份量为常见做法假设、非商家实测，保存前请核对并可按实际修改")
     }
 
     fun estimate(dishName: String, grams: Double?, transport: PublicNutritionTransport = HttpsPublicNutritionTransport): EstimateResult {
         val q = PublicFoodCatalog.match(dishName) ?: return EstimateResult(null, 0f, "OFF_PUBLIC", "菜品含多种食材或未收录为单一基础食物，不能凭名字猜四项，请手动精校")
+        return estimateQuery(q, grams, transport)
+    }
+
+    /** 内部：按已确定的白名单查询+克重折算。只发 q.publicTerm 这一通用英文词，绝不带原始菜名/商户名/订单号。 */
+    private fun estimateQuery(q: PublicFoodCatalog.Query, grams: Double?, transport: PublicNutritionTransport): EstimateResult {
         if (grams == null || !grams.isFinite() || grams <= 0.0 || grams > 10_000.0) return EstimateResult(null, 0f, "OFF_PUBLIC", "缺少有效克重，不能把每100克数值冒充本餐份量")
         val reply = transport.get(searchUrl(q.publicTerm))
         if (reply.code == 0) return EstimateResult(null, 0f, "OFF_PUBLIC", "公开营养源暂不可用（离线/超时），不回退编造估算；可稍后重试或手动精校")

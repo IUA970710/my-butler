@@ -178,6 +178,20 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(5.dp))
                     HealthOutlinedButton(if (recoveryCheckIn == null) "填写当日恢复自述" else "调整或清除当日自述", { actionError = null; showRecoveryEditor = true }, Modifier.fillMaxWidth().testTag("workout_recovery_edit"))
                 }
+                // A378 P2 手环数据只作可选参考展示：明确不参与恢复判断，也不改用户自述（P5 契约：恢复结论只来自真实记录与用户自述）。
+                if (uiHearts.isNotEmpty() || uiSleeps.isNotEmpty()) {
+                    Column(Modifier.fillMaxWidth().padding(top = 7.dp).testTag("workout_band_reference_card").background(cs.surfaceVariant.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(11.dp)) {
+                        Text("手环摘要 · 仅作参考", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                        Text("以下是你授权读取到的心率/睡眠界面摘要，只作参考展示：不参与恢复提醒判断，不会自动填入恢复自述，也不改训练计划；没有原始逐点序列，缺项一律显示未知。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 3.dp))
+                        uiHearts.lastOrNull()?.let { h ->
+                            Text("最近心率摘要 " + h.measuredAtLabel + " · 顶部读数 " + h.topBpm + " 次/分 · 当日范围 " + h.rangeMinBpm + "–" + h.rangeMaxBpm + " · 平均 " + h.avgBpm + " · 静息 " + h.restingBpm + "（界面汇总，非逐点原始流）", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp).testTag("workout_band_reference_heart"))
+                        }
+                        uiSleeps.lastOrNull()?.let { s ->
+                            Text("最近睡眠摘要 " + s.dateLabel + " · 全天 " + s.totalMinutes + " 分钟 · 清醒 " + s.awakeCount + " 次/" + s.awakeMinutes + " 分钟 · 快速眼动 " + s.remPercent + "%/" + s.remMinutes + " 分钟 · 浅睡 " + s.lightPercent + "%/" + s.lightMinutes + " 分钟 · 深睡 " + s.deepPercent + "%/" + s.deepMinutes + " 分钟 · 效率 " + s.efficiencyPercent + "%（界面分期汇总，非原始逐点）", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp).testTag("workout_band_reference_sleep"))
+                        }
+                        Text("恢复提醒仍只由你自己的连续训练天数与自我疲劳决定；手环数据不会被当成恢复依据。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp).testTag("workout_band_reference_note"))
+                    }
+                }
                 Text("手动补录骑行（设备未接时的降级）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
                 Text("可手动填写你自己设备上看到的骑行记录，只标为手动上报，不冒充 iGPSPORT 自动读取或本应用公式估算。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 5.dp))
                 HealthOutlinedButton("＋ 手动补录骑行", { actionError = null; importNotice = null; showManualRide = true }, Modifier.fillMaxWidth().testTag("workout_manual_new"))
@@ -191,14 +205,34 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
                         val samples = remember(revision, ride.id) { HealthStore.rideSamples(ctx, ride.id) }
                         var showSamples by remember(ride.id) { mutableStateOf(false) }
                         Spacer(Modifier.height(4.dp))
-                        if (samples.isEmpty()) Text("这个文件没有可用的逐点距离/心率/踏频/功率；不补造。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_samples_empty_" + ride.id))
+                        var samplesPage by remember(ride.id) { mutableStateOf(0) }
+                        if (samples.isEmpty()) Text("这个文件没有可用的逐点距离/心率/踏频/功率/速度；不补造。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_samples_empty_" + ride.id))
                         else {
-                            val hrs = samples.mapNotNull { it.heartRateBpm }; val pws = samples.mapNotNull { it.powerW }; val cads = samples.mapNotNull { it.cadenceRpm }
-                            Text("逐点已存本机：" + samples.size + " 条 · 心率 " + (if (hrs.isEmpty()) "未提供" else "均 " + hrs.average().toInt() + " / 最高 " + hrs.max()) + " bpm · 功率 " + (if (pws.isEmpty()) "未提供" else "均 " + pws.average().toInt() + " / 最高 " + pws.max()) + " W · 踏频 " + (if (cads.isEmpty()) "未提供" else "均 " + cads.average().toInt()) + " rpm", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_samples_" + ride.id))
-                            HealthOutlinedButton(if (showSamples) "收起逐点" else "查看逐点（前120条）", { showSamples = !showSamples }, Modifier.fillMaxWidth().padding(top = 4.dp).testTag("workout_file_samples_toggle_" + ride.id))
-                            if (showSamples) for (s in samples.take(120)) Text("+" + (s.offsetSec / 60).toString().padStart(2, '0') + ":" + (s.offsetSec % 60).toString().padStart(2, '0') + " · 距离 " + (s.distanceKm?.let { trimNum(it) + " km" } ?: "未提供") + " · 心率 " + (s.heartRateBpm?.toString() ?: "未提供") + " · 踏频 " + (s.cadenceRpm?.toString() ?: "未提供") + " · 功率 " + (s.powerW?.let { "$it W" } ?: "未提供"), fontSize = 10.5.sp, lineHeight = 15.sp, color = cs.onSurfaceVariant)
+                            val summary = remember(samples, ride.durationMin) { RideSampleCurve.summary(samples, ride.durationMin) }
+                            val pageCount = remember(samples) { RideSampleCurve.pageCount(samples.size) }
+                            val safePage = if (pageCount <= 0) 0 else samplesPage.coerceIn(0, pageCount - 1)
+                            val pageItems = remember(samples, safePage) { RideSampleCurve.page(samples, safePage) }
+                            val avgHr = summary.avgHeartRate; val maxHr = summary.maxHeartRate
+                            val avgPw = summary.avgPowerW; val maxPw = summary.maxPowerW
+                            val avgCad = summary.avgCadenceRpm; val maxCad = summary.maxCadenceRpm
+                            val hrText = if (avgHr == null) "未知" else "均 " + trimNum(avgHr) + " / 最高 " + (maxHr?.toString() ?: "未知")
+                            val pwText = if (avgPw == null) "未知" else "均 " + trimNum(avgPw) + " / 最高 " + (maxPw?.toString() ?: "未知")
+                            val cadText = if (avgCad == null) "未知" else "均 " + trimNum(avgCad) + " / 最高 " + (maxCad?.toString() ?: "未知")
+                            Text("逐点已存本机：" + samples.size + " 条 · 展开可看速度摘要与全量逐点分页", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_samples_" + ride.id))
+                            Text("逐点摘要 · 总点数 " + summary.total + " · 距离 " + (summary.distanceKm?.let { trimNum(it) + " km" } ?: "未知") + " · 平均速度 " + (summary.avgSpeedKmh?.let { trimNum(it) + " km/h" } ?: "未知") + " · 最大速度 " + (summary.maxSpeedKmh?.let { trimNum(it) + " km/h" } ?: "未知") + " · 有速度值的点数 " + summary.speedPointCount + " / " + summary.total + " · 心率 " + hrText + " bpm · 功率 " + pwText + " W · 踏频 " + cadText + " rpm", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).testTag("workout_file_samples_summary_" + ride.id))
+                            Text("速度是设备上报的逐点换算值，不是实测生理指标；缺失项一律显示未知，不插值、不补估、不用0冒充。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp).testTag("workout_file_samples_speed_note_" + ride.id))
+                            Text(summary.note, fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp).testTag("workout_file_samples_note_" + ride.id))
+                            HealthOutlinedButton(if (showSamples) "收起逐点" else "浏览全部逐点（共 " + samples.size + " 条）", { showSamples = !showSamples; samplesPage = 0 }, Modifier.fillMaxWidth().padding(top = 6.dp).testTag("workout_file_samples_toggle_" + ride.id))
+                            if (showSamples) {
+                                Text("共 " + samples.size + " 条 · 第 " + (safePage + 1) + "/" + pageCount + " 页", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 5.dp).testTag("workout_file_samples_page_info_" + ride.id))
+                                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    HealthOutlinedButton("上一页", { samplesPage = (safePage - 1).coerceAtLeast(0) }, Modifier.weight(1f).testTag("workout_file_samples_page_prev_" + ride.id))
+                                    HealthOutlinedButton("下一页", { samplesPage = (safePage + 1).coerceAtMost(if (pageCount <= 0) 0 else pageCount - 1) }, Modifier.weight(1f).testTag("workout_file_samples_page_next_" + ride.id))
+                                }
+                                for ((idx, s) in pageItems.withIndex()) Text("+" + (s.offsetSec / 60).toString().padStart(2, '0') + ":" + (s.offsetSec % 60).toString().padStart(2, '0') + "（偏移 " + s.offsetSec + " 秒） · 距离 " + (s.distanceKm?.let { trimNum(it) + " km" } ?: "未知") + " · 速度 " + (s.speedKmh?.let { trimNum(it) + " km/h" } ?: "未知") + " · 心率 " + (s.heartRateBpm?.toString() ?: "未知") + " · 踏频 " + (s.cadenceRpm?.toString() ?: "未知") + " · 功率 " + (s.powerW?.let { "$it W" } ?: "未知"), fontSize = 10.5.sp, lineHeight = 15.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_samples_row_" + ride.id + "_" + idx))
+                            }
                         }
-                        Spacer(Modifier.height(5.dp)); Text("来源为CRC校验通过的FIT；只存本机逐点时间/距离/心率/踏频/功率，不读不存GPS经纬度或设备名。移除本机记录不会删除原FIT文件。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_boundary_" + ride.id))
+                        Spacer(Modifier.height(5.dp)); Text("来源为CRC校验通过的FIT；只存本机逐点时间/距离/心率/踏频/功率/速度，不读不存GPS经纬度或设备名。移除本机记录不会删除原FIT文件。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("workout_file_boundary_" + ride.id))
                         Spacer(Modifier.height(5.dp)); HealthDangerButton("移除这条导入骑行记录", { actionError = null; deletingImportedRide = ride }, Modifier.fillMaxWidth().testTag("workout_file_delete_" + ride.id))
                     }
                 }

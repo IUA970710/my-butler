@@ -54,6 +54,9 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
     val targets = remember(revision) { HealthStore.dailyTargets(ctx) }
     val summary = HealthIntakeRules.summarize(selectedDay, countableEntries, targets)
     val energyRecord = remember(revision, selectedDay, summary) { DailyEnergyRules.summarize(selectedDay, summary, HealthStore.workoutLogs(ctx).filter { WorkoutPlanRules.storedLocalDate(it) == selectedDay }) }
+    // 每日净平衡只读身体档案与当天已记录摄入：缺项保持未知，不写财务/训练/目标任何数据。
+    val bodyProfile = HealthStore.bodyProfile(ctx)
+    val intakeKcal = if (summary.isComplete) summary.totals?.kcal?.takeIf { it.isFinite() && it >= 0.0 } else null
     Box(Modifier.fillMaxSize()) {
         ThemeDecor(dark = dark, ink = cs.onSurface)
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -73,6 +76,8 @@ fun HealthIntakeScreen(onBack: () -> Unit) {
                 IntakeSummaryCard(summary, pal, cs)
                 Spacer(Modifier.height(9.dp))
                 RecordedEnergyCard(energyRecord, pal, cs)
+                Spacer(Modifier.height(8.dp))
+                DailyBalanceCard(intakeKcal, bodyProfile, pal, cs)
                 Spacer(Modifier.height(8.dp))
                 HealthOutlinedButton("＋ 记录一份自有食物", { quickOpen = true; quickNotice = null }, Modifier.fillMaxWidth().testTag("intake_quick_food_open"))
                 Text("把食物库中你已设好的四项营养按当前时刻记入总账；例如自己常吃的面包。不写财务支出，不伪造品牌或份量。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
@@ -199,6 +204,86 @@ private fun RecordedEnergyCard(e: DailyEnergyRecord, pal: HealthNutritionPalette
     }
 }
 
+/**
+ * A378 P2 每日净平衡卡（只读）：按公开公式估算基础代谢/每日总消耗/净平衡。
+ * 缺体重、身高、年龄、性别、体脂率或当天摄入不完整时一律显示未知，不按 0 计算，也不推测填充；
+ * 只读身体档案与已保存餐次，不写财务、训练或目标任何数据。
+ */
+@Composable
+private fun DailyBalanceCard(intakeKcal: Double?, profile: BodyProfile, pal: HealthNutritionPalette, cs: ColorScheme) {
+    val age = BodyMetrics.ageAt(profile.birthDate, Calendar.getInstance())
+    val sex = when (profile.sex) {
+        "男" -> BiologicalSex.MALE
+        "女" -> BiologicalSex.FEMALE
+        else -> BiologicalSex.UNKNOWN
+    }
+    val level = when (profile.activityLevel) {
+        "轻度活动" -> ActivityLevel.LIGHT
+        "中等活动" -> ActivityLevel.MODERATE
+        "高活动" -> ActivityLevel.ACTIVE
+        else -> ActivityLevel.SEDENTARY
+    }
+    val bmr = HealthMetabolismRules.basalMetabolicRate(
+        HealthMetabolismRules.BmrInput(profile.weightKg, profile.heightCm, age, sex, profile.bodyFatPct)
+    )
+    val balance = HealthMetabolismRules.dailyBalance(
+        HealthMetabolismRules.BalanceInput(intakeKcal, bmr.kcal, level, null)
+    )
+    val bmrKcal = bmr.kcal
+    val tdeeKcal = balance.tdeeKcal
+    val netKcal = balance.netKcal
+    val levelNote = if (profile.activityLevel.isNullOrBlank()) " · 身体档案未设置活动水平，按久坐保守估算" else ""
+    Column(Modifier.fillMaxWidth().testTag("intake_balance_card").background(cs.surfaceVariant.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(12.dp)) {
+        Text("每日净平衡（估算）", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (intakeKcal != null) "已记录摄入：" + NumberFormat.fixed(intakeKcal, 1) + " kcal（仅来自已保存餐次）"
+            else "已记录摄入：未知（没有完整餐次记录，不当作 0 摄入）",
+            fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurface, modifier = Modifier.testTag("intake_balance_intake")
+        )
+        Spacer(Modifier.height(3.dp))
+        if (bmr.status == HealthMetabolismRules.BmrStatus.KNOWN && bmrKcal != null) {
+            Text("基础代谢：" + NumberFormat.fixed(bmrKcal, 1) + " kcal（" + bmr.formula + " 公式估算）",
+                fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurface, modifier = Modifier.testTag("intake_balance_bmr"))
+        } else {
+            Text("基础代谢未知：" + bmr.reason, fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurface,
+                modifier = Modifier.testTag("intake_balance_bmr"))
+        }
+        Spacer(Modifier.height(3.dp))
+        Text("活动水平：" + level.label + "（系数 " + trimNum(level.factor) + "）" + levelNote,
+            fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("intake_balance_level"))
+        Spacer(Modifier.height(3.dp))
+        if (tdeeKcal != null) {
+            Text("每日总消耗估算：" + NumberFormat.fixed(tdeeKcal, 1) + " kcal（基础代谢 × 活动系数）",
+                fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurface, modifier = Modifier.testTag("intake_balance_tdee"))
+        } else {
+            Text("每日总消耗估算：未知（缺基础代谢所需数据）", fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant,
+                modifier = Modifier.testTag("intake_balance_tdee"))
+        }
+        Spacer(Modifier.height(3.dp))
+        if (netKcal != null) {
+            Text("净平衡：" + NumberFormat.fixed(netKcal, 1) + " kcal", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                color = pal.accentText, modifier = Modifier.testTag("intake_balance_net"))
+        } else {
+            Text("净平衡：未知（缺当天摄入或基础代谢数据）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                color = cs.onSurfaceVariant, modifier = Modifier.testTag("intake_balance_net"))
+        }
+        Text("净平衡 = 已记录摄入 − 估算总消耗；已单独记录的训练消耗见每日能量卡，不重复叠加。",
+            fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp).testTag("intake_balance_net_formula"))
+        Text(balance.note, fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(
+            if (bmr.formula.isNotBlank()) "公式来源：" + bmr.formula + "（有体脂率用 Katch-McArdle，否则用 Mifflin-St Jeor）"
+            else "公式来源：有体脂率用 Katch-McArdle，否则用 Mifflin-St Jeor（关键数据缺失，暂无法代入公式）",
+            fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("intake_balance_formula")
+        )
+        Text(HealthMetabolismRules.EXPLANATION, fontSize = 10.5.sp, lineHeight = 15.sp, color = cs.onSurfaceVariant,
+            modifier = Modifier.padding(top = 3.dp).testTag("intake_balance_explanation"))
+        Text("这只是能量估算参考，不是医疗诊断，也不是热量缺口处方；如有健康需求请咨询专业人士。",
+            fontSize = 10.5.sp, lineHeight = 15.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp).testTag("intake_balance_disclaimer"))
+    }
+}
+
 @Composable
 private fun IntakeSummaryCard(summary: DailyIntakeSummary, pal: HealthNutritionPalette, cs: ColorScheme) {
     Column(Modifier.fillMaxWidth().background(cs.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(12.dp)) {
@@ -272,7 +357,9 @@ private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, allowSave:
     var estimateSource by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf("") }
     var estimateRequest by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf(0) }
     val canEstimate = allowSave && existing.order.reusableKey && PublicFoodCatalog.match(existing.order.dishName) != null && existing.entry?.precision != NutritionPrecision.CALIBRATED
-    val autoEligible = allowSave && existing.entry == null && suggestion == null && WholeMealCatalog.match(existing.order.dishNames) != null
+    // 模板命中照旧自动整单估算；白名单可完全分解的未知复合菜也自动估算。只发基础食材通用词、结果低置信，需用户核对后才保存。
+    // 已能按克重主动查询的单菜（鸡蛋/米饭等基础食材）不自动联网，保持「打开弹层不自动请求公开库」既有契约。
+    val autoEligible = allowSave && existing.entry == null && suggestion == null && (WholeMealCatalog.match(existing.order.dishNames) != null || (WholeMealDecomposer.match(existing.order.dishNames) != null && !canEstimate))
     var autoBusy by remember(existing.order.txnId, existing.entry?.id) { mutableStateOf(false) }
     LaunchedEffect(existing.order.txnId, existing.entry?.id, allowSave, suggestion?.id) {
         if (!autoEligible) return@LaunchedEffect
@@ -312,7 +399,7 @@ private fun IntakeEditorSheet(existing: IntakeMealRow, dark: Boolean, allowSave:
         Text(if (existing.entry == null) "这一单还未填写营养，下面四项都不会预设为 0。可按实际份量手动填写为精校；或主动查询公开库作为低置信估算参考，保存后诚实标为估算、非精校。" else if (isSavedEstimate) "这是你确认保存的公开库估算，始终标为估算·非精校，不会冒充实测。修改只原位更新这一条，不改交易金额/账户，也不重复记一单。" else "精校是你确认过的营养事实。修改只原位更新这一条，不改交易金额/账户，也不会重复记一单。", fontSize = 11.5.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp, bottom = 8.dp))
         if (suggestion != null) Text("已带入上次同款精校值供参考（上次热量 " + trimNum(suggestion.facts.kcal) + " kcal）。这不是本单已经确认的营养，也不会计入；请按本次实际份量核对再保存。", fontSize = 11.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.padding(bottom = 6.dp).testTag("intake_reuse_hint"))
         if (autoEligible) {
-            Text(if (autoBusy) "正在自动联网估算整单…（仅发送模板基础食材词，不含店名/订单/金额）" else "整单自动估算已尝试；结果只是模板低置信估算，可修改后主动保存为“估算·非精校”。", fontSize = 11.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.padding(bottom = 6.dp).testTag("intake_auto_estimate_hint"))
+            Text(if (autoBusy) "正在自动联网估算整单…（仅发送基础食材通用词，不含店名/订单/金额）" else "整单自动估算已尝试；结果只是低置信估算（份量为常见做法假设、非商家实测），需你核对后才保存为“估算·非精校”。", fontSize = 11.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, color = pal.accentText, modifier = Modifier.padding(bottom = 6.dp).testTag("intake_auto_estimate_hint"))
         }
         if (canEstimate) {
             Text("公开库估算（可选）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface, modifier = Modifier.padding(top = 2.dp, bottom = 3.dp))

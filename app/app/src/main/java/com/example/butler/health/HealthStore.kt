@@ -38,6 +38,8 @@ object HealthStore {
     const val KEY_SUPPLEMENT_REMINDER_ENABLED = "supplement_reminder_enabled"
 const val KEY_HEALTH_REMINDER_CONFIG = "health_reminder_config_v1"
 const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
+    /** A378 P2 体脂/体重趋势样本：按日期一行，只存本机。 */
+    const val KEY_BODY_FAT_SAMPLES = "body_fat_samples_v1"
 
     private val LOCK = Any()
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -95,15 +97,18 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
     fun bodyProfile(ctx: Context): BodyProfile = synchronized(LOCK) {
         val f = prefs(ctx).getString(KEY_BODY_PROFILE, "").orEmpty().split(FS)
         if (f.size < 5) return@synchronized BodyProfile()
-        // 第 6 字段 birthDate 为 2026-12-23 追加；旧 5 字段记录读为 null，兼容零迁移。
+       // 第 6 字段 birthDate 为 2026-12-23 追加；旧 5 字段记录读为 null，兼容零迁移。
+        // 第 7/8 字段 sex/activityLevel 为 A378 P2 追加；旧记录读为 null（未设置），同样零迁移。
         BodyProfile(int(f[0]), num(f[1]), num(f[2]), num(f[3]), lng(f[4]) ?: 0L,
-            f.getOrNull(5)?.ifBlank { null })
+            f.getOrNull(5)?.ifBlank { null },
+            f.getOrNull(6)?.ifBlank { null },
+            f.getOrNull(7)?.ifBlank { null })
     }
 
     fun saveBodyProfile(ctx: Context, v: BodyProfile) = synchronized(LOCK) {
         prefs(ctx).edit().putString(KEY_BODY_PROFILE,
             listOf(opt(v.age), opt(v.heightCm), opt(v.weightKg), opt(v.bodyFatPct),
-                opt(v.updatedAt), opt(v.birthDate)).joinToString(FS)
+                opt(v.updatedAt), opt(v.birthDate), opt(v.sex), opt(v.activityLevel)).joinToString(FS)
         ).apply()
     }
 
@@ -606,12 +611,13 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
      * P4 设备文件降级导入：只新增由 FIT 解析且经 CRC 校验的骑行汇总，来源固定IGPSPORT_FIT、非公式估算。
      * 原始GPS/心率序列不写入；同内容ID幂等不改已有行，冲突/满额/非法输入不写，不碰财务或手工日志。
      */
-    private fun encodeRideSamples(samples: List<FitCyclingImporter.RideSample>): String = samples.joinToString(";") { s -> listOf(s.offsetSec.toString(), s.distanceKm?.toString() ?: "", s.heartRateBpm?.toString() ?: "", s.cadenceRpm?.toString() ?: "", s.powerW?.toString() ?: "").joinToString(",") }
+    /** A378 P1 逐点速度：第 6 列。旧记录只有 5 列，读时按缺列处理（速度未知），不补 0。 */
+    private fun encodeRideSamples(samples: List<FitCyclingImporter.RideSample>): String = samples.joinToString(";") { s -> listOf(s.offsetSec.toString(), s.distanceKm?.toString() ?: "", s.heartRateBpm?.toString() ?: "", s.cadenceRpm?.toString() ?: "", s.powerW?.toString() ?: "", s.speedKmh?.toString() ?: "").joinToString(",") }
     /** 仅读取本机已导入FIT的逐点数值；无记录/坏行返回空，不推造。 */
     fun rideSamples(ctx: Context, workoutId: String): List<FitCyclingImporter.RideSample> {
         val row = loadRows(ctx, KEY_WORKOUT_LOGS).firstOrNull { it.firstOrNull() == workoutId } ?: return emptyList()
         val raw = row.getOrNull(10).orEmpty(); if (raw.isBlank()) return emptyList()
-        return raw.split(";").mapNotNull { item -> val p = item.split(","); if (p.size != 5) return@mapNotNull null; val off = p[0].toLongOrNull()?.takeIf { it >= 0L } ?: return@mapNotNull null; FitCyclingImporter.RideSample(off, p[1].toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 && it <= 1000.0 }, p[2].toIntOrNull()?.takeIf { it in 20..300 }, p[3].toIntOrNull()?.takeIf { it in 0..300 }, p[4].toIntOrNull()?.takeIf { it in 0..5000 }) }
+        return raw.split(";").mapNotNull { item -> val p = item.split(","); if (p.size != 5 && p.size != 6) return@mapNotNull null; val off = p[0].toLongOrNull()?.takeIf { it >= 0L } ?: return@mapNotNull null; val spd = p.getOrNull(5)?.takeIf { it.isNotBlank() }?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 && it <= 120.0 }; FitCyclingImporter.RideSample(off, p[1].toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 && it <= 1000.0 }, p[2].toIntOrNull()?.takeIf { it in 20..300 }, p[3].toIntOrNull()?.takeIf { it in 0..300 }, p[4].toIntOrNull()?.takeIf { it in 0..5000 }, spd) }
     }
 
     fun importDeviceCyclingLogChecked(ctx: Context, v: WorkoutLog, samples: List<FitCyclingImporter.RideSample> = emptyList()): HealthWriteResult = synchronized(LOCK) {
@@ -621,7 +627,8 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
         if (v.distanceKm != null && (!v.distanceKm.isFinite() || v.distanceKm <= 0.0 || v.distanceKm > 1000.0)) return@synchronized HealthWriteResult.FAILED
         if (v.kcal != null && (!v.kcal.isFinite() || v.kcal < 1.0 || v.kcal > 100000.0)) return@synchronized HealthWriteResult.FAILED
         if (WorkoutPlanRules.storedLocalDate(v) != dayKey(v.ts)) return@synchronized HealthWriteResult.FAILED
-        if (samples.size > 50_000 || samples.any { it.offsetSec < 0L || it.offsetSec > (v.durationMin * 60000.0).toLong() + 1000L || (it.distanceKm != null && (!it.distanceKm.isFinite() || it.distanceKm < 0.0 || it.distanceKm > 1000.0)) || (it.heartRateBpm != null && it.heartRateBpm !in 20..300) || (it.cadenceRpm != null && it.cadenceRpm !in 0..300) || (it.powerW != null && it.powerW !in 0..5000) }) return@synchronized HealthWriteResult.FAILED
+       if (samples.size > 50_000 || samples.any { it.offsetSec < 0L || it.offsetSec > (v.durationMin * 60000.0).toLong() + 1000L || (it.distanceKm != null && (!it.distanceKm.isFinite() || it.distanceKm < 0.0 || it.distanceKm > 1000.0)) || (it.heartRateBpm != null && it.heartRateBpm !in 20..300) || (it.cadenceRpm != null && it.cadenceRpm !in 0..300) || (it.powerW != null && it.powerW !in 0..5000) }) return@synchronized HealthWriteResult.FAILED
+        if (samples.any { it.speedKmh != null && (!it.speedKmh.isFinite() || it.speedKmh < 0.0 || it.speedKmh > 120.0) }) return@synchronized HealthWriteResult.FAILED
         val rows = loadRows(ctx, KEY_WORKOUT_LOGS).toMutableList()
         if (rows.any { it.firstOrNull() == v.id }) return@synchronized HealthWriteResult.OK
         if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
@@ -733,6 +740,36 @@ const val KEY_RECOVERY_CHECKINS = "recovery_checkins_v1"
         if (matches.size != 1) return@synchronized HealthWriteResult.FAILED
         rows.removeAt(matches.single().index)
         commitRows(ctx, KEY_RECOVERY_CHECKINS, rows)
+    }
+
+    // ---- body_fat_samples（A378 P2 体脂/体重趋势：只存本机，缺失保持未知） ----
+    /** 读本机记录的体脂/体重样本；坏行直接丢弃，绝不补 0 冒充有效值。 */
+    fun bodyFatSamples(ctx: Context): List<BodyFatSample> = loadRows(ctx, KEY_BODY_FAT_SAMPLES).mapNotNull { f ->
+        if (f.size < 4) return@mapNotNull null
+        BodyFatTrendRules.normalize(BodyFatSample(f[0], num(f[1]), num(f[2])))
+    }
+
+    /** 同一日期原位更新；只新增/更新这一条样本，不触碰身体档案、营养目标或训练记录。 */
+    fun saveBodyFatSampleChecked(ctx: Context, v: BodyFatSample): HealthWriteResult = synchronized(LOCK) {
+        val clean = BodyFatTrendRules.normalize(v) ?: return@synchronized HealthWriteResult.FAILED
+        val rows = loadRows(ctx, KEY_BODY_FAT_SAMPLES).toMutableList()
+        val matches = rows.withIndex().filter { it.value.firstOrNull() == clean.date }
+        if (matches.size > 1) return@synchronized HealthWriteResult.FAILED
+        val row = listOf(clean.date, opt(clean.bodyFatPct), opt(clean.weightKg), System.currentTimeMillis().toString())
+        if (matches.size == 1) rows[matches.single().index] = row else {
+            if (rows.size >= MAX_ITEMS) return@synchronized HealthWriteResult.LIMIT_REACHED
+            rows.add(row)
+        }
+        commitRows(ctx, KEY_BODY_FAT_SAMPLES, rows)
+    }
+
+    /** 只删指定日期的那一条样本，不动其它日期与身体档案。 */
+    fun removeBodyFatSampleChecked(ctx: Context, date: String): HealthWriteResult = synchronized(LOCK) {
+        val rows = loadRows(ctx, KEY_BODY_FAT_SAMPLES).toMutableList()
+        val matches = rows.withIndex().filter { it.value.firstOrNull() == date }
+        if (matches.size != 1) return@synchronized HealthWriteResult.FAILED
+        rows.removeAt(matches.single().index)
+        commitRows(ctx, KEY_BODY_FAT_SAMPLES, rows)
     }
 
     fun reminderStates(ctx: Context): List<ReminderState> = loadRows(ctx, KEY_REMINDER_STATE).mapNotNull { f ->

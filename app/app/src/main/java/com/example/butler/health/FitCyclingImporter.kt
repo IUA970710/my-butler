@@ -7,11 +7,12 @@ import java.time.ZoneId
 /**
  * P4 设备文件降级：只解析用户通过系统文件选择器明确挑选的 FIT 骑行汇总，不联网、不读私有数据库、不自动扫描设备。
  * 只采信校验通过的原始二进制；缺值保持未知不猜，估算公式不用于设备上报。原始GPS/心率序列不写入健康存储。
+ * 逐点新增速度(km/h)：由 FIT record 的 speed 字段换算（scale 1000，mm/s → km/h = raw/1000*3.6），越界丢弃、缺失保持未知。
  */
 object FitCyclingImporter {
     const val MAX_BYTES = 4 * 1024 * 1024
     private const val FIT_EPOCH_UNIX_SECONDS = 631065600L
-    data class RideSample(val offsetSec: Long, val distanceKm: Double?, val heartRateBpm: Int?, val cadenceRpm: Int?, val powerW: Int?)
+    data class RideSample(val offsetSec: Long, val distanceKm: Double?, val heartRateBpm: Int?, val cadenceRpm: Int?, val powerW: Int?, val speedKmh: Double? = null)
     data class ParsedRide(val startedAtMs: Long, val durationMin: Double, val distanceKm: Double?, val kcal: Double?, val contentHash: String, val samples: List<RideSample> = emptyList())
     data class Outcome(val ride: ParsedRide? = null, val error: String? = null)
 
@@ -71,7 +72,7 @@ object FitCyclingImporter {
         val cal=session[11]?.takeIf{it in 1..100000}?.toDouble()
         val ts=Instant.ofEpochMilli(start).atZone(zone).toLocalDate()
         val hash=sha256(bytes)
-        // 只保留逐点时间偏移/距离/心率/踏频/功率；绝不读取经纬度字段0/1，也不保存原始设备名。
+        // 只保留逐点时间偏移/距离/心率/踏频/功率/速度；绝不读取经纬度字段0/1，也不保存原始设备名。
         val samples = rawRecords.mapNotNull { m ->
             val stamp = m[253] ?: return@mapNotNull null
             val offset = stamp - rawStart
@@ -80,7 +81,9 @@ object FitCyclingImporter {
             val hr = m[3]?.toInt()?.takeIf { it in 20..300 }
             val cad = m[4]?.toInt()?.takeIf { it in 0..300 }
             val pw = m[7]?.toInt()?.takeIf { it in 0..5000 }
-            if (d == null && hr == null && cad == null && pw == null) null else RideSample(offset, d, hr, cad, pw)
+            // 速度：FIT record 字段6，scale 1000（mm/s）→ km/h = raw/1000.0*3.6；越界不采用，缺失保持未知(null)，不补 0。
+            val spd = m[6]?.takeIf { it in 0L..200_000L }?.let { it / 1000.0 * 3.6 }?.takeIf { it.isFinite() && it >= 0.0 && it <= 120.0 }
+            if (d == null && hr == null && cad == null && pw == null && spd == null) null else RideSample(offset, d, hr, cad, pw, spd)
         }.sortedBy { it.offsetSec }
         return Outcome(ParsedRide(start,Math.round(duration*10000.0)/10000.0,km,cal,hash,samples))
     }

@@ -58,6 +58,22 @@ object SupplementReminderScheduler {
         if (HealthStore.applyReminderChanges(ctx, ReminderTransition(listOf(fired), emptySet(), false)) != HealthWriteResult.OK) return false
         return try { post(ctx, key); true } catch (_: SecurityException) { false } catch (_: Exception) { false }
     }
+
+    /**
+     * 「实际到手」投递：只由本机订单送达终态证据触发，不受 ETA+30 计划时刻与 MAX_LATE 窗口限制
+     * （提前到手，证据到达即可投；延后到手，证据到达也可投；不谎称准点）。
+     * 与 ETA 路径共用同一条真实通道、同一通知 ID 和同一「先落 firedAt 证据再发通知」顺序：
+     * firedAt/ackedAt 已存在说明该 capture 已提醒过，直接跳过，保证同一 capture 至多一次、不重复打扰。
+     */
+    fun deliverOnReceived(ctx: Context, key: String, nowMs: Long): Boolean {
+        if (!notificationsAllowed(ctx)) return false
+        if (nowMs <= 0L) return false
+        val state = HealthStore.reminderStates(ctx).firstOrNull { it.type == ReminderType.SUPPLEMENT && it.dedupKey == key } ?: return false
+        if (!SupplementDeliveryRules.isDeliverableState(state, key)) return false
+        val fired = state.copy(firedAt = nowMs)
+        if (HealthStore.applyReminderChanges(ctx, ReminderTransition(listOf(fired), emptySet(), false)) != HealthWriteResult.OK) return false
+        return try { post(ctx, key); true } catch (_: SecurityException) { false } catch (_: Exception) { false }
+    }
 }
 
 /** 生产事件适配边界；默认关闭时零副作用，开启时才把送达ETA计划落库并注册精确闹钟。 */
@@ -86,6 +102,8 @@ object SupplementReminderCoordinator {
         if (enabled && (!SupplementReminderScheduler.canScheduleExact(ctx) || !SupplementReminderScheduler.notificationsAllowed(ctx))) return HealthWriteResult.FAILED
         val r = HealthStore.setSupplementReminderEnabled(ctx, enabled)
         if (r == HealthWriteResult.OK && !enabled) HealthStore.reminderStates(ctx).filter { it.type == ReminderType.SUPPLEMENT && it.firedAt == null && it.ackedAt == null }.forEach { SupplementReminderScheduler.cancel(ctx, it.dedupKey) }
+        // A378 P2：补剂提醒开启时一并安排「实际到手」周期检查（独立于 ETA+30 精确闹钟），关闭时一并取消。
+        if (r == HealthWriteResult.OK) { try { SupplementDeliveryWorker.sync(ctx) } catch (_: Exception) { } }
         return r
     }
 }

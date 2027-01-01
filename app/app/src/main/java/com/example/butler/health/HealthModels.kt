@@ -36,7 +36,12 @@ data class BodyProfile(
     val updatedAt: Long = 0L,
     // 2026-12-23 用户拍板：只存出生日期（YYYY-MM-DD），年龄由 BodyMetrics.ageAt 实时派生，
     // 生日当天自动 +1，永不手填、不缓存绝对年龄。追加在末尾，旧 5 字段数据零迁移可读。
-    val birthDate: String? = null
+    val birthDate: String? = null,
+    // A378（2027-01-01）P2 每日消耗口径：Mifflin-St Jeor 需要性别，Katch-McArdle 需要体脂率。
+    // 性别只存「男/女/未设置」三态，未设置时公式走 Katch（若有体脂率）或保持未知，绝不默认按某一性别算。
+    val sex: String? = null,
+    // A378 P2 每日消耗口径：用户自选活动水平（久坐/轻度/中等/高活动），默认久坐（保守起点，用户可改）。
+    val activityLevel: String? = null
 ) {
     fun bmi(): Double? {
         val h = heightCm ?: return null

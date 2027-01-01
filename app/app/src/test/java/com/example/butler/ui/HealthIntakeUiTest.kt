@@ -75,16 +75,18 @@ class HealthIntakeUiTest {
         composeRule.onNodeWithTag("intake_unknown").assertTextContains("摄入未知", substring = true)
         composeRule.onNodeWithText("这一天没有可精校的餐饮外卖支出。可切换其它日期；这里没有绑定财务单的外卖餐次，可用上方“记录一份自有食物”，或在其它日期的餐次弹层中手动发起公开库估算。").performScrollTo().assertIsDisplayed()
         assertTrue(HealthStore.mealEntries(ctx).isEmpty())
+        // 页面下方已滚到底部；先把内容滚回顶部，日期导航按钮才在可见区可点（新增净平衡卡后页面更长）。
+        composeRule.onNodeWithTag("intake_unknown").performScrollTo()
         composeRule.onNodeWithTag("intake_prev_day").performClick()
         composeRule.onNodeWithTag("intake_day").assertTextContains("-", substring = true)
-        composeRule.onNodeWithTag("intake_unknown").assertIsDisplayed()
+        composeRule.onNodeWithTag("intake_unknown").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun pendingDiningExpenseCalibrateEditInPlaceAndNeverTouchAutobook() {
         val real = txn(); seed(real)
         val beforeTxn = AutoBookStore.loadTxns(ctx)
         setScreen()
-        composeRule.onNodeWithTag("intake_order_meal-t1").assertTextContains("待精校", substring = true).performClick()
+        composeRule.onNodeWithTag("intake_order_meal-t1").performScrollTo().assertTextContains("待精校", substring = true).performClick()
         composeRule.onNodeWithText("精校这单营养").assertIsDisplayed()
         // 未填写前不当0、不新增；保存空表单必须报明确字段错误并保留弹层。
         composeRule.onNodeWithTag("save_intake_button").performScrollTo().performClick()
@@ -103,7 +105,7 @@ class HealthIntakeUiTest {
         composeRule.onNodeWithTag("intake_total_kcal").assertTextContains("350 kcal", substring = true).assertTextContains("达标线未开启", substring = true)
 
         // 再点同位修改：自动回填原值，不改ID/交易/时间，不新增第二条。
-        composeRule.onNodeWithTag("intake_order_meal-t1").performClick()
+        composeRule.onNodeWithTag("intake_order_meal-t1").performScrollTo().performClick()
         composeRule.onNodeWithText("修改精校值").assertIsDisplayed()
         composeRule.onNodeWithTag("intake_carb").assertTextContains("50")
         composeRule.onNodeWithTag("intake_kcal").performTextReplacement("360")
@@ -135,7 +137,7 @@ class HealthIntakeUiTest {
 
     @Test fun diskFailureKeepsSheetOpenAndShowsHonestErrorWithoutAddingFact() {
         seed(); setScreen(FailingWriteContext(ctx))
-        composeRule.onNodeWithTag("intake_order_meal-t1").performClick()
+        composeRule.onNodeWithTag("intake_order_meal-t1").performScrollTo().performClick()
         composeRule.onNodeWithTag("intake_carb").performTextInput("50")
         composeRule.onNodeWithTag("intake_protein").performTextInput("20")
         composeRule.onNodeWithTag("intake_fat").performTextInput("10")
@@ -155,7 +157,7 @@ class HealthIntakeUiTest {
         assertEquals(HealthWriteResult.OK, HealthStore.createCalibratedMeal(ctx, original))
         val financeBefore = AutoBookStore.loadTxns(ctx)
         setScreen()
-        composeRule.onNodeWithTag("intake_order_meal-t1").performClick()
+        composeRule.onNodeWithTag("intake_order_meal-t1").performScrollTo().performClick()
         composeRule.onNodeWithTag("delete_intake_button").performScrollTo().performClick()
         composeRule.onNodeWithText("撤销这次精校？").assertIsDisplayed()
         composeRule.onNodeWithText("原财务支出保留，不会删除或退款", substring = true).assertIsDisplayed()
@@ -169,7 +171,7 @@ class HealthIntakeUiTest {
         assertTrue(HealthStore.mealEntries(ctx).isEmpty())
         assertEquals(financeBefore, AutoBookStore.loadTxns(ctx))
         assertEquals(67.5, AssetStore.load(ctx).single().amount, 0.001)
-        composeRule.onNodeWithTag("intake_order_meal-t1").assertTextContains("待精校", substring = true).performClick()
+        composeRule.onNodeWithTag("intake_order_meal-t1").performScrollTo().assertTextContains("待精校", substring = true).performClick()
         composeRule.onNodeWithText("精校这单营养").assertIsDisplayed()
         composeRule.onNodeWithTag("intake_carb").performTextInput("60")
         composeRule.onNodeWithTag("intake_protein").performTextInput("25")
@@ -199,7 +201,7 @@ class HealthIntakeUiTest {
         )))
         // 第一单按实际份量精校；第二单未填之前不计入、不自动继承为已精校。
         setScreen()
-        composeRule.onNodeWithTag("intake_order_" + first.id).performClick()
+        composeRule.onNodeWithTag("intake_order_" + first.id).performScrollTo().performClick()
         composeRule.onNodeWithTag("intake_carb").performTextInput("55")
         composeRule.onNodeWithTag("intake_protein").performTextInput("22")
         composeRule.onNodeWithTag("intake_fat").performTextInput("11")
@@ -207,7 +209,7 @@ class HealthIntakeUiTest {
         composeRule.onNodeWithTag("save_intake_button").performScrollTo().performClick(); composeRule.waitForIdle()
         val savedFirst = HealthStore.mealEntries(ctx).single()
         assertEquals(first.id, savedFirst.txnId)
-        composeRule.onNodeWithTag("intake_order_" + second.id).assertTextContains("待精校", substring = true).performClick()
+        composeRule.onNodeWithTag("intake_order_" + second.id).performScrollTo().assertTextContains("待精校", substring = true).performClick()
         composeRule.onNodeWithTag("intake_reuse_hint", useUnmergedTree = true).assertExists().performScrollTo().assertIsDisplayed().assertTextContains("上次热量 380 kcal", substring = true).assertTextContains("也不会计入", substring = true)
         composeRule.onNodeWithTag("intake_carb").assertTextContains("55"); composeRule.onNodeWithTag("intake_kcal").assertTextContains("380")
         // 打开参考表单尚未保存：仍只有第一条事实，总账不提前累加第二次。
@@ -232,8 +234,8 @@ class HealthIntakeUiTest {
         setScreen()
         // 财务撤销后：原精校不再计入、不显示有效餐饮单，但孤儿记录可见并可单独撤销；不自动删营养/改财务。
         composeRule.onNodeWithTag("intake_order_meal-t1").assertDoesNotExist()
-        composeRule.onNodeWithTag("intake_unknown").assertIsDisplayed()
-        composeRule.onNodeWithTag("intake_orphan_" + original.id).assertIsDisplayed().assertTextContains("不计入总账", substring = true).performClick()
+        composeRule.onNodeWithTag("intake_unknown").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("intake_orphan_" + original.id).performScrollTo().assertIsDisplayed().assertTextContains("不计入总账", substring = true).performClick()
         composeRule.onNodeWithText("失效来源精校").assertIsDisplayed()
         composeRule.onNodeWithTag("save_intake_button").assertDoesNotExist()
         composeRule.onNodeWithTag("delete_intake_button").performScrollTo().performClick()
@@ -249,7 +251,7 @@ class HealthIntakeUiTest {
         val fake = FakePublicTransport(TransportReply(200, "{\"products\":[{\"code\":\"456\",\"product_name_zh\":\"通用鸡蛋样例\",\"brands\":\"样例\",\"nutriments\":{\"energy-kcal_100g\":150,\"carbohydrates_100g\":1.2,\"proteins_100g\":12.5,\"fat_100g\":10}}]}"))
         PublicNutritionLookup.transportForQueries = fake
         setScreen()
-        composeRule.onNodeWithTag("intake_order_meal-egg").performClick()
+        composeRule.onNodeWithTag("intake_order_meal-egg").performScrollTo().performClick()
         composeRule.onNodeWithText("公开库估算（可选）").assertIsDisplayed()
         assertEquals("打开弹层不得自动联网", 0, fake.calls)
         composeRule.onNodeWithTag("intake_est_grams").performTextInput("150")
@@ -272,7 +274,7 @@ class HealthIntakeUiTest {
         assertTrue(HealthStore.calibratedMealFor(ctx, saved.dishKey) == null)
         assertEquals(listOf(real), AutoBookStore.loadTxns(ctx))
         // 重新打开估算记录：保持估算身份、撤销后回到待填写，不误标精校。
-        composeRule.onNodeWithTag("intake_order_meal-egg").performClick()
+        composeRule.onNodeWithTag("intake_order_meal-egg").performScrollTo().performClick()
         composeRule.onNodeWithText("修改已保存的估算").assertIsDisplayed()
         composeRule.onNodeWithTag("delete_intake_button").performScrollTo().performClick()
         composeRule.onNodeWithText("撤销这次估算？").assertIsDisplayed()
@@ -285,7 +287,7 @@ class HealthIntakeUiTest {
         val fake = FakePublicTransport(TransportReply(200, "{\"products\":[{\"code\":\"456\",\"product_name_zh\":\"通用鸡蛋样例\",\"brands\":\"样例\",\"nutriments\":{\"energy-kcal_100g\":150,\"carbohydrates_100g\":1.2,\"proteins_100g\":12.5,\"fat_100g\":10}}]}"))
         PublicNutritionLookup.transportForQueries = fake
         setScreen()
-        composeRule.onNodeWithTag("intake_order_meal-pancake").performClick()
+        composeRule.onNodeWithTag("intake_order_meal-pancake").performScrollTo().performClick()
         composeRule.onNodeWithTag("intake_est_lookup").assertDoesNotExist()
         composeRule.onNodeWithText("这单是复合菜或未收录为单一基础食材，不按菜名猜公开库估算；请按实际配料和份量手动填写。").assertIsDisplayed()
         assertEquals(0, fake.calls); assertTrue(HealthStore.mealEntries(ctx).isEmpty())
@@ -296,7 +298,7 @@ class HealthIntakeUiTest {
         val offline = FakePublicTransport(TransportReply(0, ""))
         PublicNutritionLookup.transportForQueries = offline
         setScreen()
-        composeRule.onNodeWithTag("intake_order_meal-rice").performClick()
+        composeRule.onNodeWithTag("intake_order_meal-rice").performScrollTo().performClick()
         composeRule.onNodeWithTag("intake_est_lookup").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("空克重不得发请求", 0, offline.calls)
@@ -354,7 +356,7 @@ class HealthIntakeUiTest {
             override fun get(url:String):TransportReply{entered.countDown();release.await(10,TimeUnit.SECONDS);return TransportReply(200,body)}
         }
         try {
-            setScreen();composeRule.onNodeWithTag("intake_order_meal-egg-race").performClick()
+            setScreen();composeRule.onNodeWithTag("intake_order_meal-egg-race").performScrollTo().performClick()
             composeRule.onNodeWithTag("intake_est_grams").performTextInput("150")
             composeRule.onNodeWithTag("intake_est_lookup").performScrollTo().performClick()
             assertTrue("请求应真实进入后台传输",entered.await(5,TimeUnit.SECONDS))
@@ -375,5 +377,50 @@ class HealthIntakeUiTest {
             composeRule.onNodeWithTag("save_intake_button").performScrollTo().performClick();composeRule.waitForIdle()
             assertTrue("失败后旧估算仍不得保存",HealthStore.mealEntries(ctx).isEmpty());assertTrue(HealthStore.mealEntries(ctx).isEmpty())
         } finally { release.countDown() }
+    }
+
+    /** A378 P2 每日净平衡卡：缺身体档案时基础代谢/净差保持未知（不显示 0）；档案齐全时给出基础代谢、总消耗与净差。 */
+    @Test fun balanceCardShowsUnknownWhenBodyProfileMissingAndKnownNetBalanceOtherwise() {
+        // 当天先有一份完整餐次：摄入已知；身体档案此时留空（缺体重/身高/年龄/性别）。
+        HealthStore.addMeal(ctx, MealEntry("m-balance", now, null, "manual|rice", "米饭", NutritionFacts(60.0, 15.0, 8.0, 2000.0), NutritionPrecision.CALIBRATED, now))
+        setScreen()
+        // 阶段一：关键数据缺失 → 基础代谢未知，缺项保持未知，绝不显示 0。
+        composeRule.onNodeWithTag("intake_balance_card", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("intake_balance_bmr", useUnmergedTree = true).assertTextContains("基础代谢未知", substring = true).assertTextContains("缺少体重", substring = true)
+        composeRule.onNodeWithTag("intake_balance_tdee", useUnmergedTree = true).assertTextContains("未知", substring = true)
+        composeRule.onNodeWithTag("intake_balance_net", useUnmergedTree = true).assertTextContains("未知（缺当天摄入或基础代谢数据）", substring = true)
+        composeRule.onNodeWithTag("intake_balance_intake", useUnmergedTree = true).assertTextContains("2000.0 kcal", substring = true)
+        for (zeroText in listOf("基础代谢：0", "每日总消耗估算：0", "净平衡：0")) {
+            assertTrue("缺体重时不得把估算值当 0 展示：" + zeroText, composeRule.onAllNodesWithText(zeroText, substring = true).fetchSemanticsNodes().isEmpty())
+        }
+
+        // 阶段二：写入完整身体档案（男 / 175cm / 70kg / 轻度活动；年龄按出生日期实时派生）。
+        val birth = birthDateForAge(30)
+        assertEquals("年龄必须按出生日期实时派生，不读缓存字段", 30, BodyMetrics.ageAt(birth) ?: -1)
+        HealthStore.saveBodyProfile(ctx, BodyProfile(heightCm = 175.0, weightKg = 70.0, birthDate = birth, sex = "男", activityLevel = "轻度活动", updatedAt = now))
+        // 触发重算：翻到前一天再翻回当天（不改当天的摄入事实）。
+        composeRule.onNodeWithTag("intake_prev_day").performClick()
+        composeRule.onNodeWithTag("intake_next_day").performClick()
+        composeRule.waitForIdle()
+        // Mifflin-St Jeor：10×70 + 6.25×175 - 5×30 + 5 = 1648.8 kcal；轻度活动 1.375 → 2267.1 kcal；净差 2000 - 2267.1 = -267.1 kcal。
+        composeRule.onNodeWithTag("intake_balance_bmr", useUnmergedTree = true).assertTextContains("1648.8 kcal", substring = true).assertTextContains("Mifflin-St Jeor", substring = true)
+        composeRule.onNodeWithTag("intake_balance_level", useUnmergedTree = true).assertTextContains("轻度活动", substring = true).assertTextContains("1.375", substring = true)
+        composeRule.onNodeWithTag("intake_balance_tdee", useUnmergedTree = true).assertTextContains("2267.1 kcal", substring = true)
+        composeRule.onNodeWithTag("intake_balance_net", useUnmergedTree = true).assertTextContains("-267.1 kcal", substring = true)
+        composeRule.onNodeWithTag("intake_balance_net_formula", useUnmergedTree = true).assertTextContains("净平衡 = 已记录摄入", substring = true).assertTextContains("已单独记录的训练消耗见每日能量卡，不重复叠加", substring = true)
+        composeRule.onNodeWithTag("intake_balance_formula", useUnmergedTree = true).assertTextContains("Mifflin-St Jeor", substring = true).assertTextContains("Katch-McArdle", substring = true)
+        composeRule.onNodeWithTag("intake_balance_disclaimer", useUnmergedTree = true).assertTextContains("不是医疗诊断", substring = true).assertTextContains("不是热量缺口处方", substring = true)
+        composeRule.onNodeWithTag("intake_balance_explanation", useUnmergedTree = true).assertTextContains("不诊断疾病", substring = true)
+        // 只读：净平衡卡不写财务、训练或目标任何数据。
+        assertTrue(AutoBookStore.loadTxns(ctx).isEmpty())
+        assertTrue(HealthStore.workoutLogs(ctx).isEmpty())
+    }
+
+    /** 生成「今天正好 age 周岁」的出生日期：生日已过一天，避免 2/29 之类边界把年龄算小一岁。 */
+    private fun birthDateForAge(age: Int): String {
+        val cal = java.util.Calendar.getInstance()
+        cal.add(java.util.Calendar.YEAR, -age)
+        cal.add(java.util.Calendar.DAY_OF_MONTH, -1)
+        return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA).format(cal.time)
     }
 }

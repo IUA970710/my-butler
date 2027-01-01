@@ -371,15 +371,23 @@ def stage_shares():
                 e = END
             segments.append((s, e))
     cur_half = '%d%02d01' % (int(END[:4]), 1 if int(END[4:6]) <= 6 else 7)
+    # A378（2027-01-01 跨半年边界）：1 月 1 日切到新半年后，上一半年段仍含最近交易日
+    # （12-30/12-31），若把它当历史跳过，而新半年段当天休市为空，深份额就会停在 12-01。
+    # 当前半年与上一半年都按 recent_start 增量刷新，历史更早半年仍跳过。
+    prev_half = '%d%02d01' % (int(END[:4]) - (1 if int(END[4:6]) <= 6 else 0),
+                              7 if int(END[4:6]) <= 6 else 1)
+    refresh_halves = {cur_half, prev_half}
     recent_start = (datetime.date.today() - datetime.timedelta(days=15)).strftime('%Y%m%d')
     for s, e in segments:
         key = s + '_' + e
-        # 历史半年段跳过；当前半年需刷新（份额每日变化）
-        if key in szse and key.split('_')[0] != cur_half:
+        # 历史半年段跳过；当前/上一半年需刷新（份额每日变化，跨年边界不能漏上一半年末）
+        if key in szse and key.split('_')[0] not in refresh_halves:
             continue
         # 当前段已有缓存时只补最近 15 天：整段是全市场半年级数据（约 6.5 万行 / 70 秒），
         # 每天重拉完全没必要，增量 15 天仅约 5 秒。
-        qs = max(s, recent_start) if key in szse else s
+        # 当前/上一半年一律只补最近 15 天，避免半年整段（184 天）被深交所拒为空表；
+        # 合并旧值保留历史，绝不用空段替换已有缓存。
+        qs = max(s, recent_start) if (key in szse or key.split('_')[0] in refresh_halves) else s
         for attempt in range(3):
             try:
                 df = ak.fund_scale_daily_szse(start_date=qs, end_date=e, symbol='ETF')
@@ -396,6 +404,9 @@ def stage_shares():
                     print('[shares] szse', key, len(rec), flush=True)
                 else:
                     print('[shares] szse empty(keep old)', key, flush=True)
+                    if attempt < 2:
+                        time.sleep(2)
+                        continue  # 深交所接口偶发瞬时空表（非无交易日），有界重试
                 break
             except Exception as ex2:
                 print('[shares][retry] szse', key, str(ex2)[:80], flush=True)

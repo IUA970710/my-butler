@@ -484,7 +484,9 @@ def test_formal_island_scan_button_is_manual_only_trusted_and_never_touches_mone
     delivery_eta = _s(AB / "AutoBookDeliveryEta.kt")
     assert "AutoBookOwnUiFilter.withoutOwnIslandUi(lines, ownUiLines)" in delivery_eta, "所有parseOrder调用（含自动观察）都经过同一过滤入口"
     assert "val rawJoined = lines.joinToString" in delivery_eta and 'if (rawJoined.contains("预计送达·还剩")' in delivery_eta, "旧UI整帧拒绝保护保留"
-    assert "@Volatile private var ownUiContext: Set<String> = emptySet()" in island and "fun ownUiLines(): Set<String> = ownUiContext" in island
+    assert "@Volatile private var ownUiContext: Set<String> = emptySet()" in island
+    own_fn = island[island.find("fun ownUiLines():"):island.find("private fun cancelButtonReset(")]
+    assert "ownUiContext + receiptTitle" in own_fn and "if (receiptTitle.isBlank()) ownUiContext" in own_fn, "确认标题只在实测渲染时并入自回读，不误删真实页面"
     assert "own += listOf(headline, subText, pillText, mealUi.buttonLabel, mealUi.status)" in island and "own += mealUi.detailsText.split(" in island and "ownUiContext = emptySet()" in island, "真实渲染标题/骑手/胶囊/详情/状态作为上下文，关闭释放；形变自身回读不能变成流水"
     # OCR兜底可能读回自身：自动支付/ETA/明细与正式手动识别都在入口用当前渲染上下文剔除，真实行继续走原规则。
     assert "val pageLines = AutoBookOwnUiFilter.withoutOwnIslandUi(lines, etaIsland?.ownUiLines().orEmpty())" in svc
@@ -1157,8 +1159,11 @@ def test_payment_capture_latency_is_minimized_without_stale_retry_storm():
 def test_payment_result_near_real_time_fast_path_preserves_all_gates():
     """2026-12-28 美团 H5 收银台 30s 延迟：加速门控必须收窄到支付上下文，且不得续期/重启。
 
-    仅真实支付页首次进入开启固定 20s 的 120ms 加速 + 300ms OCR 兜底；普通聊天/商品/点餐
-    保持 800ms/1.2s 与 2000ms OCR 原节拍。落账/离页释放预算，20s 超时不续期不重启。
+    仅明确收银台交互首次进入开启固定支付会话加速（180s，涵盖H5密码/结果页）；普通聊天/商品/点餐
+    保持 800ms/1.2s 与 2000ms OCR 原节拍。落账/离页释放预算，耗尽不续期不重启。
+    2027-01-01 v278真机：美团H5收银链路从HybridCashier出现到回执绘制约25.3s，旧20s预算先耗尽；
+    且OCR读到的支付上下文从未arm，只有树>=3行才可能进快速路。独立复审又抓出落账后重arm/超时后spent卡死/确认模式漏停表。
+    最终只arm明确收银台交互、结果/历史单不arm；统一成功后置清预算，确认模式也走；探针在途不叠发。
     既有轮询常量、树优先/OCR 后置、AutoBookRules 与去重全部保留。
     """
     svc = _s(AB / "AutoBookService.kt")
@@ -1170,7 +1175,8 @@ def test_payment_result_near_real_time_fast_path_preserves_all_gates():
     m = re.search(r'FAST_PAY_POLL_MS = (\d+)L', svc)
     assert m and int(m.group(1)) <= 150, '支付结果态加速子循环必须压到 150ms 以内'
     w = re.search(r'FAST_PAY_WINDOW_MS = ([\d_]+)L', svc)
-    assert w and int(w.group(1).replace('_', '')) <= 30_000, '加速必须有界，禁止常驻高频扫描'
+    budget = int(w.group(1).replace('_', '')) if w else 0
+    assert 120_000 <= budget <= 180_000, '固定支付会话预算须覆盖慢支付且仍有界，禁止常驻高频扫描'
     assert 'MIN_GAP_MS = 2000L' in ocr, '普通页面必须保持已验证 2000ms OCR 节拍'
     f = re.search(r'FAST_MIN_GAP_MS = (\d+)L', ocr)
     assert f and int(f.group(1)) <= 400, '加速态 OCR 兜底限频必须压到 400ms 以内'
@@ -1183,22 +1189,54 @@ def test_payment_result_near_real_time_fast_path_preserves_all_gates():
     assert 'now < fastUntilMs && currentPkg == pkg' in decision, '加速窗内绝不能续期'
     assert 'spentPkg == pkg' in decision, '预算耗尽后普通轮询不得重启加速'
     assert 'isPaymentContext(lines)' in decision
+    tokens_raw = svc[svc.find('private val PAY_CONTEXT_TOKENS'):svc.find('private val PAY_RESULT_VETO_TOKENS')]
+    tokens = tokens_raw[:tokens_raw.find(')')]
+    for banned in ('支付成功', '交易成功', '付款成功', '支付完成', '待支付', '待付款', '已支付', '实付金额', '应付金额', '支付方式', '付款方式', '付款码', '立即支付', '立即付款', '指纹支付', '面容支付', '免密支付', '扣款方式', '信贷分期付款'):
+        assert f'"{banned}"' not in tokens, f'结果态/待付款列表/历史订单/钱包/支付设置词不得单独启动快速路: {banned}'
+    assert 'PAY_RESULT_VETO_TOKENS' in svc and 'AutoBookRules.isPaymentResultHeading(line)' in svc and '账单详情' in svc, '已结算结果含付款渠道/营销时必须整帧否决arm'
     arm = svc[svc.find('private fun armFastPay('):svc.find('private val fastPayTick')]
     assert 'shouldArmFastPay(pkg, lines, now, fastPayUntilMs, fastPayPkg, fastPaySpentPkg)' in arm
     assert 'fastPaySpentPkg = pkg' in arm
-    assert 'if (reason == "已落账") fastPaySpentPkg = ""' in arm
+    assert 'if (reason == "已落账") {' in arm and 'fastPaySpentPkg = ""' in arm, '落账无论预算是否已超时都释放spent'
+    assert 'if (fastPayUntilMs == 0L) return@synchronized false' in arm, '只有超时/离页分支允许早退，落账不得早退'
+    assert 'fastPayLock' in arm and 'synchronized(fastPayLock)' in arm, 'worker落账与IPC超时/离页必须同锁'
     assert 'armFastPay(probe.pkg, lines)' in svc[svc.find('private fun handleCapture('):]
+    # H5/Taro树<3行时只能OCR读到支付上下文：必须同源arm，否则整条快速链路永远不启动。
+    ocr_commit = svc[svc.find('private fun commitOcrPayment('):svc.find('private fun commitWithChatListHint(')]
+    assert 'armFastPay(pkg, lines)' in ocr_commit, 'OCR支付上下文必须能启动同一固定预算加速'
+    assert ocr_commit.index('armFastPay(pkg, lines)') < ocr_commit.index('AutoBookRules.analyze(')
+    assert 'FAST_MIN_GAP_MS = 300L' in ocr, '加速态OCR仍为300ms，不放松普通页面2s节拍'
     # 加速子循环只增量调度 probeForeground，绝不直接落账或跳过规则/去重。
     tick = svc[svc.find('private val fastPayTick'):svc.find('private fun probeForeground(')]
     assert 'probeForeground()' in tick
     assert 'AutoBookStore.commit' not in tick and 'handleResolved' not in tick
     assert 'disarmFastPay("超时或离页")' in tick
+    assert 'fastTickInFlight.compareAndSet(false, true)' in tick and 'onDone = { fastTickInFlight.set(false) }' in tick, '慢IPC期间不得每120ms叠发探针'
+    guard_fn = svc[svc.find('private fun runIpcGuarded('):svc.find('private fun scheduleVerify(')]
+    assert 'finally {' in guard_fn and 'onDone()' in guard_fn, '探针无论成功/失败/超时/队列拒绝都必须释放in-flight'
     fg = svc[svc.find('private fun probeForeground('):svc.find('override fun onAccessibilityEvent(')]
     assert '!isFastPay(pkg, now) && now - lastPollAt < POLL_RECHECK_MS' in fg
     assert 'AutoBookWindowGate.sameApp(fg,' in fg, '窗口发现兜底仍必须按包名校验'
-    assert 'if (fastPaySpentPkg.isNotBlank() && pkg != fastPaySpentPkg) fastPaySpentPkg = ""' in fg
+    assert fg.count('clearFastPaySpentIfLeft(pkg)') >= 2, '非法包和合法白名单内别的App都须释放上一轮'
+    assert 'if (pkg != fastPayPkg) {\n            disarmFastPay("前台已离开加速页")\n            clearFastPaySpentIfLeft(pkg)' in fg, '美团切到微信等合法App必须立即停本包快速探针并清spent'
+    assert 'FOREGROUND_FALLBACK_MS = 1_500L' in svc, '陈旧事件包不可无限期作为OCR前台身份'
+    fgp = svc[svc.find('private fun foregroundPkg():'):svc.find('private fun handleCapture(')]
+    assert 'age !in 0..FOREGROUND_FALLBACK_MS' in fgp and 'w.isFocused' in fgp and 'AutoBookWindowGate.sameApp(recent,' in fgp, '回退仅限1.5秒内且系统确有聚焦同包应用窗口'
+    assert 'foregroundPackage = pkg\n            foregroundPackageAt = SystemClock.elapsedRealtime()' in svc, '真实非噪声窗口状态事件必须刷新前台时间戳'
+    clear = svc[svc.find('private fun clearFastPaySpentIfLeft('):svc.find('private fun armFastPay(')] if svc.find('private fun clearFastPaySpentIfLeft(') < svc.find('private fun armFastPay(') else svc[svc.find('private fun clearFastPaySpentIfLeft('):svc.find('private fun probeForeground(')]
+    assert 'if (pkg.isBlank() || pkg == packageName) return' in clear
+    assert 'fastPaySpentPkg != pkg' in clear
     assert 'handleCapture(pickRicherRoot(' in fg
-    assert 'disarmFastPay("已落账")' in svc[svc.find('private fun commitNow('):]
+    settled = svc[svc.find('private fun afterCommitted('):svc.find('private fun commitNow(')]
+    assert 'disarmFastPay("已落账")' in settled, '统一成功后置必须清表释放预算'
+    assert 'afterCommitted(txn, dText, useOverlay, holdOcrPkg, showLegacyReceipt = true)' in svc[svc.find('private fun commitNow('):svc.find('private val SILENT_COMMIT_REASONS')]
+    confirm = svc[svc.find('overlay?.showConfirm('):svc.find('private fun afterCommitted(')]
+    assert 'onSettled = { committed ->' in confirm and 'if (committed) {' in confirm and 'afterCommitted(txn, dText, useOverlay, holdOcrPkg, showLegacyReceipt = false)' in confirm, '确认模式实际提交成功也必须停表/清spent/弹顶部岛'
+    assert '} else {' in confirm and 'markOcrPageCommitted(txn, holdOcrPkg)' in confirm, '确认命中去重只登记驻留，绝不复用成功岛/健康/清预算'
+    assert 'if (AutoBookRules.isOcrPageDedupReason(res.reason)) onSettled?.invoke(false)' in _s(AB / 'AutoBookOverlay.kt')
+    state_test = _s(ROOT / 'app/app/src/test/java/com/example/butler/autobook/AutoBookServiceA11yTest.kt')
+    assert 'settledAfterExpiredBudgetClearsSpentAndResultPageNeverRearms' in state_test, '必须有真实arm/disarm状态回归，不能只测纯决策函数'
+    assert 'assertFalse("普通页面误入快速路: $name", AutoBookService.shouldArmFastPay(meituan, page' in state_test
     assert 'fast = isFastPay(pkg)' in svc[svc.find('private fun requestOcrFallback('):]
     # 树优先 + OCR 后置铁律与唯一入口未动。
     hc = svc[svc.find('private fun handleCapture('):]
@@ -1454,7 +1492,9 @@ def test_tree_payment_result_missing_fields_supplements_ocr_and_wechat_images_ne
     assert 'AutoBookRules.OcrHoldVerdict.SAME_PAGE_DUPLICATE -> {' in svc and 'AutoBookRules.OcrHoldVerdict.NEW_TRANSACTION -> ocrPageHold = null' in svc
     assert 'private fun markOcrPageCommitted(txn: AutoTxn, holdOcrPkg: String?)' in svc
     assert 'AutoBookRules.OcrPageHold(holdOcrPkg, AutoBookRules.ocrTxnIdentity(txn))' in svc
-    assert 'if (res.committed) {\n            markOcrPageCommitted(txn, holdOcrPkg)' in svc
+    assert 'if (res.committed) {\n            afterCommitted(txn, dText, useOverlay, holdOcrPkg, showLegacyReceipt = true)' in svc
+    settled_once = svc[svc.find('private fun afterCommitted('):svc.find('private fun commitNow(')]
+    assert 'markOcrPageCommitted(txn, holdOcrPkg)' in settled_once and 'disarmFastPay("已落账")' in settled_once, '真实Store提交成功才统一登记驻留/停表'
     # 2026-12-30 扩充：真落账或真正命中去重才登记；暂存/恢复/配置失败不得锁死原页合法重试。
     assert 'AutoBookRules.shouldRememberPaymentReceipt(false, res.reason, holdOcrPkg, AutoBookRules.stablePaymentReceiptKey(txn))' in svc
     assert 'AutoBookRules.stablePaymentReceiptKey(txn)?.let { key ->' in svc and 'fun shouldRememberPaymentReceipt(' in rules
@@ -1464,19 +1504,25 @@ def test_tree_payment_result_missing_fields_supplements_ocr_and_wechat_images_ne
     assert 'if (blockReceiptReplay(result.txn)) return@execute' in svc and 'if (blockReceiptReplay(txn)) return true' in svc, '树和OCR必须共用重访闸'
     assert svc.index('if (blockReceiptReplay(txn)) return true') < svc.index('handleResolved(txn, pkg)', svc.index('private fun commitOcrPayment')), '重访抑制必须先于提交'
     assert 'private fun blockReceiptReplay(txn: AutoTxn): Boolean' in svc and 'if (!isReplayingOcrReceipt(txn, System.currentTimeMillis())) return false' in svc
+    # 正常自动与确认点击真实提交共用afterCommitted；确认命中去重只登记驻留，不能跑成功岛/健康/清预算。
     assert svc.count('markOcrPageCommitted(txn, holdOcrPkg)') >= 3
-    assert 'onSettled = { markOcrPageCommitted(txn, holdOcrPkg) }' in svc and 'holdForTree' not in svc and 'sourcePageSig' not in svc
+    confirmed_cb = svc[svc.find('onSettled = { committed ->'):svc.find('private fun afterCommitted(')]
+    assert 'if (committed) {' in confirmed_cb and 'afterCommitted(txn, dText, useOverlay, holdOcrPkg, showLegacyReceipt = false)' in confirmed_cb
+    assert '} else {' in confirmed_cb and 'markOcrPageCommitted(txn, holdOcrPkg)' in confirmed_cb
+    assert confirmed_cb.index('afterCommitted(') < confirmed_cb.index('} else {') < confirmed_cb.index('markOcrPageCommitted(txn, holdOcrPkg)')
+    assert 'AutoBookRules.shouldRememberPaymentReceipt(false, res.reason, holdOcrPkg, AutoBookRules.stablePaymentReceiptKey(txn))' in svc
+    assert 'holdForTree' not in svc and 'sourcePageSig' not in svc
     # 正式OCR一律可登记（包括树为空的自绘页），不需要非空树；确认弹层命中已有流水也须回调结算锁页。
     assert 'requestOcrFallback(probe.pkg, probe.windowId, capture.imageRects, treeTexts)' in svc and 'if (captureLines.isEmpty()) {' in svc
     assert 'handleResolved(txn, pkg)' in svc and 'AutoBookRules.OcrPageHold(holdOcrPkg, AutoBookRules.ocrTxnIdentity(txn))' in svc
     overlay_src = _s(AB / "AutoBookOverlay.kt")
-    assert 'fun showConfirm(title: String, detail: String, evidence: String, txn: AutoTxn, onSettled: (() -> Unit)? = null)' in overlay_src
-    assert 'if (res.committed) {\n                onSettled?.invoke()' in overlay_src
-    assert 'if (AutoBookRules.isOcrPageDedupReason(res.reason)) onSettled?.invoke()' in overlay_src
+    assert 'fun showConfirm(title: String, detail: String, evidence: String, txn: AutoTxn, onSettled: ((committed: Boolean) -> Unit)? = null)' in overlay_src
+    assert 'if (res.committed) {\n                onSettled?.invoke(true)' in overlay_src
+    assert 'if (AutoBookRules.isOcrPageDedupReason(res.reason)) onSettled?.invoke(false)' in overlay_src
     assert 'setLastCommitSig(this, sourcePageSig)' not in svc and 'markOcrSourceCommitted' not in svc
     assert svc.count('ocrPageHold = null') >= 4, "新窗口事件、销毁、完整树新结果、不同交易都必须能解除/替换驻留"
     assert 'if (supplementalOcrHandledPkg' not in svc
-    assert 'onSettled?.invoke()' in overlay_src and 'onCommitted' not in overlay_src
+    assert 'onSettled?.invoke(true)' in overlay_src and 'onSettled?.invoke(false)' in overlay_src and 'onCommitted' not in overlay_src
     assert 'if (!ocrAtEntry && ocrSupported && needsOcrAfterTreeMiss' not in _s(AB / "AutoBookRules.kt")
     rules_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookRulesTest.kt")
     assert 'OcrHoldVerdict.NEW_TRANSACTION' in rules_test and 'assertEquals("同包新单新金额必须放行' in rules_test
@@ -1651,3 +1697,46 @@ def test_autobook_dec30_asset_overview_positive_evidence_and_calibration_revoke_
     # 4) 新回归仅用合成金额；不把截图账户金额/脱敏尾号/原始证据抄入仓库或守卫。
     assert '135,790.00' in rules_test and '100,000.01' in rules_test
 
+
+def test_commit_receipt_uses_top_island_and_yields_to_real_delivery_eta():
+    """2027-01-01 v278真机：11:25:31.984绘制的是旧右上回执，正式顶部岛未出现。
+
+    真实消费落账成功才走顶部确认；不伪造ETA、不改Store/金额/回退。真实ETA到达立即让位，
+    已启用的送达岛不叠第二个确认窗；回执开关/送达岛开关/只读测试模式仍受尊重。
+    """
+    svc = _s(AB / "AutoBookService.kt")
+    island = _s(AB / "AutoBookEtaIsland.kt")
+    ui = _s(KT / "ui/AutoBookSettingsScreen.kt")
+    unit_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookEtaIslandTest.kt")
+    committed = svc[svc.find('private fun commitNow('):svc.find('private val SILENT_COMMIT_REASONS')]
+    assert 'if (res.committed)' in committed
+    assert 'afterCommitted(txn, dText, useOverlay, holdOcrPkg, showLegacyReceipt = true)' in committed
+    settled = svc[svc.find('private fun afterCommitted('):svc.find('private fun commitNow(')]
+    assert 'overlay?.showReceipt("✓ 衡序已记账 ¥${money(txn.amount)}"' in settled, '旧回执/金额/撤销能力保留'
+    assert 'txn.kind == TxKind.EXPENSE' in settled, '仅真实消费记账弹灵动岛确认，不冒用其他写账类型'
+    assert 'AutoBookStore.etaIslandEnabled(this) && !AutoBookStore.mealTestMode(this)' in settled
+    assert 'etaIsland?.showCommitReceipt("✓ 衡序已记账 ¥${money(txn.amount)}")' in settled
+    assert 'HealthHooks.onExpenseCommitted(' in settled and 'HealthStore.linkPendingMealPortions(' in settled, '两提交路径健康钩子也不漏'
+    assert 'activeScreenshotService === this' in settled, '迟到确认须核对服务仍在连接代次'
+    assert 'private const val RECEIPT_STAY_MS = 3_000L' in island
+    assert 'fun showCommitReceipt(title: String, stillWanted: () -> Boolean = { true })' in island
+    receipt = island[island.find('fun showCommitReceipt('):island.find('fun show(eta: DeliveryEta')]
+    assert 'if (!stillWanted()) return@post' in receipt, '服务销毁/开关关闭后的迟到确认不得挂载'
+    assert 'if (root != null) return@post' in receipt, '已有送达岛不叠第二个浮窗'
+    assert 'attach(this)' in receipt and 'if (!attach(this)) return@post' in receipt, '挂载失败不显示假成功岛'
+    assert 'receiptRoot = this' in receipt and 'RECEIPT_STAY_MS' in receipt
+    assert 'if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {\n                    setAutoSizeTextTypeUniformWithConfiguration(8, 13, 1' in receipt, '自动缩字仅API26+；Android7不得崩溃'
+    assert 'receiptDoesNotCrashOrLeakOnAndroidSevenWithoutFrameworkAutoSize' in unit_test and '@Config(sdk = [24])' in unit_test, '必须真跑低API回执路径'
+    assert 'receiptTitle = title' in receipt and 'receiptTitle = ""' in island, '确认自回读上下文随展示/收起同步'
+    assert 'ownUiContext + receiptTitle' in island, '全屏OCR必须能剔除自身顶部确认文案'
+    assert 'main.removeCallbacks(it)' in receipt, '连续确认须取消旧计时器，不能提前收起新回执'
+    assert 'receiptRoot = null' in island[island.find('private fun detachReceipt('):island.find('fun showCommitReceipt(')]
+    show_eta = island[island.find('fun show(eta: DeliveryEta'):island.find('private fun attachGesture(')]
+    assert show_eta.index('detachReceipt()') < show_eta.index('current = eta'), '送达ETA到达立即让位且不能晚3秒恢复旧确认'
+    assert island.count('detachReceipt()') >= 3, 'destructor/showETA/自动到期三处都必须清理确认窗计时器'
+    assert 'MAX_ISLAND_WIDTH_DP = 188' in island and 'COLLAPSED_HEIGHT_DP = 26' in island, '旧顶部安全区合同不变'
+    assert 'committedExpenseShowsCenteredTopReceiptWithoutEtaThenAutoHidesAfterThreeSeconds' in unit_test
+    assert 'realDeliveryEtaPreemptsReceiptAndExistingIslandNeverStacksSecondWindow' in unit_test
+    assert 'assertNull("记账确认不伪造送达ETA", rawField("current"))' in unit_test
+    assert 'island.ownUiLines().contains(longTitle)' in unit_test and '迟到确认不得挂载' in unit_test
+    assert '会让同一顶部胶囊短暂显示「✓ 衡序已记账」' in ui and '立即让位给送达胶囊。已有在途送达岛常驻时不叠第二个浮窗' in ui

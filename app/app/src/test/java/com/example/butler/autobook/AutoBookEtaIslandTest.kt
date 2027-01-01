@@ -309,6 +309,85 @@ class AutoBookEtaIslandTest {
             assertNotNull(rawField("root")); assertNotNull(rawField("current"))
         } finally { island.hide(); idle() }
     }
+
+    @Test fun committedExpenseShowsCenteredTopReceiptWithoutEtaThenAutoHidesAfterThreeSeconds() {
+        val island = AutoBookEtaIsland(service())
+        fun rawField(name: String): Any? = AutoBookEtaIsland::class.java.getDeclaredField(name).apply { isAccessible = true }.get(island)
+        try {
+            val title = "✓ 衡序已记账 ¥4,321.50"
+            island.showCommitReceipt(title)
+            idle()
+            val pill = field<TextView>(island, "receiptRoot")
+            assertEquals(title, pill.text.toString())
+            assertTrue("渲染中的确认文案必须进入OCR自回读过滤", island.ownUiLines().contains(title))
+            assertNull("记账确认不伪造送达ETA", rawField("current"))
+            assertNull("此时没有送达岛抢占位置", rawField("root"))
+            pill.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.AT_MOST))
+            pill.layout(0, 0, pill.measuredWidth, pill.measuredHeight)
+            val cap = (188 * pill.resources.displayMetrics.density).toInt()
+            assertTrue("确认胶囊必须真实渲染且不超188dp安全宽: ${pill.width}", pill.width in 1..cap)
+            assertEquals("合成金额完整显示", 0, pill.layout.getEllipsisCount(pill.lineCount - 1))
+            assertTrue("真实TextView金框深底可绘制", pill.background is GradientDrawable)
+            shadowOf(Looper.getMainLooper()).idleFor(2_000, TimeUnit.MILLISECONDS)
+            assertNotNull("3秒内保持可见", rawField("receiptRoot"))
+            val longTitle = "✓ 衡序已记账 ¥123,456.78"
+            island.showCommitReceipt(longTitle)
+            idle()
+            val updated = field<TextView>(island, "receiptRoot")
+            assertEquals("连续真实入账更新同一胶囊文字", longTitle, updated.text.toString())
+            updated.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.AT_MOST))
+            updated.layout(0, 0, updated.measuredWidth, updated.measuredHeight)
+            assertTrue("长金额不得撑破188dp安全宽: ${updated.width}", updated.width in 1..cap)
+            assertEquals("长金额自动缩字完整显示而非截断尾数", 0, updated.layout.getEllipsisCount(updated.lineCount - 1))
+            assertTrue("更新后的确认文案仍在自回读上下文", island.ownUiLines().contains(longTitle))
+            shadowOf(Looper.getMainLooper()).idleFor(2_000, TimeUnit.MILLISECONDS)
+            assertNotNull("新回执重新计时，不被旧计时器提前收起", rawField("receiptRoot"))
+            shadowOf(Looper.getMainLooper()).idleFor(1_100, TimeUnit.MILLISECONDS)
+            assertNull("约3秒后确认胶囊自动移除", rawField("receiptRoot"))
+            assertTrue("自动收起后不再过滤旧确认文案", island.ownUiLines().isEmpty())
+            island.showCommitReceipt("✓ 衡序已记账 ¥9.90") { false }
+            idle()
+            assertNull("服务已销毁或开关关闭后的迟到确认不得挂载", rawField("receiptRoot"))
+        } finally { island.hide(); idle() }
+    }
+
+    @Test fun realDeliveryEtaPreemptsReceiptAndExistingIslandNeverStacksSecondWindow() {
+        val island = AutoBookEtaIsland(service())
+        fun rawField(name: String): Any? = AutoBookEtaIsland::class.java.getDeclaredField(name).apply { isAccessible = true }.get(island)
+        try {
+            val at = System.currentTimeMillis() + 600_000L
+            island.showCommitReceipt("✓ 衡序已记账 ¥4,321.50")
+            idle()
+            assertNotNull(rawField("receiptRoot"))
+            island.show(eta(at))
+            idle()
+            assertNull("正式送达信息到达立即让位，不叠第二个窗", rawField("receiptRoot"))
+            assertNotNull(rawField("root"))
+            assertNotNull(rawField("current"))
+            shadowOf(Looper.getMainLooper()).idleFor(3_100, TimeUnit.MILLISECONDS)
+            assertEquals("旧确认计时器已取消，不能收起送达岛", at, (rawField("current") as DeliveryEta).etaAtMs)
+            island.showCommitReceipt("✓ 衡序已记账 ¥6.30")
+            idle()
+            assertNull("送达岛已占位时不另开成功确认窗", rawField("receiptRoot"))
+            assertEquals(at, (rawField("current") as DeliveryEta).etaAtMs)
+        } finally { island.hide(); idle() }
+    }
+
+    @Test @Config(sdk = [24])
+    fun receiptDoesNotCrashOrLeakOnAndroidSevenWithoutFrameworkAutoSize() {
+        val island = AutoBookEtaIsland(service())
+        fun rawField(name: String): Any? = AutoBookEtaIsland::class.java.getDeclaredField(name).apply { isAccessible = true }.get(island)
+        try {
+            island.showCommitReceipt("✓ 衡序已记账 ¥4,321.50")
+            idle()
+            val pill = field<TextView>(island, "receiptRoot")
+            assertEquals("✓ 衡序已记账 ¥4,321.50", pill.text.toString())
+            assertNotNull(rawField("receiptDismiss"))
+            shadowOf(Looper.getMainLooper()).idleFor(3_001, TimeUnit.MILLISECONDS)
+            assertNull("API24低版本也必须可正常自动收起", rawField("receiptRoot"))
+            assertNull("计时器随之清理", rawField("receiptDismiss"))
+        } finally { island.hide(); idle() }
+    }
 }
 
 

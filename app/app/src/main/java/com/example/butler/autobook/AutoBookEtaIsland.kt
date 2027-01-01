@@ -66,10 +66,15 @@ class AutoBookEtaIsland(
     private var current: DeliveryEta? = null
     private var tick: Runnable? = null
     private var buttonReset: Runnable? = null
+    // 记账成功确认与送达进度共用顶部居中位置，但不占用/改写正式 DeliveryEta 状态。
+    private var receiptRoot: TextView? = null
+    private var receiptDismiss: Runnable? = null
+    @Volatile private var receiptTitle: String = ""
 
     // 收起态完整落在状态栏安全区内、宽度避开应用顶栏左右按键（返回键 / 更多 / 客服）。
     companion object {
         private const val TERMINAL_STAY_MS = 8_000L
+        private const val RECEIPT_STAY_MS = 3_000L
         private const val MAX_ISLAND_WIDTH_DP = 188
         private const val COLLAPSED_HEIGHT_DP = 26
     }
@@ -253,6 +258,7 @@ class AutoBookEtaIsland(
     }
 
     private fun detach() {
+        detachReceipt()
         tick?.let { main.removeCallbacks(it) }
         tick = null
         cancelButtonReset()
@@ -272,8 +278,52 @@ class AutoBookEtaIsland(
         mealUi = AutoBookIslandMealUi()
     }
 
-    /** 当前真实渲染的动态行（标题/骑手副标题/胶囊时间），供OCR兜底只剔除自身回读，不猜页面内容。 */
-    fun ownUiLines(): Set<String> = ownUiContext
+    /** 只清成功确认胶囊及其计时器；送达ETA的current/root不在这里碰。 */
+    private fun detachReceipt() {
+        receiptDismiss?.let { main.removeCallbacks(it) }
+        receiptDismiss = null
+        receiptTitle = ""
+        try { receiptRoot?.let { wm.removeView(it) } } catch (_: Exception) { }
+        receiptRoot = null
+    }
+
+    /** 真实消费落账后的短暂顶部确认；不伪造DeliveryEta、不写账本。已有送达岛时不叠第二个窗。 */
+    fun showCommitReceipt(title: String, stillWanted: () -> Boolean = { true }) {
+        if (title.isBlank()) return
+        main.post {
+            if (!stillWanted()) return@post
+            if (root != null) return@post
+            val label = receiptRoot ?: TextView(service).apply {
+                textSize = 13f
+                setTextColor(Color.parseColor("#FFFFFFFF"))
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    setAutoSizeTextTypeUniformWithConfiguration(8, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                }
+                includeFontPadding = false
+                setPadding(px(10), px(5), px(10), px(5))
+                maxWidth = px(MAX_ISLAND_WIDTH_DP - 20)
+                background = roundBg("#F40B0D0F", 22)
+                compoundDrawablePadding = px(4)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+                }
+                if (!attach(this)) return@post
+                receiptRoot = this
+            }
+            label.text = title
+            receiptTitle = title
+            receiptDismiss?.let { main.removeCallbacks(it) }
+            receiptDismiss = Runnable { detachReceipt() }.also { main.postDelayed(it, RECEIPT_STAY_MS) }
+        }
+    }
+
+    /** 当前真实渲染的动态行（标题/骑手副标题/胶囊时间/短暂确认），供OCR兜底只剔除自身回读，不猜页面内容。 */
+    fun ownUiLines(): Set<String> = if (receiptTitle.isBlank()) ownUiContext else ownUiContext + receiptTitle
 
     private fun cancelButtonReset() {
         buttonReset?.let { main.removeCallbacks(it) }
@@ -362,6 +412,8 @@ class AutoBookEtaIsland(
         main.post {
             // worker异步offer到达主线程时可能用户已手关/终态墓碑已生效；必须在真正attach/render前再次核验，不靠入口一次检查。
             if (!stillWanted()) return@post
+            // 真正送达信息到达：立即让出同一顶部位置给签约过的ETA胶囊，不叠窗、不晚3秒误恢复旧确认。
+            detachReceipt()
             current = eta
             val nextUi = mealUi.forOrder(eta.pkg, eta.etaAtMs, eta.orderKey)
             if (nextUi.orderKey != mealUi.orderKey) {

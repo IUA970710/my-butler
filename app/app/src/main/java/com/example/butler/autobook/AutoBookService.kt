@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -16,6 +17,7 @@ import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import com.example.butler.data.AssetStore
 import com.example.butler.health.HealthHooks
@@ -99,7 +101,7 @@ class AutoBookService : AccessibilityService() {
     private var lastPollPkg = ""
     private var lastPollWindowId = -1
     private var lastPollAt = 0L
-    // 支付结果态近实时加速窗：仅在白名单支付页且尚未落账时增量启用，落账/离页/20s 即停。
+    // 支付结果态近实时加速窗：仅在白名单支付页且尚未落账时启用，落账/离页/120s 即停。
     @Volatile private var fastPayPkg = ""
     @Volatile private var fastPayUntilMs = 0L
     @Volatile private var fastPaySpentPkg = ""
@@ -180,23 +182,28 @@ class AutoBookService : AccessibilityService() {
         private const val WINDOW_MAX_ATTEMPTS = 16
         private const val POLL_INTERVAL_MS = 800L
         private const val POLL_RECHECK_MS = 1_200L
-        // 加速子循环只增量调度，不修改上面既有轮询常量；结果态可见后 ≤120ms 捕获。
+        // 加速子循环只增量调度，不修改上面既有轮询常量；支付会话内结果态可见后 ≤120ms 捕获。
         private const val FAST_PAY_POLL_MS = 120L
-        private const val FAST_PAY_WINDOW_MS = 20_000L
+        // 一次固定支付会话预算从首次观察到明确收银台交互起算、绝不续期；覆盖 H5 收银台/密码/结果页耗时，落账或离页立即停。
+        internal const val FAST_PAY_WINDOW_MS = 180_000L
         // 正式手动识别独立看门狗：覆盖截图/OCR静默或异常迟到，超时只轻失败并杀代次，绝不卡死按钮。
         private const val ISLAND_MEAL_WATCHDOG_MS = 8_000L
-        // 可验证的支付流程阶段信号（收银台/付款方式/结果态），排除聊天、商品详情、普通点餐等非支付上下文。
+        // 只认收银台正在输入/选择扣款的明确交互信号；结果态、待付款/历史订单、钱包付款码和普通商品页均不启动。
+        // 快路只是性能优化，宁可少启动也不能因『待支付/实付金额/支付方式』出现在列表或详情而消耗真实支付预算。
         private val PAY_CONTEXT_TOKENS = listOf(
-            "收银台", "确认支付", "立即支付", "待支付", "未支付", "待付款", "付款方式", "支付方式",
-            "支付密码", "使用密码", "支付渠道说明", "选择支付方式", "信贷分期付款", "付款码",
-            "应付金额", "实付金额", "订单支付", "支付金额", "支付成功", "交易成功", "付款成功",
-            "支付完成", "已支付", "订单已支付", "订单支付成功"
+            "收银台", "确认支付", "确认付款", "输入支付密码", "请输入支付密码", "验证支付密码", "选择支付方式"
+        )
+        // 结果页/回执可显示支付渠道和营销（如“指纹支付”“免密支付”）；出现明确已结算语义时整帧否决，不重开快速路。
+        private val PAY_RESULT_VETO_TOKENS = listOf(
+            "支付成功", "付款成功", "交易成功", "支付完成", "已支付", "订单已支付", "支付凭证", "账单详情"
         )
 
-        fun isPaymentContext(lines: List<String>): Boolean =
-            lines.any { line -> PAY_CONTEXT_TOKENS.any { token -> line.contains(token, true) } }
+        fun isPaymentContext(lines: List<String>): Boolean {
+            if (lines.any { line -> AutoBookRules.isPaymentResultHeading(line) || PAY_RESULT_VETO_TOKENS.any { line.contains(it, true) } }) return false
+            return lines.any { line -> PAY_CONTEXT_TOKENS.any { token -> line.contains(token, true) } }
+        }
 
-        /** 纯决策供行为测试：仅支付上下文且本轮预算未耗尽、未在加速窗内时允许 arm，绝不续期。 */
+        /** 纯决策供行为测试：仅明确收银台交互且本轮预算未耗尽、未在加速窗内才允许 arm，绝不续期。 */
         fun shouldArmFastPay(
             pkg: String, lines: List<String>, now: Long,
             fastUntilMs: Long, currentPkg: String, spentPkg: String
@@ -211,10 +218,14 @@ class AutoBookService : AccessibilityService() {
         private const val TERMINAL_FOLLOW_HOLD_MS = 60_000L
         private const val IPC_TIMEOUT_MS = 1_500L
         private const val STALE_CAPTURE_MS = 10_000L
+        private const val FOREGROUND_FALLBACK_MS = 1_500L
+        private val fastTickInFlight = AtomicBoolean(false)
+        private val fastPayLock = Any()
         const val COMPONENT = "com.example.butler/.autobook.AutoBookService"
         /** 手势投送模块只读桥接：不参与无障碍事件流，仅提供系统截图入口与前台包名。 */
         @Volatile var activeScreenshotService: AutoBookService? = null
         @Volatile var foregroundPackage: String? = null
+        @Volatile var foregroundPackageAt: Long = 0L
         /** 设置页「识别菜品明细」唯一入口：仅已连接且启用的服务可接受一次性请求；不读后台 App。 */
         fun armManualMealDetail(now: Long = System.currentTimeMillis()): Boolean {
             val svc = activeScreenshotService ?: return false
@@ -279,6 +290,7 @@ class AutoBookService : AccessibilityService() {
     override fun onDestroy() {
         activeScreenshotService = null
         foregroundPackage = null
+        foregroundPackageAt = 0L
         synchronized(etaOfferLock) { etaFollowGeneration++ }
         ocrPageHold = null
         synchronized(ocrReceiptHolds) { ocrReceiptHolds.clear() }
@@ -334,27 +346,52 @@ class AutoBookService : AccessibilityService() {
         try { captureHandler.postDelayed(pollTick, POLL_INTERVAL_MS) } catch (_: Exception) { }
     }
 
-    private fun isFastPay(pkg: String, now: Long = System.currentTimeMillis()): Boolean =
+    private fun isFastPay(pkg: String, now: Long = System.currentTimeMillis()): Boolean = synchronized(fastPayLock) {
         fastPayUntilMs > now && fastPayPkg == pkg
+    }
 
-    /** 仅支付上下文首次进入时开启固定 20s 加速，绝不续期；仍走完整树优先 + 规则 + 去重链路。 */
+    /** 仅明确收银台交互首次进入时开启固定180s加速，绝不续期；仍走树优先 + 规则 + 去重链路。 */
     private fun armFastPay(pkg: String, lines: List<String>) {
         val now = System.currentTimeMillis()
-        if (!shouldArmFastPay(pkg, lines, now, fastPayUntilMs, fastPayPkg, fastPaySpentPkg)) return
-        fastPayPkg = pkg
-        fastPayUntilMs = now + FAST_PAY_WINDOW_MS
-        fastPaySpentPkg = pkg
+        val armed = synchronized(fastPayLock) {
+            if (!shouldArmFastPay(pkg, lines, now, fastPayUntilMs, fastPayPkg, fastPaySpentPkg)) return@synchronized false
+            fastPayPkg = pkg
+            fastPayUntilMs = now + FAST_PAY_WINDOW_MS
+            fastPaySpentPkg = pkg
+            true
+        }
+        if (!armed) return
         trace("支付态加速开始", pkg)
         captureHandler.removeCallbacks(fastPayTick)
         try { captureHandler.postDelayed(fastPayTick, FAST_PAY_POLL_MS) } catch (_: Exception) { }
     }
 
+    /** 真正离页才释放上一轮标记；H5切换瞬间读到空白/衡序自身包名不得误清。 */
+    private fun clearFastPaySpentIfLeft(pkg: String) {
+        if (pkg.isBlank() || pkg == packageName) return
+        synchronized(fastPayLock) {
+            if (fastPaySpentPkg.isNotBlank() && fastPaySpentPkg != pkg) fastPaySpentPkg = ""
+        }
+    }
+
     private fun disarmFastPay(reason: String) {
-        if (fastPayUntilMs == 0L) return
-        fastPayUntilMs = 0L
-        fastPayPkg = ""
-        // 只有真正落账才释放本轮预算，让下一单可重新加速；超时/离页仍保留预算标记，防止同页被普通轮询重启。
-        if (reason == "已落账") fastPaySpentPkg = ""
+        val changed = synchronized(fastPayLock) {
+            if (reason == "已落账") {
+                // 结算可能发生在预算已超时/普通慢路落账之后：不能因 until==0 早退，否则同包下一单永久失去快速路。
+                val had = fastPayUntilMs != 0L || fastPaySpentPkg.isNotBlank()
+                fastPayUntilMs = 0L
+                fastPayPkg = ""
+                fastPaySpentPkg = ""
+                had
+            } else {
+                if (fastPayUntilMs == 0L) return@synchronized false
+                fastPayUntilMs = 0L
+                fastPayPkg = ""
+                // 超时/离页保留本轮 spent 标记：仍停在同一收银台时普通轮询不能重启；真正落账或换到别包才释放。
+                true
+            }
+        }
+        if (!changed) return
         captureHandler.removeCallbacks(fastPayTick)
         trace("支付态加速结束", reason)
     }
@@ -365,7 +402,10 @@ class AutoBookService : AccessibilityService() {
                 disarmFastPay("超时或离页")
                 return
             }
-            runIpcGuarded(IPC_TIMEOUT_MS, task = { probeForeground() }, onFailure = { })
+            // IPC超过120ms时不叠发第二个探针；释放后下个节拍自然恢复，过期probe仍由原门禁丢弃。
+            if (fastTickInFlight.compareAndSet(false, true)) {
+                runIpcGuarded(IPC_TIMEOUT_MS, task = { probeForeground() }, onFailure = { }, onDone = { fastTickInFlight.set(false) })
+            }
             if (isFastPay(fastPayPkg)) {
                 try { captureHandler.postDelayed(this, FAST_PAY_POLL_MS) } catch (_: Exception) { }
             }
@@ -377,24 +417,28 @@ class AutoBookService : AccessibilityService() {
      * 由看门狗线程等待最多 [timeoutMs]：HyperOS 上切页瞬间顶层节点查询实测可阻塞 151 秒，
      * 若发生在主线程会卡死 Looper、整个服务后续事件全部失声；超时直接取消并走重试/轮询兜底。
      */
-    private fun runIpcGuarded(timeoutMs: Long, task: () -> Unit, onFailure: () -> Unit) {
+    private fun runIpcGuarded(timeoutMs: Long, task: () -> Unit, onFailure: () -> Unit, onDone: () -> Unit = {}) {
         try {
             guard.execute {
-                val fut = try {
-                    ipcPool.submit(Callable { task() })
-                } catch (_: Exception) {
-                    onFailure(); return@execute
-                }
                 try {
-                    fut.get(timeoutMs, TimeUnit.MILLISECONDS)
-                } catch (_: TimeoutException) {
-                    fut.cancel(true)
-                    onFailure()
-                } catch (_: Exception) {
-                    onFailure()
+                    val fut = try {
+                        ipcPool.submit(Callable { task() })
+                    } catch (_: Exception) {
+                        onFailure(); return@execute
+                    }
+                    try {
+                        fut.get(timeoutMs, TimeUnit.MILLISECONDS)
+                    } catch (_: TimeoutException) {
+                        fut.cancel(true)
+                        onFailure()
+                    } catch (_: Exception) {
+                        onFailure()
+                    }
+                } finally {
+                    try { onDone() } catch (_: Exception) { }
                 }
             }
-        } catch (_: Exception) { }
+        } catch (_: Exception) { try { onDone() } catch (_: Exception) { } }
     }
 
     private fun scheduleVerify(probe: WindowProbe, delayMs: Long) {
@@ -445,11 +489,19 @@ class AutoBookService : AccessibilityService() {
         if (pkg.isBlank() || pkg == packageName || !enabled || pkg !in cfg.packages) {
             if (islandMealBusy) cancelIslandMealRecognitionForPageChange()
             syncMealTestOverlay(pkg)
-            if (fastPaySpentPkg.isNotBlank() && pkg != fastPaySpentPkg) fastPaySpentPkg = ""
-            if (fastPayUntilMs > 0L && !isFastPay(pkg)) disarmFastPay("前台已离开加速页")
+            // 空包/衡序自身可能是H5切窗瞬间的陈旧读取，不等于离开支付App；只有读到真实别的包才结算。
+            if (pkg.isNotBlank() && pkg != packageName) {
+                if (!enabled || !isFastPay(pkg)) disarmFastPay("前台已离开加速页")
+                clearFastPaySpentIfLeft(pkg)
+            }
             lastPollPkg = pkg
             lastPollWindowId = -1
             return
+        }
+        // 白名单内从美团直接切微信等合法App也属于真实离页：立即停本包快速探针并释放，不能等180s预算耗尽。
+        if (pkg != fastPayPkg) {
+            disarmFastPay("前台已离开加速页")
+            clearFastPaySpentIfLeft(pkg)
         }
         val wid = try { root?.windowId ?: -1 } catch (_: Exception) { -1 }
         // 同一小程序/外卖包内换 Activity/返回首页时窗口ID变化；在途手动识别必须作废，不能只比包名。
@@ -479,6 +531,7 @@ class AutoBookService : AccessibilityService() {
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg.isNotBlank() &&
             pkg != packageName && !AutoBookWindowGate.isNoisePackage(pkg)) {
             foregroundPackage = pkg
+            foregroundPackageAt = SystemClock.elapsedRealtime()
             // 新窗口/回桌面/切App都是新页面会话：清OCR驻留锁，避免锁到随后直接打开的同包新单；纯动态文字刷新不产生该事件。
             ocrPageHold = null
             // 返回同包首页/列表或切到其他 App 都是新窗口状态：立即杀在途正式代次，迟到OCR不可写回。
@@ -613,8 +666,24 @@ class AutoBookService : AccessibilityService() {
             }
     }
 
-    private fun foregroundPkg(): String? =
-        try { rootInActiveWindow?.packageName?.toString() } catch (_: Exception) { null }
+    private fun foregroundPkg(): String? {
+        val active = try { rootInActiveWindow?.packageName?.toString() } catch (_: Exception) { null }
+        // 只有系统返回空/本应用自身才回退到最近可信窗口事件包；桌面/别的App绝不能被旧包名顶替。
+        if (!active.isNullOrBlank() && active != packageName) return active
+        val recent = foregroundPackage
+        if (recent.isNullOrBlank() || recent == packageName || AutoBookWindowGate.isNoisePackage(recent)) return null
+        val age = SystemClock.elapsedRealtime() - foregroundPackageAt
+        if (age !in 0..FOREGROUND_FALLBACK_MS) return null
+        // 陈旧包名不能给别App画面命名：还必须在系统窗口列表里有聚焦的同包应用窗。
+        return if (try {
+                windows.orEmpty().any { w ->
+                    try {
+                        w.isFocused && w.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                            AutoBookWindowGate.sameApp(recent, w.root?.packageName?.toString())
+                    } catch (_: Exception) { false }
+                }
+            } catch (_: Exception) { false }) recent else null
+    }
 
     private fun handleCapture(capture: RootCapture, probe: WindowProbe, rootPkg: String) {
         val root = capture.root
@@ -824,6 +893,9 @@ class AutoBookService : AccessibilityService() {
 
     /** OCR 读到的支付结果页走同一套规则与账户过滤，失败则静默交回外卖 ETA 观察。 */
     private fun commitOcrPayment(lines: List<String>, pkg: String): Boolean {
+        // H5/Taro 收银台常只有 <3 行树，不能只在无障碍树文本上识别支付上下文。
+        // OCR 一旦读到支付页同样进入同一固定预算加速；不绕过树优先、规则、唯一账户或去重。
+        armFastPay(pkg, lines)
         val items = AssetStore.load(this)
         val autoNames = AutoBookStore.autoAccountNames(
             items.map { AccountRef(it.name, it.amount, it.group) }, AutoBookStore.manualAccounts(this)
@@ -1303,28 +1375,51 @@ class AutoBookService : AccessibilityService() {
             pendingKey = txn.dedupKey
             pendingTs = now
             overlay?.showConfirm("确认记账？ ¥${money(txn.amount)}", "$dText · ${txn.category}", txn.evidence, txn,
-                onSettled = { markOcrPageCommitted(txn, holdOcrPkg) })
+                onSettled = { committed ->
+                    if (committed) {
+                        // 按钮由overlay直接写Store：仅真实提交成功才补跑与自动落账相同的结算副作用，旧回执由overlay显示。
+                        afterCommitted(txn, dText, useOverlay, holdOcrPkg, showLegacyReceipt = false)
+                    } else {
+                        // 命中去重没有新写账：只登记同交易驻留，不弹成功岛、不跑健康钩子、不按已落账释放预算。
+                        markOcrPageCommitted(txn, holdOcrPkg)
+                    }
+                })
                 ?: commitNow(txn, dText, useOverlay, holdOcrPkg)
             return
         }
         commitNow(txn, dText, useOverlay, holdOcrPkg)
     }
 
+    /** 真实Store提交成功后的唯一后置处理；自动落账与确认模式共用，防一条路漏停表/漏灵岛/漏健康钩子。 */
+    private fun afterCommitted(
+        txn: AutoTxn, dText: String, useOverlay: Boolean, holdOcrPkg: String?, showLegacyReceipt: Boolean
+    ) {
+        markOcrPageCommitted(txn, holdOcrPkg)
+        // 包括预算早已超时后走慢路才成功的情况：无条件释放本包本轮标记，下个新收银台会话可重新加速。
+        disarmFastPay("已落账")
+        HealthHooks.onExpenseCommitted(txn.id, txn.packageName, txn.amount, txn.merchant)
+        // 若份量先于落账被读到，此时补上交易关联；只写健康本机存储，不改财务记录。
+        HealthStore.linkPendingMealPortions(this, txn.packageName, txn.id, txn.ts)
+        if (useOverlay) {
+            if (showLegacyReceipt) overlay?.showReceipt("✓ 衡序已记账 ¥${money(txn.amount)}", "$dText · ${txn.category}", txn.id)
+            // 顶部灵动岛是用户确认记账成功的正式位置；仅真实消费落账后短暂展示。
+            // 尊重开关/只读测试模式；送达信息一到由 etaIsland.show 让位，不叠窗。
+            if (txn.kind == TxKind.EXPENSE && AutoBookStore.etaIslandEnabled(this) && !AutoBookStore.mealTestMode(this)) {
+                etaIsland?.showCommitReceipt("✓ 衡序已记账 ¥${money(txn.amount)}") {
+                    activeScreenshotService === this && AutoBookStore.etaIslandEnabled(this) && !AutoBookStore.mealTestMode(this)
+                }
+            }
+        } else if (txn.kind == TxKind.PROFIT_SNAPSHOT) {
+            hint("已记录 ${txn.appName} 收益：${if (txn.amount >= 0) "+" else "-"}${money(txn.amount)}")
+        } else {
+            hint("已校准 ${txn.appName}：¥${money(txn.amount)}")
+        }
+    }
+
     private fun commitNow(txn: AutoTxn, dText: String, useOverlay: Boolean, holdOcrPkg: String? = null) {
         val res = AutoBookStore.commit(this, txn)
         if (res.committed) {
-            markOcrPageCommitted(txn, holdOcrPkg)
-            disarmFastPay("已落账")
-            HealthHooks.onExpenseCommitted(txn.id, txn.packageName, txn.amount, txn.merchant)
-            // 若份量先于落账被读到，此时补上交易关联；只写健康本机存储，不改财务记录。
-            HealthStore.linkPendingMealPortions(this, txn.packageName, txn.id, txn.ts)
-            if (useOverlay) {
-                overlay?.showReceipt("✓ 衡序已记账 ¥${money(txn.amount)}", "$dText · ${txn.category}", txn.id)
-            } else if (txn.kind == TxKind.PROFIT_SNAPSHOT) {
-                hint("已记录 ${txn.appName} 收益：${if (txn.amount >= 0) "+" else "-"}${money(txn.amount)}")
-            } else {
-                hint("已校准 ${txn.appName}：¥${money(txn.amount)}")
-            }
+            afterCommitted(txn, dText, useOverlay, holdOcrPkg, showLegacyReceipt = true)
         } else {
             // 只对真正命中去重的既有流水登记；配置未启用、账户未匹配、暂存/恢复失败不是已记账，必须让原页重试。
             if (AutoBookRules.shouldRememberPaymentReceipt(false, res.reason, holdOcrPkg, AutoBookRules.stablePaymentReceiptKey(txn))) {

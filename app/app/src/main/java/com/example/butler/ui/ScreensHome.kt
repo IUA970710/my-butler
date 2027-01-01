@@ -515,7 +515,8 @@ internal fun groupTasksByDue(
     tasks: List<LocalTask>,
     now: java.util.Calendar = java.util.Calendar.getInstance()
 ): Pair<List<LocalTask>, List<LocalTask>> {
-    val today = java.util.Calendar.getInstance().apply {
+    // 以传入 now 为零点基准，保证跨年/注入固定时刻时 today 与 nextOccurrence 同源。
+    val today = (now.clone() as java.util.Calendar).apply {
         set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
         set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
     }

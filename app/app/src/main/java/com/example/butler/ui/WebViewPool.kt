@@ -40,12 +40,14 @@ class WebViewPool(
 
     fun configureDark(isDark: Boolean) {
         dark = isDark
-        // 已加载的都重新注入，切过去才不会主题错位（新一轮"主题复发"入口）。
-        views.forEach { (_, web) ->
-            if (loadedUri.containsKey(web.tag as? String)) {
+        // 已加载且 onPageFinished 已到的才重注入：A361 pageReady 栅栏必须同时覆盖主题与执行概览。
+        // 若新报告正在加载，提前注入会在残缺 DOM 上把概览 wrap 追加到 body 顶部，随后报告表格排到它后面；
+        // onPageFinished 会按当前 dark 正常注入一次，无需在此抢跑。
+        views.forEach { (key, web) ->
+            if (loadedUri.containsKey(key) && pageReady.contains(key)) {
                 ReportTheme.inject(web, dark)
-                // 执行记录概览跟随深浅色重注入（幂等，只更新内容与配色）。
-                if (web.tag == "weather") HabitInject.inject(web, dark)
+                // 执行记录概览跟随深浅色重注入（幂等，只更新内容与配色，且校准锚点）。
+                if (key == "weather") HabitInject.inject(web, dark)
             }
         }
     }

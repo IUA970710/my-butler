@@ -187,7 +187,9 @@ class HealthIntakeUiTest {
     }
 
     @Test fun sameKnownDishOffersPreviousCalibrationAsReferenceButStillSavesSeparateConfirmedMeal() {
-        val noon = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 12); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+        // 取今天零点后1分钟与「当前-1小时」中较晚者：既保证是当天总账，又绝不触发未来时间戳拒绝。
+        val todayStart = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+        val noon = maxOf(todayStart + 60_000L, System.currentTimeMillis() - 3_600_000L)
         val first = txn().copy(ts = noon, evidence = "午餐第一单 支付成功 ¥32.50 凭证A", dedupKey = "proof-first-lunch")
         val second = txn(id = "meal-t2").copy(ts = noon + 120_000L, evidence = "午餐第二单 支付成功 ¥32.50 凭证B", dedupKey = "proof-second-lunch")
         seed(first); seed(second)

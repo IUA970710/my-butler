@@ -96,6 +96,20 @@ def test_inject_is_idempotent():
     assert "getElementById('hd-habit-summary-wrap')" in I
 
 
+def test_summary_position_cannot_regress_on_premature_dark_injection():
+    """A378：configureDark 必须在 pageReady 之后注入；概览 wrap 必须锚定三卡表格且能自纠位置。"""
+    wp = (ROOT / "app/app/src/main/java/com/example/butler/ui/WebViewPool.kt").read_text(encoding="utf-8")
+    seg = wp[wp.index("fun configureDark("):wp.index("fun get(")]
+    assert "pageReady.contains(key)" in seg, "主题/执行概览重注必须遵守 onPageFinished 栅栏"
+    assert "ReportTheme.inject(web, dark)" in seg and "HabitInject.inject(web, dark)" in seg
+    assert "function anchorSummaryWrap(wrap)" in I, "概览必须可重新锚定，不能只刷新内容"
+    assert "container.parentNode.insertBefore(wrap, expected)" in I
+    assert "document.body.appendChild(wrap)" not in I, "残缺 DOM 上禁止向 body 盲追加导致概览跑到标题前"
+    weather = (ROOT / "backend/data/reports/weather.html").read_text(encoding="utf-8")
+    assert 'data-hd-report="weather"' in weather and weather.count('font-size:16px;font-weight:800') >= 3, "三卡锚点结构须存在"
+
+
+
 def test_checkbox_in_card_right_side():
     assert "right:12px;top:36px" in I, "勾选圈钉在主文案行右侧（top:36px），避开副文案末行"
     assert "bottom:12px" not in I, "禁止回到 bottom 定位——真机实测会压住副文案末尾（用户 12-21 二次反馈）"

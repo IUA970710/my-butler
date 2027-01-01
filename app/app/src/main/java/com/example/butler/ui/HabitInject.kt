@@ -263,6 +263,15 @@ object HabitInject {
       if(bar.parentNode) bar.parentNode.removeChild(bar);
     }, 3500);
   }
+  // 幂等且会自纠位置：只在三张卡共同表格之后；若旧 DOM 曾把 wrap 插到 body 顶部/末尾，这里移回正确锚点。
+  function anchorSummaryWrap(wrap){
+    var container = findCardsContainer();
+    if(!container || !container.parentNode) return false;
+    var expected = container.nextSibling;
+    var already = wrap.parentNode === container.parentNode && (wrap === expected || wrap.nextSibling === expected);
+    if(!already) container.parentNode.insertBefore(wrap, expected);
+    return true;
+  }
   function refreshSummary(){
     var old = document.getElementById('hd-habit-summary');
     if(old && old.parentNode) old.parentNode.removeChild(old);
@@ -270,12 +279,9 @@ object HabitInject {
     if(!wrap){
       wrap = document.createElement('div');
       wrap.id = 'hd-habit-summary-wrap';
-      var container = findCardsContainer();
-      if(container && container.parentNode){
-        container.parentNode.insertBefore(wrap, container.nextSibling);
-      } else if(document.body){
-        document.body.appendChild(wrap);
-      }
+      if(!anchorSummaryWrap(wrap)) return;
+    } else if(!anchorSummaryWrap(wrap)){
+      return;
     }
     wrap.innerHTML = window.butlerHabit.summaryHtml(DARK);
   }

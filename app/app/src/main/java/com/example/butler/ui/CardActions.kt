@@ -47,7 +47,7 @@ internal fun CardEditDeleteActions(
                 .clip(RoundedCornerShape(t.ActionRadius))
                 .background(t.EditBg)
                 .border(t.ActionBorderW, t.EditBorder, RoundedCornerShape(t.ActionRadius))
-                .clickable(onClick = { haptics.impact(); onEdit() }),
+                .pressScale(onClick = { haptics.impact(); onEdit() }),
             contentAlignment = Alignment.Center
         ) {
             Row(
@@ -67,7 +67,7 @@ internal fun CardEditDeleteActions(
                 .clip(RoundedCornerShape(t.ActionRadius))
                 .background(t.DelBg)
                 .border(t.ActionBorderW, t.DelBorder, RoundedCornerShape(t.ActionRadius))
-                .clickable(onClick = { haptics.reject(); onDelete() }),
+                .pressScale(onClick = { haptics.reject(); onDelete() }),
             contentAlignment = Alignment.Center
         ) {
             Row(

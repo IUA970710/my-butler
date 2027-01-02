@@ -34,9 +34,12 @@ BRANCH_TOKENS = {
 }
 
 
+# [GUARD-UPDATED 2027-01-02] A380 UI 大改：用户拍板取消首页（HomeScreen 退出路由，
+# 顶层默认分支改为 HxHomeShell 6 Tab 横滑外壳）。守卫矩阵与覆盖层优先级不变，
+# 仅同步锚点与默认屏名；旧锚点 HomeScreen 仍在源码中（快照测试引用）但不再路由。
 def parse_branch_order(main: str) -> list:
     """从真实 when 块解析分支优先级（按出现顺序）。"""
-    seg = main[main.index("Box(Modifier.fillMaxSize()) {"):main.index("else -> HomeScreen(")]
+    seg = main[main.index("Box(Modifier.fillMaxSize()) {"):main.index("else -> HxHomeShell(")]
     found = [(seg.index(tok), name) for name, tok in BRANCH_TOKENS.items() if tok in seg]
     assert len(found) == len(BRANCH_TOKENS), "顶层 when 分支缺失，无法判定优先级"
     return [name for _, name in sorted(found)]
@@ -95,7 +98,7 @@ def top_screen(state: dict, order: list) -> str:
                 return "UpdateScreen"
         elif state.get(branch):
             return branch
-    return "HomeScreen"
+    return "HxHomeShell"
 
 
 def apply_callback(state: dict, cb: str, order: list, update_info: bool = False) -> str:
@@ -161,7 +164,7 @@ def test_subpage_back_returns_to_parent_category():
     s = fresh_state(); s["categoryRoute"] = "健康"
     assert top_screen(s, order) == "categoryRoute"
     s["categoryRoute"] = None
-    assert top_screen(s, order) == "HomeScreen"
+    assert top_screen(s, order) == "HxHomeShell"
 
 
 def test_home_entries_unchanged():
@@ -172,7 +175,7 @@ def test_home_entries_unchanged():
         s = fresh_state(); s[key] = True
         assert top_screen(s, order) == expect, f"首页入口 {key} 回归"
     s = fresh_state()
-    assert top_screen(s, order) == "HomeScreen"
+    assert top_screen(s, order) == "HxHomeShell"
 
 
 # ---------- 故障注入：旧实现必须让守卫变红 ----------

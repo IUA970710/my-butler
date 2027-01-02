@@ -46,7 +46,13 @@ def test_touch_target_matches_material_guidelines():
     assert "const val MIN_HIT_DP = 48" in c, "热区未锁 48dp（Material 3 最小触摸目标）"
     assert "fontWeight = FontWeight.Medium" in c, "字重未锁 Medium"
     assert ".heightIn(min = AppChrome.MIN_HIT_DP.dp)" in c, "返回/操作按钮缺 48dp 热区"
-    assert ".clickable(onClick = onBack)" in c, "返回按钮热区未绑定点击"
+    # [GUARD-UPDATED 2027-01-02] A380 用户批准返回钮改玻璃圆片并按压缩放：
+    # 点击语义由 Motion.pressScale 统一提供（其内部仍 .clickable），必须同时锁定两处。
+    assert ".pressScale(onClick = onBack)" in c, "返回按钮热区未绑定点击"
+    motion = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
+              / "ui" / "Motion.kt").read_text(encoding="utf-8")
+    assert "fun Modifier.pressScale(onClick: () -> Unit" in motion and ".clickable(" in motion, \
+        "pressScale 必须自带 clickable 点击语义（否则返回钮不可点）"
     assert "Color(0xFFCFD5D9)" in c and "Color(0xFF2E363B)" in c, "统一灰阶色值丢失（A185）"
     assert "LocalAppDark.current" in c, "APP 内深浅主题自适应丢失（A183）"
 

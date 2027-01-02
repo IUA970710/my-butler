@@ -123,7 +123,8 @@ fun HomeScreen(
             // 数据截至徽标 + 刷新入口留在首页首行。检查更新已收进「设置 · 本机」。
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val fresh = dataUpdatedAt.isNotBlank() && !dataUpdatedAt.startsWith("很久")
-                Text(
+                // UI 重构第一批：数据截至戳变化走文字滚轴（等值不动画）。
+                SwapText(
                     (if (fresh) "● " else "○ ") + (dataUpdatedAt.ifBlank { "正在同步云端…" }),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (fresh) cs.secondary else cs.onSurfaceVariant,
@@ -134,25 +135,27 @@ fun HomeScreen(
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                     color = cs.secondary,
                     modifier = Modifier.heightIn(min = AppChrome.MIN_HIT_DP.dp).wrapContentSize(Alignment.Center)
-                        .clickable { onRefresh() }.padding(horizontal = 4.dp)
+                        .pressScale(onClick = { onRefresh() }).padding(horizontal = 4.dp)
                 )
             }
             Spacer(Modifier.height(12.dp))
 
-            // 概览卡（A153 抽出真实组件，截图测试与实机同源）
-            WorkspaceStatCard(
-                localCount = localTasks.count { it.enabled },
-                cloudCountText = if (loading && cloudTaskCount == 0) "…" else cloudTaskCount.toString(),
-                onOpenCloudTasks = onOpenCloudTasks
-            )
+            // 概览卡（A153 抽出真实组件，截图测试与实机同源）；UI 重构第一批：级联入场。
+            Box(Modifier.appear(0)) {
+                WorkspaceStatCard(
+                    localCount = localTasks.count { it.enabled },
+                    cloudCountText = if (loading && cloudTaskCount == 0) "…" else cloudTaskCount.toString(),
+                    onOpenCloudTasks = onOpenCloudTasks
+                )
+            }
             Spacer(Modifier.height(12.dp))
 
             // 未读通知卡：首页直达，不用进二级页找。
             latestNotice?.let { n ->
                 Card(
-                    Modifier.fillMaxWidth().clickable { onOpenNotice(n) }
+                    Modifier.appear(1).fillMaxWidth().pressScale(onClick = { onOpenNotice(n) })
                         .border(HomeCardTokens.CardBorderWidth,
-                            if (appDark) HomeCardTokens.CardBorderDark else HomeCardTokens.CardBorderLight,
+                            if (appDark) HomeCardTokens.GlassRimDark else HomeCardTokens.GlassRimLight,
                             RoundedCornerShape(14.dp)),
                     colors = CardDefaults.cardColors(containerColor = cs.surface.copy(
                         alpha = if (appDark) HomeCardTokens.CardSurfaceAlpha else HomeCardTokens.CardSurfaceAlphaLight)),
@@ -233,14 +236,15 @@ internal fun WorkspaceStatCard(
     // A207：统计卡同样勾边线，与任务卡/通知卡风格统一。
     Card(
         modifier.fillMaxWidth()
-            .border(t.CardBorderWidth, if (appDark) t.CardBorderDark else t.CardBorderLight,
+            .border(t.CardBorderWidth, if (appDark) t.GlassRimDark else t.GlassRimLight,
                 RoundedCornerShape(t.StatCardRadius)),
         colors = CardDefaults.cardColors(containerColor = cs.primaryContainer.copy(alpha = t.StatCardAlpha)),
         shape = RoundedCornerShape(t.StatCardRadius)
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)
             .padding(top = t.StatCardPadV, bottom = t.StatCardPadBottom)) {
-            StatBlock("本地提醒", localCount.toString(), modifier = Modifier.weight(1f))
+            // UI 重构第一批：数量变化 420ms 插值滚动（Robolectric 恒真值，快照零漂移）。
+            StatBlock("本地提醒", rememberAnimatedCount(localCount).toString(), modifier = Modifier.weight(1f))
             StatBlock("云端任务 ›", cloudCountText,
                 modifier = Modifier.clickable { onOpenCloudTasks() }.weight(1f)
                     .heightIn(min = AppChrome.MIN_HIT_DP.dp))
@@ -302,10 +306,10 @@ private fun HomeEntryRow(
                 alpha = if (appDark) t.CardSurfaceAlpha else t.CardSurfaceAlphaLight),
                 RoundedCornerShape(t.PrimaryBtnRadius))
             .border(t.CardBorderWidth,
-                if (appDark) t.CardBorderDark else t.CardBorderLight,
+                if (appDark) t.GlassRimDark else t.GlassRimLight,
                 RoundedCornerShape(t.PrimaryBtnRadius))
-        .padding(horizontal = t.EntryRowPadH, vertical = t.EntryRowPadV)
-            .clickable { onClick() },
+            .padding(horizontal = t.EntryRowPadH, vertical = t.EntryRowPadV)
+            .pressScale(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.size(t.EntryIconBox).background(cs.primaryContainer,
@@ -418,8 +422,8 @@ internal fun LocalTaskCard(
     val haptics = rememberHaptics() // A232：开关/卡片点按分层反馈
     // A207：深色半透明卡勾浅灰边线提升存在感；浅色卡填充提实（白面积饱满）+深灰边线勾轮廓。
     Card(
-        Modifier.fillMaxWidth().clickable { haptics.impact(); onEdit(task) }
-            .border(t.CardBorderWidth, if (appDark) t.CardBorderDark else t.CardBorderLight, RoundedCornerShape(12.dp)),
+        Modifier.fillMaxWidth().pressScale(onClick = { haptics.impact(); onEdit(task) })
+            .border(t.CardBorderWidth, if (appDark) t.GlassRimDark else t.GlassRimLight, RoundedCornerShape(12.dp)),
         colors = CardDefaults.cardColors(containerColor = cs.surface.copy(
             alpha = if (appDark) t.CardSurfaceAlpha else t.CardSurfaceAlphaLight)),
         shape = RoundedCornerShape(12.dp)

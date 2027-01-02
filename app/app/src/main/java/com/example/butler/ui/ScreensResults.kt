@@ -131,11 +131,13 @@ fun ResultsScreen(
     // 滑动 → 用 settledPage 反推两个 Tab 的选中态，双向联动。
     // 去程/返程选择：只有返程任务启用且去程任务全停时才显示返程报告，否则显示去程。
     val flightActiveKey = flightReportKeyFor(tasks)
+    // A380 修复：显式请求执行动态（initialTab=0）直达通知记录页，恢复通知/动态入口链路；
+    // 其余入口口径不变：云端任务(2)→页4，通知报告→页1+report，未指定/数据看板→天气页1。
     val startPage = when {
         initialTab == 2 -> 4                              // 云端任务直达（首页卡片）
+        initialTab == 0 -> 0                              // 执行动态直达（通知记录）
         initialReportTab >= 0 -> 1 + initialReportTab.coerceIn(0, 2) // 报告直达（通知，3 份报告）
-        initialTab >= 0 -> 1                              // A178：执行动态入口已删，回落天气日报
-        else -> 1                                         // A178：默认首屏为天气日报
+        else -> 1                                         // 默认首屏为天气日报（数据看板入口显式回页1）
     }
     // A168：优先用调用方提升的 state（跨编辑页保持），无则回落内部 remember（测试独立）。
     val pagerState = hoistedPagerState ?: rememberPagerState(initialPage = startPage, pageCount = { 5 })

@@ -38,7 +38,7 @@ import java.util.Locale
  * 计划内容完全由用户设定；状态、规则校验、FIT导入与写入都在 WorkoutPlanController 及弹层控制器。
  */
 @Composable
-fun WorkoutPlanScreen(onBack: () -> Unit) {
+fun WorkoutPlanScreen(onBack: () -> Unit, showBack: Boolean = true) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val controller = remember { WorkoutPlanController(ctx, scope) }
@@ -76,7 +76,7 @@ fun WorkoutPlanScreen(onBack: () -> Unit) {
         ThemeDecor(dark = dark, ink = cs.onSurface)
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(12.dp))
-            AppBackButton(onBack = onBack)
+            if (showBack) AppBackButton(onBack = onBack)
             Spacer(Modifier.height(2.dp))
             Text("训练计划与打卡", style = MaterialTheme.typography.headlineSmall, color = cs.onSurface)
             Spacer(Modifier.height(3.dp))

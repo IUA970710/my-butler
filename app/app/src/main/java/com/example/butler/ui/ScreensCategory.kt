@@ -9,6 +9,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -19,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.delay
 import com.example.butler.data.LocalTask
 import com.example.butler.data.UpdateInfo
 import com.example.butler.health.ActivityLevel
@@ -257,15 +263,27 @@ fun LocalTasksScreen(
     onAdd: () -> Unit,
     onEdit: (LocalTask) -> Unit,
     onDelete: (LocalTask) -> Unit,
-    onToggle: (LocalTask) -> Unit
+    onToggle: (LocalTask) -> Unit,
+    showBack: Boolean = true
 ) {
     val cs = MaterialTheme.colorScheme
     val appDark = com.example.butler.LocalAppDark.current
+    // A380 修复：粉尘是纯视觉反馈，删除必须同步落账——原先 delay(650) 再 onDelete，
+    // 切页/连删导致 LaunchedEffect 被取消时任务永远删不掉（无删除、无 UndoBar）。
+    val dust = remember { DustController() }
+    val cardBounds = remember { mutableStateMapOf<String, Rect>() }
+    val deleteWithDust: (LocalTask) -> Unit = { task ->
+        val palette = if (appDark) listOf(Color(0xFF5A646B), Color(0xFFCE6B79), Color(0xFFCFD5D9))
+                      else listOf(Color(0xFF8C959B), Color(0xFFA43D3D), Color(0xFF2E363B))
+        cardBounds[task.id]?.let { b -> dust.burst(b, palette) }
+        onDelete(task)
+    }
     Box(Modifier.fillMaxSize()) {
         ThemeDecor(dark = appDark, ink = cs.onSurface)
+        DustHost(dust)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(12.dp))
-            AppBackButton(onBack = onBack)
+            if (showBack) AppBackButton(onBack = onBack)
             Spacer(Modifier.height(10.dp))
             Text("本地任务", style = MaterialTheme.typography.headlineSmall, color = cs.onSurface)
             Spacer(Modifier.height(14.dp))
@@ -276,16 +294,26 @@ fun LocalTasksScreen(
                 if (today.isNotEmpty()) {
                     Text("● 今天", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
-                    today.forEach { task ->
-                        LocalTaskCard(task, onEdit, onDelete, onToggle)
+                    today.forEachIndexed { idx, task ->
+                        Box(
+                            Modifier.appear(idx)
+                            .onGloballyPositioned { cardBounds[task.id] = it.boundsInRoot() }
+                        ) {
+                            LocalTaskCard(task, onEdit, deleteWithDust, onToggle)
+                        }
                         Spacer(Modifier.height(6.dp))
                     }
                 }
                 if (upcoming.isNotEmpty()) {
                     Text("● 即将到来", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
-                    upcoming.forEach { task ->
-                        LocalTaskCard(task, onEdit, onDelete, onToggle)
+                    upcoming.forEachIndexed { idx, task ->
+                        Box(
+                            Modifier.appear(idx + today.size)
+                                .onGloballyPositioned { cardBounds[task.id] = it.boundsInRoot() }
+                        ) {
+                            LocalTaskCard(task, onEdit, deleteWithDust, onToggle)
+                        }
                         Spacer(Modifier.height(6.dp))
                     }
                 }
@@ -305,7 +333,7 @@ fun LocalTasksScreen(
  *  A378 P2：性别三态 + 活动水平四档、体脂/体重手工样本、趋势卡（缺项一律未知，不按 0）。
  * 数据只写本机 butler_health_v1，不联网、不碰财务与通知链路。 */
 @Composable
-fun HealthBodyScreen(onBack: () -> Unit) {
+fun HealthBodyScreen(onBack: () -> Unit, showBack: Boolean = true) {
     val ctx = LocalContext.current
     val controller = remember { HealthBodyController(ctx) }
     val profile = controller.profile
@@ -339,7 +367,7 @@ fun HealthBodyScreen(onBack: () -> Unit) {
         ThemeDecor(dark = appDark, ink = cs.onSurface)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(12.dp))
-            AppBackButton(onBack = onBack)
+            if (showBack) AppBackButton(onBack = onBack)
             Spacer(Modifier.height(10.dp))
             Text("身体数据", style = MaterialTheme.typography.headlineSmall, color = cs.onSurface)
             Spacer(Modifier.height(6.dp))
@@ -548,11 +576,11 @@ private fun fmtOptional(v: Double?, unit: String): String =
     if (v == null) "未记录" else String.format(Locale.CHINA, "%.1f%s", v, unit)
 
 /** 趋势卡里的取值：缺失一律「未知」，不是 0。 */
-private fun fmtTrend(v: Double?, unit: String): String =
+internal fun fmtTrend(v: Double?, unit: String): String =
     if (v == null) "未知" else String.format(Locale.CHINA, "%.1f%s", v, unit)
 
 /** 趋势卡里的变化量：缺失一律「未知」，不是 0。 */
-private fun fmtTrendDelta(v: Double?, unit: String): String = when {
+internal fun fmtTrendDelta(v: Double?, unit: String): String = when {
     v == null -> "未知"
     v > 0 -> String.format(Locale.CHINA, "+%.1f%s", v, unit)
     else -> String.format(Locale.CHINA, "%.1f%s", v, unit)

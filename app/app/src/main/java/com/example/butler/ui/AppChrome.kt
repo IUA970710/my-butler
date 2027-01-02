@@ -1,14 +1,20 @@
 package com.example.butler.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,29 +55,43 @@ object AppChrome {
         if (isDarkSurface || com.example.butler.LocalAppDark.current) DarkAction else LightAction
 }
 
-/** 全 APP 唯一的二级页返回按钮：字号、字重、颜色、热区全在工程里锁死。 */
+/**
+ * 全 APP 唯一的二级页返回按钮（UI 重构第一批 · 2027-01-02 用户拍板解除 A125 文字钮约束）：
+ * 玻璃圆片返回钮——48dp 圆形玻璃底 + 发丝描边 + 按压缩放，热区/语义描述与 A127 无障碍规格不变，
+ * 全 APP 仍由本组件统一（A125 的「一套风格一个操作逻辑」原则保留，只升级形态）。
+ */
 @Composable
 internal fun AppBackButton(
     onBack: () -> Unit,
     isDarkSurface: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    Text(
-        text = "‹ 返回",
-        color = AppChrome.actionColor(isDarkSurface),
-        fontSize = AppChrome.ACTION_TEXT_SP.sp,
-        fontWeight = FontWeight.Medium,
+    val dark = isDarkSurface || com.example.butler.LocalAppDark.current
+    Box(
         modifier = modifier
-            .heightIn(min = AppChrome.MIN_HIT_DP.dp)
-            .wrapContentSize(Alignment.CenterStart)
-            .clickable(onClick = onBack)
+            .size(48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (dark) Color(0x59394147) else Color(0x142E363B))
+            .border(
+                1.dp,
+                AppChrome.actionColor(isDarkSurface).copy(alpha = 0.45f),
+                RoundedCornerShape(24.dp)
+            )
+            .pressScale(onClick = onBack)
             // A127 无障碍：补语义标签与键盘焦点（TalkBack 读「返回」，键盘可聚焦激活）。
             .semantics { contentDescription = "返回" }
-            .focusable(true)
-            .padding(horizontal = 4.dp)
-    )
+            .focusable(true),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "‹",
+            color = AppChrome.actionColor(isDarkSurface),
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.offset(x = (-1).dp)
+        )
+    }
 }
-
 /** 顶栏右侧操作（检查更新 / ⋯ 编辑）与返回按钮同一套规格。 */
 @Composable
 internal fun AppHeaderAction(
@@ -88,7 +108,7 @@ internal fun AppHeaderAction(
         modifier = modifier
             .heightIn(min = AppChrome.MIN_HIT_DP.dp)
             .wrapContentSize(Alignment.CenterEnd)
-            .clickable(onClick = onClick)
+            .pressScale(onClick = onClick)
             // A127 无障碍：语义标签用按钮自身文案（检查更新 / ⋯ 编辑），并支持键盘聚焦。
             .semantics { contentDescription = text }
             .focusable(true)

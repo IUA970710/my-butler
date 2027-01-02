@@ -179,8 +179,9 @@ def test_check_update_entry_on_home():
     assert 'Text("检查更新 ›"' not in home, "2026-12-23：首页不再显示检查更新"
     assert 'HubItem("更", "检查更新", "版本号与更新说明"' in hub, "检查更新须收敛到设置·本机大类"
     assert "onCheckUpdate = { c.checkUpdateNow() }" in main, "大类入口未接回调"
-    # A178：报告页顶栏检查更新已删，全 APP 只剩设置·本机大类一个业务入口。
-    results = main[main.index("c.showResults -> ResultsScreen("):main.index("else -> HomeScreen(")]
+    # [GUARD-UPDATED 2027-01-02] A380：用户拍板取消旧首页，顶层默认分支改为 HxHomeShell 6 Tab 外壳；
+    # 检查更新业务入口仍只保留「设置·本机」大类一处（新外壳「更多功能」→设置大类可达）。
+    results = main[main.index("c.showResults -> ResultsScreen("):main.index("else -> HxHomeShell(")]
     assert "onCheckUpdate" not in results, "报告页不得再接检查更新回调"
     assert main.count("onCheckUpdate = { c.checkUpdateNow() }") == 1, "检查更新业务入口只能留一处"
 

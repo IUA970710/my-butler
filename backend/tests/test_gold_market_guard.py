@@ -87,7 +87,13 @@ def test_independent_entry_not_pager():
     assert "var showGold by mutableStateOf(false)" in m
     assert "showGold -> GoldScreen(" in m
     assert "onOpenGold = { c.openGold() }" in m and "fun openGold() { showGold = true }" in m
-    assert "pageCount = { 6 }" not in m, "不得把黄金页塞进结果 Pager"
+    # [GUARD-UPDATED 2027-01-02] A380：新外壳自身是 6 Tab 横滑（hxPagerState pageCount={6}），
+    # 与本约束无关；本约束只锁「结果页仍 5 页 + 黄金仍走独立 showGold 覆盖层」，黄金不得进结果/新外壳 Pager。
+    assert "rememberPagerState(initialPage = 1, pageCount = { 5 })" in m, "结果页 Pager 必须保持 5 页"
+    ui_dir = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "ui"
+    for name in ("NavShell.kt", "ScreensResults.kt"):
+        src = (ui_dir / name).read_text(encoding="utf-8")
+        assert "GoldScreen(" not in src, f"黄金页被塞进 {name}（必须保持独立 showGold 入口）"
 
 
 def test_p0_no_crash_degradation():
@@ -629,8 +635,10 @@ def test_a205_card_alpha_reveals_decor_both_themes():
     assert "cs.surface.copy(" in entry and \
         "if (appDark) t.CardSurfaceAlpha else t.CardSurfaceAlphaLight" in entry, \
         "入口行未走半透明令牌（深浅分流），底层虚影透不出"
-    assert "if (appDark) t.CardBorderDark else t.CardBorderLight" in entry, \
-        "入口行边线未随主题分流（A208 轮廓一致性）"
+    # [GUARD-UPDATED 2027-01-02] A380 用户批准解除 A205-A208 纯色边线约束：
+    # 入口行改为结构化玻璃 rim，但仍必须深浅主题分流（保留 A208 轮廓一致性意图）。
+    assert "if (appDark) t.GlassRimDark else t.GlassRimLight" in entry, \
+        "入口行边线未随主题分流（A380 玻璃 rim 主题轮廓一致性）"
 
 
 def test_a206_all_six_periods_unified_bars_and_gesture():

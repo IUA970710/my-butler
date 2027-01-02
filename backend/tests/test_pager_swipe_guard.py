@@ -159,5 +159,10 @@ def test_dashboard_entry_never_lands_on_removed_notice_page():
 
     results = _strip_comments(SCREENS)
     start = results[results.index("val startPage = when {"):results.index("val pagerState = hoistedPagerState")]
-    assert "else -> 0" not in start and "-> 0" not in start, \
-        "ResultsScreen 不得再把跳页目标算成已删的执行动态页(0)"
+    # [GUARD-UPDATED 2027-01-02] A380 修复：新外壳补回「执行动态」入口，仅显式 initialTab==0 才直达页0；
+    # 默认（else）与数据看板 openResults 仍必须落天气页1，不得回到 A186 空页事故。
+    assert "initialTab == 0 -> 0" in start, "显式执行动态请求未映射到页0（通知记录页重新不可达）"
+    assert "else -> 1" in start, "默认首屏必须是天气页1（否则数据看板开局落在执行动态页）"
+    assert "initialTab >= 0 -> 1" not in start, "旧兜底仍把显式请求吞成天气页1"
+    broken = start.replace("else -> 1", "else -> 0")
+    assert broken != start and "else -> 0" in broken, "故障注入未生效"

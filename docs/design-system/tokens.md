@@ -189,3 +189,24 @@ CSS 变量对照（`make_html.py :root` ↔ `ReportTheme.kt`，JS 注入脚本�
 |---|---|---|
 | 2026-11-26 | 建立 v0.1，固化方案2色板、移动端字号、键值卡片规则 | 用户认可的配色/字号/排版 |
 | 2026-11-26 | v0.2：补令牌→代码映射表、字号覆盖表、CSS 变量对照、组件清单、Compose 角色映射；修正主题套数（4 套）与浅色卡片值；标注 L-00/L-03/L-05 废弃 | 联合评审（代码质量 + 设计系统两路） |
+
+## 6. 动效令牌（UI 重构第一批 · 2027-01-02 · 待真机验收）
+
+> 吸收日盈 Gain v1.7.1 Motion.kt 体系。用户拍板：A238 卡片布局 / A125 文字返回钮 /
+> A205-A208 纯色边线 / A235 范围红线四项约束解除；**铁律保留**——冷银精密主题、
+> 半透明卡片透虚影、ThemeDecor 虚影本身三者不动。
+
+| token | 值 | 用途 |
+|---|---|---|
+| `motion.easing.emphasized` | CubicBezier(0.2,0,0,1) | 一切屏幕移动（快启动软着陆） |
+| `motion.easing.decelerate` | CubicBezier(0.05,0.7,0.1,1) | 入场 |
+| `motion.easing.accelerate` | CubicBezier(0.3,0,0.8,0.15) | 离场 |
+| `motion.duration.short/medium/long` | 150/240/340ms | 三档时长 |
+| `motion.spring.soft` | NoBouncy + StiffnessMediumLow | 状态切换/settle |
+| `motion.spring.bouncy` | 0.78 + StiffnessMedium | 仅手势释放 |
+| `motion.spring.snappy` | 0.92 + StiffnessMedium | 小控件/按压释放 |
+
+代码落点：`ui/Motion.kt`（单一源）；原语 `pressScale/appear/rememberAnimatedCount/SwapText`；
+粉尘消散 `ui/Dust.kt`；撤销条 `ui/UndoBar.kt`（等价替换删除确认弹窗，controller 链路零改动）。
+玻璃 rim：`HomeCardTokens.GlassRimDark/Light`（定向渐变描边，左上最亮/右下捕光），
+半透明填充与虚影体系未动。守卫：`backend/tests/test_motion_refactor_batch1_guard.py`。

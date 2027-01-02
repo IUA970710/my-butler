@@ -65,5 +65,3 @@ if __name__ == "__main__":
     except Exception as e:
         print("[MANIFEST] FAIL: %s" % e)
         sys.exit(1)
-
-# preflight fault injection

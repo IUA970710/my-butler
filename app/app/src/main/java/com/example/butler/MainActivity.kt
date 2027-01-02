@@ -56,8 +56,10 @@ import com.example.butler.ui.CloudTaskEditScreen
 import com.example.butler.ui.FinanceScreen
 import com.example.butler.ui.GoldScreen
 import com.example.butler.ui.HomeScreen
+import com.example.butler.ui.HxHomeShell
 import com.example.butler.ui.PushGuideDialog
 import com.example.butler.ui.ResultsScreen
+import com.example.butler.ui.UndoBarHost
 import com.example.butler.ui.TaskEditScreen
 import com.example.butler.ui.UpdateScreen
 import kotlinx.coroutines.Dispatchers
@@ -187,8 +189,10 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun AppRoot(onToggleTheme: () -> Unit) {
         val scope = rememberCoroutineScope()
-        // 首页滚动位置提升：编辑页与首页是 when 互斥分支，ScrollState 在此持有跨编辑保持。
-        val homeScroll = remember { ScrollState(0) }
+        // A380 修复：旧首页退路由；新外壳的选中 Tab 与任务页滚动位置提升到 AppRoot，
+        // 编辑页/二级页与外壳是 when 互斥分支，返回后仍停在原 Tab 与原滑动位置（不再跳回第一屏）。
+        val hxPagerState = rememberPagerState(initialPage = 0, pageCount = { 6 })
+        val hxTasksScroll = remember { ScrollState(0) }
         // A168/A186：提升态跨编辑保持；初值必须 1（天气）。
         val resultsPagerState = rememberPagerState(initialPage = 1, pageCount = { 5 })
         val cloudListState = rememberLazyListState()
@@ -249,39 +253,42 @@ class MainActivity : ComponentActivity() {
                     checkingUpdate = c.checkingUpdate,
                     onTestNotice = { c.sendTestNotice() }
                 )
-                else -> HomeScreen(
+                else -> HxHomeShell(
                     localTasks = c.localTasks,
-                    cloudTaskCount = c.cloudTasks.size,
+                    cloudTasks = c.cloudTasks,
+                    reportPool = reportWebHost.pool,
+                    financeFirstFrame = reportWebHost.financeFirstFrame,
+                    onAddLocal = { c.openAddLocal() },
+                    onEditLocal = { c.openEditLocal(it) },
+                    onDeleteLocal = { task -> c.deleteLocal(task) },
+                    onToggleLocal = { task -> c.toggleLocal(task) },
+                    onAddCloud = { c.openAddCloud() },
+                    onEditCloud = { c.openEditCloud(it) },
+                    onDeleteCloud = { task -> c.deleteCloudTask(task) },
+                    onOpenResults = { c.openResults() },
+                    onOpenSettings = { c.openLocalConfig() },
+                    onToggleTheme = onToggleTheme,
+                    latestNotice = c.latestNotice,
                     dataUpdatedAt = c.dataUpdatedAt,
                     loading = c.loading,
-                    latestNotice = c.latestNotice,
+                    cloudReadError = c.cloudReadError,
+                    hoistedPagerState = hxPagerState,
+                    tasksScrollState = hxTasksScroll,
                     onOpenNotice = { n -> c.openNoticeCard(n) },
                     onRefresh = { c.onHomeRefresh() },
-                    onOpenResults = { c.openResults() },
-                    onOpenFinance = { c.openFinance() },
-                    onOpenGold = { c.openGold() }, onOpenLocalConfig = { c.openLocalConfig() },
+                    onOpenNotices = { c.openNoticeFeed() },
                     onOpenCloudTasks = { c.openCloudTasks() },
-                    onAdd = { c.openAddLocal() },
-                    onEdit = { c.openEditLocal(it) },
-                    onDelete = { task -> c.deleteLocal(task) },
-                    onToggle = { task -> c.toggleLocal(task) },
-                    updateInfo = c.updateInfo,
-                    onOpenUpdate = { c.openUpdate() },
-                    onOpenCategory = { route -> c.openCategory(route) },
-                    onAddLocal = { c.openAddLocal() },
-                    onAddCloud = { c.openAddCloud() },
-                    onToggleTheme = onToggleTheme,
-                    scrollState = homeScroll
+                    onOpenCategory = { route -> c.openCategory(route) }
                 )
             }
-            // 删除后撤销条（方案A 左滑删除+撤销）：用 AlertDialog，不依赖 BoxScope。
+            // 删除后撤销条（UI 重构第一批：磨砂胶囊 + 倒计时环，等价替换原 AlertDialog；
+            // 撤销/关闭仍走 controller 原链路 undoDeleteLocal / dismissUndoLocal，语义不变）。
             c.lastDeleted?.let { deleted ->
-                AlertDialog(
-                    onDismissRequest = { c.dismissUndoLocal() },
-                    title = { Text("已删除") },
-                    text = { Text("「${deleted.name}」已删除，是否撤销？") },
-                    confirmButton = { androidx.compose.material3.TextButton(onClick = { c.undoDeleteLocal() }) { Text("撤销") } },
-                    dismissButton = { androidx.compose.material3.TextButton(onClick = { c.dismissUndoLocal() }) { Text("确定") } }
+                UndoBarHost(
+                    deleted = deleted,
+                    onUndo = { c.undoDeleteLocal() },
+                    onDismiss = { c.dismissUndoLocal() },
+                    undoLabel = "撤销"
                 )
             }
             // 首次启动的保活引导：叠加在任意页面上，点"去设置"跳系统应用详情。

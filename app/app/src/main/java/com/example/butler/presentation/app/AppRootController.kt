@@ -237,6 +237,8 @@ internal class AppRootController(
 
     // ---- 导航 ----
     fun openResults() { jumpTab = -1; jumpReport = -1; requestResultsPage(1); showResults = true; jumpToken++ }
+    /** A380 修复：执行动态（通知记录）在重构后失去入口；显式请求 5 页 Pager 的第 0 页。 */
+    fun openNoticeFeed() { jumpTab = 0; jumpReport = -1; requestResultsPage(0); showResults = true; jumpToken++ }
     fun openCloudTasks() { showResults = true; jumpTab = 2; jumpReport = -1; jumpToken++ }
     fun backResults() { showResults = false; jumpReport = -1; jumpTab = -1 }
     fun openCategory(route: String) { categoryRoute = route; showResults = false; showFinance = false; showGold = false; showLocalConfig = false }
@@ -334,7 +336,8 @@ internal class AppRootController(
                 // 仅内存态测试卡，不写云端快照；test- 前缀避免与真实通知去重误伤。
                 val testCard = NoticeRow(id = "test-${System.currentTimeMillis()}", title = n.title, body = n.body, level = n.level, created_at = n.created_at, task_id = n.task_id)
                 notices = listOf(testCard) + notices.filterNot { it.id.startsWith("test-") }
-                showResults = true; jumpTab = -1; jumpReport = -1; jumpToken++
+                // A380 修复：测试通知必须落在「执行动态」页（原 -1 默认回落天气页），否则提示与落点不符。
+                openNoticeFeed()
                 Toast.makeText(activity, "已推送测试通知，执行动态页可见测试卡", Toast.LENGTH_SHORT).show()
             }
         }

@@ -61,7 +61,7 @@ import com.example.butler.health.TargetsDraft
  * 仅读写 butler_health_v1；不自动估算、不打卡、不发提醒、不接云端。
  */
 @Composable
-fun HealthNutritionScreen(onBack: () -> Unit) {
+fun HealthNutritionScreen(onBack: () -> Unit, showBack: Boolean = true) {
     val ctx = LocalContext.current
     val dark = LocalAppDark.current
     val cs = MaterialTheme.colorScheme
@@ -77,7 +77,7 @@ fun HealthNutritionScreen(onBack: () -> Unit) {
         ThemeDecor(dark = dark, ink = cs.onSurface)
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(12.dp))
-            AppBackButton(onBack = onBack)
+            if (showBack) AppBackButton(onBack = onBack)
             Spacer(Modifier.height(2.dp))
             Text("饮食资料库", style = MaterialTheme.typography.headlineSmall, color = cs.onSurface)
             Spacer(Modifier.height(4.dp))

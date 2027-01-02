@@ -1,6 +1,7 @@
 package com.example.butler.ui
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -109,4 +110,16 @@ object HomeCardTokens {
     val EntryArrowSp = 22
     val EntryTextGap = 16.dp
     val EntryTitleSubGap = 4.dp
+
+    // UI 重构第一批（2027-01-02 用户拍板解除 A205-A208 纯色边线约束）：
+    // 结构化玻璃 rim——定向渐变描边替代纯色边线：左上最亮、侧边安静、右下再捕光。
+    // 卡片半透明体系（虚影透出）保留不动，只升级描边材质。
+    val GlassRimDark = Brush.linearGradient(
+        0f to Color(0x8FCFD5D9), 0.25f to Color(0xFF5A646B),
+        0.7f to Color(0xFF5A646B), 1f to Color(0xFF87939E)
+    )
+    val GlassRimLight = Brush.linearGradient(
+        0f to Color(0xFFA9B3B9), 0.3f to Color(0xFF8C959B),
+        0.8f to Color(0xFF8C959B), 1f to Color(0xFFA2ABB1)
+    )
 }

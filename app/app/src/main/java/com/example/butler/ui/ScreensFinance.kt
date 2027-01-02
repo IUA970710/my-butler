@@ -84,7 +84,9 @@ fun FinanceScreen(
     onBack: () -> Unit,
     // A253：与结果页共用 AppRoot 提升的 WebView 池，进出页面不再重建 WebView。
     hoistedWebPool: WebViewPool? = null,
-    hoistedFirstFrame: Boolean = false
+    hoistedFirstFrame: Boolean = false,
+    // A380 修复：作为 6 Tab 外壳的「财务」根页时不再显示无效返回钮；二级覆盖层默认仍显示。
+    showBack: Boolean = true
 ) {
     val dark = com.example.butler.LocalAppDark.current
     val t = FinanceTokens.palette(dark)
@@ -131,7 +133,8 @@ fun FinanceScreen(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AppBackButton(onBack = onBack, isDarkSurface = true)
+            if (showBack) AppBackButton(onBack = onBack, isDarkSurface = true)
+            else Spacer(Modifier.width(AppChrome.MIN_HIT_DP.dp))
             Spacer(Modifier.weight(1f))
             FTxt("财务统计", fs(t.TitleSp), t.Txt, FontWeight.Bold)
             Spacer(Modifier.weight(1f))

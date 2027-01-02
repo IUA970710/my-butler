@@ -33,11 +33,26 @@ def test_home_screen_accepts_external_scroll_state():
 
 
 def test_main_activity_holds_scroll_outside_when_branches():
+    # [GUARD-UPDATED 2027-01-02] A380：旧 HomeScreen 退出路由，原「编辑返回不丢首页滚动」的不变式
+    # 迁移到新外壳：选中 Tab（PagerState）与任务页 ScrollState 都提升到 AppRoot，跨编辑/二级页保持。
     src = _app_src_mod.activity_all()
     assert "import androidx.compose.foundation.ScrollState" in src, "MainActivity 缺 ScrollState import"
-    assert "val homeScroll = remember { ScrollState(0) }" in src, \
-        "ScrollState 未在 AppRoot 持有"
-    assert "scrollState = homeScroll" in src, "未把提升的 state 传入 HomeScreen"
+    assert "val hxTasksScroll = remember { ScrollState(0) }" in src, \
+        "任务页 ScrollState 未在 AppRoot 持有"
+    assert "tasksScrollState = hxTasksScroll" in src, "未把提升的任务页滚动 state 传入新外壳"
+    assert "val hxPagerState = rememberPagerState(initialPage = 0, pageCount = { 6 })" in src, \
+        "新外壳 PagerState 未在 AppRoot 持有（编辑返回会跳回第一屏）"
+    assert "hoistedPagerState = hxPagerState" in src, "未把提升的 PagerState 传入新外壳"
+    nav = (ROOT / "app/app/src/main/java/com/example/butler/ui/NavShell.kt").read_text(encoding="utf-8")
+    assert "fun HxNavShell(initialTab: Int = 0, hoistedPagerState: PagerState? = null" in nav, \
+        "HxNavShell 未加可选 hoistedPagerState"
+    assert "val state = hoistedPagerState ?: rememberPagerState(" in nav, \
+        "HxNavShell 无外部 state 时未回落内部 remember"
+    assert "scrollState: ScrollState? = null" in nav and \
+        "val tasksScroll = scrollState ?: rememberScrollState()" in nav and \
+        ".verticalScroll(tasksScroll)" in nav, "HxTasksPage 未用提升后的滚动 state"
+    assert ".verticalScroll(rememberScrollState())" not in nav.split("fun HxTasksPage(")[1].split("private fun HxMorePage(")[0], \
+        "HxTasksPage 退回内部 rememberScrollState（编辑返回归零）"
 
 
 def test_fault_injection_removing_hoist_fails():

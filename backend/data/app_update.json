@@ -1,8 +1,8 @@
 {
-  "versionCode": 282,
-  "versionName": "0.5.61",
+  "versionCode": 283,
+  "versionName": "0.5.62",
   "asset": "haodong.apk",
-  "sha256": "549079ff4bf5da22a16806111b2d35b10dfdf9f3a612a4a2678c822c4a619d09",
-  "size": 46303483,
-  "notes": "第一阶段UI/功能解耦（MainActivity 298行，状态与业务调用上提presentation，新增架构守卫）；同步自动记账淘宝闪购(me.ele)支付确认后落账修复。"
+  "sha256": "b1ae196927cd090213d5368378e8b32955ef9fcb70b2a73b19eb8dee97ec9975",
+  "size": 46369111,
+  "notes": "A380 UI大改自检修复：恢复最新提醒/执行动态/手动刷新与摄入总账·补剂打卡·黄金行情·检查更新·云端凭据·手势投送等入口；修云端任务错跳、删除被延迟吞掉、返回/Tab状态丢失；升版283/0.5.62。"
 }

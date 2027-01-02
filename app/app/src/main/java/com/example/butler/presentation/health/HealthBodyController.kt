@@ -21,6 +21,9 @@ import java.util.Locale
 /** 身体数据页：档案、体脂/体重样本、BMR/TDEE/趋势派生与写入；界面只渲染字段。 */
 internal class HealthBodyController(context: Context) {
     private val ctx = context
+    // A380 三批：静息心率/昨晚睡眠只读摘要（小米运动健康界面采集，默认关闭）。UI 层禁直调业务对象，读数走本控制器。
+    val latestHeart: com.example.butler.health.MiHealthUiReadCapture.HeartRecord? get() = com.example.butler.health.MiHealthUiReadCapture.heartRecords(ctx).maxByOrNull { it.capturedAtMs }
+    val latestSleep: com.example.butler.health.MiHealthUiReadCapture.SleepRecord? get() = com.example.butler.health.MiHealthUiReadCapture.sleepRecords(ctx).maxByOrNull { it.capturedAtMs }
     var profile by mutableStateOf(HealthStore.bodyProfile(ctx)); private set
     var editing by mutableStateOf<String?>(null); private set
     var sexChoice by mutableStateOf(profile.sex); private set

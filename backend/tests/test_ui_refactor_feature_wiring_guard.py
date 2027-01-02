@@ -168,4 +168,41 @@ def test_finance_tab_hides_dead_back_button_but_overlay_keeps_it():
 def test_trend_page_has_no_unimplemented_interaction_claims():
     assert "长按可看单点详情" not in NAV, "曲线页仍宣称未实现的长按详情"
     assert "趋势来自本机样本" in NAV, "曲线页来源说明丢失"
-    assert "7 天" not in NAV, "曲线页仍展示不可点的周期选项"
+    # A380 三批（2027-01-02）：周期筛选已实现为真实交互（样本日期过滤 + onRange 接线），
+    # 守卫从「禁止展示周期选项」加强为「必须真实接线」；未接线即视为假文案，仍然拦截。
+    assert "onRange = { rangeIdx = it }" in NAV, "曲线页周期筛选未真实接线（不得展示不可点选项）"
+    assert "detectTapGestures" in NAV, "曲线页单点数值未接真实点按"
+
+
+def test_splash_plays_once_per_activity_and_never_on_shell_reentry():
+    """A380 自检：开屏提升到 AppRoot，一次 Activity 生命周期只播一次；不能放回 HxHomeShell。"""
+    assert "internal fun HxSplashOverlay(onDone: () -> Unit)" in NAV, "开屏组件缺失/未对外开放给 AppRoot"
+    home = NAV[NAV.index("fun HxHomeShell("):NAV.index("/** 曲线页（大改实装 + 三批周期筛选）")]
+    assert "splashDone" not in home and "HxSplashOverlay" not in home, \
+        "开屏状态/渲染又回到 HxHomeShell：任何编辑/二级页返回都会重播"
+    assert "var splashDone by remember { mutableStateOf(false) }" in MAIN, "开屏状态未在 AppRoot 持有"
+    assert "if (!splashDone) HxSplashOverlay { splashDone = true }" in MAIN, "AppRoot 未渲染一次性开屏"
+    assert "import com.example.butler.ui.HxSplashOverlay" in MAIN
+    assert MAIN.count("HxSplashOverlay { splashDone = true }") == 1, "开屏渲染点应唯一"
+    broken = home.replace("var showMore by remember { mutableStateOf(false) }",
+                          "var showMore by remember { mutableStateOf(false) }; var splashDone by remember { mutableStateOf(false) }")
+    assert "splashDone" in broken and "splashDone" not in home, "故障注入未生效"
+
+
+def test_diet_tab_uses_real_intake_and_supplement_controllers():
+    """A380 三批饮食页：真实总账/补剂控制器接线、未精校如实标记、补剂打卡真写库且热区达标。"""
+    diet = NAV[NAV.index("fun HxDietTab("):NAV.index("fun HxTasksPage(")]
+    for token in (
+        "com.example.butler.presentation.health.HealthIntakeController(ctx)",
+        "com.example.butler.presentation.health.SupplementIntakeController(ctx)",
+        "val s = intake.summary", "val rowsToday = intake.dayRows",
+        "supp.logTaken(r.item.id)", "待精校", "精校后才计入总账",
+        "onClick = onManage", "onManage = { onOpenCategory(\"健康\") }",
+    ):
+        if token == "onManage = { onOpenCategory(\"健康\") }":
+            assert token in NAV, "饮食页管理入口未接回健康大类"
+        else:
+            assert token in diet, "饮食页真实数据/打卡接线缺失：" + token
+    # 补剂空圈点击必须走 48dp 热区（视觉 22dp 不变）
+    assert "Modifier.size(AppChrome.MIN_HIT_DP.dp)" in diet and "supp.logTaken(r.item.id)" in diet, \
+        "补剂打卡空圈热区未达 48dp"

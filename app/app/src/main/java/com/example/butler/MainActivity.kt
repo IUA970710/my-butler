@@ -57,6 +57,7 @@ import com.example.butler.ui.FinanceScreen
 import com.example.butler.ui.GoldScreen
 import com.example.butler.ui.HomeScreen
 import com.example.butler.ui.HxHomeShell
+import com.example.butler.ui.HxSplashOverlay
 import com.example.butler.ui.PushGuideDialog
 import com.example.butler.ui.ResultsScreen
 import com.example.butler.ui.UndoBarHost
@@ -193,6 +194,8 @@ class MainActivity : ComponentActivity() {
         // 编辑页/二级页与外壳是 when 互斥分支，返回后仍停在原 Tab 与原滑动位置（不再跳回第一屏）。
         val hxPagerState = rememberPagerState(initialPage = 0, pageCount = { 6 })
         val hxTasksScroll = remember { ScrollState(0) }
+        // A380 开屏：状态提升到 AppRoot，冷启动播放一次；进出二级页/编辑页不重播。
+        var splashDone by remember { mutableStateOf(false) }
         // A168/A186：提升态跨编辑保持；初值必须 1（天气）。
         val resultsPagerState = rememberPagerState(initialPage = 1, pageCount = { 5 })
         val cloudListState = rememberLazyListState()
@@ -281,6 +284,9 @@ class MainActivity : ComponentActivity() {
                     onOpenCategory = { route -> c.openCategory(route) }
                 )
             }
+            // A380 开屏动画：衡序艺术字淡入放大→停留→整层淡出；盖住任意冷启动根页（外壳/通知直达页），
+            // 一次 Activity 生命周期只播一次，位于撤销条/保活引导之下。
+            if (!splashDone) HxSplashOverlay { splashDone = true }
             // 删除后撤销条（UI 重构第一批：磨砂胶囊 + 倒计时环，等价替换原 AlertDialog；
             // 撤销/关闭仍走 controller 原链路 undoDeleteLocal / dismissUndoLocal，语义不变）。
             c.lastDeleted?.let { deleted ->

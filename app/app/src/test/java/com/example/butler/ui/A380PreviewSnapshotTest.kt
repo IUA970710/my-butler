@@ -190,14 +190,20 @@ class A380PreviewSnapshotTest {
     @androidx.compose.runtime.Composable
     private fun navShellContent(tab: HxTab) {
         when (tab) {
-            HxTab.DIET -> HealthNutritionScreen({})
+            HxTab.DIET -> HxDietTab()
             HxTab.BODY -> HealthBodyScreen({})
             HxTab.TREND -> HxBodyTrendTab()
             HxTab.TRAIN -> WorkoutPlanScreen({})
             HxTab.FINANCE -> FinanceScreen({})
-            HxTab.TASKS -> LocalTasksScreen(
+            HxTab.TASKS -> HxTasksPage(
                 localTasks = listOf(demoTask("1", "胰岛素补注", "08:00"), demoTask("2", "补血糖", "18:30")),
-                onBack = {}, onAdd = {}, onEdit = {}, onDelete = {}, onToggle = {}
+                cloudTasks = listOf(
+                    com.example.butler.data.CloudTask(id = "c1", name = "航班日报", enabled = true, cron = "0 9 * * *"),
+                    com.example.butler.data.CloudTask(id = "c2", name = "ETF合计看板每日更新", enabled = true, cron = "30 8 * * *"),
+                    com.example.butler.data.CloudTask(id = "c3", name = "医保卡日报", enabled = false, cron = "30 8 * * *")
+                ),
+                onAddLocal = {}, onEditLocal = {}, onDeleteLocal = {}, onToggleLocal = {},
+                onAddCloud = {}, onEditCloud = {}, onDeleteCloud = {}, onOpenNotices = {}, onOpenCloudTasks = {}
             )
         }
     }
@@ -220,4 +226,19 @@ class A380PreviewSnapshotTest {
     @Test fun a380_navshell_dark_trend() = navShellTest(2, true, "dark_trend")
     @Test fun a380_navshell_dark_tasks() = navShellTest(5, true, "dark_tasks")
     @Test fun a380_navshell_light_diet() = navShellTest(0, false, "light_diet")
+
+    /** A380 开屏动画帧：暂停时钟推进到入场完成（艺术字满幅），验证 Logo 恢复。 */
+    @Test fun a380_splash_frame() {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(com.example.butler.LocalAppDark provides true) {
+                MaterialTheme(DarkColors) {
+                    // A380 自检修复：开屏由 AppRoot 顶层渲染；预览直接渲染同一 HxSplashOverlay 组件。
+                    HxSplashOverlay(onDone = {})
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(340)
+        composeRule.onRoot().captureRoboImage("${shots}A380_splash_frame.png")
+    }
 }

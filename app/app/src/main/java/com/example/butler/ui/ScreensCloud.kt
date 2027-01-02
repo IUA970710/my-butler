@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -26,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -35,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -109,29 +112,42 @@ internal fun CloudTaskCard(
     onDelete: (CloudTask) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    Card(Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        colors = CardDefaults.cardColors(containerColor = cs.surface), shape = RoundedCornerShape(12.dp)) {
-        Column(Modifier.padding(14.dp)) {
+    val tk = HomeCardTokens
+    val appDark = com.example.butler.LocalAppDark.current
+    // A380 大改第二批：与 LocalTaskCard 同画风（玻璃 rim 半透明卡 + 红色时间行 + 同款编辑/删除钮）。
+    // 语义不变：无开关（云端启用态经编辑页改），●/○ 状态点保留。
+    Card(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            .border(tk.CardBorderWidth, if (appDark) tk.GlassRimDark else tk.GlassRimLight, RoundedCornerShape(12.dp)),
+        colors = CardDefaults.cardColors(containerColor = cs.surface.copy(
+            alpha = if (appDark) tk.CardSurfaceAlpha else tk.CardSurfaceAlphaLight)),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(Modifier.padding(tk.CompactCardPad)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (t.enabled) "●" else "○", color = if (t.enabled) cs.primary else cs.onSurfaceVariant)
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(t.name, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-                    Text(
-                        "每天 ${CloudTaskEditorController.slotLabel(t.cron)} · ${if (t.enabled) "启用中" else "已停用"}",
-                        style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant
-                    )
-                }
+                Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp))
+                    .background(if (t.enabled) cs.primary else cs.onSurfaceVariant))
+                Spacer(Modifier.width(8.dp))
+                Text(t.name, fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (t.enabled) cs.onSurface else cs.onSurfaceVariant,
+                    modifier = Modifier.weight(1f))
             }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(tk.CompactTextGap))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    Text("每天 " + CloudTaskEditorController.slotLabel(t.cron),
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                        color = if (t.enabled) Color(0xFFC05664) else Color(0xFFD27B87).copy(alpha = 0.75f))
+                    Spacer(Modifier.height(2.dp))
+                    Text(if (t.enabled) "启用中" else "已停用",
+                        style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                }
                 CardEditDeleteActions(onEdit = { onEdit(t) }, onDelete = { onDelete(t) })
             }
         }
     }
 }
-
 /** 云端任务编辑页：只暴露用户可理解的字段，脚本配置由预设模板固定。 */
 @Composable
 fun CloudTaskEditScreen(

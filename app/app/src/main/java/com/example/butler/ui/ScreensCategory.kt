@@ -404,6 +404,49 @@ fun HealthBodyScreen(onBack: () -> Unit, showBack: Boolean = true) {
                 }
             }
             Spacer(Modifier.height(14.dp))
+            // ---- A380 三批：静息心率/昨晚睡眠卡。真实数据来自你在训练页授权的小米运动健康
+            //      界面只读采集（默认关闭）；未授权或暂无记录时显空态，不按 0 冒算。
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val latestHeart = controller.latestHeart
+                val latestSleep = controller.latestSleep
+                Card(
+                    Modifier.weight(1f).border(1.dp,
+                        if (appDark) HomeCardTokens.CardBorderDark else HomeCardTokens.CardBorderLight,
+                        RoundedCornerShape(14.dp)),
+                    colors = CardDefaults.cardColors(containerColor = cs.surface.copy(
+                        alpha = if (appDark) HomeCardTokens.CardSurfaceAlpha else HomeCardTokens.CardSurfaceAlphaLight)),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("静息心率", style = MaterialTheme.typography.labelMedium, color = cs.secondary)
+                        Spacer(Modifier.height(6.dp))
+                        Text(if (latestHeart != null) latestHeart.restingBpm.toString() else "—",
+                            fontSize = 26.sp, fontWeight = FontWeight.Bold, color = cs.onSurface)
+                        Text(if (latestHeart != null) "bpm · " + latestHeart.measuredAtLabel
+                            else "暂无记录 · 训练页开启小米健康读取",
+                            style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 2)
+                    }
+                }
+                Card(
+                    Modifier.weight(1f).border(1.dp,
+                        if (appDark) HomeCardTokens.CardBorderDark else HomeCardTokens.CardBorderLight,
+                        RoundedCornerShape(14.dp)),
+                    colors = CardDefaults.cardColors(containerColor = cs.surface.copy(
+                        alpha = if (appDark) HomeCardTokens.CardSurfaceAlpha else HomeCardTokens.CardSurfaceAlphaLight)),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("昨晚睡眠", style = MaterialTheme.typography.labelMedium, color = cs.secondary)
+                        Spacer(Modifier.height(6.dp))
+                        Text(latestSleep?.let { "${it.totalMinutes / 60} 小时 ${it.totalMinutes % 60} 分" } ?: "—",
+                            fontSize = 26.sp, fontWeight = FontWeight.Bold, color = cs.onSurface)
+                        Text(if (latestSleep != null) "深睡 ${latestSleep.deepPercent}% · 浅睡 ${latestSleep.lightPercent}% · 效率 ${latestSleep.efficiencyPercent}%"
+                            else "暂无记录 · 训练页开启小米健康读取",
+                            style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 2)
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
 
             // ---- A. 性别与活动水平 ----
             BodySectionCard("性别与活动水平", cs, appDark, pal) {

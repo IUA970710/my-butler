@@ -47,7 +47,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import com.example.butler.LocalAppDark
+import com.example.butler.health.NutrientBand
+import com.example.butler.health.SupplementCheckState
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -59,6 +66,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -66,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * A380 大改第一批：日盈式 6 Tab 底部栏 + 横滑切页外壳（真实实装，预览==实机代码）。
@@ -188,16 +197,20 @@ fun HxGlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.
     )
 }
 
-/** 曲线页（大改第一批实装）：指标切换 + 趋势卡 + 记录流水。series/records 由调用方接真实样本数据。 */
+/** 曲线页（大改实装 + 三批）：指标切换 + 真实周期筛选（7/30/90/一年）+ 点按图上单点看数值 + 记录流水。 */
 @Composable
 fun HxTrendPage(
     metricIndex: Int, onMetric: (Int) -> Unit = {},
     metrics: List<String> = listOf("体重", "体脂率"),
+    ranges: List<String> = listOf("7 天", "30 天", "90 天", "一年"),
+    rangeIndex: Int = 1, onRange: (Int) -> Unit = {},
     series: List<Float>, records: List<String>,
-    valueText: String, deltaText: String
+    valueText: String, deltaText: String, unitSuffix: String = ""
 ) {
     val cs = MaterialTheme.colorScheme
     val dark = LocalAppDark.current
+    var selIdx by remember { mutableStateOf(-1) }
+    LaunchedEffect(series.size, metricIndex, rangeIndex) { selIdx = -1 }
     Box(Modifier.fillMaxSize()) {
         ThemeDecor(dark = dark, ink = cs.onSurface)
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -217,6 +230,19 @@ fun HxTrendPage(
                     )
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ranges.forEachIndexed { i, r ->
+                    val on = i == rangeIndex
+                    Text(
+                        r, style = MaterialTheme.typography.labelLarge,
+                        color = if (on) Color(0xFF101215) else cs.onSurfaceVariant,
+                        modifier = Modifier.clip(RoundedCornerShape(99.dp))
+                            .background(if (on) Color(0xFFCFD5D9) else cs.surface.copy(alpha = if (dark) 0.20f else 0.55f))
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onRange(i) }
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            }
             Spacer(Modifier.height(12.dp))
             HxGlassCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -225,21 +251,45 @@ fun HxTrendPage(
                     Text(deltaText, style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(10.dp))
-                Canvas(Modifier.fillMaxWidth().height(120.dp)) {
+                Canvas(Modifier.fillMaxWidth().height(120.dp)
+                    .pointerInput(series.size, metricIndex, rangeIndex) {
+                        detectTapGestures { off ->
+                            if (series.size >= 2) {
+                                val idx = ((off.x / size.width) * (series.size - 1)).roundToInt().coerceIn(0, series.size - 1)
+                                selIdx = if (selIdx == idx) -1 else idx
+                            }
+                        }
+                    }
+                ) {
                     if (series.size >= 2) {
-                        val lo = series.min(); val hi = series.max(); val span = max(hi - lo, 0.001f)
+                        fun yOf(v: Float): Float {
+                            val lo = series.min(); val hi = series.max(); val span = max(hi - lo, 0.001f)
+                            return size.height * (1f - (v - lo) / span) * 0.86f + size.height * 0.07f
+                        }
                         val path = Path()
                         series.forEachIndexed { i, v ->
                             val x = size.width * i / (series.size - 1)
-                            val y = size.height * (1f - (v - lo) / span) * 0.86f + size.height * 0.07f
+                            val y = yOf(v)
                             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                         }
                         drawPath(path, cs.onSurface.copy(alpha = 0.55f), style = Stroke(2.5f))
+                        // 末点打点（最新样本）
+                        drawCircle(cs.onSurface.copy(alpha = 0.85f), 5f, Offset(size.width, yOf(series.last())))
+                        if (selIdx in series.indices) {
+                            drawCircle(cs.onSurface, 6f, Offset(size.width * selIdx / (series.size - 1), yOf(series[selIdx])))
+                        }
                     }
                 }
+                if (selIdx in series.indices) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        (records.getOrNull(selIdx) ?: "") + " · " + String.format(java.util.Locale.CHINA, "%.1f", series[selIdx]) + unitSuffix,
+                        style = MaterialTheme.typography.bodySmall, color = cs.onSurface
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
-                // A380 自检：移除尚未实现的周期筛选/长按提示，文案只陈述真实行为（记录来自本机样本）。
-                Text("每次记录自动打点 · 趋势来自本机样本", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                // A380 三批：周期筛选与单点数值均为真实交互，文案如实陈述。
+                Text("周期筛选与点按单点为真实交互 · 趋势来自本机样本", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             }
             Spacer(Modifier.height(12.dp))
             HxGlassCard {
@@ -303,7 +353,7 @@ fun HxHomeShell(
     Box(Modifier.fillMaxSize()) {
         HxNavShell(hoistedPagerState = hoistedPagerState) { tab ->
             when (tab) {
-                HxTab.DIET -> HealthNutritionScreen(showBack = false, onBack = {})
+                HxTab.DIET -> HxDietTab(onManage = { onOpenCategory("健康") })
                 HxTab.BODY -> HealthBodyScreen(showBack = false, onBack = {})
                 HxTab.TREND -> HxBodyTrendTab()
                 HxTab.TRAIN -> WorkoutPlanScreen(showBack = false, onBack = {})
@@ -344,23 +394,203 @@ fun HxHomeShell(
     }
 }
 
-/** 曲线页（大改实装）：接 HealthBodyController 真实体脂/体重样本，缺项未知不按 0。 */
+/** 曲线页（大改实装 + 三批周期筛选）：接 HealthBodyController 真实体脂/体重样本，缺项未知不按 0；日期区间为真实样本过滤。 */
 @Composable
 fun HxBodyTrendTab() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val controller = remember { com.example.butler.presentation.health.HealthBodyController(ctx) }
     var metric by remember { mutableStateOf(1) } // 0 体重 / 1 体脂率
-    val samples = controller.orderedSamples
-    val series = samples.mapNotNull { (if (metric == 0) it.weightKg else it.bodyFatPct)?.toFloat() }
-    val records = samples.map { it.date }
+    var rangeIdx by remember { mutableStateOf(1) }
+    val ranges = listOf("7 天", "30 天", "90 天", "一年")
+    val rangeDays = listOf(7, 30, 90, 365)
+    val cutoff = java.time.LocalDate.now().minusDays((rangeDays[rangeIdx] - 1).toLong()).toString()
+    val pts = controller.orderedSamples.filter { it.date >= cutoff }.mapNotNull { s ->
+        (if (metric == 0) s.weightKg else s.bodyFatPct)?.let { s.date to it.toFloat() }
+    }
+    val series = pts.map { it.second }
+    val records = pts.map { it.first }
     val trend = controller.trend
-    val valueText = if (metric == 0) fmtTrend(trend.latestWeightKg, " kg") else fmtTrend(trend.latestBodyFatPct, "%")
-    val deltaText = if (metric == 0) fmtTrendDelta(trend.weightChangeKg, " kg") else fmtTrendDelta(trend.bodyFatChangePct, " 个百分点")
+    val suffix = if (metric == 0) " kg" else "%"
+    val valueText = series.lastOrNull()?.let { String.format(java.util.Locale.CHINA, "%.1f", it) + suffix } ?: "—"
+    val deltaText = if (series.size >= 2) {
+        val d = series.last() - series.first()
+        (if (d >= 0) "+" else "") + String.format(java.util.Locale.CHINA, "%.1f", d) + (if (metric == 0) " kg" else " 个百分点") + " / " + ranges[rangeIdx]
+    } else {
+        if (metric == 0) fmtTrendDelta(trend.weightChangeKg, " kg") else fmtTrendDelta(trend.bodyFatChangePct, " 个百分点")
+    }
     HxTrendPage(
         metricIndex = metric, onMetric = { metric = it },
         metrics = listOf("体重", "体脂率"),
-        series = series, records = records, valueText = valueText, deltaText = deltaText
+        ranges = ranges, rangeIndex = rangeIdx, onRange = { rangeIdx = it },
+        series = series, records = records, valueText = valueText, deltaText = deltaText, unitSuffix = suffix
     )
+}
+
+/* ---------- 饮食页（A380 三批实装）：四列直览/明细/补剂打卡全部接真实数据，不造没有的数据 ---------- */
+
+private fun hxNum(v: Double): String =
+    if (v >= 100.0 || v == kotlin.math.round(v)) v.roundToInt().toString()
+    else String.format(java.util.Locale.CHINA, "%.1f", v)
+
+private fun hxTargetPlan(lo: Double, hi: Double): String = when {
+    lo <= 0.0 && hi <= 0.0 -> "未设"
+    hi > lo -> "${hxNum(lo)}–${hxNum(hi)}"
+    else -> hxNum(lo)
+}
+
+/** 饮食页：四列直览（达标线 vs 当日总账真实汇总，UNKNOWN 不冒算）+ 今日明细 + 补剂打卡划掉。 */
+@Composable
+fun HxDietTab(onManage: () -> Unit = {}) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val intake = remember { com.example.butler.presentation.health.HealthIntakeController(ctx) }
+    val supp = remember { com.example.butler.presentation.health.SupplementIntakeController(ctx) }
+    val cs = MaterialTheme.colorScheme
+    val dark = LocalAppDark.current
+    val done = Color(0xFF86B281)
+    val warn = Color(0xFFD9B96A)
+    val over = Color(0xFFC97A6D)
+    val s = intake.summary
+    fun planLo(key: String): Double = when (key) { "carb" -> s.targets.carbMin; "protein" -> s.targets.proteinMin; "fat" -> s.targets.fatMin; else -> s.targets.kcalMin }
+    fun eatenOf(key: String): Double? = s.totals?.let { t -> when (key) { "carb" -> t.carbG; "protein" -> t.proteinG; "fat" -> t.fatG; else -> t.kcal } }
+    val macroRows = listOf(
+        Triple("碳水 g", hxTargetPlan(s.targets.carbMin, s.targets.carbMax), "carb"),
+        Triple("蛋白质 g", hxTargetPlan(s.targets.proteinMin, s.targets.proteinMax), "protein"),
+        Triple("脂肪 g", hxTargetPlan(s.targets.fatMin, s.targets.fatMax), "fat"),
+        Triple("热量 kcal", hxTargetPlan(s.targets.kcalMin, s.targets.kcalMax), "kcal")
+    )
+    val kcalFrac = s.totals?.kcal?.takeIf { s.targets.kcalMax > 0.0 && it.isFinite() }?.div(s.targets.kcalMax)?.toFloat()?.coerceIn(0f, 1f)
+    Box(Modifier.fillMaxSize()) {
+        ThemeDecor(dark = dark, ink = cs.onSurface)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            Spacer(Modifier.height(14.dp))
+            Text("饮食", style = MaterialTheme.typography.headlineSmall, color = cs.onSurface)
+            Spacer(Modifier.height(12.dp))
+            HxGlassCard {
+                Row(Modifier.fillMaxWidth()) {
+                    Text("", Modifier.weight(1.1f))
+                    listOf("计划", "已吃", "达成").forEach { col ->
+                        Text(col, Modifier.weight(0.75f), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.End)
+                    }
+                }
+                macroRows.forEach { (label, plan, key) ->
+                    val e = eatenOf(key)
+                    val band = s.band(key)
+                    val pct = e?.takeIf { planLo(key) > 0.0 && band != NutrientBand.UNKNOWN }?.let { ((it / planLo(key)) * 100).roundToInt().coerceIn(0, 999) }
+                    val pctColor = when (band) {
+                        NutrientBand.WITHIN -> done; NutrientBand.BELOW -> warn; NutrientBand.ABOVE -> over; else -> cs.onSurfaceVariant
+                    }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, Modifier.weight(1.1f), style = MaterialTheme.typography.bodyMedium, color = cs.onSurface)
+                        Text(plan, Modifier.weight(0.75f), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.End)
+                        Text(e?.let { hxNum(it) } ?: "—", Modifier.weight(0.75f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = cs.onSurface, textAlign = TextAlign.End)
+                        Text(pct?.let { "$it%" } ?: "—", Modifier.weight(0.75f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = pctColor, textAlign = TextAlign.End)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (kcalFrac != null) {
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(cs.onSurface.copy(alpha = 0.14f))) {
+                        Box(Modifier.fillMaxWidth(kcalFrac).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(done))
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text("全天进度 ${(kcalFrac * 100).roundToInt()}% · 达标线 ${hxNum(s.targets.kcalMax)} kcal", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                } else {
+                    Text("全天进度 — · 在「达标线」设置热量目标后显示", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            HxGlassCard {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("今天吃了什么 · 明细", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                    Text("管理 ›", style = MaterialTheme.typography.labelLarge, color = cs.onSurface,
+                        modifier = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onManage))
+                }
+                Spacer(Modifier.height(6.dp))
+                val rowsToday = intake.dayRows
+                if (rowsToday.isEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("今天还没有摄入记录 · 登记入口在「更多功能 › 健康·饮食训练 › 摄入总账」", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+                rowsToday.forEach { row ->
+                    val e = row.entry
+                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                e?.name?.ifBlank { row.order.dishName } ?: row.order.dishName,
+                                Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
+                                color = if (e != null) cs.onSurface else cs.onSurfaceVariant
+                            )
+                            if (e != null) {
+                                Text("${hxNum(e.facts.kcal)} kcal", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = cs.onSurface)
+                                Spacer(Modifier.width(8.dp))
+                                Text("✓", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = done)
+                            } else {
+                                Text("待精校", style = MaterialTheme.typography.labelMedium, color = warn)
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            if (e != null) "碳${hxNum(e.facts.carbG)} · 蛋${hxNum(e.facts.proteinG)} · 脂${hxNum(e.facts.fatG)}"
+                            else "自动记账订单 · 精校后才计入总账",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            HxGlassCard {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("补剂 · 吃了就划掉", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                    if (supp.summary.rows.isNotEmpty()) {
+                        val doneCnt = supp.summary.rows.count { it.state == SupplementCheckState.ACHIEVED || it.state == SupplementCheckState.TAKEN_NO_TARGET }
+                        Text("${doneCnt}/${supp.summary.rows.size} 已打卡", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                if (supp.summary.rows.isEmpty()) {
+                    Text("补剂库还没有条目 · 添加入口在「更多功能 › 健康·饮食训练 › 补剂打卡」", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+                supp.summary.rows.forEach { r ->
+                    val isDone = r.state == SupplementCheckState.ACHIEVED || r.state == SupplementCheckState.TAKEN_NO_TARGET
+                    val isPartial = r.state == SupplementCheckState.BELOW
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                r.item.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
+                                color = if (isDone) cs.onSurface.copy(alpha = 0.55f) else cs.onSurface,
+                                textDecoration = if (isDone) TextDecoration.LineThrough else null
+                            )
+                            val dose = if (r.item.components.isNotEmpty()) "${r.item.components.size} 种成分"
+                                else if (r.item.dosage > 0.0) "${hxNum(r.item.dosage)}${r.item.unit}" else ""
+                            if (dose.isNotBlank()) Text(dose, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        }
+                        when {
+                            isDone -> Text("✓", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = done)
+                            isPartial -> Text("部分", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = warn)
+                            // A380 自检：补剂空圈视觉 22dp，热区按 Material 48dp 扩展，真机点按不费劲。
+                            r.state == SupplementCheckState.NOT_TAKEN -> Box(
+                                Modifier.size(AppChrome.MIN_HIT_DP.dp)
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { supp.logTaken(r.item.id) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(Modifier.size(22.dp).clip(RoundedCornerShape(99.dp))
+                                    .border(1.5.dp, cs.onSurfaceVariant.copy(alpha = 0.55f), RoundedCornerShape(99.dp)))
+                            }
+                            else -> Text("—", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (supp.summary.unlinkedLogCount > 0) {
+                    Spacer(Modifier.height(2.dp))
+                    Text("另有 ${supp.summary.unlinkedLogCount} 条未关联补剂的打卡记录", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                }
+                supp.notice?.let {
+                    Spacer(Modifier.height(2.dp))
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = warn)
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
 }
 
 /**
@@ -575,5 +805,38 @@ private fun HxLinkRow(glyph: String, title: String, subtitle: String, onClick: (
             }
             Text("›", style = MaterialTheme.typography.titleLarge, color = cs.onSurfaceVariant)
         }
+    }
+}
+
+/**
+ * 开屏动画（A380 第二批 · 用户拍板）：衡序艺术字淡入放大→停留→整层淡出。
+ * A380 自检修复：改由 MainActivity AppRoot 提升持有并渲染——每次 Activity 生命周期（冷启动）只播一次，
+ * 进入编辑/二级页/返回外壳不再重播；动画时长全走 Motion 令牌，
+ * 背景用主题底色盖住外壳，字为原版资产 hengxu_logo（银灰齿轮+红宝石虚影）。
+ */
+@Composable
+internal fun HxSplashOverlay(onDone: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val entrance = remember { androidx.compose.animation.core.Animatable(0f) }
+    val fade = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(Unit) {
+        entrance.animateTo(1f, androidx.compose.animation.core.tween(340, easing = Motion.Decelerate))
+        kotlinx.coroutines.delay(480)
+        fade.animateTo(0f, androidx.compose.animation.core.tween(240, easing = Motion.Accelerate))
+        onDone()
+    }
+    Box(
+        Modifier.fillMaxSize().background(cs.background).alpha(fade.value),
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(com.example.butler.R.drawable.hengxu_logo),
+            contentDescription = "衡序",
+            modifier = Modifier.height(120.dp).graphicsLayer {
+                alpha = entrance.value
+                scaleX = 0.86f + 0.14f * entrance.value
+                scaleY = 0.86f + 0.14f * entrance.value
+            }
+        )
     }
 }

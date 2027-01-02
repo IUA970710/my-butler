@@ -245,6 +245,9 @@ internal class AppRootController(
     fun openCategoryResults(page: Int) { categoryRoute = null; jumpTab = -1; jumpReport = -1; requestResultsPage(page); showResults = true; jumpToken++ }
     fun openCategoryCloudTasks() { categoryRoute = null; showResults = true; jumpTab = 2; jumpReport = -1; jumpToken++ }
     fun openAutoBookSettings() { val ctx = activity; ctx.startActivity(Intent(ctx, com.example.butler.ui.AutoBookSettingsActivity::class.java)) }
+    /** 更多功能扁平化直连：活动页入口集中在控制器，HxMorePage 不再经大类二级页。 */
+    fun openCloudCredentials() { activity.startActivity(Intent(activity, com.example.butler.ui.CloudCredentialActivity::class.java)) }
+    fun openGestureSettings() { activity.startActivity(Intent(activity, com.example.butler.gesture.GestureSettingsActivity::class.java)) }
     fun closeGold() { showGold = false }
     fun closeLocalConfig() { showLocalConfig = false }
     fun closeFinance() { showFinance = false }

@@ -47,7 +47,6 @@ class A380FeatureWiringUiTest {
         var openedNotice: NoticeRow? = null
         var refreshed = 0
         var feedOpened = 0
-        var cloudManageOpened = 0
         var editedCloud: CloudTask? = null
         composeRule.setContent {
             CompositionLocalProvider(LocalAppDark provides true) {
@@ -58,7 +57,7 @@ class A380FeatureWiringUiTest {
                         onAddLocal = {}, onEditLocal = {}, onDeleteLocal = {}, onToggleLocal = {},
                         onAddCloud = {}, onEditCloud = { editedCloud = it }, onDeleteCloud = {},
                         onOpenNotices = { feedOpened++ },
-                        onOpenCloudTasks = { cloudManageOpened++ },
+                        onOpenCloudTasks = {},
                         latestNotice = notice,
                         onOpenNotice = { noticesOpened++; openedNotice = it },
                         dataUpdatedAt = "数据截至 2027-01-02 14:26",
@@ -79,8 +78,8 @@ class A380FeatureWiringUiTest {
         assertEquals(1, refreshed)
         composeRule.onNodeWithText("执行动态 ›").performClick()
         assertEquals(1, feedOpened)
-        composeRule.onNodeWithText("管理 ›").performClick()
-        assertEquals(1, cloudManageOpened)
+        // 用户 2027-01-02：云端任务已在任务 Tab 直接可编辑/删除，重复的「管理 ›」旧入口不再显示。
+        composeRule.onNodeWithText("管理 ›").assertDoesNotExist()
         composeRule.onNodeWithText("云端早报").performClick()
         assertEquals("c1", editedCloud?.id)
     }

@@ -14,6 +14,9 @@ import com.example.butler.health.HealthMetabolismRules
 import com.example.butler.health.HealthStore
 import com.example.butler.health.HealthWriteResult
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -24,6 +27,26 @@ internal class HealthBodyController(context: Context) {
     // A380 三批：静息心率/昨晚睡眠只读摘要（小米运动健康界面采集，默认关闭）。UI 层禁直调业务对象，读数走本控制器。
     val latestHeart: com.example.butler.health.MiHealthUiReadCapture.HeartRecord? get() = com.example.butler.health.MiHealthUiReadCapture.heartRecords(ctx).maxByOrNull { it.capturedAtMs }
     val latestSleep: com.example.butler.health.MiHealthUiReadCapture.SleepRecord? get() = com.example.butler.health.MiHealthUiReadCapture.sleepRecords(ctx).maxByOrNull { it.capturedAtMs }
+    // A380 对齐稿 v4：心率/睡眠真实序列也按曲线页所选周期过滤（采集标签只带月日/完整中文日期，统一归一到 LocalDate）。
+    // 训练页授权的界面采集，默认关闭；无记录为空表，曲线页显诚实空态。
+    fun heartSeries(days: Int): List<Pair<String, Float>> {
+        val today = LocalDate.now()
+        val cutoff = today.minusDays((days.coerceAtLeast(1) - 1).toLong())
+        return com.example.butler.health.MiHealthUiReadCapture.heartRecords(ctx).mapNotNull { r ->
+            val day = parseHeartSeriesDate(r.measuredAtLabel, today)
+                ?: Instant.ofEpochMilli(r.capturedAtMs).atZone(ZoneId.systemDefault()).toLocalDate()
+            if (day.isBefore(cutoff) || day.isAfter(today)) null else Triple(day, r.capturedAtMs, r.measuredAtLabel to r.avgBpm.toFloat())
+        }.sortedWith(compareBy({ it.first }, { it.second })).map { it.third }
+    }
+    fun sleepSeries(days: Int): List<Pair<String, Float>> {
+        val today = LocalDate.now()
+        val cutoff = today.minusDays((days.coerceAtLeast(1) - 1).toLong())
+        return com.example.butler.health.MiHealthUiReadCapture.sleepRecords(ctx).mapNotNull { r ->
+            val day = parseSleepSeriesDate(r.dateLabel)
+                ?: Instant.ofEpochMilli(r.capturedAtMs).atZone(ZoneId.systemDefault()).toLocalDate()
+            if (day.isBefore(cutoff) || day.isAfter(today)) null else Triple(day, r.capturedAtMs, r.dateLabel to r.totalMinutes.toFloat())
+        }.sortedWith(compareBy({ it.first }, { it.second })).map { it.third }
+    }
     var profile by mutableStateOf(HealthStore.bodyProfile(ctx)); private set
     var editing by mutableStateOf<String?>(null); private set
     var sexChoice by mutableStateOf(profile.sex); private set
@@ -125,4 +148,20 @@ internal class HealthBodyController(context: Context) {
         fun birthDateCandidate(year: Int, month: Int, day: Int): String = BodyMetrics.formatDate(year, month, day)
         fun validBirthDate(candidate: String, today: Calendar): Boolean = BodyMetrics.isValidBirthDate(candidate, today)
     }
+}
+
+
+/** 曲线页周期过滤用：把心率采集标签「M月d日 HH:mm」归一到本地日期；无年份，未来月日按上一年。 */
+internal fun parseHeartSeriesDate(label: String, today: LocalDate): LocalDate? {
+    val m = Regex("^(\\d{1,2})月(\\d{1,2})日").find(label.trim()) ?: return null
+    val month = m.groupValues[1].toInt(); val day = m.groupValues[2].toInt()
+    val sameYear = runCatching { LocalDate.of(today.year, month, day) }.getOrNull()
+        ?: runCatching { LocalDate.of(today.year - 1, month, day) }.getOrNull() ?: return null
+    return if (sameYear.isAfter(today)) sameYear.minusYears(1) else sameYear
+}
+
+/** 曲线页周期过滤用：把睡眠采集标签「yyyy年M月d日」归一到本地日期。 */
+internal fun parseSleepSeriesDate(label: String): LocalDate? {
+    val m = Regex("^(\\d{4})年(\\d{1,2})月(\\d{1,2})日").find(label.trim()) ?: return null
+    return runCatching { LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()) }.getOrNull()
 }

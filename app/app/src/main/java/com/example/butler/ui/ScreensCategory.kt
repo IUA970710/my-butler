@@ -226,6 +226,18 @@ fun CategoryRouteScreen(
         LocalTasksScreen(localTasks, onBack, onAddLocal, onEditLocal, onDeleteLocal, onToggleLocal)
         return
     }
+
+    // 2027-01-02 用户反馈「按钮重复跳同一页、层级太多」：更多功能/饮食入口扁平化为直达真实子页，
+    // 返回一步回外壳；下方旧的「大类 → 子页」路径仍保留兼容但不再从新外壳入口进入。
+    if (route == "摄入总账" || route == "饮食资料库" || route == "补剂打卡" || route == "训练计划") {
+        when (route) {
+            "摄入总账" -> HealthIntakeScreen(onBack = onBack)
+            "饮食资料库" -> HealthNutritionScreen(onBack = onBack)
+            "补剂打卡" -> SupplementIntakeScreen(onBack = onBack)
+            else -> WorkoutPlanScreen(onBack = onBack)
+        }
+        return
+    }
     // A331：子页在宿主内部局部管理，返回只退到父分类页；旧实现把 onNavigate 直接改顶层
     // categoryRoute，导致子页 onBack 复用顶层 onBack（清 route）直接跳回首页「乱跳转」。
     var subRoute by remember(route) { mutableStateOf<String?>(null) }

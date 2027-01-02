@@ -1,6 +1,15 @@
 package com.example.butler.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -186,14 +195,14 @@ class A380PreviewSnapshotTest {
         composeRule.onRoot().captureRoboImage("${shots}A380_backChip_actions.png")
     }
 
-    /** 大改外壳：横滑 Pager + 底栏滑块 + 真实页面槽位（虚影透卡片检查）。 */
+    /** 大改外壳：横滑 Pager + 底栏滑块 + 真实页面槽位（虚影透卡片检查）。A380 对齐稿 v4 重做：六页以对齐稿示例数据渲染审稿。 */
     @androidx.compose.runtime.Composable
     private fun navShellContent(tab: HxTab) {
         when (tab) {
-            HxTab.DIET -> HxDietTab()
-            HxTab.BODY -> HealthBodyScreen({})
-            HxTab.TREND -> HxBodyTrendTab()
-            HxTab.TRAIN -> WorkoutPlanScreen({})
+            HxTab.DIET -> HxDietTab(demo = hxDietDemo())
+            HxTab.BODY -> HxBodyTab(demo = hxBodyDemo())
+            HxTab.TREND -> HxBodyTrendTab(demo = hxTrendDemo())
+            HxTab.TRAIN -> HxTrainTab(demo = hxTrainDemo())
             HxTab.FINANCE -> FinanceScreen({})
             HxTab.TASKS -> HxTasksPage(
                 localTasks = listOf(demoTask("1", "胰岛素补注", "08:00"), demoTask("2", "补血糖", "18:30")),
@@ -210,9 +219,23 @@ class A380PreviewSnapshotTest {
 
     private fun navShellTest(initialTab: Int, dark: Boolean, file: String) {
         composeRule.setContent {
-            androidx.compose.runtime.CompositionLocalProvider(com.example.butler.LocalAppDark provides dark) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.example.butler.LocalAppDark provides dark,
+                LocalHxTopReserve provides 140.dp
+            ) {
                 MaterialTheme(if (dark) DarkColors else LightColors) {
-                    HxNavShell(initialTab = initialTab) { tab -> navShellContent(tab) }
+                    Box(Modifier.fillMaxSize()) {
+                        HxNavShell(initialTab = initialTab) { tab -> navShellContent(tab) }
+                        // 右上角三颗圆钮直接复用生产组件（S3 Iconoir 细线图标），保证预览==真机代码。
+                        Row(
+                            Modifier.align(Alignment.TopEnd).padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HxTopChip(HxIcons.theme, "切换日间/夜间") {}
+                            HxTopChip(HxIcons.settings, "本机设置") {}
+                            HxTopChip(HxIcons.more, "更多功能") {}
+                        }
+                    }
                 }
             }
         }
@@ -222,11 +245,37 @@ class A380PreviewSnapshotTest {
     }
 
     @Test fun a380_navshell_dark_diet() = navShellTest(0, true, "dark_diet")
+    @Test fun a380_navshell_dark_body() = navShellTest(1, true, "dark_body")
     @Test fun a380_navshell_dark_train() = navShellTest(3, true, "dark_train")
     @Test fun a380_navshell_dark_trend() = navShellTest(2, true, "dark_trend")
     @Test fun a380_navshell_dark_tasks() = navShellTest(5, true, "dark_tasks")
     @Test fun a380_navshell_light_diet() = navShellTest(0, false, "light_diet")
+    @Test fun a380_navshell_light_body() = navShellTest(1, false, "light_body")
+    @Test fun a380_navshell_light_trend() = navShellTest(2, false, "light_trend")
+    @Test fun a380_navshell_light_train() = navShellTest(3, false, "light_train")
+    /** 2027-01-02 导航去重：扁平化「更多功能」真码预览（不再有大类二级页/解释性副标题）。 */
+    private fun morePageTest(dark: Boolean, file: String) {
+        composeRule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(com.example.butler.LocalAppDark provides dark) {
+                MaterialTheme(if (dark) DarkColors else LightColors) {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                        HxMorePage(
+                            onClose = {}, onOpenResults = {}, onOpenGold = {}, onOpenAutoBook = {},
+                            onCheckUpdate = {}, onOpenCredentials = {}, onOpenGesture = {}, onOpenCategory = {}
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithText("数据报告").assertExists()
+        composeRule.onNodeWithText("云端写入凭据").assertExists()
+        composeRule.onNodeWithText("云端任务管理").assertDoesNotExist()
+        composeRule.onNodeWithText("财务 · 投资").assertDoesNotExist()
+        composeRule.onRoot().captureRoboImage("${shots}A380_navshell_${file}.png")
+    }
 
+    @Test fun a380_more_flat_dark() = morePageTest(true, "more_dark")
+    @Test fun a380_more_flat_light() = morePageTest(false, "more_light")
     /** A380 开屏动画帧：暂停时钟推进到入场完成（艺术字满幅），验证 Logo 恢复。 */
     @Test fun a380_splash_frame() {
         composeRule.mainClock.autoAdvance = false

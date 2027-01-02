@@ -51,7 +51,7 @@ def test_main_activity_holds_scroll_outside_when_branches():
     assert "scrollState: ScrollState? = null" in nav and \
         "val tasksScroll = scrollState ?: rememberScrollState()" in nav and \
         ".verticalScroll(tasksScroll)" in nav, "HxTasksPage 未用提升后的滚动 state"
-    assert ".verticalScroll(rememberScrollState())" not in nav.split("fun HxTasksPage(")[1].split("private fun HxMorePage(")[0], \
+    assert ".verticalScroll(rememberScrollState())" not in nav.split("fun HxTasksPage(")[1].split("internal fun HxMorePage(")[0], \
         "HxTasksPage 退回内部 rememberScrollState（编辑返回归零）"
 
 

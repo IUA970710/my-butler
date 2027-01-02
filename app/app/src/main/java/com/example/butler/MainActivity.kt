@@ -281,7 +281,12 @@ class MainActivity : ComponentActivity() {
                     onRefresh = { c.onHomeRefresh() },
                     onOpenNotices = { c.openNoticeFeed() },
                     onOpenCloudTasks = { c.openCloudTasks() },
-                    onOpenCategory = { route -> c.openCategory(route) }
+                    onOpenCategory = { route -> c.openCategory(route) },
+                    onOpenGold = { c.openGold() },
+                    onOpenAutoBook = { c.openAutoBookSettings() },
+                    onCheckUpdate = c::checkUpdateNow,
+                    onOpenCredentials = { c.openCloudCredentials() },
+                    onOpenGesture = { c.openGestureSettings() }
                 )
             }
             // A380 开屏动画：衡序艺术字淡入放大→停留→整层淡出；盖住任意冷启动根页（外壳/通知直达页），

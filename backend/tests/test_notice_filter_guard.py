@@ -14,6 +14,10 @@
 """
 import json
 import re
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,7 +31,9 @@ EXECUTOR = ROOT / "backend/src/butler/executor.py"
 
 
 def _read(p):
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 # ---- Python 复刻 NoticeFilter.shouldHide（与 Kotlin 同源，合同样例行为断言）----
@@ -148,7 +154,7 @@ def test_hide_test_string_must_hide():
 def test_all_consume_points_wired():
     poll = _read(POLL)
     cloud = _read(CLOUD)
-    main = _read(MAIN)
+    main = _app_src_mod.activity_all()
     assert "NoticeFilter.shouldHide" in poll, "PollWorker 未接入过滤（通知栏会弹噪音）"
     assert "NoticeFilter.shouldHide" in cloud, "CloudSync 未接入过滤（执行动态/首页卡会显示噪音）"
     assert main.count("NoticeFilter.shouldHide") >= 2, \
@@ -171,6 +177,6 @@ def test_source_executor_unchanged():
 
 def test_test_notice_button_unaffected():
     """用户主动「测试弹窗」按钮走 Notifier.show 直弹，不受过滤影响。"""
-    s = _read(MAIN)
+    s = _app_src_mod.activity_all()
     assert "onTestNotice" in s and "Notifier.show" in s, \
         "测试弹窗按钮必须保留（用户主动验证链路用）"

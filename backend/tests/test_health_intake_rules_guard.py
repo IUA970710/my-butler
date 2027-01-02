@@ -1,3 +1,7 @@
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 # -*- coding: utf-8 -*-
 """A378 P2 摄入精校/每日总账底层守卫。行为主证在 Kotlin 原生/JVM 与 Robolectric；
 本守卫锁不可退回的诚实性契约、旧自动记账仍走原入口、新守卫挂 preflight。
@@ -10,7 +14,9 @@ TESTS = ROOT / "app/app/src/test/java/com/example/butler/health"
 
 
 def _s(p: Path) -> str:
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 def test_p2_pure_rules_keep_precision_identity_and_unknown_honesty():
@@ -128,7 +134,7 @@ def test_p2_real_orders_are_readonly_filtered_and_creation_is_checked_unique():
 
 
 def test_p2_real_ui_behavior_tests_exist_and_only_p2_entry_is_enabled():
-    ui = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/HealthIntakeScreen.kt")
+    ui = (_s(ROOT / "app/app/src/main/java/com/example/butler/ui/HealthIntakeScreen.kt") + _s(ROOT / "app/app/src/main/java/com/example/butler/presentation/health/HealthIntakeController.kt") + _s(ROOT / "app/app/src/main/java/com/example/butler/presentation/health/HealthIntakeEditorController.kt") + _s(ROOT / "app/app/src/main/java/com/example/butler/presentation/health/HealthBalancePresenter.kt"))
     for token in (
         "AutoBookStore.loadTxns(ctx)", "HealthMealSources.fromOrders(", "HealthMealSources.bind(", "HealthStore.mealEntries(ctx)",
         "HealthIntakeRules.calibrate(base, draft, System.currentTimeMillis())",
@@ -144,7 +150,7 @@ def test_p2_real_ui_behavior_tests_exist_and_only_p2_entry_is_enabled():
         assert token in ui, f"P2真实UI缺接线/诚实展示：{token}"
     for forbidden in ("AutoBookStore.commit", "AutoBookStore.revoke", "AssetStore.save", "HealthStore.addMeal(", "Dialog("):
         assert forbidden not in ui, f"P2 UI越界写财务/绕过检查式新增/回退独立Dialog：{forbidden}"
-    assert ui.count("HealthBottomSheet(onDismiss = onDismiss)") == 2 and "if (confirmDelete && canDelete)" in ui
+    assert ui.count("HealthBottomSheet(onDismiss = { editor.dismiss() })") == 2 and ui.count("HealthBottomSheet(onDismiss = { controller.closeQuickFood() })") == 1 and "if (confirmDelete && canDelete)" in ui
     assert "BackHandler" in _s(HEALTH.parent / "ui/HealthNutritionScreen.kt")
     ui_t = _s(ROOT / "app/app/src/test/java/com/example/butler/ui/HealthIntakeUiTest.kt")
     for name in ("emptyLedgerSaysUnknownNotZeroAndDayNavigationKeepsMissingDayHonest", "pendingDiningExpenseCalibrateEditInPlaceAndNeverTouchAutobook",

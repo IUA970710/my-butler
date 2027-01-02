@@ -29,8 +29,11 @@ def test_main_activity_split_and_line_budget():
     assert lines <= 650, "MainActivity %d 行，拆分应一次降到 ≤650（当前 %d）" % (lines, lines)
     assert (APP / "CloudSync.kt").exists(), "云同步必须拆到 CloudSync.kt"
     assert (APP / "MainTheme.kt").exists(), "主题色/通知弹层必须拆到 MainTheme.kt"
-    assert "sync.loadCloudData(" in main, "MainActivity 必须通过 CloudSync 实例调同步"
-    assert "sync.bump()" in main, "代次递增必须走 CloudSync.bump()"
+    sys.path.insert(0, str(ROOT / "backend" / "tests"))
+    import _app_src
+    full = _app_src.activity_all()
+    assert "sync.loadCloudData(" in full, "AppRoot 必须通过 CloudSync 实例调同步"
+    assert "sync.bump()" in full, "代次递增必须走 CloudSync.bump()"
 
 
 def test_activity_all_helper_includes_split_files():

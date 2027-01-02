@@ -13,6 +13,10 @@ import pytest  # A46
   - 点击判定过严（5px/400ms）且异常发生在显示之前。
 """
 import re
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,7 +25,9 @@ ETF = ROOT / "backend" / "data" / "reports" / "etf.html"
 
 
 def _read(p):
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 def _open_modal_body(src):

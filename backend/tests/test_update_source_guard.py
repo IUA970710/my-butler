@@ -12,12 +12,14 @@
 4. APP 下载层必须做 SHA256 校验（已有守卫，此处再锁一次）
 """
 from pathlib import Path
+import _app_src
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app" / "app" / "src" / "main"
 REPO = (APP / "java" / "com" / "example" / "butler" / "data" / "UpdateRepository.kt").read_text(encoding="utf-8")
 DOWNLOAD = (APP / "java" / "com" / "example" / "butler" / "data" / "ApkDownloader.kt").read_text(encoding="utf-8")
-UI = (APP / "java" / "com" / "example" / "butler" / "ui" / "UpdateScreen.kt").read_text(encoding="utf-8")
+# A379 解耦：下载与 Gitee→GitHub 回退逻辑上提到 UpdateController，UI 只渲染状态/转发动作。
+UI = _app_src.ui_all("ui/UpdateScreen.kt")
 WF = (ROOT / ".github" / "workflows" / "build-apk.yml").read_text(encoding="utf-8")
 
 

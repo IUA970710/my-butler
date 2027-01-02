@@ -37,12 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.butler.data.CloudData
-import com.example.butler.data.LiveWeatherConfig
+import com.example.butler.presentation.config.LocalConfigController
+import com.example.butler.presentation.config.WeatherCoordController
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 // A266（2026-12-18 用户拍板）：本机真值独立设置页。
 // 背景：A261/A262 把「真数据 / 真坐标」入口贴在天气页与财务页 tab 栏右侧，
@@ -54,8 +52,9 @@ fun LocalConfigScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     // 两区配置状态：进入即读，保存/清除后即时刷新（返回不陈旧）。
-    var weatherImported by remember { mutableStateOf(LiveWeatherConfig.hasImport(ctx)) }
-    var financeImported by remember { mutableStateOf(CloudData.hasLocalReport(ctx, "finance")) }
+    val controller = remember { LocalConfigController(ctx, scope) }
+    val weatherImported = controller.weatherImported
+    val financeImported = controller.financeImported
 
     // 子页状态：null=两区总览；"weather"/"finance"=对应分区详情。
     var section by remember { mutableStateOf<String?>(null) }
@@ -77,15 +76,14 @@ fun LocalConfigScreen(onBack: () -> Unit) {
                 ctx = ctx,
                 imported = weatherImported,
                 onBack = { section = null },
-                onSaved = { weatherImported = true },
+                onSaved = { controller.refresh() },
                 onRequestClear = { clearTarget = "weather" }
             )
             "finance" -> FinanceConfigSection(
-                ctx = ctx,
-                scope = scope,
+                controller = controller,
                 imported = financeImported,
                 onBack = { section = null },
-                onImported = { financeImported = true },
+                onImported = { controller.refresh() },
                 onRequestClear = { clearTarget = "finance" }
             )
         }
@@ -108,16 +106,10 @@ fun LocalConfigScreen(onBack: () -> Unit) {
                 TextButton(onClick = {
                     when (clearTarget) {
                         "weather" -> {
-                            LiveWeatherConfig.clear(ctx)
-                            weatherImported = false
+                            controller.clearWeather()
                         }
                         "finance" -> {
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    CloudData.clearLocalReport(ctx, "finance")
-                                }
-                                financeImported = false
-                            }
+                            controller.clearFinance { }
                         }
                     }
                     clearTarget = null
@@ -229,26 +221,14 @@ private fun WeatherConfigSection(
     onSaved: () -> Unit,
     onRequestClear: () -> Unit
 ) {
-    val current = remember { LiveWeatherConfig.current(ctx) }
-    var homeLat by remember {
-        mutableStateOf(if (imported) current.homeLat else "")
-    }
-    var homeLon by remember {
-        mutableStateOf(if (imported) current.homeLon else "")
-    }
-    var rideLat by remember {
-        mutableStateOf(if (imported) current.rideLat else "")
-    }
-    var rideLon by remember {
-        mutableStateOf(if (imported) current.rideLon else "")
-    }
-    var raAk by remember {
-        mutableStateOf(if (imported && current.raAk != "YOUR_QWEATHER_KEY") current.raAk else "")
-    }
-    var raNano by remember {
-        mutableStateOf(if (imported && current.raNano != "YOUR_QWEATHER_NANO_ID") current.raNano else "")
-    }
-    var error by remember { mutableStateOf("") }
+    val controller = remember { WeatherCoordController(ctx, imported) }
+    val homeLat = controller.homeLat
+    val homeLon = controller.homeLon
+    val rideLat = controller.rideLat
+    val rideLon = controller.rideLon
+    val raAk = controller.raAk
+    val raNano = controller.raNano
+    val error = controller.error
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         ConfigTopBar("天气真坐标", onBack)
@@ -259,12 +239,12 @@ private fun WeatherConfigSection(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 12.dp)
         )
-        ConfigField("居家点 纬度", homeLat) { homeLat = it }
-        ConfigField("居家点 经度", homeLon) { homeLon = it }
-        ConfigField("骑行点 纬度", rideLat) { rideLat = it }
-        ConfigField("骑行点 经度", rideLon) { rideLon = it }
-        ConfigField("和风 key（可选）", raAk) { raAk = it }
-        ConfigField("和风 nano id（可选）", raNano) { raNano = it }
+        ConfigField("居家点 纬度", homeLat) { controller.homeLat = it }
+        ConfigField("居家点 经度", homeLon) { controller.homeLon = it }
+        ConfigField("骑行点 纬度", rideLat) { controller.rideLat = it }
+        ConfigField("骑行点 经度", rideLon) { controller.rideLon = it }
+        ConfigField("和风 key（可选）", raAk) { controller.raAk = it }
+        ConfigField("和风 nano id（可选）", raNano) { controller.raNano = it }
         if (error.isNotBlank()) {
             Text(error, color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.labelSmall,
@@ -273,11 +253,9 @@ private fun WeatherConfigSection(
         Spacer(Modifier.height(14.dp))
         Button(
             onClick = {
-                if (LiveWeatherConfig.savePoints(ctx, homeLat, homeLon, rideLat, rideLon, raAk, raNano)) {
+                if (controller.save()) {
                     onSaved()
                     onBack()
-                } else {
-                    error = "坐标必须是数字（如 22.70081），四项都要填。"
                 }
             },
             modifier = Modifier.fillMaxWidth()
@@ -306,8 +284,7 @@ private fun ConfigField(label: String, value: String, onChange: (String) -> Unit
 
 @Composable
 private fun FinanceConfigSection(
-    ctx: android.content.Context,
-    scope: CoroutineScope,
+    controller: LocalConfigController,
     imported: Boolean,
     onBack: () -> Unit,
     onImported: () -> Unit,
@@ -318,15 +295,8 @@ private fun FinanceConfigSection(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    val text = try {
-                        ctx.contentResolver.openInputStream(uri)
-                            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    } catch (_: Exception) { null }
-                    text != null && CloudData.importLocalReport(ctx, "finance", text)
-                }
-                if (ok) { onImported() } else { error = "导入失败：请选择本机生成的真报告 HTML 文件。" }
+            controller.importFinance(uri) { ok ->
+                if (ok) onImported() else error = "导入失败：请选择本机生成的真报告 HTML 文件。"
             }
         }
     }

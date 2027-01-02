@@ -14,6 +14,10 @@ toast 按真实结果分三种文案。本守卫锁住三处，防回退。
 """
 import re
 from pathlib import Path
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 JAVA = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
@@ -32,8 +36,10 @@ def _load_report_body() -> str:
 
 
 def _refresh_body() -> str:
-    start = MAIN.index("onReportRefresh = { key ->")
-    return MAIN[start:MAIN.index("onDismissNotice = {", start)]
+    # A379 解耦：报告刷新/toast 口径上提到 AppRootController.refreshReport。
+    src = _app_src_mod.read('MainActivity.kt')
+    start = src.index("fun refreshReport(key: String)")
+    return src[start:src.index("// ---- 通知流 ----", start)]
 
 
 def test_a95_upgrade_keeps_usable_cache():

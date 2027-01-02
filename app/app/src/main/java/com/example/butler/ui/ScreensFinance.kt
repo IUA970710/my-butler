@@ -52,7 +52,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import java.util.Locale
 import com.example.butler.autobook.AutoBookStore
 import com.example.butler.data.AssetStore
-import com.example.butler.data.CloudData
+import com.example.butler.presentation.finance.FinanceReportController
+import com.example.butler.presentation.finance.FinanceController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,77 +94,38 @@ fun FinanceScreen(
     val scope = rememberCoroutineScope()
     val tab = pagerState.currentPage
     // A129：弹层提根层绕开 Pager 手势（点金额不弹键盘根因）；items/asOf 只存本机（A6）。
-    var assetItems by remember { mutableStateOf(AssetStore.load(ctx)) }
-    var assetAsOf by remember { mutableStateOf(AssetStore.asOf(ctx)) }
-    // 自动记账在后台修正余额后，回到财务页即按 revision 变化读回最新快照（不改动既有存储键）。
-    var autoBookRevision by remember { mutableIntStateOf(AutoBookStore.revision(ctx)) }
-    // 观察者必须用 rememberUpdatedState 读当前 revision：否则闭包钉死在首次值，
-    // 每次 ON_RESUME 都误判「有新落账」重载 assetItems，换掉对象引用并丢掉正在编辑的金额。
-    val revisionNow = rememberUpdatedState(autoBookRevision)
-    // 手动账户名单随 revision 重算：弹窗内切「自动/手动」后立刻重组显示，且设置页改动同步可见。
-    val manualNames = remember(autoBookRevision) { AutoBookStore.manualAccounts(ctx) }
+    val controller = remember { FinanceController(ctx, scope) }
+    val assetItems = controller.assetItems
+    val assetAsOf = controller.assetAsOf
+    val manualNames = controller.manualNames
     val financeLifecycle = LocalLifecycleOwner.current
-    DisposableEffect(financeLifecycle) {
-        val obs = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_RESUME) {
-                val rev = AutoBookStore.revision(ctx)
-                if (rev != revisionNow.value) {
-                    autoBookRevision = rev
-                    assetItems = AssetStore.load(ctx)
-                    assetAsOf = AssetStore.asOf(ctx)
-                }
-            }
-        }
+    DisposableEffect(financeLifecycle, controller) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) controller.onResume() }
         financeLifecycle.lifecycle.addObserver(obs)
         onDispose { financeLifecycle.lifecycle.removeObserver(obs) }
     }
-    var editingAmount by remember { mutableStateOf<AssetStore.Item?>(null) }
-    var addingAccount by remember { mutableStateOf(false) }
-    // 同步写 SharedPreferences.apply()（几十字节，主线程无感），杜绝异步 IO 期间 ON_RESUME
-    // 读到旧值或用户立刻切走导致手动改值丢失。
-    fun persist(next: List<AssetStore.Item>, nextAsOf: String = assetAsOf) {
-        AssetStore.save(ctx, next); AssetStore.saveAsOf(ctx, nextAsOf)
-        assetItems = next; assetAsOf = nextAsOf
-    }
+    val editingAmount = controller.editingAmount
+    val addingAccount = controller.addingAccount
     var firstFrameReady by remember { mutableStateOf(false) } // WebView 池页面级；onFirstFrame 收骨架（结果页不传）
     val pool = remember { WebViewPool(ctx, onFirstFrame = { key -> if (key == "finance") firstFrameReady = true }) }
     val activePool = hoistedWebPool ?: pool
     DisposableEffect(pool) { onDispose { pool.destroyAll() } }
     // AppRoot 池首帧态透传，财务骨架照旧在首帧后收起。
     LaunchedEffect(hoistedFirstFrame) { if (hoistedFirstFrame) firstFrameReady = true }
-    var reportUri by remember { mutableStateOf(CloudData.cachedReportUri(ctx, "finance")) } // A126：本地缓存同步可得，不等云端 loadUrl
-    var refreshing by remember { mutableStateOf(false) }
-    var reportMetaState by remember { mutableStateOf(CloudData.reportMeta("finance")) } // A127：来源含"失败"才显示；metaEpoch 即时重组合
-    // A261 本机真数据：是否已有用户从本机导入的真报告（只存本机，永不上传公开仓库）。
-    var localImported by remember { mutableStateOf(CloudData.hasLocalReport(ctx, "finance")) }
-    val metaEpoch = CloudData.metaEpoch()
-    LaunchedEffect(metaEpoch, refreshing) {
-        reportMetaState = CloudData.reportMeta("finance")
-        localImported = CloudData.hasLocalReport(ctx, "finance")
+    val reportController = remember {
+        FinanceReportController(ctx, scope, { uri -> activePool.get("finance", uri) })
     }
+    val reportUri = reportController.reportUri
+    val refreshing = reportController.refreshing
+    val reportMetaState = reportController.reportMetaState
+    val localImported = reportController.localImported
+    val metaEpoch = reportController.metaEpoch
     // A266：财务真数据入口与导入已收敛到首页「本机真值设置」独立页。
     LaunchedEffect(dark) { activePool.configureDark(dark) }
     LaunchedEffect(Unit) { activePool.get("finance", reportUri) }
-    LaunchedEffect(Unit) {
-        val uri = withContext(Dispatchers.IO) { CloudData.loadReportHtml(ctx, "finance") }
-        if (uri.isNotBlank() && uri != reportUri) {
-            reportUri = uri
-            activePool.get("finance", uri)
-        }
-    }
-    val refreshReport: () -> Unit = {
-        if (!refreshing) {
-            refreshing = true
-            scope.launch {
-                val uri = withContext(Dispatchers.IO) {
-                    // 5s 兜底回缓存；degraded=true 标记来源，metaEpoch 即时重组合。
-                    withTimeoutOrNull(5_000L) { CloudData.loadReportHtml(ctx, "finance") }
-                        ?: CloudData.cachedReportUri(ctx, "finance", degraded = true)
-                }
-                reportUri = uri; activePool.get("finance", uri); refreshing = false
-            }
-        }
-    }
+    LaunchedEffect(Unit) { reportController.loadInitial() }
+    LaunchedEffect(metaEpoch, refreshing) { reportController.syncMeta() }
+    val refreshReport: () -> Unit = { reportController.refresh() }
     Column(Modifier.fillMaxSize().background(t.Card)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -200,17 +162,7 @@ fun FinanceScreen(
                 beyondViewportPageCount = 1
             ) { page ->
                 when (page) {
-                    0 -> AssetOverviewScreen(
-                        dark = dark,
-                        items = assetItems,
-                        asOf = assetAsOf,
-                        onAsOfChange = { v ->
-                            assetAsOf = v
-                            scope.launch { withContext(Dispatchers.IO) { AssetStore.saveAsOf(ctx, v) } }
-                        },
-                        onEditAmount = { editingAmount = it },
-                        onAddAccount = { addingAccount = true }
-                    )
+                    0 -> AssetOverviewScreen(dark = dark, controller = controller, onOpenAutoBook = { ctx.startActivity(android.content.Intent(ctx, AutoBookSettingsActivity::class.java)) })
                     1 -> FinanceReportScreen(
                         dark = dark,
                         pool = activePool,
@@ -234,38 +186,19 @@ fun FinanceScreen(
             dark = dark,
             item = item,
             manual = item.name in manualNames,
-            onToggleManual = {
-                val next = if (item.name in manualNames) manualNames - item.name else manualNames + item.name
-                AutoBookStore.setManualAccounts(ctx, next)
-                autoBookRevision = AutoBookStore.revision(ctx)
-            },
-            onDismiss = { editingAmount = null },
-            onConfirm = { value ->
-                // A130：数值没变就不写本机、不刷截止日（避免"只点确定"也改数据截至）。
-                // 按账户名匹配而非对象引用：ON_RESUME 重载列表后对象引用会变，=== 会让保存静默失效。
-                if (value != item.amount) {
-                    persist(assetItems.map { if (it.name == item.name) it.copy(amount = value) else it }, AssetStore.today())
-                }
-                editingAmount = null
-            },
-            onRename = { name ->
-                persist(assetItems.map { if (it.name == item.name) it.copy(name = name) else it }, AssetStore.today())
-                editingAmount = null
-            },
-            onDelete = {
-                persist(assetItems.filterNot { it.name == item.name }, AssetStore.today())
-                editingAmount = null
-            }
+            onToggleManual = { controller.toggleManual(item) },
+            onDismiss = { controller.editingAmount = null },
+            onConfirm = { value -> controller.confirmAmount(item, value) },
+            onRename = { name -> controller.rename(item, name) },
+            onDelete = { controller.delete(item) }
         )
     }
     if (addingAccount) {
         AddAccountDialog(
             dark = dark,
-            onDismiss = { addingAccount = false },
-            onConfirm = { name, group, amount ->
-                persist(assetItems + AssetStore.Item(name, amount, group), AssetStore.today())
-                addingAccount = false
-            }
+            onDismiss = { controller.addingAccount = false },
+            onConfirm = { name, group, amount -> controller.addAccount(name, group, amount) },
+            groups = controller.groups
         )
     }
 }
@@ -329,21 +262,15 @@ private fun financeReportSwipeModifier(
 @Composable
 private fun AssetOverviewScreen(
     dark: Boolean,
-    items: List<AssetStore.Item>,
-    asOf: String,
-    onAsOfChange: (String) -> Unit,
-    onEditAmount: (AssetStore.Item) -> Unit,
-    onAddAccount: () -> Unit
+    controller: FinanceController,
+    onOpenAutoBook: () -> Unit
 ) {
     val t = FinanceTokens.palette(dark)
-    val ctx = LocalContext.current
-    // A132：折叠组从本机读回（A6 不上云），再次进入仍折叠。
-    val collapsed = remember {
-        mutableStateMapOf<String, Boolean>().apply {
-            AssetStore.loadCollapsed(ctx).forEach { this[it] = true }
-        }
-    }
-    val (net, assets, debts) = AssetStore.totals(items)
+    val items = controller.assetItems
+    val asOf = controller.assetAsOf
+    val collapsed = controller.collapsed
+    val groups = controller.groups
+    val (net, assets, debts) = controller.totals
 
     Box(Modifier.fillMaxSize().background(t.Card)) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -380,13 +307,13 @@ private fun AssetOverviewScreen(
             ) {
                 BasicTextField(
                     value = asOf,
-                    onValueChange = onAsOfChange,
+                    onValueChange = { controller.updateAsOf(it) },
                     singleLine = true,
                     textStyle = TextStyle(color = t.Txt, fontSize = fs(t.AsofSp), fontFamily = t.Font, textAlign = TextAlign.Center)
                 )
             }
         }
-        for (group in AssetStore.GROUPS) {
+        for (group in groups) {
             val groupItems = items.filter { it.group == group }
             val subtotal = groupItems.sumOf { it.amount }
             val isCollapsed = collapsed[group] == true
@@ -397,12 +324,7 @@ private fun AssetOverviewScreen(
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .clickable {
-                            val next = !isCollapsed
-                            collapsed[group] = next
-                            // A132：即时写回本机；只存折叠组名，展开组不写。
-                            AssetStore.saveCollapsed(
-                                ctx, collapsed.filter { it.value }.keys.toSet()
-                            )
+                            controller.toggleCollapsed(group, isCollapsed)
                         }
                         .padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -420,7 +342,7 @@ private fun AssetOverviewScreen(
                         Row(
                             // A129：整行 48dp 热区可点——不再只点数字那一小块；删除金额下绿线。
                             Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                .clickable { onEditAmount(item) }
+                                .clickable { controller.editingAmount = item }
                                 .padding(bottom = 5.dp)
                                 .background(t.Item, RoundedCornerShape(t.CardRadius))
                                 .border(t.Border, t.Line, RoundedCornerShape(t.CardRadius))
@@ -440,11 +362,11 @@ private fun AssetOverviewScreen(
         }
         FinanceButton(
             "＋ 新增账户", t.ActionBg, t.Acc, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
-        ) { onAddAccount() }
+        ) { controller.addingAccount = true }
         FinanceButton(
             "自动记账 · 流水与余额联动", t.ActionBg, t.Acc, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 0.dp)
         ) {
-            ctx.startActivity(android.content.Intent(ctx, AutoBookSettingsActivity::class.java))
+            onOpenAutoBook()
         }
         FTxt(
             "点金额可修改 · 资产明细只存本机，不上传云端（A6）。", fs(t.AsofSp), t.Sub,
@@ -736,11 +658,12 @@ private fun AmountEditorDialog(
 private fun AddAccountDialog(
     dark: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (String, String, Double) -> Unit
+    onConfirm: (String, String, Double) -> Unit,
+    groups: List<String>
 ) {
     val t = FinanceTokens.palette(dark)
     var name by remember { mutableStateOf("") }
-    var group by remember { mutableStateOf(AssetStore.GROUPS.first()) }
+    var group by remember { mutableStateOf(groups.first()) }
     var amount by remember { mutableStateOf("0.00") }
     Box(
         Modifier.fillMaxSize().background(Color(0x99000000))
@@ -769,7 +692,7 @@ private fun AddAccountDialog(
             )
             Spacer(Modifier.height(8.dp))
             FTxt("加入类别", fs(t.AsofSp), t.Sub)
-            AssetStore.GROUPS.forEach { g ->
+            groups.forEach { g ->
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 3.dp)
                         .background(if (g == group) t.ActionBg else t.Item, RoundedCornerShape(t.InputRadius))
@@ -889,4 +812,5 @@ private fun FinanceReportScreen(
             }
         }
     }
+
 }

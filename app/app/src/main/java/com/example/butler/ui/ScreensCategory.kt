@@ -25,10 +25,10 @@ import com.example.butler.health.ActivityLevel
 import com.example.butler.health.BiologicalSex
 import com.example.butler.health.BodyFatSample
 import com.example.butler.health.BodyFatTrendRules
-import com.example.butler.health.BodyMetrics
 import com.example.butler.health.HealthMetabolismRules
 import com.example.butler.health.HealthStore
 import com.example.butler.health.HealthWriteResult
+import com.example.butler.presentation.health.HealthBodyController
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -307,116 +307,33 @@ fun LocalTasksScreen(
 @Composable
 fun HealthBodyScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
-    var profile by remember { mutableStateOf(HealthStore.bodyProfile(ctx)) }
-    var editing by remember { mutableStateOf<String?>(null) } // birthDate | heightCm | weightKg | bodyFatPct
-    // 性别三态：男 / 女 / null（未设置）；活动水平四档：null = 未设置（显示按久坐的默认系数）
-    var sexChoice by remember { mutableStateOf(profile.sex) }
-    var activityChoice by remember { mutableStateOf(profile.activityLevel) }
-    var profileSaved by remember { mutableStateOf(false) }
-    // 体脂/体重样本：手工记录本机数值，缺失保持未知
-    var samples by remember { mutableStateOf(HealthStore.bodyFatSamples(ctx)) }
-    var sampleDate by remember { mutableStateOf(HealthStore.dayKey(System.currentTimeMillis())) }
-    var sampleFatText by remember { mutableStateOf("") }
-    var sampleWeightText by remember { mutableStateOf("") }
-    var sampleError by remember { mutableStateOf<String?>(null) }
-    var sampleNote by remember { mutableStateOf<String?>(null) }
-
-    fun save(updated: com.example.butler.health.BodyProfile) {
-        HealthStore.saveBodyProfile(ctx, updated.copy(age = null, updatedAt = System.currentTimeMillis()))
-        profile = HealthStore.bodyProfile(ctx)
-    }
-
-    /** 性别与活动水平：只写这两个字段与 updatedAt；未选过的活动水平保持未设置（null），不替用户写死久坐。 */
-    fun saveSexActivity(updated: com.example.butler.health.BodyProfile, sex: String?, activity: String?) {
-        HealthStore.saveBodyProfile(ctx, updated.copy(sex = sex, activityLevel = activity, updatedAt = System.currentTimeMillis(), age = null))
-        profile = HealthStore.bodyProfile(ctx)
-        profileSaved = true
-    }
-
-    /** 体脂/体重样本：按日期原位更新同一条；非法日期或越界值按规则返回的原因如实提示，不写库。 */
-    fun saveSample() {
-        val date = sampleDate.trim()
-        val fatText = sampleFatText.trim()
-        val weightText = sampleWeightText.trim()
-        val fat = if (fatText.isEmpty()) null else fatText.toDoubleOrNull()
-        val weight = if (weightText.isEmpty()) null else weightText.toDoubleOrNull()
-        if (fatText.isNotEmpty() && fat == null) {
-            sampleError = "体脂率请填写数字（%），留空表示这条不记体脂"
-            sampleNote = null
-            return
-        }
-        if (weightText.isNotEmpty() && weight == null) {
-            sampleError = "体重请填写数字（kg），留空表示这条不记体重"
-            sampleNote = null
-            return
-        }
-        val candidate = BodyFatSample(date, fat, weight)
-        val problems = BodyFatTrendRules.validate(candidate)
-        if (problems.isNotEmpty()) {
-            sampleError = problems.values.joinToString("；")
-            sampleNote = null
-            return
-        }
-        val result = HealthStore.saveBodyFatSampleChecked(ctx, candidate)
-        if (result == HealthWriteResult.OK) {
-            samples = HealthStore.bodyFatSamples(ctx)
-            sampleError = null
-            sampleNote = "已记录 $date 的体脂/体重"
-        } else {
-            sampleError = "保存失败，本机数据未改动，请重试"
-            sampleNote = null
-        }
-    }
-
-    fun removeSample(date: String) {
-        val result = HealthStore.removeBodyFatSampleChecked(ctx, date)
-        if (result == HealthWriteResult.OK) {
-            samples = HealthStore.bodyFatSamples(ctx)
-            sampleError = null
-            sampleNote = "已删除 $date 的记录"
-        } else {
-            sampleError = "删除失败，本机数据未改动，请重试"
-            sampleNote = null
-        }
-    }
-
+    val controller = remember { HealthBodyController(ctx) }
+    val profile = controller.profile
+    val editing = controller.editing
+    val sexChoice = controller.sexChoice
+    val activityChoice = controller.activityChoice
+    val profileSaved = controller.profileSaved
+    val orderedSamples = controller.orderedSamples
+    val sampleDate = controller.sampleDate
+    val sampleFatText = controller.sampleFatText
+    val sampleWeightText = controller.sampleWeightText
+    val sampleError = controller.sampleError
+    val sampleNote = controller.sampleNote
     val cs = MaterialTheme.colorScheme
     val appDark = com.example.butler.LocalAppDark.current
     val pal = HealthNutritionTokens.palette(appDark)
-    val today = Calendar.getInstance()
-    val age = BodyMetrics.ageAt(profile.birthDate, today)
-    val bmi = profile.bmi()
-    val updatedText = if (profile.updatedAt > 0L)
-        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(profile.updatedAt)) else "未记录"
-
-    val orderedSamples = samples.sortedBy { it.date }
-    val latestSample = orderedSamples.lastOrNull()
-    // 基础代谢：体脂率优先取档案值，其次取最近一条手工记录的体脂率；都没有就保持未知。
-    val latestSampleFat = latestSample?.bodyFatPct
-    val latestSampleDate = latestSample?.date
-    val bodyFatForBmr = profile.bodyFatPct ?: latestSampleFat
-    val bodyFatSource = when {
-        profile.bodyFatPct != null -> "身体档案"
-        latestSampleFat != null && latestSampleDate != null -> "$latestSampleDate 的记录"
-        else -> "未设置"
-    }
-    val bmr = HealthMetabolismRules.basalMetabolicRate(
-        HealthMetabolismRules.BmrInput(
-            bodyWeightKg = profile.weightKg,
-            heightCm = profile.heightCm,
-            ageYears = age,
-            sex = when (profile.sex) {
-                "男" -> BiologicalSex.MALE
-                "女" -> BiologicalSex.FEMALE
-                else -> BiologicalSex.UNKNOWN
-            },
-            bodyFatPct = bodyFatForBmr
-        )
-    )
-    // 活动水平未设置时按显示默认「久坐」，但档案里仍保持未设置，用户自己选过才写真值。
-    val activity = activityOf(profile.activityLevel)
-    val tdee = HealthMetabolismRules.tdeeKcal(bmr.kcal, activity)
-    val trend = BodyFatTrendRules.trend(orderedSamples)
+    val age = controller.todayAge
+    val bmi = controller.bmi
+    val updatedText = controller.updatedText
+    val bmrKcal = controller.bmrKcal
+    val bmrFormula = controller.bmrFormula
+    val bmrReason = controller.bmrReason
+    val tdeeKcal = controller.tdeeKcal
+    val activityLabel = controller.activityLabel
+    val activityFactor = controller.activityFactor
+    val bodyFatSource = controller.bodyFatSource
+    val trend = controller.trend
+    val trendExplanation = controller.trendExplanation
 
     Box(Modifier.fillMaxSize()) {
         ThemeDecor(dark = appDark, ink = cs.onSurface)
@@ -431,14 +348,14 @@ fun HealthBodyScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(16.dp))
 
             BodyRow("出生日期", "自动计算年龄 · 随生日更新", profile.birthDate ?: "未设置",
-                cs, appDark) { editing = "birthDate" }
-            BodyRow("当前年龄", "由出生日期实时推算，不可手填", BodyMetrics.formatAge(age),
+                cs, appDark) { controller.openEditor("birthDate") }
+            BodyRow("当前年龄", "由出生日期实时推算，不可手填", controller.ageText,
                 cs, appDark, clickable = false) {}
             BodyRow("身高", "一次性录入，改动会重算 BMI",
-                formatNum(profile.heightCm), cs, appDark) { editing = "heightCm" }
-            BodyRow("体重", "最近一次", formatNum(profile.weightKg), cs, appDark) { editing = "weightKg" }
+                formatNum(profile.heightCm), cs, appDark) { controller.openEditor("heightCm") }
+            BodyRow("体重", "最近一次", formatNum(profile.weightKg), cs, appDark) { controller.openEditor("weightKg") }
             BodyRow("体脂率", "可选 · 暂无测量工具时留空", formatNum(profile.bodyFatPct),
-                cs, appDark) { editing = "bodyFatPct" }
+                cs, appDark) { controller.openEditor("bodyFatPct") }
 
             Spacer(Modifier.height(16.dp))
             Card(
@@ -454,7 +371,7 @@ fun HealthBodyScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(6.dp))
                     Text(bmi?.let { String.format(Locale.CHINA, "%.1f", it) } ?: "—",
                         fontSize = 30.sp, fontWeight = FontWeight.Bold, color = cs.onSurface)
-                    Text("${BodyMetrics.bmiLabel(bmi)} · 最近更新 $updatedText",
+                    Text("${controller.bmiLabel} · 最近更新 $updatedText",
                         style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                 }
             }
@@ -465,24 +382,24 @@ fun HealthBodyScreen(onBack: () -> Unit) {
                 Text("性别（男 / 女 / 未设置）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BodyChoiceChip("男", sexChoice == "男", "body_sex_male", cs, pal) { sexChoice = "男" }
-                    BodyChoiceChip("女", sexChoice == "女", "body_sex_female", cs, pal) { sexChoice = "女" }
-                    BodyChoiceChip("未设置", sexChoice == null, "body_sex_unknown", cs, pal) { sexChoice = null }
+                    BodyChoiceChip("男", sexChoice == "男", "body_sex_male", cs, pal) { controller.updateSex("男") }
+                    BodyChoiceChip("女", sexChoice == "女", "body_sex_female", cs, pal) { controller.updateSex("女") }
+                    BodyChoiceChip("未设置", sexChoice == null, "body_sex_unknown", cs, pal) { controller.updateSex(null) }
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("活动水平（每日消耗的活动系数）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    BodyChoiceChip("久坐", (activityChoice ?: "久坐") == "久坐", "body_activity_sedentary", cs, pal) { activityChoice = "久坐" }
-                    BodyChoiceChip("轻度活动", activityChoice == "轻度活动", "body_activity_light", cs, pal) { activityChoice = "轻度活动" }
-                    BodyChoiceChip("中等活动", activityChoice == "中等活动", "body_activity_moderate", cs, pal) { activityChoice = "中等活动" }
-                    BodyChoiceChip("高活动", activityChoice == "高活动", "body_activity_active", cs, pal) { activityChoice = "高活动" }
+                    BodyChoiceChip("久坐", (activityChoice ?: "久坐") == "久坐", "body_activity_sedentary", cs, pal) { controller.updateActivity("久坐") }
+                    BodyChoiceChip("轻度活动", activityChoice == "轻度活动", "body_activity_light", cs, pal) { controller.updateActivity("轻度活动") }
+                    BodyChoiceChip("中等活动", activityChoice == "中等活动", "body_activity_moderate", cs, pal) { controller.updateActivity("中等活动") }
+                    BodyChoiceChip("高活动", activityChoice == "高活动", "body_activity_active", cs, pal) { controller.updateActivity("高活动") }
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(if (activityChoice == null)
-                    "活动水平未设置 · 显示按「久坐」呈现（系数 ×${ActivityLevel.SEDENTARY.factor}）；保存时仍记为未设置，不替你写死久坐"
+                    "活动水平未设置 · 显示按「久坐」呈现（系数 ×${controller.sedentaryFactor}）；保存时仍记为未设置，不替你写死久坐"
                     else
-                    "已选择：$activityChoice（系数 ×${activityOf(activityChoice).factor}）",
+                    "已选择：$activityChoice（系数 ×${controller.activityFactorFor(activityChoice)}）",
                     fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant,
                     modifier = Modifier.testTag("body_activity_hint"))
                 Spacer(Modifier.height(8.dp))
@@ -490,7 +407,7 @@ fun HealthBodyScreen(onBack: () -> Unit) {
                     fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
                 HealthPrimaryButton("保存性别与活动水平",
-                    { saveSexActivity(profile, sexChoice, activityChoice) },
+                    { controller.saveSexActivity() },
                     Modifier.fillMaxWidth().testTag("body_profile_save"))
                 if (profileSaved) {
                     Spacer(Modifier.height(5.dp))
@@ -508,22 +425,22 @@ fun HealthBodyScreen(onBack: () -> Unit) {
             // ---- 基础代谢 / 每日消耗（估算，缺项保持未知） ----
             BodySectionCard("基础代谢与每日消耗（估算）", cs, appDark, pal) {
                 Text("基础代谢 BMR", fontSize = 12.sp, color = cs.onSurfaceVariant)
-                Text(if (bmr.kcal == null) "未知" else String.format(Locale.CHINA, "%.1f kcal", bmr.kcal),
+                Text(if (bmrKcal == null) "未知" else String.format(Locale.CHINA, "%.1f kcal", bmrKcal),
                     fontSize = 26.sp, fontWeight = FontWeight.Bold, color = cs.onSurface,
                     modifier = Modifier.testTag("body_bmr_value"))
-                Text("公式：" + if (bmr.formula.isBlank()) "未确定（缺项保持未知）" else bmr.formula,
+                Text("公式：" + if (bmrFormula.isBlank()) "未确定（缺项保持未知）" else bmrFormula,
                     fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant,
                     modifier = Modifier.testTag("body_bmr_formula"))
-                if (bmr.reason.isNotBlank()) {
-                    Text(bmr.reason, fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant,
+                if (bmrReason.isNotBlank()) {
+                    Text(bmrReason, fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant,
                         modifier = Modifier.testTag("body_bmr_reason"))
                 }
                 Spacer(Modifier.height(8.dp))
                 Text("每日消耗 TDEE", fontSize = 12.sp, color = cs.onSurfaceVariant)
-                Text(if (tdee == null) "未知" else String.format(Locale.CHINA, "%.1f kcal", tdee),
+                Text(if (tdeeKcal == null) "未知" else String.format(Locale.CHINA, "%.1f kcal", tdeeKcal),
                     fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface,
                     modifier = Modifier.testTag("body_tdee_value"))
-                Text("活动系数：${activity.label}（×${activity.factor}） · 体脂率来源：$bodyFatSource",
+                Text("活动系数：${activityLabel}（×${activityFactor}） · 体脂率来源：$bodyFatSource",
                     fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant)
                 Text("以上按已保存的档案估算，是公开公式的估算值、不是实测；缺项保持未知，不按 0 计算，也不做健康判断。",
                     fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant)
@@ -535,20 +452,20 @@ fun HealthBodyScreen(onBack: () -> Unit) {
                 Text("体脂暂无测量工具接入，这里只是手工记录你在本机看到的数值；不是设备实测数据。",
                     fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
-                HealthInputBox(sampleDate, { sampleDate = it.take(10) }, "日期 yyyy-MM-dd",
+                HealthInputBox(sampleDate, { controller.updateSampleDate(it) }, "日期 yyyy-MM-dd",
                     Modifier.fillMaxWidth().testTag("body_sample_date"),
                     placeholder = "2026-01-31", keyboardType = KeyboardType.Text, minHeight = 54.dp)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HealthInputBox(sampleFatText, { sampleFatText = it.filter { c -> c.isDigit() || c == '.' }.take(5) },
+                    HealthInputBox(sampleFatText, { controller.updateSampleFat(it) },
                         "体脂率 %（可选）", Modifier.weight(1f).testTag("body_sample_fat"),
                         minHeight = 54.dp, valueSize = 16.sp)
-                    HealthInputBox(sampleWeightText, { sampleWeightText = it.filter { c -> c.isDigit() || c == '.' }.take(5) },
+                    HealthInputBox(sampleWeightText, { controller.updateSampleWeight(it) },
                         "体重 kg（可选）", Modifier.weight(1f).testTag("body_sample_weight"),
                         minHeight = 54.dp, valueSize = 16.sp)
                 }
                 Spacer(Modifier.height(10.dp))
-                HealthPrimaryButton("记录这一条", { saveSample() },
+                HealthPrimaryButton("记录这一条", { controller.saveSample() },
                     Modifier.fillMaxWidth().testTag("body_sample_save"))
                 if (sampleError != null) {
                     Spacer(Modifier.height(5.dp))
@@ -574,7 +491,7 @@ fun HealthBodyScreen(onBack: () -> Unit) {
                                 Text("体脂 ${fmtOptional(s.bodyFatPct, "%")} · 体重 ${fmtOptional(s.weightKg, "kg")}",
                                     fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant)
                             }
-                            TextButton(onClick = { removeSample(s.date) },
+                            TextButton(onClick = { controller.removeSample(s.date) },
                                 modifier = Modifier.testTag("body_sample_delete_${s.date}")) {
                                 Text("删除", fontSize = 12.sp, color = cs.error)
                             }
@@ -592,7 +509,7 @@ fun HealthBodyScreen(onBack: () -> Unit) {
                 BodyTrendRow("体重变化", fmtTrendDelta(trend.weightChangeKg, " kg"), "body_trend_weight_change", cs)
                 BodyTrendRow("方向", trend.direction, "body_trend_direction", cs)
                 Spacer(Modifier.height(8.dp))
-                Text(BodyFatTrendRules.EXPLANATION, fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant,
+                Text(trendExplanation, fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant,
                     modifier = Modifier.testTag("body_trend_explanation"))
             }
             Spacer(Modifier.height(60.dp))
@@ -603,8 +520,8 @@ fun HealthBodyScreen(onBack: () -> Unit) {
         when (field) {
             "birthDate" -> BirthDateSheet(
                 initial = profile.birthDate,
-                onSave = { save(profile.copy(birthDate = it)); editing = null },
-                onDismiss = { editing = null }
+                onSave = { controller.saveBirthDate(it) },
+                onDismiss = { controller.closeEditor() }
             )
             else -> BodyNumberSheet(
                 field = field,
@@ -613,15 +530,8 @@ fun HealthBodyScreen(onBack: () -> Unit) {
                     "weightKg" -> profile.weightKg
                     else -> profile.bodyFatPct
                 },
-                onSave = { v ->
-                    when (field) {
-                        "heightCm" -> save(profile.copy(heightCm = v))
-                        "weightKg" -> save(profile.copy(weightKg = v))
-                        else -> save(profile.copy(bodyFatPct = v))
-                    }
-                    editing = null
-                },
-                onDismiss = { editing = null }
+                onSave = { v -> controller.saveNumberField(field, v) },
+                onDismiss = { controller.closeEditor() }
             )
         }
     }
@@ -767,8 +677,8 @@ private fun BirthDateSheet(initial: String?, onSave: (String) -> Unit, onDismiss
     var year by remember { mutableStateOf(initCal.get(Calendar.YEAR).toString()) }
     var month by remember { mutableStateOf((initCal.get(Calendar.MONTH) + 1).toString()) }
     var day by remember { mutableStateOf(initCal.get(Calendar.DAY_OF_MONTH).toString()) }
-    val candidate = BodyMetrics.formatDate(year.toIntOrNull() ?: 0, month.toIntOrNull() ?: 0, day.toIntOrNull() ?: 0)
-    val valid = BodyMetrics.isValidBirthDate(candidate, today)
+    val candidate = HealthBodyController.birthDateCandidate(year.toIntOrNull() ?: 0, month.toIntOrNull() ?: 0, day.toIntOrNull() ?: 0)
+    val valid = HealthBodyController.validBirthDate(candidate, today)
 
     BottomSheetFrame(onDismiss = onDismiss) {
         Text("出生日期", style = MaterialTheme.typography.titleMedium)

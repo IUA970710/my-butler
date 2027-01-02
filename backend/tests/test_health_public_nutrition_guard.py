@@ -27,11 +27,11 @@ def test_only_whitelisted_generic_queries_are_sent_over_https_without_credential
     assert "contains(keyword)" not in src, "不得子串命中复合菜"
     assert "URLEncoder.encode(term" in src and "URLEncoder.encode(dishName" not in src
     assert "HealthHooks.nutritionEstimator =" not in src, "底层查询器不应偷自注入全局钩子"
-    ui = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/HealthIntakeScreen.kt")
+    ui = (_s(ROOT / "app/app/src/main/java/com/example/butler/ui/HealthIntakeScreen.kt") + _s(ROOT / "app/app/src/main/java/com/example/butler/presentation/health/HealthIntakeEditorController.kt") + _s(ROOT / "app/app/src/main/java/com/example/butler/presentation/health/HealthIntakeController.kt"))
     for token in (
         "PublicEstimateCacheService.query(ctx, existing.order.dishName, grams)", "withContext(Dispatchers.IO)",
         "if (canEstimate)", "PublicFoodCatalog.match(existing.order.dishName) != null && existing.entry?.precision != NutritionPrecision.CALIBRATED",
-        "if (!estimating)", "请先输入本次食用的克重", "绝不上传店名", "不代表这份外卖实测", "低置信", "已预填四项，尚未保存", "本次查询未取得可用估算，未用查询结果预填或自动保存任何数值",
+        "if (estimating) \"查询中…\" else \"按克重查询公开营养库\"", "请先输入本次食用的克重", "绝不上传店名", "不代表这份外卖实测", "低置信", "已预填四项，尚未保存", "本次查询未取得可用估算，未用查询结果预填或自动保存任何数值",
         "asEstimate = true", "checked.copy(precision = NutritionPrecision.ESTIMATED, calibratedAt = null)",
         "HealthStore.createEstimatedMeal(ctx, value)", "HealthStore.saveEstimatedMeal(ctx, value)", "HealthStore.removeEstimatedMeal(ctx, entry.id)",
         "if (asEstimate) \"保存估算\" else \"保存\"",
@@ -51,7 +51,7 @@ def test_only_whitelisted_generic_queries_are_sent_over_https_without_credential
     for name in ("userRequestedSuccessCachesLocallyFreshHitOfflineAndExplicitOldFallbackOnlyAfterTtl","failuresInvalidTermsOrGramsDoNotCacheAndCorruptCacheCannotInventEstimate","aliasesSharingSameEnglishFoodTermKeepTheirOwnLabelAndDoNotBorrowAnotherAliasCache","publicCacheKeepsBoundedOwnRowsAndEvictsOnlyItsOldestNeverOtherEstimateRows","concurrentSuccessCachesForDistinctKeysDoNotLoseEachOthersRows"):
         assert name in ct
     # 审查确认的竞态/旧预填污染回归：请求代次、克重变化清旧估算、查询失败不冒称未预填。
-    for token in ("var estimateRequest by remember", "estimateRequest++; estimating = false; estimateSource = \"\"", "if (asEstimate) { draft = FoodDraft(); asEstimate = false; attempted = false }", "estimateRequest++; val token = estimateRequest", "if (token != estimateRequest) return@launch", "本次查询未取得可用估算，未用查询结果预填或自动保存任何数值。"):
+    for token in ("private var estimateRequest = 0", "estimateRequest++; estimating = false; estimateSource = \"\"", "if (asEstimate) { draft = FoodDraft(); asEstimate = false; attempted = false }", "estimateRequest++; val token = estimateRequest", "if (token != estimateRequest) return@launch", "本次查询未取得可用估算，未用查询结果预填或自动保存任何数值。"):
         assert token in ui, f"公开估算缺在途结果失效/旧预填清理：{token}"
     store=_s(HEALTH/"HealthStore.kt")
     for token in ("fun putEstimateCache(ctx: Context, dishKey: String, v: CachedEstimate) = synchronized(LOCK) {", "it.firstOrNull()?.startsWith(\"off-public-v2:\") != true", "rows.filter { it.firstOrNull()?.startsWith(\"off-public-v2:\") == true }.takeLast(128)", "saveRows(ctx, KEY_ESTIMATE_CACHE, legacy + own)"):

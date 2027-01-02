@@ -60,7 +60,10 @@ def test_app_self_check_reads_global_switch_and_component_list():
     assert "ENABLED_ACCESSIBILITY_SERVICES" in src
     assert "fun isEnabled(" in src
     screen = SCREEN.read_text(encoding="utf-8")
-    assert "AutoBookService.isEnabled(ctx)" in screen
+    # A379 解耦：真实无障碍状态读取上提到 AutoBookSettingsController.serviceOn。
+    controller = ROOT / "app/app/src/main/java/com/example/butler/presentation/autobook/AutoBookSettingsController.kt"
+    assert "controller.serviceOn" in screen
+    assert "AutoBookService.isEnabled(ctx)" in controller.read_text(encoding="utf-8")
 
 
 def test_install_entry_restores_a11y_after_adb_install():

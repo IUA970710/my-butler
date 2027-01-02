@@ -50,6 +50,20 @@ class AutoBookRulesTest {
     }
 
     @Test
+    fun elemeTaobaoFlashOcrSuccessUsesExistingPaymentRulesAndMarketingPromiseIsNotResult() {
+        // 脱敏合成夹具，不含真机支付原文/商户/真实账户流水；仅验证规则身份已接入，不证明可静默落账。
+        val lines = listOf("支付成功", "订单已支付", "支付优惠", "-¥2.00", "实付 ¥29.80", "支付方式", "支付宝余额", "商品金额 ¥31.80", "查看订单")
+        val r = AutoBookRules.analyze(lines, "me.ele", accounts)
+        assertTrue("reason=${r.reason}", r.ok)
+        assertEquals(29.80, r.txn!!.amount, 0.001)
+        assertEquals("支付宝余额", r.txn!!.fromAccount)
+        assertEquals("餐饮外卖", r.txn!!.category)
+        for (bad in listOf("支付成功可领红包", "支付成功可享立减", "支付成功再送红包", "支付成功可抽大奖")) {
+            assertFalse(bad, AutoBookRules.analyze(listOf(bad, "实付 ¥29.80", "付款方式：花呗"), "me.ele", accounts).ok)
+        }
+    }
+
+    @Test
     fun refundAddsBackToAccount() {
         val lines = listOf("退款成功", "退款金额 ¥35.60", "退回至：京东白条", "商户：京东外卖")
         val r = AutoBookRules.analyze(lines, "com.jingdong.app.mall", accounts)

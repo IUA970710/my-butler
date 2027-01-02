@@ -13,11 +13,13 @@ A356 机票新鲜读、A311/A312 实况条门控全部保留。
 import re
 from pathlib import Path
 import pytest
+import _app_src
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
 CLOUD = (APP / "data" / "CloudData.kt").read_text(encoding="utf-8")
-MAIN = (APP / "MainActivity.kt").read_text(encoding="utf-8")
+# A379 解耦：MainActivity + presentation 控制器拼接为完整 Activity 行为源。
+MAIN = _app_src.read("MainActivity.kt")
 SYNC = (APP / "CloudSync.kt").read_text(encoding="utf-8")
 POOL = (APP / "ui" / "WebViewPool.kt").read_text(encoding="utf-8")
 RESULTS = (APP / "ui" / "ScreensResults.kt").read_text(encoding="utf-8")
@@ -33,11 +35,11 @@ def _raw_body():
 
 
 def _refresh_body():
-    return _between(MAIN, "onReportRefresh = { key ->", "onDismissNotice = {")
+    return _between(MAIN, "fun refreshReport(key: String) {", "fun forceRefreshFlight(")
 
 
 def _jump():
-    return _between(MAIN, "LaunchedEffect(incomingNotice.value)", "// 启动即加载")
+    return _app_src.approuter_effect()
 
 
 def _event():
@@ -49,14 +51,14 @@ def _weather():
 
 
 def _assert_consumers_fresh(jump, event, sync, refresh):
-    assert "CloudData.loadReportHtml(this@MainActivity, reportKey, preferFresh = true)" in jump
-    assert "CloudData.loadReportHtml(this@MainActivity, ev.target, preferFresh = true)" in event
+    assert "CloudData.loadReportHtml(activity, reportKey, preferFresh = true)" in jump
+    assert "CloudData.loadReportHtml(activity, ev.target, preferFresh = true)" in event
     assert sync.count("CloudData.loadReportHtml(ctx, name, preferFresh = true)") == 2, \
         "冷启动首拉与单次重试都必须读新鲜源"
-    assert "val html = withContext(Dispatchers.IO) { com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, key, preferFresh = true) }" in refresh, \
+    assert "val html = withContext(Dispatchers.IO) { CloudData.loadReportHtml(activity, key, preferFresh = true) }" in refresh, \
         "ETF 等手动重读也不得被 raw 的 5 分钟旧响应挡住；天气专用新鲜读另由 WeatherRefresh 守卫"
-    for old in ("CloudData.loadReportHtml(this@MainActivity, reportKey)",
-                "CloudData.loadReportHtml(this@MainActivity, ev.target)",
+    for old in ("CloudData.loadReportHtml(activity, reportKey)",
+                "CloudData.loadReportHtml(activity, ev.target)",
                 "CloudData.loadReportHtml(ctx, name)"):
         assert old not in jump + event + sync, "旧默认 raw 的消费路径回潮: " + old
 
@@ -149,11 +151,11 @@ def _assert_weather_core(impl):
 
 
 def _assert_weather_main(w):
-    assert 'com.example.butler.data.WeatherRefresh.pull(this@MainActivity, liveWeather, reports["weather"].orEmpty())' in w
-    assert "LiveWeather.fetch(this@MainActivity)" in w, "实况秒更必须保留，且仍由主页带 Context 直抓"
+    assert 'com.example.butler.data.WeatherRefresh.pull(activity, liveWeather, reports["weather"].orEmpty())' in w
+    assert "com.example.butler.data.LiveWeather.fetch(activity)" in w, "实况秒更必须保留，且仍由主页带 Context 直抓"
     assert 'reports = reports + ("weather" to r.reportUri)' in w, "必须把新报告 URI 写回，WebView 才重载"
     assert "r.live?.let { now -> liveWeather = now; liveWeatherTick++ }" in w
-    assert "Toast.makeText(this@MainActivity, r.toast, Toast.LENGTH_LONG)" in w
+    assert "Toast.makeText(activity, r.toast, Toast.LENGTH_LONG)" in w
     # 同一主线程帧：先更新 reports，再发布实况 tick；否则 tick 单独触发会画旧页。
     assert w.index('reports = reports + ("weather" to r.reportUri)') < w.index("liveWeatherTick++")
     assert "LiveWeatherInject" not in w, "抓取层不直接操作 WebView"

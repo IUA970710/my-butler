@@ -1,3 +1,7 @@
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 """报告页下拉刷新守卫（2026-11-28 用户新需求）。
 
 需求：天气/ETF/机票三页在页首向下拖动，拉出一个圈圈转，松手后刷新该页最新内容。
@@ -77,11 +81,12 @@ def test_main_activity_wires_refresh_without_fullscreen_overlay():
       - 机票下拉（A70 恢复兜底）→ 只重拉云端已有报告，不触发云端重算。
     旧实现"下拉触发 GitHub Actions 重算等 84-102 秒"已废弃（体验差事故）。
     """
-    src = _read("MainActivity.kt")
-    assert "refreshingKeys by remember" in src, "缺按 key 隔离的刷新状态"
+    src = _app_src_mod.read('MainActivity.kt')
+    assert "var refreshingKeys by mutableStateOf(setOf<String>())" in src, "缺按 key 隔离的刷新状态"
     assert "onReportRefresh = { key ->" in src, "ResultsScreen 未接入带 key 的刷新回调"
-    start = src.index("onReportRefresh = { key ->")
-    end = src.index("onDismissNotice", start)
+    # A379 解耦：刷新编排上提到 AppRootController.refreshReport / forceRefreshFlight。
+    start = src.index("fun refreshReport(key: String)")
+    end = src.index("// ---- 通知流 ----", start)
     block = src[start:end]
     assert "refreshingKeys = refreshingKeys + key" in block, "刷新开始必须按 key 置位"
     assert "refreshingKeys = refreshingKeys - key" in block, "刷新完成必须按 key 复位"
@@ -130,7 +135,7 @@ def test_a301_refresh_state_isolated_per_report_key():
     机票 60s 长任务独占；天气/ETF 的 CAS 直接 return、ReportPage 的
     !currentRefreshing 恒 false。改为 per-key 后三页互不阻塞。
     """
-    main = _read("MainActivity.kt")
+    main = _app_src_mod.read('MainActivity.kt')
     assert "reportRefreshGuard" not in main, "旧全局单 guard 复活——机票重抓会独占"
     assert "reportRefreshing" not in main, "旧全局单 Boolean 复活——其他页 refreshing 被污染"
     assert main.count("refreshGuards.computeIfAbsent(key)") == 2, \

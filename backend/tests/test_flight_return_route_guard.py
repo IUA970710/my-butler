@@ -7,13 +7,17 @@
 """
 from _screens_src import screens_src
 import os
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / 'backend/scripts/rebuild/flight/check.py'
 TASKS = ROOT / 'backend/config/tasks.json'
 STORE = ROOT / 'app/app/src/main/java/com/example/butler/data/CloudTaskStore.kt'
-SCREENS = screens_src()  # A94: 拼接全部 Screens*.kt
+SCREENS = screens_src() + "\n" + _app_src_mod.pres_all()  # A94/A379: 全部 Screens*.kt + presentation 控制器
 NOTIFIER = ROOT / 'app/app/src/main/java/com/example/butler/notify/Notifier.kt'
 MAIN = ROOT / 'app/app/src/main/java/com/example/butler/MainActivity.kt'
 
@@ -118,7 +122,7 @@ def test_app_flight_page_dynamic_report_and_routing():
         '机票页未用动态 key'
     notifier = _read(NOTIFIER)
     assert 'title.contains("返程机票") -> "flight_return"' in notifier, '通知标题未路由（重拉用）'
-    main = _read(MAIN)
+    main = _app_src_mod.activity_all()
     assert '"flight_return" -> 2' in main, '返程通知应跳到机票监控页（index 2）'
     # A79 互斥：同时启用去程/返程必须在保存前阻止
     assert '去程返程不能同时选' in scr, '缺去程/返程互斥提示'

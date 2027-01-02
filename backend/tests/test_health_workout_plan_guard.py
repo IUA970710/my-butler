@@ -41,14 +41,14 @@ def test_plan_behavior_tests_exist_and_training_entry_stays_planned_until_ui_rea
     assert 'badge = "规划中", enabled = false' in row, "训练真实UI/估算/设备未完成前不得点亮"
 
 def test_plan_ui_is_real_compose_checked_and_not_prematurely_claimed_as_estimated():
-    ui = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/WorkoutPlanScreen.kt")
+    ui = (_s(ROOT / "app/app/src/main/java/com/example/butler/ui/WorkoutPlanScreen.kt") + _s(ROOT / "app/app/src/main/java/com/example/butler/presentation/health/WorkoutPlanControllers.kt"))
     for token in (
         "HealthStore.workoutPlans(ctx)", "HealthStore.workoutLogs(ctx)", "WorkoutPlanRules.normalize(it) != null",
         "HealthStore.completeWorkoutPlanChecked(ctx, clean.id, selectedDay, System.currentTimeMillis())",
         "HealthStore.undoWorkoutPlanChecked(ctx, clean.id, selectedDay)", "HealthStore.saveWorkoutPlanChecked(ctx, plan)",
         "HealthStore.deleteWorkoutPlanChecked(ctx, plan.id)", "WorkoutPlanRules.validate(draft)", "if (confirmDelete && existing != null)",
         "不会删除过去已发生的打卡历史", "不根据它们开处方", "不在计划日的日期不能打卡",
-        "没有时长时就不显示热量", "消耗未估算", "粗略估算，不是实测", "if (scheduled && selectedDay <= today)", "WorkoutPlanRules.storedLocalDate(it) == selectedDay", "未来日期 · 不可打卡", "workout_edit_", "workout_toggle_",
+        "没有时长时就不显示热量", "消耗未估算", "粗略估算，不是实测", "if (scheduled(clean) && selectedDay <= today)", "WorkoutPlanRules.storedLocalDate(it) == selectedDay", "未来日期 · 不可打卡", "workout_edit_", "workout_toggle_",
     ):
         assert token in ui, f"P4真实UI缺检查式接线/诚实说明：{token}"
     for forbidden in ("HealthHooks.", "WorkoutCalorieEstimator", "AlarmManager", "Http", "AutoBookStore", "AssetStore", "HealthStore.upsertWorkoutPlan(", "HealthStore.addWorkoutLog(", "saveRows(", "Dialog("):
@@ -56,7 +56,7 @@ def test_plan_ui_is_real_compose_checked_and_not_prematurely_claimed_as_estimate
     ui_t = _s(ROOT / "app/app/src/test/java/com/example/butler/ui/WorkoutPlanUiTest.kt")
     for name in ("userCreatesAdjustsWeightedPlanChecksAndUndoesTodayThenDeletesPreservingHistory", "invalidWeightedZeroAndOutOfRangeInputsNeverOverwriteExistingPlan", "optionalEnergyEstimateNeedsActualDurationShowsMetSourceAndSavesOnlyWhenConfirmed", "manualCyclingFallbackIsExplicitlyUserReportedAllowsUnknownValuesAndUndoLeavesPlans", "manualCyclingWithUnknownDistanceAndCaloriesSavesNullNotInventedZero"):
         assert name in ui_t, f"缺少P4真实Compose行为测试：{name}"
-    for token in ("listOf(\"PLAN\", \"PLAN_ESTIMATED\")", "WorkoutCalorieRules.estimate(draft, weight)", "估算消耗", "粗略估算，不是实测", "填写实际时长，估算消耗", "体重默认取身体数据", "不会默认体重、用组数猜时长", "WorkoutCalorieRules.FORMULA", "HealthStore.estimateCompletedWorkoutChecked(ctx, ep.id, selectedDay, weight, duration)", "HealthStore.createManualCyclingLogChecked(ctx, ride)", "HealthStore.removeManualCyclingLogChecked(ctx, ride.id)", "手动上报 · 骑行", "非设备自动读取", "热量未填（不当作0）", "撤销这条手动骑行？", "ManualWorkoutRules.validateCycling(draft)", "workout_manual_summary_"):
+    for token in ("listOf(\"PLAN\", \"PLAN_ESTIMATED\")", "WorkoutCalorieRules.estimate(WorkoutDraft(plan.type, plan.sets, plan.reps, plan.weightKg, duration), weight)", "估算消耗", "粗略估算，不是实测", "填写实际时长，估算消耗", "体重默认取身体数据", "不会默认体重、用组数猜时长", "WorkoutCalorieRules.FORMULA", "HealthStore.estimateCompletedWorkoutChecked(ctx, plan.id, selectedDay, weight, duration)", "HealthStore.createManualCyclingLogChecked(ctx, ride)", "HealthStore.removeManualCyclingLogChecked(ctx, ride.id)", "手动上报 · 骑行", "非设备自动读取", "热量未填（不当作0）", "撤销这条手动骑行？", "ManualWorkoutRules.validateCycling(draft)", "workout_manual_summary_"):
         assert token in ui, f"P4真实UI可选MET估算缺透明/受控保存：{token}"
     hub = _s(ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     assert 'HubItem("练", "训练计划与消耗", "徒手/负重 · 按日打钩 · 可选MET估算 · 手动骑行", badge = "可用", onClick = onOpenWorkout)' in hub

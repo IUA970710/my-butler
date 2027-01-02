@@ -43,6 +43,7 @@ import kotlin.math.roundToInt
 import java.util.concurrent.atomic.AtomicBoolean
 import com.example.butler.data.CloudData
 import com.example.butler.data.CloudTask
+import com.example.butler.presentation.cloud.CloudTaskEditorController
 import com.example.butler.data.CloudTaskStore
 import com.example.butler.data.LocalTask
 import com.example.butler.data.LunarCalendar
@@ -117,7 +118,7 @@ internal fun CloudTaskCard(
                 Column(Modifier.weight(1f)) {
                     Text(t.name, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
                     Text(
-                        "每天 ${CloudTaskStore.slotForCron(t.cron)} · ${if (t.enabled) "启用中" else "已停用"}",
+                        "每天 ${CloudTaskEditorController.slotLabel(t.cron)} · ${if (t.enabled) "启用中" else "已停用"}",
                         style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant
                     )
                 }
@@ -139,24 +140,25 @@ fun CloudTaskEditScreen(
     onSave: (CloudTask) -> Unit,
     onCancel: () -> Unit
 ) {
+    val editor = remember(editing, allTasks) { CloudTaskEditorController(editing, allTasks) }
+    val name = editor.name
+    val notifyTitle = editor.notifyTitle
+    val slot = editor.slot
+    val enabled = editor.enabled
+    val preset = editor.preset
+    val error = editor.error
+    val winStart = editor.winStart
+    val winEnd = editor.winEnd
+    val isReturnTask = editor.isReturnTask
+    val slotHour = editor.slotHour
+    val slotMinute = editor.slotMinute
     val cs = MaterialTheme.colorScheme
-    var name by remember { mutableStateOf(editing?.name ?: "") }
-    var notifyTitle by remember { mutableStateOf(editing?.notifyTitle ?: "") }
-    var slot by remember {
-        mutableStateOf(editing?.let { CloudTaskStore.slotForCron(it.cron) }?.takeIf { it != "自定义" } ?: "08:30")
-    }
-    var enabled by remember { mutableStateOf(editing?.enabled ?: true) }
-    var preset by remember { mutableStateOf("weather") }
-    var error by remember { mutableStateOf("") }
     val haptics = rememberHaptics() // A232：保存成功/校验失败分层反馈
     LaunchedEffect(error) { if (error.isNotBlank()) haptics.reject() }
     // A77：返程机票的比价日期窗口（用户回深日期会变，必须可自选）。
     // A85：window_* 已改为可空（Gson 对去程任务填 null），用 ?. + 默认值兜底。
-    var winStart by remember { mutableStateOf(editing?.windowStart?.takeIf { it.isNotBlank() } ?: "2027-02-06") }
-    var winEnd by remember { mutableStateOf(editing?.windowEnd?.takeIf { it.isNotBlank() } ?: "2027-02-28") }
     // A229：返程识别必须用 tags（含 return），不能只看 id=="flight_return"——
     // 用户新建的返程任务 id 是 custom-xxx，旧判断会让编辑页丢掉日期窗口字段。
-    val isReturnTask = (editing?.let { isReturn(it) } ?: false) || preset == "flight_return"
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -178,14 +180,14 @@ fun CloudTaskEditScreen(
                 Text("任务类型（脚本配置由预设决定）", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CloudTaskStore.PRESETS.take(2).forEach { (key, label) ->
-                        ChoiceChip(label, preset == key, { preset = key }, Modifier.weight(1f))
+                    editor.presetsRow1.forEach { (key, label) ->
+                        ChoiceChip(label, preset == key, { editor.preset = key }, Modifier.weight(1f))
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CloudTaskStore.PRESETS.drop(2).forEach { (key, label) ->
-                        ChoiceChip(label, preset == key, { preset = key }, Modifier.weight(1f))
+                    editor.presetsRow2.forEach { (key, label) ->
+                        ChoiceChip(label, preset == key, { editor.preset = key }, Modifier.weight(1f))
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -195,10 +197,10 @@ fun CloudTaskEditScreen(
                 Spacer(Modifier.height(16.dp))
             }
 
-            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("任务名称") },
+            OutlinedTextField(value = name, onValueChange = { editor.name = it }, label = { Text("任务名称") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true)
             Spacer(Modifier.height(16.dp))
-            OutlinedTextField(value = notifyTitle, onValueChange = { notifyTitle = it },
+            OutlinedTextField(value = notifyTitle, onValueChange = { editor.notifyTitle = it },
                 label = { Text("通知标题（留空则用任务名称）") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true)
             Spacer(Modifier.height(16.dp))
@@ -208,11 +210,10 @@ fun CloudTaskEditScreen(
             Spacer(Modifier.height(4.dp))
             // A230：手动输入改滚轮。wheel 回调的时/分由 twoDigits 严格两位补零拼回
             // HH:mm，继续走 parseSlot/cronForSlot 契约（A226 任意时间双源兜底不变）。
-            val slotHM = CloudTaskStore.parseSlot(slot)
             WheelTimePicker(
-                hour = slotHM?.first ?: 8,
-                minute = slotHM?.second ?: 30,
-                onTimeChange = { h, m -> slot = "${twoDigits(h)}:${twoDigits(m)}" },
+                hour = slotHour,
+                minute = slotMinute,
+                onTimeChange = { h, m -> editor.updateSlot(h, m) },
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(16.dp))
@@ -222,11 +223,11 @@ fun CloudTaskEditScreen(
                 Text("比价日期范围（哈尔滨 → 深圳，可自选）",
                     style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
-                OutlinedTextField(value = winStart, onValueChange = { winStart = it },
+                OutlinedTextField(value = winStart, onValueChange = { editor.winStart = it },
                     label = { Text("最早出发日 YYYY-MM-DD") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = winEnd, onValueChange = { winEnd = it },
+                OutlinedTextField(value = winEnd, onValueChange = { editor.winEnd = it },
                     label = { Text("最晚出发日 YYYY-MM-DD") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
                 Spacer(Modifier.height(4.dp))
@@ -237,7 +238,7 @@ fun CloudTaskEditScreen(
 
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text("启用任务", modifier = Modifier.weight(1f), color = cs.onSurface)
-                Switch(checked = enabled, onCheckedChange = { enabled = it })
+                Switch(checked = enabled, onCheckedChange = { editor.enabled = it })
             }
             Spacer(Modifier.height(8.dp))
             Text("保存后下次触发即生效；新增任务会复用预设脚本，同类脚本建议只保留一个任务。",
@@ -248,44 +249,10 @@ fun CloudTaskEditScreen(
             }
             Spacer(Modifier.height(24.dp))
             Button(onClick = {
-                if (name.isBlank()) {
-                    error = "请填写任务名称"
-                } else if (CloudTaskStore.parseSlot(slot) == null) {
-                    error = "执行时间格式应为 HH:mm（00:00–23:59）"
-                } else if (isReturnTask && (!isDateOk(winStart) || !isDateOk(winEnd) || winStart > winEnd)) {
-                    error = "日期格式应为 YYYY-MM-DD，且最早日不晚于最晚日"
-                } else {
-                    val saved = if (editing == null) {
-                        CloudTaskStore.newFromPreset(preset, name.trim(), slot, enabled, notifyTitle.trim()).copy(
-                            windowStart = if (isReturnTask) winStart else "",
-                            windowEnd = if (isReturnTask) winEnd else ""
-                        )
-                    } else {
-                        editing.copy(
-                            name = name.trim(),
-                            notifyTitle = notifyTitle.trim(),
-                            cron = CloudTaskStore.cronForSlot(slot),
-                            enabled = enabled,
-                            windowStart = if (isReturnTask) winStart else editing.windowStart.orEmpty(),
-                            windowEnd = if (isReturnTask) winEnd else editing.windowEnd.orEmpty()
-                        )
-                    }
-                    // A79（2026-12-01 用户拍板）：去程/返程不能同时启用，机票监控页只显示一个。
-                    // 校验在保存前做——同时启用会让用户分不清看的是哪份报告，且两路通知混淆。
-                    val savedIsReturn = isReturn(saved)
-                    val conflict = if (saved.enabled && savedIsReturn) {
-                        allTasks.any { it.id != saved.id && it.enabled && isOutbound(it) }
-                    } else if (saved.enabled && !savedIsReturn && isFlight(saved)) {
-                        allTasks.any { it.id != saved.id && it.enabled && isReturn(it) }
-                    } else false
-                    if (conflict) {
-                        error = if (savedIsReturn) "去程返程不能同时选：请先停用去程机票任务"
-                                else "去程返程不能同时选：请先停用返程机票任务"
-                    } else {
-                        error = ""
-                        haptics.confirm() // A232：校验通过即给成功级反馈
-                        onSave(saved)
-                    }
+                val saved = editor.save()
+                if (saved != null) {
+                    haptics.confirm() // A232：校验通过即给成功级反馈
+                    onSave(saved)
                 }
             }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
                 Text("保存")
@@ -297,13 +264,11 @@ fun CloudTaskEditScreen(
 
 // A79：去程/返程互斥判定。返程 = id 为 flight_return 或 tags 含 return；
 // 去程 = tags 含 flight 且不含 return。用于「同时启用」校验与机票页动态选报告。
-internal fun isReturn(t: CloudTask): Boolean =
-    t.id == "flight_return" || t.tags.any { it.equals("return", ignoreCase = true) }
+internal fun isReturn(t: CloudTask): Boolean = CloudTaskEditorController.isReturn(t)
 
-internal fun isFlight(t: CloudTask): Boolean =
-    t.tags.any { it.equals("flight", ignoreCase = true) }
+internal fun isFlight(t: CloudTask): Boolean = CloudTaskEditorController.isFlight(t)
 
-internal fun isOutbound(t: CloudTask): Boolean = isFlight(t) && !isReturn(t)
+internal fun isOutbound(t: CloudTask): Boolean = CloudTaskEditorController.isOutbound(t)
 
 /** 报告选择必须与任务编辑同一口径：返程按tags(return)识别，不能只认旧固定id；新建返程id是custom-*。 */
 internal fun flightReportKeyFor(tasks: List<CloudTask>): String {
@@ -313,10 +278,7 @@ internal fun flightReportKeyFor(tasks: List<CloudTask>): String {
 }
 
 /** A77：轻量日期格式校验（YYYY-MM-DD），不引入 java.time——minSdk24 上 java.time 会崩。 */
-internal fun isDateOk(s: String): Boolean =
-    Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(s) &&
-        s.substring(5, 7).toIntOrNull() in 1..12 &&
-        s.substring(8, 10).toIntOrNull() in 1..31
+internal fun isDateOk(s: String): Boolean = CloudTaskEditorController.isDateOk(s)
 
 @Composable
 internal fun ChoiceChip(

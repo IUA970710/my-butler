@@ -21,9 +21,9 @@ SRC = _app_src.activity_all()
 
 
 def _on_report_refresh_body() -> str:
-    """截取 onReportRefresh 回调体（从赋值到 onDismissNotice 之前）。"""
-    start = SRC.index("onReportRefresh = { key ->")
-    end = SRC.index("onDismissNotice = {", start)
+    """截取 onReportRefresh 实际执行体（A379 解耦后上提到 AppRootController.refreshReport）。"""
+    start = SRC.index("fun refreshReport(key: String) {")
+    end = SRC.index("fun forceRefreshFlight(", start)
     return SRC[start:end]
 
 

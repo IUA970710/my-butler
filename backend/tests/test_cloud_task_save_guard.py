@@ -7,6 +7,10 @@
 """
 from _screens_src import screens_src
 from pathlib import Path
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
@@ -29,7 +33,7 @@ def test_prefs_error_accessor():
 
 
 def test_ui_shows_real_reason():
-    src = (SRC / "MainActivity.kt").read_text(encoding="utf-8")
+    src = _app_src_mod.read("presentation/app/AppRootController.kt")
     assert "请检查网络后重试" not in src, "禁止误导性网络文案"
     assert 'if (ok) "云端任务已删除" else "删除失败：$reason"' in src, "删除失败必须显示真实原因"
 
@@ -122,6 +126,7 @@ def test_optional_window_fields_null_safe():
     assert "A85" in src and "A90" in src, "必须标注 A85/A90 依据"
 
     scr = screens_src()
+    scr = _app_src_mod.ui_all("ui/ScreensCloud.kt")
     assert "editing?.windowStart?.takeIf" in scr, "编辑页必须可空安全读 windowStart"
     assert "editing.windowStart.orEmpty()" in scr, "编辑页 copy 必须 orEmpty() 兜底"
     assert "A85" in scr, "编辑页必须标注 A85 依据"

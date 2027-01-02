@@ -36,14 +36,14 @@ def test_store_only_adds_checked_device_ride_keeps_identity_and_old_manual_apis_
     assert 'log.source == "IGPSPORT_FIT"' in rules and 'log.id.startsWith("igpsport-fit-")' in rules
 
 def test_ui_is_explicit_user_picked_read_only_and_leaves_automatic_device_collection_gray():
-    u=_s(UI/"WorkoutPlanScreen.kt")
+    u=(_s(UI/"WorkoutPlanScreen.kt") + _s(ROOT/"app/app/src/main/java/com/example/butler/presentation/health/WorkoutPlanControllers.kt"))
     for token in ('ActivityResultContracts.OpenDocument()','fitPicker.launch(arrayOf("*" + "/" + "*"))','ctx.contentResolver.openInputStream(uri)','total > FitCyclingImporter.MAX_BYTES','val fit = FitCyclingImporter.inspect(bytes, now)','HealthStore.importDeviceCyclingLogChecked(ctx, FitCyclingImporter.logFor(parsed), parsed.samples)','只读汇总+逐点，不自动同步','设备上报 · 非公式估算','不读不存GPS经纬度或设备名','只存本机逐点时间/距离/心率/踏频/功率','移除本机记录不会删除原FIT文件','移除这条导入骑行记录','移除这条FIT导入记录？','只移除本机健康账本中这次文件导入的骑行汇总，不删除或修改手机里的原FIT文件，不影响训练计划、手动骑行、其它导入或财务。移除后再次选择同一文件可重新导入。','手机里的原FIT文件未改动','App自动采集尚未开放'):
         assert token in u, f"FIT真实导入入口缺用户主动/有界只读/来源诚实说明：{token}"
     for forbidden in ("takePersistableUriPermission","FLAG_GRANT_WRITE_URI_PERMISSION","openOutputStream","deleteDocument","MediaStore","READ_EXTERNAL_STORAGE","MANAGE_EXTERNAL_STORAGE","File("):
         assert forbidden not in u, f"不得广泛读存储/改原文件：{forbidden}"
     m=_s(APP/"main/AndroidManifest.xml")
     assert not any(x in m for x in ("READ_EXTERNAL_STORAGE","WRITE_EXTERNAL_STORAGE","MANAGE_EXTERNAL_STORAGE")), "FIT选择不得添加共享存储权限"
-    c=_s(UI/"ScreensCategory.kt")
+    c=(_s(UI/"ScreensCategory.kt") + _s(ROOT/"app/app/src/main/java/com/example/butler/presentation/health/HealthBodyController.kt"))
     assert 'HubItem("骑", "骑行自动接入 · 手环", "iGPSPORT仍为只读探底 · 手环到货实测，未入账", badge = "规划中", enabled = false)' in c
 
 def test_behavior_and_picker_tests_exist():

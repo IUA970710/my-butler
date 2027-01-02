@@ -15,6 +15,10 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
 SCREENS = screens_src()
 import _app_src
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 MAIN = APP / "MainActivity.kt"
 ALL_SRC = _app_src.activity_all()
 
@@ -139,16 +143,19 @@ def test_dashboard_entry_never_lands_on_removed_notice_page():
     只置 jumpTab=-1、jumpToken 不变 → LaunchedEffect 不切页，首帧直接落页 0。
     守卫必须同时锁「提升态初始页」和「入口显式回页 1」，少任一都会复发。
     """
-    main = _strip_comments(MAIN.read_text(encoding="utf-8"))
+    main = _strip_comments(_app_src_mod.activity_all())
     assert "rememberPagerState(initialPage = 1" in main, \
         "提升态首帧必须是天气页(1)，否则数据看板开局落在已删的执行动态页(0)"
 
-    entry_m = re.search(r"onOpenResults\s*=\s*\{([^\n]*)\}", main)
-    assert entry_m, "找不到数据看板入口 onOpenResults"
+    assert "onOpenResults = { c.openResults() }" in main, "首页数据看板入口未接 openResults"
+    entry_m = re.search(r"fun openResults\(\) \{([^\n]*)\}", main)
+    assert entry_m, "找不到数据看板入口 openResults"
     entry = entry_m.group(1)
-    for token in ("jumpTab = -1", "jumpReport = -1", "requestScrollToPage(1)",
+    for token in ("jumpTab = -1", "jumpReport = -1", "requestResultsPage(1)",
                   "showResults = true", "jumpToken++"):
         assert token in entry, "数据看板入口缺 %s（A186 空页事故复发）" % token
+    assert "resultsPagerState.requestScrollToPage(page)" in main, \
+        "入口显式回页 1 未接到提升态 Pager"
 
     results = _strip_comments(SCREENS)
     start = results[results.index("val startPage = when {"):results.index("val pagerState = hoistedPagerState")]

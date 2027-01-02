@@ -9,6 +9,10 @@
 5) 财务入口只是新增按钮 + ON_RESUME 刷新，既有 5 页 Pager / 报告组 / 键盘零改动。
 """
 import re
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,7 +24,9 @@ STORE = KT / "data/AssetStore.kt"
 
 
 def _s(p: Path) -> str:
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p) or getattr(p, 'name', '') in {'AutoBookSettingsScreen.kt', 'ScreensFinance.kt'}:
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 def test_autobook_storage_isolated_from_asset_store():
@@ -201,8 +207,8 @@ def test_settings_switches_refresh_immediately():
         end = store.find("\n    fun ", start + 1)
         assert 'bumpRevision(ctx)' in store[start:end if end > 0 else None], f"{fn} 未递增 revision"
     screen = _s(KT / "ui/AutoBookSettingsScreen.kt")
-    for state in ("enabledOn by remember", "toastOn by remember", "smsOn by remember",
-                  "overlayOn by remember", "confirmOn by remember"):
+    for state in ("var enabledOn by mutableStateOf", "var toastOn by mutableStateOf", "var smsOn by mutableStateOf",
+                  "var overlayOn by mutableStateOf", "var confirmOn by mutableStateOf"):
         assert state in screen
     assert '悬浮回执与确认记账' in screen
     assert '先确认再落账' in screen
@@ -290,8 +296,7 @@ def test_finance_amount_edit_survives_resume_reload():
     """财务页金额/改名/删除不能依赖对象引用 ===：ON_RESUME 重载列表后引用会换掉，
     导致点确定静默失效；revision 观察者必须读最新状态，避免每次 resume 误重载。"""
     fin = _s(KT / "ui/ScreensFinance.kt")
-    assert "rememberUpdatedState(autoBookRevision)" in fin
-    assert "rev != revisionNow.value" in fin
+    assert "if (rev != autoBookRevision)" in fin, "revision 观察者必须读最新状态，避免每次 resume 误重载"
     assert "if (it.name == item.name)" in fin
     assert "it === item" not in fin, "金额/改名保存禁止按对象引用匹配"
     assert "assetItems.filterNot { it.name == item.name }" in fin
@@ -1001,7 +1006,7 @@ def test_expense_stats_color_categories_without_colored_text():
     assert 'Text(cat, color = t.Txt' in screen
     assert 'Text("${t.money(v)} (${String.format(Locale.CHINA, "%.1f%%", pct)})",\n                            color = t.Txt' in screen
     # 新版契约：默认不铺开 OCR 明细；餐饮只提供显式手动识别按钮，完整列表点击才展开全部（不再截前4笔）。
-    assert 'var expandedCats by remember' in screen and '识别菜品明细' in screen and '展开全部（${catItems.size} 笔）▾' in screen and '"收起明细 ▴"' in screen
+    assert 'var expandedCats by mutableStateOf' in screen and '识别菜品明细' in screen and '展开全部（${catItems.size} 笔）▾' in screen and '"收起明细 ▴"' in screen
     assert 'catItems.forEach { item ->' in screen and 'catItems.take(4)' not in screen and '另有 ${catItems.size - 4} 笔' not in screen
     assert 'AutoBookService.armManualMealDetail()' in screen and 'AutoBookMealCapture.state(' in screen
     assert 'item.merchant.split(" · ", limit = 2)' in screen
@@ -1053,6 +1058,32 @@ def test_douyin_pay_real_package_in_rules_ocr_and_whitelist_migration():
     assert 'AppProfile("com.larus.nova", "抖音"' in rules
     assert '"com.larus.nova"' in ocr
     assert '"com.larus.nova"' in store and 'KEY_SNAPSHOT_MIGRATED_V5' in store
+
+
+def test_taobao_flash_eleme_confirm_only_and_runtime_migration():
+    """真机me.ele：事件/规则身份缺一不可；因历史已支付详情与结果文案重叠，me.ele只允许确认后落账。"""
+    rules = _s(AB / "AutoBookRules.kt")
+    ocr = _s(AB / "AutoBookOcr.kt")
+    store = _s(AB / "AutoBookStore.kt")
+    service = _s(AB / "AutoBookService.kt")
+    rules_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookRulesTest.kt")
+    store_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookPersistenceTest.kt")
+    service_test = _s(ROOT / "app/app/src/test/java/com/example/butler/autobook/AutoBookServiceA11yTest.kt")
+    assert 'AppProfile("me.ele", "淘宝闪购（饿了么）"' in rules
+    assert '"me.ele"' in ocr and 'AutoBookOcr.isSupported(' in service
+    assert 'KEY_ELEME_PAY_MIGRATED_V6' in store and 'eleme_pay_migrated_v6' in store
+    assert 'pkgs = pkgs + "me.ele"' in store and 'if (pkg !in cfg.packages) return' in service
+    assert '(?:可|再)?(?:得|享|送|领|赢|抽)' in rules
+    # 安全交付：不保留仅凭收银台/支付宝包名到达的弱信号自动授权；me.ele只允许用户确认写账，无确认通道不自动兜底。
+    assert 'val requireElemeConfirm = txn.packageName == "me.ele"' in service
+    assert 'if (requireElemeConfirm && (!useOverlay || overlay == null))' in service
+    assert '(AutoBookStore.confirmBeforeCommit(this) || requireElemeConfirm) && useOverlay' in service
+    assert '仅允许确认后记账' in service
+    for removed in ('ElemeJourneyStage', 'noteElemeForeground', 'consumeElemeJourneyForResult'):
+        assert removed not in service, f"禁止把无法证明实际扣款的弱信号自动放行重新带入: {removed}"
+    assert 'elemeTaobaoFlashOcrSuccessUsesExistingPaymentRulesAndMarketingPromiseIsNotResult' in rules_test
+    assert 'existingInstallGainsElemeOnceWithoutOverwritingUserChoicesOrLedger' in store_test
+    assert 'elemeCandidateNeverSilentlyCommitsAndWaitsForUserConfirmation' in service_test
 
 
 def test_accessibility_tree_first_ocr_only_fallback_is_iron_rule():

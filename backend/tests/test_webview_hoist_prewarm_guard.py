@@ -13,6 +13,10 @@ new WebView + loadUrl + 解析大 HTML 的空窗。
   5) ReportHost.update 仍无 loadUrl（切页零重载）。
 """
 import re
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
@@ -23,7 +27,9 @@ FINANCE = APP / "ui" / "ScreensFinance.kt"
 
 
 def _s(p):
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 def _code(s):
@@ -37,7 +43,7 @@ def test_app_root_owns_and_destroys_single_pool():
     assert "DisposableEffect(pool) { onDispose { pool.destroyAll() } }" in host, \
         "AppRoot 销毁时必须统一 destroyAll，不泄漏"
     assert host.count("WebViewPool(") == 1, "AppRoot 只准建一个池（其余页面接收提升池）"
-    assert "rememberReportWebHost(reports)" in main, "AppRoot 必须通过 helper 持有池（行数门禁）"
+    assert "rememberReportWebHost(c.reports)" in main, "AppRoot 必须通过 helper 持有池（行数门禁）"
 
 
 def test_startup_prewarms_weather_without_blocking_first_frame():
@@ -79,7 +85,7 @@ def test_report_host_still_attaches_without_reload():
     s = _code(_s(RESULTS))
     assert "fun ReportHost" in s
     body = s[s.index("fun ReportHost"):]
-    body = body[:body.index("\n}\n") + 3]
+    body = body[:body.index("\n}") + 2]
     assert "loadUrl" not in body, "ReportHost.update 不得 loadUrl，进页必须零重载"
     assert "addView(" in body and "removeAllViews()" in body, "attach/detach 逻辑丢失"
 

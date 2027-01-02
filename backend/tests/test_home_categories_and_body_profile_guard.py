@@ -1,3 +1,7 @@
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 # -*- coding: utf-8 -*-
 """2026-12-23 首页 4 大类重构 + ＋双选 + 出生日期派生年龄 守卫。
 
@@ -35,14 +39,16 @@ def test_plus_choice_sheet_routes_to_both_task_editors():
     assert '"本地任务", "仅存本机 · 到点本机提醒"' in home
     assert '"云端任务", "云端定时执行 · 上报结果"' in home
     assert 'Text("取消"' in home, "底部面板缺独立取消按钮"
-    main = MAIN.read_text(encoding="utf-8")
-    assert "onAddLocal = { editing = null; showEdit = true }" in main, "本地任务新建未接 TaskEditScreen"
-    assert "onAddCloud = { cloudEditing = null; showCloudEdit = true }" in main, "云端任务新建未接 CloudTaskEditScreen"
+    main = _app_src_mod.activity_all()
+    assert "fun openAddLocal() { editing = null; showEdit = true }" in main, "本地任务新建未接 TaskEditScreen"
+    assert "onAddLocal = { c.openAddLocal() }" in main, "本地任务新建未接控制器"
+    assert "fun openAddCloud() { cloudEditing = null; showCloudEdit = true }" in main, "云端任务新建未接 CloudTaskEditScreen"
+    assert "onAddCloud = { c.openAddCloud() }" in main, "云端任务新建未接控制器"
 
 
 def test_category_hub_is_table_driven_and_direct_routes_preserved():
     hub = _s("ScreensCategory.kt")
-    main = MAIN.read_text(encoding="utf-8")
+    main = _app_src_mod.activity_all()
     assert "private data class HubItem(" in hub and "private data class HubGroup(" in hub, \
         "大类页必须由表驱动，不得写 4 份重复代码"
     for label in ('"资产总览"', '"投资净值"', '"ETF 看板"', '"黄金行情"', '"自动记账设置"',
@@ -53,9 +59,11 @@ def test_category_hub_is_table_driven_and_direct_routes_preserved():
     assert "categoryRoute != null -> CategoryRouteScreen(" in main, "MainActivity 未接大类路由"
     assert "notifier" not in hub.lower() and "CloudSync" not in hub, "大类页不得引入云端/通知写入"
     # 通知直达路由保留
-    assert "incomingNotice.value?.let { d ->" in main, "通知直达链路被破坏"
-    assert "if (showResults) resultsPagerState.requestScrollToPage(" in main, \
+    effect = _app_src_mod.approuter_effect()
+    assert "val d = incomingNotice.value ?: return" in effect, "通知直达链路被破坏"
+    assert "if (showResults) requestResultsPage(" in effect, \
         "通知直达页定位被破坏（A332：仅结果页已打开时显式切页，首次走 startPage+jumpToken）"
+    assert "resultsPagerState.requestScrollToPage(page)" in main, "通知直达页定位回调未接 Pager"
 
 
 def test_birth_date_derived_age_and_local_only():
@@ -63,14 +71,16 @@ def test_birth_date_derived_age_and_local_only():
     store = (HEALTH / "HealthStore.kt").read_text(encoding="utf-8")
     metrics = (HEALTH / "BodyMetrics.kt").read_text(encoding="utf-8")
     hub = _s("ScreensCategory.kt")
+    body = _app_src_mod.read("presentation/health/HealthBodyController.kt")
     assert "val birthDate: String? = null" in models, "BodyProfile 缺出生日期字段"
     assert "f.getOrNull(5)?.ifBlank { null }" in store, "HealthStore 未兼容旧 5 字段记录"
     assert "opt(v.birthDate)" in store, "saveBodyProfile 未持久化出生日期"
     assert "fun ageAt(birthDate: String?, today: Calendar" in metrics, "缺周岁实时派生纯函数"
     assert "fun isValidBirthDate(" in metrics, "缺出生日期合法性校验"
-    assert 'editing = "birthDate"' in hub and "BirthDateSheet(" in hub, "身体数据页缺出生日期弹层"
-    assert "save(profile.copy(birthDate = it))" in hub or "save(profile.copy(birthDate = it)); editing = null" in hub, \
+    assert 'controller.openEditor("birthDate")' in hub and "BirthDateSheet(" in hub, "身体数据页缺出生日期弹层"
+    assert "fun saveBirthDate(value: String) { save(profile.copy(birthDate = value)); editing = null }" in body, \
         "出生日期保存未走 HealthStore"
-    assert "copy(age = null" in hub, "年龄不得缓存，保存时须清空 age"
+    assert "copy(age = null" in body, "年龄不得缓存，保存时须清空 age"
     for token in ("CloudSync", "CloudData", "OkHttp", "HttpURLConnection", "URL(", "NotificationListener"):
-        assert token not in metrics and token not in hub, f"身体数据代码不得含网络/云端/通知 API：{token}"
+        assert token not in metrics and token not in hub and token not in body, \
+            f"身体数据代码不得含网络/云端/通知 API：{token}"

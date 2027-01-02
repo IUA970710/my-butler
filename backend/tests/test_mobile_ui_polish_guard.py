@@ -17,6 +17,10 @@ import re
 from pathlib import Path
 
 import pytest
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 UI = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "ui"
@@ -28,7 +32,9 @@ RESULTS = UI / "ScreensResults.kt"
 
 
 def _s(p: Path) -> str:
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 def _code(s: str) -> str:
@@ -63,7 +69,8 @@ def test_finance_skeleton_uses_report_color_and_dismisses_on_first_frame():
 
 # ---- 2. 刷新失败轻量提示 ----
 def test_degrade_hint_is_lightweight_and_uses_report_meta():
-    s = _s(FINANCE)
+    # A379 解耦：reportMeta / metaEpoch 读取上提到 FinanceReportController。
+    s = _s(FINANCE) + _app_src_mod.read('presentation/finance/FinanceReportController.kt')
     assert 'CloudData.reportMeta("finance")' in s, "降级判定未复用结果页 reportMeta 口径"
     assert "CloudData.metaEpoch()" in s, "来源/戳变化必须触发横幅重组合（A47 口径）"
     assert "degradeSource.contains(\"失败\")" in s, "只在来源含失败时显示提示"
@@ -111,8 +118,8 @@ def test_refresh_entry_and_tab_transition_kept():
 
 def test_existing_report_degrade_banner_untouched():
     r = _s(RESULTS)
-    assert "reportMetaState.source.contains(\"失败\")" in r, "既有报告降级横幅被改"
-    assert "⚠ ${reportMetaState.source}" in r, "既有降级文案被改"
+    assert "statusPresenter.reportMetaState.source.contains(\"失败\")" in r, "既有报告降级横幅被改"
+    assert "⚠ ${statusPresenter.reportMetaState.source}" in r, "既有降级文案被改"
 
 
 # ---- 故障注入 ----

@@ -31,10 +31,7 @@ internal object HealthNutritionTokens {
 
     fun palette(dark: Boolean): HealthNutritionPalette = if (dark) Dark else Light
 
-    /** 写盘结果的唯一展示映射；OK 返回 null。 */
-    fun writeMessage(result: HealthWriteResult, noun: String, action: String): String? = when (result) {
-        HealthWriteResult.OK -> null
-        HealthWriteResult.LIMIT_REACHED -> "${noun}已达上限，请先删除不需要的条目再保存"
-        HealthWriteResult.FAILED -> "${action}失败，本机数据未改动，请重试"
-    }
+    /** 写盘结果的唯一展示映射；OK 返回 null。实现位于功能层共享模块，旧调用点保持兼容。 */
+    fun writeMessage(result: HealthWriteResult, noun: String, action: String): String? =
+        com.example.butler.presentation.health.healthWriteMessage(result, noun, action)
 }

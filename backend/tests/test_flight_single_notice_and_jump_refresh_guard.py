@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import _app_src
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK_PY = ROOT / "backend" / "scripts" / "rebuild" / "flight" / "check.py"
@@ -50,13 +51,11 @@ def test_a65_cloud_workflow_must_not_disable_notice():
 
 def test_a66_notification_jump_refreshes_target_report():
     """通知直达报告页时必须重拉目标报告，不能只切 tab 显示旧戳。"""
-    kt = MAIN_ACTIVITY.read_text(encoding="utf-8")
-    assert "A66" in kt, "MainActivity 缺少 A66 修复标注"
-    # 定位通知跳转的 LaunchedEffect 块
-    start = kt.find("LaunchedEffect(incomingNotice.value)")
-    assert start >= 0, "找不到通知跳转 effect"
-    end = kt.find("// 启动即加载", start)
-    block = kt[start:end if end > start else start + 2000]
+    kt = _app_src.read("MainActivity.kt")
+    assert "A66" in kt, "通知直达控制器缺少 A66 修复标注"
+    # A379 解耦：通知跳转 effect 的执行体上提到 AppRootController.handleIncomingNotice
+    block = _app_src.approuter_effect()
+    assert block, "找不到通知跳转 effect 对应控制器方法"
     assert "loadReportHtml" in block, (
         "通知跳转块内必须调用 CloudData.loadReportHtml 重拉报告"
     )

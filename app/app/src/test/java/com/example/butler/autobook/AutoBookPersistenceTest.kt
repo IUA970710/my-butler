@@ -431,6 +431,22 @@ class AutoBookPersistenceTest {
         assertTrue("终态只撤回历史留痕，不自动增删任何合成历史", AutoBookStore.loadTxns(ctx).all { it.revoked })
         assertEquals(3, AutoBookStore.loadTxns(ctx).size)
     }
+
+    @Test fun existingInstallGainsElemeOnceWithoutOverwritingUserChoicesOrLedger() {
+        val p = ctx.getSharedPreferences("butler_autobook_v1", Context.MODE_PRIVATE)
+        val ed=p.edit().clear().putString("packages","com.tencent.mm\u0001com.example.custom").putBoolean("enabled",true).putInt("min_conf",82).putBoolean("toast_enabled",false).putBoolean("overlay_enabled",false).putBoolean("eta_island_enabled",false).putBoolean("confirm_before_commit",true)
+        for (k in listOf("snapshot_migrated_v2","snapshot_migrated_v3","snapshot_migrated_v4","snapshot_migrated_v5")) ed.putBoolean(k,true)
+        ed.commit()
+        AutoBookStore.setManualAccounts(ctx, emptySet())
+        AssetStore.save(ctx, listOf(AssetStore.Item("支付宝余额",100.0,"虚拟账户")))
+        val before=AssetStore.load(ctx)
+        val cfg=AutoBookStore.config(ctx)
+        assertEquals(setOf("com.tencent.mm","com.example.custom","me.ele"),cfg.packages)
+        assertEquals(cfg.packages,AutoBookStore.config(ctx).packages)
+        assertTrue(cfg.enabled); assertEquals(82,cfg.minConfidence); assertFalse(AutoBookStore.toastEnabled(ctx)); assertFalse(AutoBookStore.overlayEnabled(ctx)); assertFalse(AutoBookStore.etaIslandEnabled(ctx)); assertTrue(AutoBookStore.confirmBeforeCommit(ctx))
+        assertEquals(before,AssetStore.load(ctx)); assertTrue(AutoBookStore.loadTxns(ctx).isEmpty())
+        AutoBookStore.setPackages(ctx,setOf("com.tencent.mm")); assertFalse("me.ele" in AutoBookStore.config(ctx).packages)
+    }
 }
 
 

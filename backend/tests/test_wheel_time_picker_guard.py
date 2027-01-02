@@ -1,3 +1,7 @@
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 # -*- coding: utf-8 -*-
 """守卫 A230：APP 时间设置从手动输入改为 iOS 式滚轮（时/分两列）。
 
@@ -20,7 +24,9 @@ TESTS = ROOT / "app" / "app" / "src" / "test" / "java" / "com" / "example" / "bu
 
 
 def _read(p: Path) -> str:
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 def test_wheel_component_exists_with_two_columns_and_wrap():
@@ -39,7 +45,10 @@ def test_both_time_settings_use_wheel_not_textfield():
     assert "WheelTimePicker(" in cloud, "云端任务执行时间未改滚轮"
     assert 'label = { Text("执行时间 HH:mm") }' not in cloud, "云端仍在用手动文本框输入时间"
     # 滚轮回调仍拼回严格 HH:mm 字符串，保存分支不变
-    assert 'slot = "${twoDigits(h)}:${twoDigits(m)}"' in cloud, "滚轮值未拼回 HH:mm"
+    # A379 解耦：HH:mm 拼回上提到 CloudTaskEditorController.updateSlot。
+    assert "onTimeChange = { h, m -> editor.updateSlot(h, m) }" in cloud, "滚轮回调未接入控制器"
+    cloud += _app_src_mod.read('presentation/cloud/CloudTaskEditorController.kt')
+    assert 'slot = "${twoDigits(hour)}:${twoDigits(minute)}"' in cloud, "滚轮值未拼回 HH:mm"
 
     local = _read(UI / "Screens.kt")
     assert "WheelTimePicker(" in local, "本地提醒时间未改滚轮"

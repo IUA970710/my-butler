@@ -17,21 +17,26 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MAIN = (ROOT / "app/app/src/main/java/com/example/butler/MainActivity.kt").read_text(encoding="utf-8")
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
+MAIN = _app_src_mod.activity_all()
 RESULTS = (ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensResults.kt").read_text(encoding="utf-8")
 POOL = (ROOT / "app/app/src/main/java/com/example/butler/ui/WebViewPool.kt").read_text(encoding="utf-8")
 CLOUD = (ROOT / "app/app/src/main/java/com/example/butler/data/CloudData.kt").read_text(encoding="utf-8")
 
 
 def notice_effect_segment(main: str = MAIN) -> str:
-    start = main.index("LaunchedEffect(incomingNotice.value) {")
-    return main[start:main.index("// 启动即加载", start)]
+    # A379：直达跳转守卫解析 AppRootController.handleIncomingNotice。
+    start = main.index("fun handleIncomingNotice()")
+    return main[start:main.index("fun maybeShowPushGuide()", start)]
 
 
 def parse_first_entry_guard(main: str = MAIN) -> str:
     """解析 incomingNotice effect 中 requestScrollToPage 的守卫条件。"""
     seg = notice_effect_segment(main)
-    m = re.search(r"if\s*\(([^)]*)\)\s*resultsPagerState\.requestScrollToPage\(", seg)
+    m = re.search(r"if\s*\(([^)]*)\)\s*requestResultsPage\(", seg)
     return m.group(1).strip() if m else ""
 
 
@@ -113,15 +118,14 @@ def test_a332_preload_is_serial_and_delayed():
 
 def test_a332_degraded_uri_does_not_reload():
     assert degrade_uri_stable(), "降级 URI 不得带 epoch 后缀，否则超时降级会重复 loadUrl"
-    assert "CloudData.metaEpoch()" in RESULTS, "红横幅仍须由 metaEpoch 驱动（A47 口径）"
+    assert "CloudData.metaEpoch()" in _app_src_mod.pres_all(), "红横幅仍须由 metaEpoch 驱动（A47 口径）"
     assert "setMeta(" in CLOUD, "降级必须更新来源 meta 让红横幅可见"
 
 
 def test_a332_fault_injection_old_implementations_red():
     """三组故障注入：旧实现必须被守卫判红。"""
     # 1) 旧 MainActivity：无条件 requestScrollToPage
-    old_main = MAIN.replace("if (showResults) resultsPagerState.requestScrollToPage",
-                            "resultsPagerState.requestScrollToPage")
+    old_main = MAIN.replace("if (showResults) requestResultsPage", "requestResultsPage")
     assert old_main != MAIN, "故障注入必须真实改写源码样本"
     assert parse_first_entry_guard(old_main) != "showResults"
     assert not simulate_first_entry(False, "")["content_ready"]

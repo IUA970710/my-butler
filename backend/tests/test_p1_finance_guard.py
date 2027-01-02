@@ -10,6 +10,10 @@
 import json
 import re
 from pathlib import Path
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 
 from _screens_src import screens_src
 
@@ -46,7 +50,7 @@ def test_finance_does_not_touch_report_pager():
 
 def test_notice_target_mapping_unchanged():
     """通知点击直达映射保持三类，不因 finance 新增而改写。"""
-    src = _s(MAIN)
+    src = _app_src_mod.read("MainActivity.kt")
     assert "Notifier.targetForNotice(n.task_id, n.title)" in src
     assert "jumpReport = when (d.target)" in src
     assert '"flight_return" -> 2' in src
@@ -54,14 +58,15 @@ def test_notice_target_mapping_unchanged():
 
 def test_finance_entry_is_additive_only():
     """入口只在首页多一个按钮 + MainActivity 多一个 when 分支，不改既有分支。"""
-    main = _s(MAIN)
+    main = _app_src_mod.read("MainActivity.kt")
     home = _s(HOME)
     # A253：财务页复用 AppRoot 提升池；入口分支仍只有一个，不插既有分支体
-    assert "showFinance -> FinanceScreen(onBack = { showFinance = false }," in main \
+    assert "showFinance -> FinanceScreen(onBack = { c.closeFinance() }," in main \
         and "hoistedWebPool = reportWebHost.pool" in main, "财务页入口必须传提升池"
-    assert main.index("showFinance -> FinanceScreen") < main.index("showUpdate && updateInfo"), \
+    assert main.index("showFinance -> FinanceScreen") < main.index("c.showUpdate && c.updateInfo"), \
         "finance 分支必须在 before showUpdate，不能插进既有分支体"
-    assert "onOpenFinance = { showFinance = true }" in main
+    assert "fun openFinance() { showFinance = true }" in main \
+        and "onOpenFinance = { c.openFinance() }" in main
     assert "onOpenFinance: () -> Unit = {}" in home, "新参数必须有默认值（其他调用方零改动）"
     # A238（2026-12-13 用户审核通过并拍板出包）：描边大按钮 → 图标+主标题+副标题+箭头入口行。
     # 2026-12-23 首页 4 大类重构：原业务入口收敛到对应大类，首页只留 4 个大类图标行。

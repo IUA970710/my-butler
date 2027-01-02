@@ -34,15 +34,15 @@ def test_p5_settings_storage_is_checked_and_behaviour_tests_exist_but_not_wired(
     assert "HealthReminderSettingsScreen(" not in hub, "P5设置/提醒生产接线未完成时不得提前点亮占位"
 
 def test_p5_settings_real_compose_is_user_tunable_honest_and_not_yet_wired_to_notifications():
-    ui=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/HealthReminderSettingsScreen.kt")
+    ui=(_s(ROOT/"app/app/src/main/java/com/example/butler/ui/HealthReminderSettingsScreen.kt") + _s(ROOT/"app/app/src/main/java/com/example/butler/presentation/health/HealthReminderSettingsController.kt"))
     for token in ("HealthStore.healthReminderConfig(ctx)","HealthStore.saveHealthReminderConfig(ctx, candidate)","HealthStore.resetHealthReminderConfig(ctx)","HealthStore.dailyTargets(ctx)","HealthReminderRules.validate(candidate)","if (ua == null || qs == null || qe == null)","HH:mm（00:00–23:59）","必须是完整整数","rem_enable_overeat","rem_enable_undereat","rem_enable_inactivity","rem_enable_recovery","rem_enable_quiet","rem_undereat_after","rem_inactivity_days","rem_recovery_days","rem_fatigue_threshold","rem_quiet_start","rem_quiet_end","rem_cooldown","rem_daily_cap","confirmReset","不会改你的热量/营养目标、身体数据、训练或消费记录，也不会删除已保存的提醒证据","间隔至少15分钟","恢复默认提醒设置？","不是医疗诊断"):
         assert token in ui, f"P5设置真实UI缺可调/校验/恢复/诚实说明：{token}"
     for forbidden in ("saveNutritionTargets","saveDailyTargets","HealthStore.saveBodyProfile","HealthStore.addWorkoutLog","AutoBookStore","AssetStore","AlarmManager","NotificationManager","requestPermission","Http","HealthHooks."):
         assert forbidden not in ui, f"P5设置UI越界：{forbidden}"
     hub=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt")
     assert 'HubItem("练", "训练计划与消耗", "徒手/负重 · 按日打钩 · 可选MET估算 · 手动骑行", badge = "可用", onClick = onOpenWorkout)' in hub
-    train=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/WorkoutPlanScreen.kt")
-    assert "HealthReminderSettingsScreen(onBack = { showReminderSettings = false })" in train and "workout_open_reminder_settings" in train and "提醒规则与后台检查设置（周期检查，不保证准点）" in train, "已可用的训练入口应让用户真正到达规则设置，并诚实标注周期检查不保证准点"
+    train=(_s(ROOT/"app/app/src/main/java/com/example/butler/ui/WorkoutPlanScreen.kt") + _s(ROOT/"app/app/src/main/java/com/example/butler/presentation/health/WorkoutPlanControllers.kt"))
+    assert "HealthReminderSettingsScreen(onBack = { controller.closeReminderSettings() })" in train and "workout_open_reminder_settings" in train and "提醒规则与后台检查设置（周期检查，不保证准点）" in train, "已可用的训练入口应让用户真正到达规则设置，并诚实标注周期检查不保证准点"
     assert "reminderRulesAreReachableFromTrainingPageAndStatePeriodicBestEffortBoundary" in _s(ROOT/"app/app/src/test/java/com/example/butler/ui/WorkoutPlanUiTest.kt")
     t=_s(ROOT/"app/app/src/test/java/com/example/butler/ui/HealthReminderSettingsUiTest.kt")
     for name in ("userAdjustsAllThresholdsSavesAndArrangesPeriodicChecksWithHonestDeliveryBoundary","invalidClockOrNonIntegerNeverOverwritesPreviouslySavedRules","resetRequiresConfirmationAndRestoresDefaultsWithoutTouchingTargetsOrEvidence"):
@@ -65,7 +65,7 @@ def test_recovery_self_report_inputs_stay_optional_honest_and_not_auto_filled():
     t=_s(TESTS/"RecoveryCheckInStoreTest.kt")
     for name in ("missingOrBadScoresNeverBecomeZeroAndPartialEntriesKeepMissingNull","savingSameDayUpdatesInPlaceAndDoesNotAlterConfigTargetsOrOtherDays","malformedStoredRowsAreIgnoredNotCoercedToZeroAndRulesActuallyGateInsufficientData"):
         assert name in t
-    ui=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/WorkoutPlanScreen.kt")
+    ui=(_s(ROOT/"app/app/src/main/java/com/example/butler/ui/WorkoutPlanScreen.kt") + _s(ROOT/"app/app/src/main/java/com/example/butler/presentation/health/WorkoutPlanControllers.kt"))
     for token in ("HealthStore.recoveryCheckInFor(ctx, selectedDay)", "RecoveryCheckInRules.EXPLANATION", "HealthStore.saveRecoveryCheckInChecked(ctx, v)", "HealthStore.removeRecoveryCheckInChecked(ctx, selectedDay)", "缺失不会补0，也不会单独据此发恢复提醒", "不自动读取训练/手环", "不会立即发系统提醒", "确认清除", "只移除 "):
         assert token in ui, f"真实恢复自述UI缺用户自填/缺失不推断/确认清除：{token}"
     for forbidden in ("HealthHooks.", "RecoveryCheckInRules.inputFor", "HealthReminderRules.evaluate", "Notification", "AlarmManager", "HealthStore.addWorkoutLog"):
@@ -83,7 +83,7 @@ def test_p5_context_builder_reads_only_real_known_inputs_and_does_not_deliver_no
         assert name in t
 
 def test_p5_settings_preview_is_read_only_and_never_claims_notification_delivery():
-    p=_s(UI/"HealthReminderSettingsScreen.kt")
+    p=(_s(UI/"HealthReminderSettingsScreen.kt") + _s(ROOT/"app/app/src/main/java/com/example/butler/presentation/health/HealthReminderSettingsController.kt"))
     for token in ('按已保存规则和当前记录预览（不发通知）','本次预览仅判断是否建议提醒，不会发通知，也不写入已提醒记录。','HealthReminderRules.evaluate(saved, HealthReminderContextBuilder.build(ctx, System.currentTimeMillis(), saved))','reminder_preview_result','reminderDecisionLabel(d.status)'):
         assert token in p, f"设置预览缺只读上下文/明确不发通知边界：{token}"
     assert 'preview = null; previewError = "读取当前本机记录失败，本次不判断也不发提醒"' in p
@@ -99,7 +99,7 @@ def test_p5_settings_preview_is_read_only_and_never_claims_notification_delivery
         assert token in t
 
 def test_p5_periodic_worker_is_wired_but_only_commits_permitted_due_user_enabled_rules_at_most_once():
-    ui=_s(UI/"HealthReminderSettingsScreen.kt")
+    ui=(_s(UI/"HealthReminderSettingsScreen.kt") + _s(ROOT/"app/app/src/main/java/com/example/butler/presentation/health/HealthReminderSettingsController.kt"))
     for token in ("HealthStore.saveHealthReminderConfig(ctx, candidate)","HealthReminderWorker.sync(ctx)","HealthReminderDelivery.progressText(ctx)","后台检查安排/取消失败","HealthStore.resetHealthReminderConfig(ctx)","四类均关闭，后台检查已取消","Settings.ACTION_APP_NOTIFICATION_SETTINGS","reminder_notification_settings"):
         assert token in ui, f"P5设置未真正接调度/取消/权限状态：{token}"
     w=_s(HEALTH/"HealthReminderWorker.kt")
@@ -133,7 +133,7 @@ def test_p5_daily_energy_record_is_honest_partial_and_wired_read_only_into_intak
         assert token in src, f"每日能量记录缺未知/不完整/来源/差值边界：{token}"
     for forbidden in ("Context","SharedPreferences","Http","AlarmManager","Notification","HealthHooks","Mifflin","Harris-Benedict","Katch"):
         assert forbidden not in src, f"每日能量纯规则越界或擅自猜基础代谢：{forbidden}"
-    ui=_s(ROOT/"app/app/src/main/java/com/example/butler/ui/HealthIntakeScreen.kt")
+    ui=(_s(ROOT/"app/app/src/main/java/com/example/butler/ui/HealthIntakeScreen.kt") + _s(ROOT/"app/app/src/main/java/com/example/butler/presentation/health/HealthIntakeController.kt") + _s(ROOT/"app/app/src/main/java/com/example/butler/presentation/health/HealthIntakeEditorController.kt") + _s(ROOT/"app/app/src/main/java/com/example/butler/presentation/health/HealthBalancePresenter.kt"))
     for token in ("DailyEnergyRules.summarize(selectedDay, summary, HealthStore.workoutLogs(ctx).filter { WorkoutPlanRules.storedLocalDate(it) == selectedDay })","RecordedEnergyCard(energyRecord, pal, cs)","没有有效餐次记录（未知，不当作 0 摄入）","不采用部分合计","不当作 0 消耗","其中公式估算","记录尚不完整，不计算摄入与活动差值。","仅来自已保存餐次"):
         assert token in ui, f"真实摄入总账未正确展示每日能量未知/来源/差值：{token}"
     for forbidden in ("AutoBookStore.commit","AutoBookStore.revoke","AssetStore.save","HealthStore.addWorkoutLog","HealthStore.addMeal"):

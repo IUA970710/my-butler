@@ -32,6 +32,7 @@ object AutoBookStore {
     private const val KEY_SNAPSHOT_MIGRATED_V3 = "snapshot_migrated_v3"
     private const val KEY_SNAPSHOT_MIGRATED_V4 = "snapshot_migrated_v4"
     private const val KEY_SNAPSHOT_MIGRATED_V5 = "snapshot_migrated_v5"
+    private const val KEY_ELEME_PAY_MIGRATED_V6 = "eleme_pay_migrated_v6"
     private const val KEY_REVISION = "revision"
     private const val KEY_SERVICE_UP = "service_up"
     private const val KEY_TRACE = "trace"
@@ -115,6 +116,15 @@ object AutoBookStore {
                 .putBoolean(KEY_SNAPSHOT_MIGRATED_V3, true)
                 .putBoolean(KEY_SNAPSHOT_MIGRATED_V4, true)
                 .putBoolean(KEY_SNAPSHOT_MIGRATED_V5, true).apply()
+        }
+        // 已安装用户持久化了旧默认集合，仅加 DEFAULT_PROFILES 不会放行事件；一次性并入 me.ele。
+        // 不覆盖其它包或任何用户开关；标志写入后用户仍可自行移除，后续配置读取不得再加回。
+        val needElemePay = !p.getBoolean(KEY_ELEME_PAY_MIGRATED_V6, false)
+        if (needElemePay) {
+            pkgs = pkgs + "me.ele"
+            p.edit()
+                .putString(KEY_PACKAGES, pkgs.joinToString(RS) { enc(it) })
+                .putBoolean(KEY_ELEME_PAY_MIGRATED_V6, true).apply()
         }
         return AutoBookConfig(
             enabled = p.getBoolean(KEY_ENABLED, false),

@@ -11,7 +11,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -20,7 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.butler.LocalAppDark
-import com.example.butler.health.*
+import com.example.butler.health.SupplementCheckState
+import com.example.butler.presentation.health.SupplementIntakeController
 
 /** P3 补剂打卡真实界面：只登记自己已吃的补剂与剂量；不推荐剂量、不自动发提醒、不写财务。 */
 @Composable
@@ -29,13 +29,12 @@ fun SupplementIntakeScreen(onBack: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val dark = LocalAppDark.current
     val pal = HealthNutritionTokens.palette(dark)
-    var revision by remember { mutableStateOf(0) }
-    var day by rememberSaveable { mutableStateOf(HealthStore.dayKey(System.currentTimeMillis())) }
-    var notice by remember { mutableStateOf<String?>(null) }
-    var reminderOn by remember { mutableStateOf(HealthStore.supplementReminderEnabled(ctx)) }
-    val items = remember(revision) { HealthStore.supplementLibrary(ctx) }
-    val logs = remember(revision) { HealthStore.supplementLogs(ctx) }
-    val summary = remember(items, logs, day) { SupplementIntakeRules.summarize(day, items, logs) }
+    val controller = remember { SupplementIntakeController(ctx) }
+    val reminderOn = controller.reminderOn
+    val day = controller.day
+    val notice = controller.notice
+    val items = controller.items
+    val summary = controller.summary
     Box(Modifier.fillMaxSize()) {
         ThemeDecor(dark = dark, ink = cs.onSurface)
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -49,25 +48,20 @@ fun SupplementIntakeScreen(onBack: () -> Unit) {
                     Text("默认关闭 · 只按自己的补剂计划打卡，不推荐剂量 · 可随时关闭", fontSize = 10.5.sp, lineHeight = 15.sp, color = cs.onSurfaceVariant)
                 }
                 Switch(checked = reminderOn, onCheckedChange = { want ->
-                    notice = null
-                    when {
-                        want && !SupplementReminderScheduler.notificationsAllowed(ctx) -> notice = "尚未允许通知：请先在系统设置允许衡序通知，提醒尚未开启。"
-                        want && !SupplementReminderScheduler.canScheduleExact(ctx) -> notice = "尚未允许精确闹钟：请在系统设置允许衡序闹钟，提醒尚未开启。"
-                        else -> { val r = SupplementReminderCoordinator.setEnabled(ctx, want); if (r == HealthWriteResult.OK) reminderOn = want else notice = "提醒开关未能保存或尚未授权，当前仍未开启，请重试。" }
-                    }
+                    controller.setReminder(want)
                 }, modifier = Modifier.testTag("supp_reminder_switch"))
             }
             Spacer(Modifier.height(7.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("‹ 前一天", Modifier.testTag("supp_prev_day").clickable { day = SupplementIntakeRules.shiftDay(day, -1); notice = null }.padding(8.dp), color = pal.accentText, fontWeight = FontWeight.SemiBold)
+                Text("‹ 前一天", Modifier.testTag("supp_prev_day").clickable { controller.shiftDay(-1) }.padding(8.dp), color = pal.accentText, fontWeight = FontWeight.SemiBold)
                 Text(day, Modifier.testTag("supp_day"), fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-                Text("后一天 ›", Modifier.testTag("supp_next_day").clickable { day = SupplementIntakeRules.shiftDay(day, 1); notice = null }.padding(8.dp), color = pal.accentText, fontWeight = FontWeight.SemiBold)
+                Text("后一天 ›", Modifier.testTag("supp_next_day").clickable { controller.shiftDay(1) }.padding(8.dp), color = pal.accentText, fontWeight = FontWeight.SemiBold)
             }
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                 Column(Modifier.fillMaxWidth().background(cs.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).border(1.dp, pal.cardBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(12.dp).testTag("supp_summary")) {
                     Text("这一天的补剂汇总", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
                     Spacer(Modifier.height(5.dp))
-                    Text(SupplementIntakeRules.dailySummary(day, items, logs), fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("supp_summary_text"))
+                    Text(controller.dailySummary(), fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant, modifier = Modifier.testTag("supp_summary_text"))
                     Text("只对照你在补剂库填写的每日目标；未设目标不算达标。异常/旧日志不推测达标。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                 }
                 notice?.let { Text(it, fontSize = 12.sp, lineHeight = 18.sp, color = cs.error, modifier = Modifier.padding(top = 9.dp).testTag("supp_notice")) }
@@ -90,14 +84,10 @@ fun SupplementIntakeScreen(onBack: () -> Unit) {
                             else Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (row.state == SupplementCheckState.UNKNOWN) cs.error else cs.onSurface, modifier = Modifier.padding(top = 4.dp).testTag("supp_status_" + row.item.id))
                             Spacer(Modifier.height(7.dp))
                             if (row.state == SupplementCheckState.NOT_TAKEN) HealthPrimaryButton("打卡记一次", {
-                                notice = null
-                                val r = HealthStore.logSupplementTaken(ctx, row.item.id, day, System.currentTimeMillis())
-                                if (r == HealthWriteResult.OK) revision++ else notice = HealthNutritionTokens.writeMessage(r, "补剂打卡", "打卡")
+                                controller.logTaken(row.item.id)
                             }, Modifier.fillMaxWidth().heightIn(min = 42.dp).testTag("supp_toggle_" + row.item.id))
                             else if (row.state != SupplementCheckState.UNKNOWN) HealthOutlinedButton("撤销这次打卡", {
-                                notice = null
-                                val r = HealthStore.removeSupplementTaken(ctx, day, row.item.id)
-                                if (r == HealthWriteResult.OK) revision++ else notice = HealthNutritionTokens.writeMessage(r, "补剂打卡", "撤销")
+                                controller.removeTaken(row.item.id)
                             }, Modifier.fillMaxWidth().heightIn(min = 42.dp).testTag("supp_toggle_" + row.item.id))
                             else Text("这条日志数值异常，请勿据此判断达标；不会自动覆盖或删除。", fontSize = 11.sp, lineHeight = 16.sp, color = cs.error)
                         }

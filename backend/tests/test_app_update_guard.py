@@ -10,8 +10,8 @@ DATA = APP / "java" / "com" / "example" / "butler" / "data"
 MANIFEST = (ROOT / "backend" / "data" / "app_update.json").read_text(encoding="utf-8")
 REPO = (DATA / "UpdateRepository.kt").read_text(encoding="utf-8")
 DOWNLOAD = (DATA / "ApkDownloader.kt").read_text(encoding="utf-8")
-UPDATE_UI = (APP / "java" / "com" / "example" / "butler" / "ui" / "UpdateScreen.kt").read_text(encoding="utf-8")
-MAIN = (APP / "java" / "com" / "example" / "butler" / "MainActivity.kt").read_text(encoding="utf-8")
+UPDATE_UI = (APP / "java" / "com" / "example" / "butler" / "ui" / "UpdateScreen.kt").read_text(encoding="utf-8") + (APP / "java" / "com" / "example" / "butler" / "presentation" / "update" / "UpdateController.kt").read_text(encoding="utf-8")
+MAIN = (APP / "java" / "com" / "example" / "butler" / "MainActivity.kt").read_text(encoding="utf-8") + (APP / "java" / "com" / "example" / "butler" / "presentation" / "app" / "AppRootController.kt").read_text(encoding="utf-8")
 ANDROID_MANIFEST = (APP / "AndroidManifest.xml").read_text(encoding="utf-8")
 FILE_PATHS = (APP / "res" / "xml" / "file_paths.xml").read_text(encoding="utf-8")
 GRADLE = (ROOT / "app" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
@@ -147,12 +147,13 @@ def test_ci_publishes_release_asset():
 
 
 def test_main_wires_manual_and_startup_checks():
-    assert "UpdateRepository.checkDetailed(this@MainActivity)" in MAIN, \
+    assert "UpdateRepository.checkDetailed(activity)" in MAIN, \
         "必须用带真实错误的检查接口，禁止把网络失败误报为已是最新版本"
     assert "UpdateRepository.warmUp(this@MainActivity)" in MAIN, \
         "冷启动必须预热连接，否则首次点检查更新要等 10-20 秒"
-    assert "checkingUpdate = true" in MAIN and "checkingUpdate = checkingUpdate" in MAIN, \
+    assert "checkingUpdate = true" in MAIN and "checkingUpdate = c.checkingUpdate" in MAIN, \
         "点击检查更新必须立即反馈，不许点了半天没反应"
     assert "onCheckUpdate =" in MAIN, "设置·本机大类必须有检查更新入口"
-    assert "updateInfo = updateInfo" in MAIN and "onOpenUpdate = { showUpdate = true }" in MAIN
-    assert "showUpdate && updateInfo != null -> UpdateScreen(" in MAIN
+    assert "checkingUpdate = c.checkingUpdate" in MAIN and "c.updateInfo != null" in MAIN
+    assert "onOpenUpdate = { c.openUpdate() }" in MAIN and "fun openUpdate() { showUpdate = true }" in MAIN
+    assert "c.showUpdate && c.updateInfo != null -> UpdateScreen(" in MAIN

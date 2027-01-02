@@ -38,6 +38,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+import com.example.butler.presentation.autobook.AutoBookSettingsController
 /** 消费类目识别色：深色底专用，低饱和中明度，只用于色点/进度条/明细竖条，正文一律保持中性文字色。 */
 private object CategoryColors {
     private val MAP = mapOf(
@@ -65,69 +66,42 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var revision by remember { mutableIntStateOf(-1) }
-    var enabledOn by remember { mutableStateOf(false) }
-    var toastOn by remember { mutableStateOf(true) }
-    var smsOn by remember { mutableStateOf(false) }
-    var overlayOn by remember { mutableStateOf(true) }
-    var confirmOn by remember { mutableStateOf(false) }
-    var etaIslandOn by remember { mutableStateOf(true) }
-    var mealTestOn by remember { mutableStateOf(false) }
-    var batteryFree by remember { mutableStateOf(false) }
-    var manualTick by remember { mutableIntStateOf(0) }
-    fun refresh() {
-        revision = AutoBookStore.revision(ctx)
-        val c = AutoBookStore.config(ctx)
-        enabledOn = c.enabled
-        toastOn = AutoBookStore.toastEnabled(ctx)
-        smsOn = c.smsEnabled
-        overlayOn = AutoBookStore.overlayEnabled(ctx)
-        confirmOn = AutoBookStore.confirmBeforeCommit(ctx)
-        etaIslandOn = AutoBookStore.etaIslandEnabled(ctx)
-        mealTestOn = AutoBookStore.mealTestMode(ctx)
-        batteryFree = AutoBookKeepAlive.ignoringBattery(ctx)
-    }
+    val controller = remember { AutoBookSettingsController(ctx) }
+    val revision = controller.revision
+    val enabledOn = controller.enabledOn
+    val toastOn = controller.toastOn
+    val smsOn = controller.smsOn
+    val overlayOn = controller.overlayOn
+    val confirmOn = controller.confirmOn
+    val etaIslandOn = controller.etaIslandOn
+    val mealTestOn = controller.mealTestOn
+    val batteryFree = controller.batteryFree
+    val manualTick = controller.manualTick
+    fun refresh() = controller.refresh()
     LaunchedEffect(Unit) { refresh() }
     DisposableEffect(lifecycleOwner) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) { refresh(); manualTick++ } }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) { controller.onResume() } }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
-    // 读一次 revision 让所有派生状态随落账/撤销即时重组。
     @Suppress("UNUSED_VARIABLE") val rev = revision
-
-    val cfg = AutoBookStore.config(ctx)
-    val accounts = AssetStore.load(ctx)
-    val txns = AutoBookStore.loadTxns(ctx)
-    val skipped = AutoBookStore.loadSkipped(ctx)
-    val trace = AutoBookStore.loadTrace(ctx)
-    val serviceOn = AutoBookService.isEnabled(ctx)
-    val connected = AutoBookStore.isServiceConnected(ctx)
-    var newPkg by remember { mutableStateOf("") }
-    var showEvidence by remember { mutableStateOf<String?>(null) }
-    var showDiagnostics by remember { mutableStateOf(false) }
-    var showTrace by remember { mutableStateOf(true) }
-    var statMonth by remember { mutableStateOf(true) }
-    var expandedCats by remember { mutableStateOf(setOf<String>()) }
-    var manualUnavailable by remember { mutableStateOf(false) }
+    val cfg = controller.cfg
+    val accounts = controller.accounts
+    val txns = controller.txns
+    val skipped = controller.skipped
+    val trace = controller.trace
+    val serviceOn = controller.serviceOn
+    val connected = controller.connected
+    val newPkg = controller.newPkg
+    val showEvidence = controller.showEvidence
+    val showDiagnostics = controller.showDiagnostics
+    val showTrace = controller.showTrace
+    val statMonth = controller.statMonth
+    val expandedCats = controller.expandedCats
+    val manualUnavailable = controller.manualUnavailable
     @Suppress("UNUSED_VARIABLE") val manualRev = manualTick
-    val mealState = AutoBookMealCapture.state(System.currentTimeMillis())
-
-    fun toggleService() {
-        try {
-            ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: Exception) { }
-    }
-
-    fun toggleOverlayPermission() {
-        try {
-            ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: Exception) { }
-    }
-
-    val overlayGranted = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-        Settings.canDrawOverlays(ctx)
-    } else true
+    val mealState = controller.mealState
+    val overlayGranted = controller.overlayGranted
 
     Column(Modifier.fillMaxSize().background(t.Card)) {
         Row(
@@ -157,10 +131,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
 
             Section(t, "开关与授权") {
                 ToggleRow(t, "启用自动记账", enabledOn) {
-                    enabledOn = it; AutoBookStore.setEnabled(ctx, it); refresh()
-                    // 小米/OPPO 等系统会立刻冻结后台进程（切到目标 App 后无障碍全部停摆）；
-                    // 打开总开关时顺手拉起系统电池优化白名单授权，一次授权长期有效。
-                    if (it && !AutoBookKeepAlive.ignoringBattery(ctx)) AutoBookKeepAlive.requestBatteryWhitelist(ctx)
+                    controller.setEnabled(it)
                 }
                 Spacer(Modifier.height(6.dp))
                 StatusRow(t, "无障碍服务", if (serviceOn) "已开启（只读屏）" else if (connected) "已连接但未在系统开启" else "未开启", serviceOn)
@@ -170,7 +141,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 44.dp)
                         .background(t.ActionBg, RoundedCornerShape(t.BtnRadius))
-                        .clickable { toggleService() }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        .clickable { controller.toggleService() }.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("前往系统无障碍设置 ›", color = t.Acc, fontSize = 14.sp, fontFamily = t.Font, fontWeight = FontWeight.Medium)
@@ -183,7 +154,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 44.dp)
                         .background(t.ActionBg, RoundedCornerShape(t.BtnRadius))
-                        .clickable { AutoBookKeepAlive.requestBatteryWhitelist(ctx); refresh() }
+                        .clickable { controller.requestBatteryWhitelist() }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -192,7 +163,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 40.dp)
-                        .clickable { AutoBookKeepAlive.openAutoStart(ctx) }
+                        .clickable { controller.openAutoStart() }
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -202,11 +173,11 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(6.dp))
                 ToggleRow(t, "抓取时弹出小提示", toastOn) {
-                    toastOn = it; AutoBookStore.setToastEnabled(ctx, it); refresh()
+                    controller.setToast(it)
                 }
                 Spacer(Modifier.height(6.dp))
                 ToggleRow(t, "银行短信解析（可选，默认关）", smsOn) {
-                    smsOn = it; AutoBookStore.setSmsEnabled(ctx, it); refresh()
+                    controller.setSms(it)
                 }
                 Text("短信同样只在本机匹配落账，需系统授予短信读取权限。", color = t.Sub, fontSize = 11.sp, fontFamily = t.Font)
             }
@@ -220,29 +191,26 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 44.dp)
                         .background(t.ActionBg, RoundedCornerShape(t.BtnRadius))
-                        .clickable { toggleOverlayPermission() }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        .clickable { controller.toggleOverlayPermission() }.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("前往悬浮窗权限设置 ›", color = t.Acc, fontSize = 14.sp, fontFamily = t.Font, fontWeight = FontWeight.Medium)
                 }
                 Spacer(Modifier.height(6.dp))
                 ToggleRow(t, "显示记账回执 / 确认弹窗", overlayOn) {
-                    overlayOn = it; AutoBookStore.setOverlayEnabled(ctx, it); refresh()
+                    controller.setOverlay(it)
                 }
                 Spacer(Modifier.height(6.dp))
                 ToggleRow(t, "先确认再落账（测试用，默认关）", confirmOn) {
-                    confirmOn = it; AutoBookStore.setConfirmBeforeCommit(ctx, it); refresh()
+                    controller.setConfirm(it)
                 }
                 Spacer(Modifier.height(6.dp))
                 ToggleRow(t, "送达时间灵动岛（顶部常驻）", etaIslandOn) {
-                    etaIslandOn = it; AutoBookStore.setEtaIslandEnabled(ctx, it); refresh()
+                    controller.setEtaIsland(it)
                 }
                 Spacer(Modifier.height(8.dp))
                 ToggleRow(t, "明细识别测试模式（手动测试胶囊，默认关）", mealTestOn) {
-                    mealTestOn = it
-                    AutoBookStore.setMealTestMode(ctx, it)
-                    AutoBookService.refreshMealTestOverlay()
-                    refresh()
+                    controller.setMealTest(it)
                 }
                 Text(when {
                     mealTestOn && serviceOn -> "已开启：切到美团/京东外卖订单页，顶部出现黄色「识别测试 · 点我」胶囊；滑到任意位置点它，只显示本次解析的店铺、菜品、份量及来源（无障碍树/离线OCR）。再点即重测当前屏；离开外卖页或关闭本开关立即收起，正式送达灵动岛暂不显示。"
@@ -277,8 +245,8 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            val manualNames = AutoBookStore.manualAccounts(ctx)
-            val autoCount = accounts.count { it.name !in manualNames }
+            val manualNames = controller.manualNames
+            val autoCount = controller.autoCount
             Section(t, "自动账户范围（$autoCount / ${accounts.size}）") {
                 Text("仅「自动」账户参与自动记账与余额修正；「手动」账户保持原样，由你手动编辑。",
                     color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
@@ -296,14 +264,13 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                             color = if (auto) t.Down else t.Warn,
                             fontSize = 11.sp, fontFamily = t.Font, fontWeight = FontWeight.Bold,
                             modifier = Modifier.clickable {
-                                val next = if (auto) manualNames + a.name else manualNames - a.name
-                                AutoBookStore.setManualAccounts(ctx, next); refresh()
+                                controller.toggleManualAccount(a.name, auto)
                             })
                     }
                 }
             }
 
-            val stats = AutoBookStore.expenseStats(txns, System.currentTimeMillis(), statMonth)
+            val stats = controller.stats
             Section(t, "消费支出统计") {
                 Text("仅统计自动识别且未撤销的消费支出（不含转账、资产校准与手动账）；金额和账户仍自动记账。外卖店铺/菜品只在用户主动点击顶部灵动岛金色「识别明细」或下方备用「识别菜品明细」后更新，默认不展示不可靠明细。",
                     color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
@@ -314,7 +281,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                             fontSize = 12.sp, fontFamily = t.Font, fontWeight = FontWeight.Bold,
                             modifier = Modifier.background(if (statMonth == m) t.ActionBg else t.Item, RoundedCornerShape(t.InputRadius))
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
-                                .clickable { statMonth = m; refresh() })
+                                .clickable { controller.selectMonth(m) })
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -356,9 +323,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                                 Modifier.heightIn(min = 40.dp).background(t.ActionBg, RoundedCornerShape(t.BtnRadius))
                                     .border(1.dp, t.Acc.copy(alpha = 0.55f), RoundedCornerShape(t.BtnRadius))
                                     .clickable {
-                                        val armed = AutoBookService.armManualMealDetail()
-                                        manualUnavailable = !armed
-                                        manualTick++
+                                        controller.armManualMealDetail()
                                     }.padding(horizontal = 12.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -368,7 +333,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                         Box(
                             Modifier.heightIn(min = 40.dp).background(t.Item, RoundedCornerShape(t.BtnRadius))
                                 .border(1.dp, t.Line, RoundedCornerShape(t.BtnRadius))
-                                .clickable { expandedCats = if (expanded) expandedCats - cat else expandedCats + cat }
+                                .clickable { controller.toggleCategory(cat) }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -431,7 +396,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                     color = t.Sub, fontSize = 11.sp, fontFamily = t.Font, lineHeight = 16.sp)
                 Spacer(Modifier.height(6.dp))
                 cfg.packages.sorted().forEach { pkg ->
-                    val label = AutoBookRules.profileFor(pkg)?.label ?: "自定义"
+                    val label = controller.appLabel(pkg)
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 2.dp)
                             .background(t.Item, RoundedCornerShape(t.InputRadius))
@@ -444,7 +409,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                         }
                         Text("移除", color = t.EditorDeleteFg, fontSize = 11.sp, fontFamily = t.Font,
                             modifier = Modifier.clickable {
-                                AutoBookStore.setPackages(ctx, cfg.packages - pkg); refresh()
+                                controller.removePackage(pkg)
                             })
                     }
                 }
@@ -452,14 +417,13 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f).background(t.Item, RoundedCornerShape(t.InputRadius))
                         .border(t.Border, t.Line, RoundedCornerShape(t.InputRadius)).padding(horizontal = 10.dp, vertical = 8.dp)) {
-                        BasicTextField(value = newPkg, onValueChange = { newPkg = it }, singleLine = true,
+                        BasicTextField(value = newPkg, onValueChange = { controller.newPkg = it }, singleLine = true,
                             textStyle = TextStyle(color = t.Txt, fontSize = 12.sp, fontFamily = t.Font))
                     }
                     Spacer(Modifier.width(6.dp))
                     Text("添加包名", color = t.Acc, fontSize = 12.sp, fontFamily = t.Font, fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable {
-                            val p = newPkg.trim()
-                            if (p.contains('.')) { AutoBookStore.setPackages(ctx, cfg.packages + p); newPkg = ""; refresh() }
+                            controller.addPackage()
                         })
                 }
             }
@@ -472,7 +436,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                             fontSize = 12.sp, fontFamily = t.Font, fontWeight = FontWeight.Bold,
                             modifier = Modifier.background(if (cfg.minConfidence == v) t.ActionBg else t.Item, RoundedCornerShape(t.InputRadius))
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
-                                .clickable { AutoBookStore.setMinConfidence(ctx, v); refresh() })
+                                .clickable { controller.setMinConfidence(v) })
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -485,11 +449,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 } else {
                     txns.take(100).forEach { tx ->
                         val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(tx.ts))
-                        val sign = when (tx.kind) {
-                            TxKind.EXPENSE, TxKind.TRANSFER -> "-"
-                            TxKind.BALANCE_SYNC -> "="
-                            else -> "+"
-                        }
+                        val sign = controller.txSign(tx)
                         Column(
                             Modifier.fillMaxWidth().padding(vertical = 3.dp)
                                 .background(t.Item, RoundedCornerShape(t.InputRadius))
@@ -505,7 +465,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                                         Text("$fmt · ${tx.category} · ${tx.screen}", color = t.Sub, fontSize = 11.sp, fontFamily = t.Font)
                                     }
                                 }
-                                Text("$sign${t.money(tx.amount)}", color = if (tx.kind == TxKind.EXPENSE || tx.kind == TxKind.TRANSFER) t.Txt else t.Down,
+                                Text("$sign${t.money(tx.amount)}", color = if (controller.isOutgoing(tx)) t.Txt else t.Down,
                                     fontSize = 14.sp, fontFamily = t.Font, fontWeight = FontWeight.Bold)
                             }
                             Spacer(Modifier.height(4.dp))
@@ -516,19 +476,12 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text("查看证据", color = t.Acc, fontSize = 11.sp, fontFamily = t.Font,
-                                    modifier = Modifier.clickable { showEvidence = if (showEvidence == tx.id) null else tx.id })
+                                    modifier = Modifier.clickable { controller.toggleEvidence(tx.id) })
                                 if (!tx.revoked) {
                                     // 绝对校准只能按有效锚点回滚；被较新校准取代时如实告知只撤记录，不冒充回滚。
-                                    val single = tx.deltas.singleOrNull()
-                                    val effectiveRollback = if (tx.kind == TxKind.BALANCE_SYNC && single != null) {
-                                        val current = accounts.firstOrNull { it.name == single.account }?.amount ?: single.delta
-                                        AutoBookStore.calibrationRollbackPreview(txns, tx.id, single.account, current)
-                                    } else single?.delta ?: 0.0
-                                    val actionLabel = if (tx.kind == TxKind.BALANCE_SYNC && kotlin.math.abs(effectiveRollback) < 0.005) {
-                                        "撤销此记录（余额不回滚）"
-                                    } else "撤销并回滚余额"
+                                    val actionLabel = controller.rollbackLabel(tx)
                                     Text(actionLabel, color = t.EditorDeleteFg, fontSize = 11.sp, fontFamily = t.Font,
-                                        modifier = Modifier.clickable { AutoBookStore.revoke(ctx, tx.id); refresh() })
+                                        modifier = Modifier.clickable { controller.revoke(tx.id) })
                                 }
                             }
                             if (showEvidence == tx.id) {
@@ -552,7 +505,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 Text(if (showTrace) "收起" else "展开最近 ${trace.size} 条", color = t.Acc, fontSize = 12.sp,
                     fontFamily = t.Font, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { showTrace = !showTrace })
+                    modifier = Modifier.clickable { controller.toggleTrace() })
                 if (showTrace) {
                     trace.take(20).forEach { s ->
                         val fmt = SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date(s.ts))
@@ -561,7 +514,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                     }
                     if (trace.isNotEmpty()) {
                         Text("清空运行轨迹", color = t.EditorDeleteFg, fontSize = 11.sp, fontFamily = t.Font,
-                            modifier = Modifier.clickable { AutoBookStore.clearTrace(ctx); refresh() })
+                            modifier = Modifier.clickable { controller.clearTrace() })
                     }
                 }
             }
@@ -570,7 +523,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                 Text("仅记录未通过安全门槛的原因，不改动余额。", color = t.Sub, fontSize = 11.sp, fontFamily = t.Font)
                 Text(if (showDiagnostics) "收起" else "展开最近 ${skipped.size} 条", color = t.Acc, fontSize = 12.sp,
                     fontFamily = t.Font, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { showDiagnostics = !showDiagnostics })
+                    modifier = Modifier.clickable { controller.toggleDiagnostics() })
                 if (showDiagnostics) {
                     skipped.take(30).forEach { s ->
                         val fmt = SimpleDateFormat("MM-dd HH:mm:ss", Locale.CHINA).format(Date(s.ts))
@@ -581,7 +534,7 @@ fun AutoBookSettingsScreen(onBack: () -> Unit) {
                     }
                     if (skipped.isNotEmpty()) {
                         Text("清空诊断", color = t.EditorDeleteFg, fontSize = 11.sp, fontFamily = t.Font,
-                            modifier = Modifier.clickable { AutoBookStore.clearSkipped(ctx); refresh() })
+                            modifier = Modifier.clickable { controller.clearSkipped() })
                     }
                 }
             }

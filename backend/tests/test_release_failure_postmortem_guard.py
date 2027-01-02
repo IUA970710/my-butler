@@ -5,6 +5,7 @@
 任何一项防复发措施被删/回退，本地门禁即红，不等到出包才暴露。
 """
 from pathlib import Path
+import _app_src
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -119,6 +120,6 @@ def test_f12_github_asset_mismatch_blocks_update_locked():
     assert "拒绝交付不一致包" in rel, "缺读回 sha 不一致的兜底拒绝"
     # 主流程：上传失败 must return 1（第 3 步）
     assert "上传 GitHub asset" in rel, "主流程缺上传 asset 步骤"
-    # 更新页：首选源失败自动换源重试（Gitee token 空时仍要从 GitHub 拿到正确包）
-    ui = _p("app/app/src/main/java/com/example/butler/ui/UpdateScreen.kt")
+    # 更新页：首选源失败自动换源重试（A379 解耦后逻辑在 UpdateController，UI 只展示 status）
+    ui = _app_src.ui_all("ui/UpdateScreen.kt")
     assert "自动换源" in ui and "SHA256 校验失败" in ui, "更新页缺校验失败换源逻辑"

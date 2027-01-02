@@ -14,20 +14,23 @@
 """
 import re
 from pathlib import Path
+import sys as _sys
+_sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = (ROOT / "app/app/src/main/java/com/example/butler/MainActivity.kt").read_text(encoding="utf-8")
 HUB = (ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensCategory.kt").read_text(encoding="utf-8")
 
 BRANCH_TOKENS = {
-    "showGold": "showGold ->",
-    "showLocalConfig": "showLocalConfig ->",
-    "showFinance": "showFinance ->",
-    "showUpdate": "showUpdate && updateInfo != null ->",
-    "showCloudEdit": "showCloudEdit ->",
-    "showEdit": "showEdit ->",
-    "categoryRoute": "categoryRoute != null ->",
-    "showResults": "showResults ->",
+    "showGold": "c.showGold ->",
+    "showLocalConfig": "c.showLocalConfig ->",
+    "showFinance": "c.showFinance ->",
+    "showUpdate": "c.showUpdate && c.updateInfo != null ->",
+    "showCloudEdit": "c.showCloudEdit ->",
+    "showEdit": "c.showEdit ->",
+    "categoryRoute": "c.categoryRoute != null ->",
+    "showResults": "c.showResults ->",
 }
 
 
@@ -41,13 +44,34 @@ def parse_branch_order(main: str) -> list:
 
 def parse_category_callbacks(main: str) -> dict:
     """解析 categoryRoute 分支各回调是否清 categoryRoute。"""
-    seg = main[main.index("categoryRoute != null -> CategoryRouteScreen("):main.index("showResults -> ResultsScreen(")]
+    seg = main[main.index("c.categoryRoute != null -> CategoryRouteScreen("):main.index("c.showResults -> ResultsScreen(")]
+    # A379：回调体已上提 AppRootController；先确认界面回调确实转发到对应方法，再解析真实状态变更。
+    ctrl = _app_src_mod.read("presentation/app/AppRootController.kt")
+    mapping = {
+        "onOpenResults": ("c.openCategoryResults(", "fun openCategoryResults("),
+        "onOpenPage": ("c.openCategoryResults(", "fun openCategoryResults("),
+        "onOpenCloudTasks": ("c.openCategoryCloudTasks()", "fun openCategoryCloudTasks()"),
+        "onOpenFinance": ("c.openFinance()", "fun openFinance()"),
+        "onOpenGold": ("c.openGold()", "fun openGold()"),
+        "onOpenLocalConfig": ("c.openLocalConfig()", "fun openLocalConfig()"),
+        "onOpenUpdate": ("c.openUpdate()", "fun openUpdate()"),
+        "onCheckUpdate": ("c.checkUpdateNow()", "fun checkUpdateNow()"),
+        "onAddLocal": ("c.openAddLocal()", "fun openAddLocal()"),
+        "onEditLocal": ("c.openEditLocal(", "fun openEditLocal("),
+        "onOpenAutoBook": ("c.openAutoBookSettings()", "fun openAutoBookSettings()"),
+        "onBack": ("c.categoryRoute = null", None),
+    }
     out = {}
-    for name in ("onOpenResults", "onOpenPage", "onOpenCloudTasks", "onOpenFinance",
-                 "onOpenGold", "onOpenLocalConfig", "onOpenUpdate", "onCheckUpdate",
-                 "onAddLocal", "onEditLocal", "onOpenAutoBook", "onBack"):
+    for name, (call, sig) in mapping.items():
         m = re.search(rf"{name}\s*=\s*(?:\{{|\{{ p ->)(.*?)\}}\s*(?:,|\n)", seg, re.S)
-        out[name] = m.group(1) if m else ""
+        cb = m.group(1) if m else ""
+        assert call in cb, f"大类页 {name} 未转发到 {call}"
+        if sig is None:
+            out[name] = cb
+        else:
+            start = ctrl.index(sig)
+            end = ctrl.find("\n    fun ", start + 1)
+            out[name] = ctrl[start:end if end > 0 else len(ctrl)]
     return out
 
 

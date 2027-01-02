@@ -5,6 +5,7 @@
 独立入口不碰 Pager、1 秒轮询、P0 异常降级不崩溃。
 """
 from pathlib import Path
+import _app_src
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app/app/src/main/java/com/example/butler"
@@ -19,7 +20,8 @@ def _ui() -> str:
 
 
 def _main() -> str:
-    return (APP / "MainActivity.kt").read_text(encoding="utf-8")
+    # A379 解耦：showGold 状态与入口动作上提到 AppRootController。
+    return _app_src.read("MainActivity.kt")
 
 
 def _home() -> str:
@@ -82,9 +84,9 @@ def test_one_second_polling_and_live_last_bar():
 def test_independent_entry_not_pager():
     """黄金行情走独立 showGold 状态，绝不复用 showResults 的 5 页 Pager（A186 教训）。"""
     m = _main()
-    assert "var showGold by remember" in m
+    assert "var showGold by mutableStateOf(false)" in m
     assert "showGold -> GoldScreen(" in m
-    assert "onOpenGold = { showGold = true }" in m
+    assert "onOpenGold = { c.openGold() }" in m and "fun openGold() { showGold = true }" in m
     assert "pageCount = { 6 }" not in m, "不得把黄金页塞进结果 Pager"
 
 

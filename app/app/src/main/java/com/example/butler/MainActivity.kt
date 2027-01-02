@@ -31,6 +31,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.butler.presentation.app.AppRootController
 import androidx.lifecycle.lifecycleScope
 import com.example.butler.data.CloudData
 import com.example.butler.data.CloudTask
@@ -186,465 +187,112 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun AppRoot(onToggleTheme: () -> Unit) {
         val scope = rememberCoroutineScope()
-        var localTasks by remember { mutableStateOf(LocalTaskStore.load(this@MainActivity)) }
-        var editing by remember { mutableStateOf<LocalTask?>(null) }
-        var showEdit by remember { mutableStateOf(false) }
         // 首页滚动位置提升：编辑页与首页是 when 互斥分支，ScrollState 在此持有跨编辑保持。
         val homeScroll = remember { ScrollState(0) }
-        // A168/A186：提升态跨编辑保持；执行动态页(0)已删，初值必须 1（天气），否则看板首帧落空页。
+        // A168/A186：提升态跨编辑保持；初值必须 1（天气）。
         val resultsPagerState = rememberPagerState(initialPage = 1, pageCount = { 5 })
         val cloudListState = rememberLazyListState()
-        var showResults by remember { mutableStateOf(false) }
-        // P1 财务统计 / 黄金行情：独立入口，不复用 showResults 的 5 页 Pager（零回归面）。
-        var showFinance by remember { mutableStateOf(false) }
-        var showGold by remember { mutableStateOf(false) }; var showLocalConfig by remember { mutableStateOf(false) } // A266
-        // 2026-12-23 首页 4 大类重构：null=未进大类；"财务/健康/情报/设置/本地任务/身体数据"。
-        var categoryRoute by remember { mutableStateOf<String?>(null) }
-        var cloudTasks by remember { mutableStateOf<List<CloudTask>>(emptyList()) }
-        // A90：云端任务读取失败的真实原因（compose state，保证错误变化触发重组）
-        var cloudReadError by remember { mutableStateOf("") }
-        var notices by remember { mutableStateOf<List<NoticeRow>>(emptyList()) }
-        var reports by remember { mutableStateOf<Map<String, String>>(sync.cachedReports()) }
-        var loading by remember { mutableStateOf(false) }
+        val c = remember {
+            AppRootController(this@MainActivity, scope, incomingNotice, resumeSignal, startupFlowDone, { page -> resultsPagerState.requestScrollToPage(page) })
+        }
         // A253：报告 WebView 池提升到 Activity 级（ReportWebHost.kt）。
-        val reportWebHost = rememberReportWebHost(reports)
-        // A44：写入代次递增乐观更新；在途回调发现代次已变则不许用陈旧云端列表覆盖。
-        fun applyCloud(t: List<CloudTask>, n: List<NoticeRow>, r: Map<String, String>, gen: Int) {
-            if (sync.gen == gen) cloudTasks = t
-            // A90：真实读取错误随每次拉取刷新到 UI，空列表时不再一律「请检查网络」
-            cloudReadError = Preferences.getLastCloudReadError(this@MainActivity)
-            notices = n; reports = r; loading = false
-        }
-        // A301：刷新态与去重按 key 隔离——旧单 Boolean/单 CAS 被机票 60s 重抓独占，
-        // 期间切天气/ETF 下拉 CAS 直接 return + !currentRefreshing 恒 false → 无反应。
-        var refreshingKeys by remember { mutableStateOf(setOf<String>()) }
-        // 天气实况秒更：下拉抓到的快照 + A312 tick（每次抓取++）/消费位（防跳转重放）。
-        // Now 是 data class，内容未变 equals 相同，故必须用递增 tick 而非内容做注入 key。
-        var liveWeather by remember { mutableStateOf<com.example.butler.data.LiveWeather.Now?>(null) }
-        var liveWeatherTick by remember { mutableIntStateOf(0) }
-        var liveWeatherConsumedTick by remember { mutableIntStateOf(0) }
-        // 原子去重按 key 独立：同页连续下拉仍去重，不同页互不阻塞。
-        val refreshGuards = remember { java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean>() }
-        var loaded by remember { mutableStateOf(false) }
-        var cloudEditing by remember { mutableStateOf<CloudTask?>(null) }
-        var showCloudEdit by remember { mutableStateOf(false) }
-        var jumpReport by remember { mutableStateOf(-1) }  // 通知点击跳转的报告 tab：-1=不跳
-        var jumpTab by remember { mutableStateOf(-1) }     // 首页卡片跳转的顶层 tab：-1=不跳，2=云端任务
-        // 跳转令牌：initialPage 仅首次生效，每次跳转 +1 驱动 effect 强制切页（修通知不跳）。
-        var jumpToken by remember { mutableStateOf(0) }
-        var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
-        var showUpdate by remember { mutableStateOf(false) }
-        var checkingUpdate by remember { mutableStateOf(false) }  // 检查更新即时反馈
-        var showPushGuide by remember { mutableStateOf(false) }
-        var lastDeleted by remember { mutableStateOf<com.example.butler.data.LocalTask?>(null) }
-        // A324：通知点进仅 target 非空直跳报告页；无 target 一律消费清空，不弹任何详情窗。
-        LaunchedEffect(incomingNotice.value) {
-            incomingNotice.value?.let { d ->
-                if (d.target.isNotBlank() && !Notifier.resolvesToLocalTasks(d.target)) {
-                    // A79：返程通知跳到「机票监控」同一页（index 2），不再有独立第 4 页。
-                    // 该页按任务启用状态自动显示去程/返程报告。
-                    // reportKey 用于下面强制重拉：返程通知必须重拉 flight_return.html，
-                    // 与跳转页解耦（跳机票页 index 2，但数据是返程那份）。
-                    val reportKey = when (d.target) {
-                        "etf" -> "etf"; "flight" -> "flight"
-                        "flight_return" -> "flight_return"
-                        else -> "weather"
-                    }
-                    jumpReport = when (d.target) {
-                        "etf" -> 1; "flight" -> 2; "flight_return" -> 2
-                        else -> 0  // weather 或未知 → 天气
-                    }
-                    jumpTab = -1                  // 通知跳转走报告 tab，不覆盖首页卡片跳来的云端任务 tab
-                    showGold = false; showLocalConfig = false; showFinance = false; showUpdate = false; showCloudEdit = false; showEdit = false; categoryRoute = null // A321：关闭排在 showResults 前的顶层互斥页
-                    // A180 首帧不闪旧页 + A182 卡死修复：不能用 suspend scrollToPage——Pager 未
-                    // attach 时会挂起，showResults 不执行（点了不跳）。requestScrollToPage 非阻塞，
-                    // Pager attach 时首帧直接落目标页，天气/ETF/机票三条 target 共用此路径。
-                    // A332：Pager 未 attach 时预置跨页滚动会与 userScrollEnabled 竞态致首次白屏；首次走 startPage+jumpToken，已打开才显式切页（A180）
-                    if (showResults) resultsPagerState.requestScrollToPage(1 + jumpReport.coerceIn(0, 2))
-                    showResults = true
-                    jumpToken++                   // 结果页已打开时仍需令牌强制切页
-                    incomingNotice.value = null   // 直接跳转，不再显示中间 AlertDialog
-                    // A66 旧戳根治：通知直达时强制重拉该报告（APP 长开 reports 是启动缓存）。
-                    // 用 lifecycleScope 独立协程：effect key 是 incomingNotice，已被置 null，
-                    // 在 effect 内重拉会被重启取消，故另起协程。
-                    lifecycleScope.launch {
-                        val fresh = withContext(Dispatchers.IO) {
-                            CloudData.loadReportHtml(this@MainActivity, reportKey, preferFresh = true)
-                        }
-                        if (fresh.isNotBlank()) reports = reports + (reportKey to fresh)
-                    }
-                } else if (d.target.isBlank()) {
-                    incomingNotice.value = null   // A324：无 target 一律消费，不弹详情窗
-                } else {
-                    // A366：首页卡/系统栏的通用提醒直达现有本地任务清单；不新造详情页、不弹窗。
-                    showGold = false; showLocalConfig = false; showFinance = false; showUpdate = false; showCloudEdit = false; showEdit = false; showResults = false
-                    incomingNotice.value = null; categoryRoute = "本地任务"
-                }
-            }
-        }
-        // 启动即加载（不等进结果页）：本地缓存秒开、后台刷新，首页统计从冷启动就有值，杜绝"卡 0"。
-        LaunchedEffect(Unit) {
-            val gen = sync.gen
-            sync.loadCloudData(
-                onStart = { loading = true },
-                onCache = { t, n, r -> applyCloud(t, n, r, gen) },
-                onDone = { t, n, r -> applyCloud(t, n, r, gen) }
-            )
-            // 保活引导不再一上来就弹：等系统引导链走完、且没有通知详情 occupied 时，
-            // 由下面的串行 LaunchedEffect 决定，避免"权限框 + 设置页 + 引导框"叠加。
-        }
-        // A34：回前台重算本地部分（剔旧 local-* 再并最新，云端内存态不动），修通知弹了列表不刷新。
-        LaunchedEffect(resumeSignal.value) {
-            if (resumeSignal.value == 0) return@LaunchedEffect
-            val cloudOnly = notices.filterNot { it.id.startsWith("local-") }
-            val local = com.example.butler.data.LocalNoticeStore.all(this@MainActivity)
-                .filterNot { it.id in Preferences.getHiddenNoticeIds(this@MainActivity) ||
-                    NoticeFilter.shouldHide(it.title, it.body) }  // A316：滤历史噪音
-            // A105：云端通知的本地镜像用云端 id（非 local- 前缀），会与内存态云端条目同 id，
-            // 必须按 id 去重，否则回前台后一条通知显示两遍。
-            notices = (cloudOnly + local).distinctBy { it.id }.sortedByDescending { it.created_at }
-        }
-        LaunchedEffect(Unit) {
-            com.example.butler.notify.NoticeEventBus.events.collect { ev ->
-                resumeSignal.value += 1  // 触发上面 LaunchedEffect 重算合并本地镜像
-                if (ev.target.isNotBlank()) {
-                    val fresh = withContext(Dispatchers.IO) {
-                        CloudData.loadReportHtml(this@MainActivity, ev.target, preferFresh = true)
-                    }
-                    if (fresh.isNotBlank()) reports = reports + (ev.target to fresh)
-                }
-            }
-        }
-        // 启动时静默检查新版本；异常在 UpdateRepository 内吞掉，绝不影响首帧（P0 铁律）。
-        LaunchedEffect(Unit) {
-            val info = withContext(Dispatchers.IO) { UpdateRepository.check(this@MainActivity) }
-            updateInfo = info
-        }
-        // A324：冷启动不再弹未读通知详情窗；未读内容照常显示在首页通知卡与执行动态页。
-
+        val reportWebHost = rememberReportWebHost(c.reports)
+        LaunchedEffect(incomingNotice.value) { c.handleIncomingNotice() }
+        LaunchedEffect(Unit) { c.loadOnLaunch() }
+        LaunchedEffect(resumeSignal.value) { c.onResumeSignal() }
+        LaunchedEffect(Unit) { c.collectNoticeEvents() }
+        LaunchedEffect(Unit) { c.checkUpdateQuietly() }
         // 保活/通知引导弹窗：等系统引导走完 + 通知跳转处理完才弹（一次一个）。
-        LaunchedEffect(startupFlowDone.value, incomingNotice.value, notices.size) {
-            if (startupFlowDone.value && incomingNotice.value == null &&
-                !Preferences.isPushGuideShown(this@MainActivity)) {
-                showPushGuide = true
-            }
-        }
-        // 检查更新回调抽成局部函数：首页与执行动态页共用，两处入口行为一致。
-        fun checkUpdateNow() {
-            if (checkingUpdate) return
-            checkingUpdate = true
-            scope.launch {
-                val result = withContext(Dispatchers.IO) { UpdateRepository.checkDetailed(this@MainActivity) }
-                checkingUpdate = false
-                if (result.error.isNotBlank()) {
-                    Toast.makeText(this@MainActivity, result.error, Toast.LENGTH_LONG).show()
-                } else if (result.info != null) {
-                    updateInfo = result.info
-                    showUpdate = true
-                } else {
-                    Toast.makeText(this@MainActivity, "已是最新版本", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        // 派生值缓存：只在 notices 变化时重算，避免每次重组遍历列表。
-        val latestNotice = remember(notices) { notices.maxByOrNull { it.created_at } }
-        // 数据截至时间：取最新一条通知的时间，超过 24h 标"很久"。
-        val dataUpdatedAt = remember(notices) {
-            val newest = notices.maxByOrNull { it.created_at }?.created_at.orEmpty()
-            if (newest.isBlank()) {
-                ""
-            } else {
-                val t = newest.replace('T', ' ').take(16)
-                val stale = try {
-                    val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
-                    val ms = fmt.parse(t)?.time ?: 0L
-                    System.currentTimeMillis() - ms > 24 * 3600 * 1000L
-                } catch (_: Exception) { false }
-                if (stale) "很久未更新（$t）" else "数据截至 $t"
-            }
-        }
+        LaunchedEffect(startupFlowDone.value, incomingNotice.value, c.notices.size) { c.maybeShowPushGuide() }
         Box(Modifier.fillMaxSize()) {
-        when {
-            showGold -> GoldScreen(onBack = { showGold = false }); showLocalConfig -> com.example.butler.ui.LocalConfigScreen({ showLocalConfig = false })
-            showFinance -> FinanceScreen(onBack = { showFinance = false }, hoistedWebPool = reportWebHost.pool, hoistedFirstFrame = reportWebHost.financeFirstFrame)
-            // A331：覆盖层排在 categoryRoute 前，否则大类页点新建/编辑/更新「没反应」；关闭后回原分类页。
-            showUpdate && updateInfo != null -> UpdateScreen(
-                info = updateInfo!!,
-                onClose = { showUpdate = false; updateInfo = null }
-            )
-            showCloudEdit -> CloudTaskEditScreen(
-                editing = cloudEditing,
-                allTasks = cloudTasks,
-                onSave = { task ->
-                    val before = cloudTasks; val next = if (cloudEditing == null) cloudTasks + task
-                    else cloudTasks.map { if (it.id == cloudEditing?.id) task else it }
-                    showCloudEdit = false
-                    sync.bump()                 // A44：乐观更新，在途拉取不得覆盖
-                    cloudTasks = next
-                    scope.launch {
-                        val ok = withContext(Dispatchers.IO) { CloudTaskStore.save(this@MainActivity, next) }
-                        val reason = Preferences.getLastCloudSaveError(this@MainActivity)
-                        Toast.makeText(
-                            this@MainActivity,
-                            if (ok) "云端任务已保存，下次触发生效" else "保存失败：$reason",
-                            Toast.LENGTH_LONG
-                        ).show()
-                        if (ok) {
-                            // A44：写本地快照（保留刚保存的列表），但不再 loadCloudData 覆盖 UI。
-                            // 旧逻辑用 GitHub PUT 后立即 GET 的旧列表回写，导致卡片先出现又消失。
-                            // 取当前最新列表（期间若有多次操作，后写覆盖先写）。
-                            val latest = cloudTasks
-                            withContext(Dispatchers.IO) {
-                                com.example.butler.data.CloudData.saveSnapshot(
-                                    this@MainActivity, latest, notices
-                                )
-                            }
-                        } else if (cloudTasks == next) cloudTasks = before
-                    }
-                },
-                onCancel = { showCloudEdit = false }
-            )
-            showEdit -> TaskEditScreen(editing = editing, onSave = { task ->
-                LocalTaskStore.upsert(this@MainActivity, task); LocalReminder.rescheduleAll(this@MainActivity)
-                localTasks = LocalTaskStore.load(this@MainActivity); showEdit = false
-            }, onCancel = { showEdit = false })
-            categoryRoute != null -> CategoryRouteScreen(
-                route = categoryRoute!!, localTasks = localTasks, updateInfo = updateInfo,
-                onBack = { categoryRoute = null },
-                onOpenResults = { categoryRoute = null; jumpTab = -1; jumpReport = -1; resultsPagerState.requestScrollToPage(1); showResults = true; jumpToken++ },
-                onOpenPage = { p -> categoryRoute = null; jumpTab = -1; jumpReport = -1; resultsPagerState.requestScrollToPage(p); showResults = true; jumpToken++ },
-                onOpenFinance = { showFinance = true }, onOpenGold = { showGold = true },
-                onOpenAutoBook = { val ctx = this@MainActivity; ctx.startActivity(Intent(ctx, com.example.butler.ui.AutoBookSettingsActivity::class.java)) },
-                onOpenLocalConfig = { showLocalConfig = true },
-                onOpenCloudTasks = { categoryRoute = null; showResults = true; jumpTab = 2; jumpReport = -1; jumpToken++ },
-                onCheckUpdate = { checkUpdateNow() }, onOpenUpdate = { showUpdate = true },
-                onAddLocal = { editing = null; showEdit = true }, onEditLocal = { editing = it; showEdit = true },
-                onDeleteLocal = { task -> LocalTaskStore.delete(this@MainActivity, task.id); LocalReminder.cancel(this@MainActivity, task); localTasks = LocalTaskStore.load(this@MainActivity); lastDeleted = task },
-                onToggleLocal = { task -> val u = task.copy(enabled = !task.enabled); LocalTaskStore.upsert(this@MainActivity, u); LocalReminder.rescheduleAll(this@MainActivity); localTasks = LocalTaskStore.load(this@MainActivity) }
-            )
-            showResults -> ResultsScreen(
-                tasks = cloudTasks, cloudReadError = cloudReadError, notices = notices, reports = reports, loading = loading,
-                refreshingKeys = refreshingKeys, liveWeather = liveWeather, liveWeatherTick = liveWeatherTick,
-                liveWeatherConsumedTick = liveWeatherConsumedTick, onLiveWeatherConsumed = { liveWeatherConsumedTick = it },
-                initialReportTab = jumpReport, initialTab = jumpTab, jumpToken = jumpToken,
-                hoistedPagerState = resultsPagerState, hoistedCloudListState = cloudListState,
-                hoistedWebPool = reportWebHost.pool, hoistedFirstFrame = reportWebHost.reportFirstFrame,
-                onBack = { showResults = false; jumpReport = -1; jumpTab = -1 },
-                onReportRefresh = { key ->
-                    val guard = refreshGuards.computeIfAbsent(key) { java.util.concurrent.atomic.AtomicBoolean(false) }; if (!guard.compareAndSet(false, true)) return@ResultsScreen
-                    refreshingKeys = refreshingKeys + key
-                    lifecycleScope.launch {
-                        try {
-                            if (key == "weather") {
-                                val r = com.example.butler.data.WeatherRefresh.pull(this@MainActivity, liveWeather, reports["weather"].orEmpty()) { com.example.butler.data.LiveWeather.fetch(this@MainActivity) }
-                                if (r.reportUri.isNotBlank()) reports = reports + ("weather" to r.reportUri)
-                                r.live?.let { now -> liveWeather = now; liveWeatherTick++ }
-                                Toast.makeText(this@MainActivity, r.toast, Toast.LENGTH_LONG).show()
-                            } else {
-                                // A296：机票下拉无论 ok 与否都显示真实 reason，绝不再 fall-through 误报"已是最新"。
-                                if (key.startsWith("flight")) {
-                                    val p = withContext(Dispatchers.IO) { com.example.butler.data.ReportRefresh.pullFlight(this@MainActivity, key) }
-                                    if (p.result.ok) reports = reports + p.reports
-                                    else { val h = withContext(Dispatchers.IO) { com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, key) }; if (h.isNotBlank()) reports = reports + (key to h) }
-                                    Toast.makeText(this@MainActivity, p.result.reason, if (p.result.ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
-                                    return@launch
-                                }
-                                // A88 P0：loadReportHtml 内含阻塞网络 IO 最长 20s，必须切 IO 线程，否则 ANR。
-                                val before = reports[key]
-                                val html = withContext(Dispatchers.IO) { com.example.butler.data.CloudData.loadReportHtml(this@MainActivity, key, preferFresh = true) }
-                                if (html.isNotBlank()) reports = reports + (key to html)
-                                // A95：toast 如实区分 已是最新 / 已更新 / 云端较旧（防误导诊断）。
-                                val meta = com.example.butler.data.CloudData.reportMeta(key)
-                                val stamp = if (meta.stamp.isNotBlank()) "（${meta.stamp}）" else ""
-                                val msg = when {
-                                    meta.source.contains("较旧") -> "云端响应较旧，已保留本地新数据$stamp"
-                                    meta.source.contains("失败") -> "云端拉取失败，显示本地缓存$stamp"
-                                    html.isBlank() -> "刷新失败，请稍后重试"
-                                    html != before -> "已更新到最新$stamp"
-                                    else -> "已是最新$stamp"
-                                }
-                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        } catch (e: Exception) {
-                            android.util.Log.w("ButlerRefresh", "refresh failed: ${e.message}")
-                        } finally { guard.set(false); refreshingKeys = refreshingKeys - key }
-                    }
-                },
-                // A271/A272：机票降级强制重抓——避让在 ReportRefresh；一次重抓两程都拉回上屏。
-                onForceRefresh = { key ->
-                    val guard = refreshGuards.computeIfAbsent(key) { java.util.concurrent.atomic.AtomicBoolean(false) }
-                    if (!guard.compareAndSet(false, true)) return@ResultsScreen
-                    refreshingKeys = refreshingKeys + key
-                    lifecycleScope.launch {
-                        try {
-                            val r = withContext(Dispatchers.IO) { com.example.butler.data.ReportRefresh.forceRefreshFlight(this@MainActivity, key) }
-                            val updated = if (r.ok) withContext(Dispatchers.IO) { com.example.butler.data.ReportRefresh.pullUpdatedReports(this@MainActivity, listOf(key, mapOf("flight_return" to "flight", "flight" to "flight_return")[key] ?: "flight")) } else emptyMap()
-                            val f = updated["flight"] ?: ""; val b = updated["flight_return"] ?: ""
-                            if (f.isNotBlank()) reports = reports + ("flight" to f)
-                            if (b.isNotBlank()) reports = reports + ("flight_return" to b)
-                            Toast.makeText(this@MainActivity, r.reason, Toast.LENGTH_LONG).show()
-                        } catch (e: Exception) { android.util.Log.w("ButlerForceRefresh", "force failed: ${e.message}")
-                        } finally { guard.set(false); refreshingKeys = refreshingKeys - key }
-                    }
-                },
-                onDismissNotice = { row ->
-                    notices = notices.filterNot { it.id == row.id }
-                    Preferences.addHiddenNoticeIds(this@MainActivity, listOf(row.id))
-                    // A34/A105：本地记录真正删掉，避免 hidden 集合淘汰后"复活"。
-                    // 云端通知的本地镜像用的是云端 id（非 local- 前缀），故无条件删除，
-                    // 不能只用 local- 前缀判断，否则镜像会在 hidden 淘汰后复活。
-                    com.example.butler.data.LocalNoticeStore.remove(this@MainActivity, listOf(row.id))
-                },
-                onClearNotices = {
-                    Preferences.addHiddenNoticeIds(this@MainActivity, notices.map { it.id })
-                    // A34：本地记录清空，同样防 hidden 淘汰后复活。
-                    com.example.butler.data.LocalNoticeStore.clear(this@MainActivity)
-                    notices = emptyList()
-                    Toast.makeText(this@MainActivity, "已清空当前动态，云端记录保留", Toast.LENGTH_SHORT).show()
-                },
-                onEditCloud = { cloudEditing = it; showCloudEdit = true },
-                onAddCloud = { cloudEditing = null; showCloudEdit = true },
-                onDeleteCloud = { task ->
-                    val before = cloudTasks; val next = cloudTasks.filterNot { it.id == task.id }
-                    sync.bump()                 // A44：乐观删除，在途拉取不得覆盖
-                    cloudTasks = next
-                    scope.launch {
-                        val ok = withContext(Dispatchers.IO) { CloudTaskStore.save(this@MainActivity, next) }
-                        val reason = Preferences.getLastCloudSaveError(this@MainActivity)
-                        Toast.makeText(this@MainActivity, if (ok) "云端任务已删除" else "删除失败：$reason", Toast.LENGTH_LONG).show()
-                        if (ok) {
-                            // A44：删成功写本地快照，冷启动秒显正确列表；不重新拉云端覆盖。
-                            val latest = cloudTasks
-                            withContext(Dispatchers.IO) {
-                                com.example.butler.data.CloudData.saveSnapshot(
-                                    this@MainActivity, latest, notices
-                                )
-                            }
-                        } else if (cloudTasks == next) cloudTasks = before
-                    }
-                },
-                checkingUpdate = checkingUpdate,
-                onTestNotice = {
-                    scope.launch {
-                        val n = withContext(Dispatchers.IO) { NoticeRepository(this@MainActivity).latest() }
-                        if (n == null) {
-                            Toast.makeText(this@MainActivity, "读取通知失败，请检查网络", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Notifier.show(this@MainActivity, n.id.hashCode() + 9999, n.title, n.body,
-                                createdAt = n.created_at, target = Notifier.targetForNotice(n.task_id, n.title))
-                            // 同时往「执行动态」列表注入一条可见测试卡，方便真机验证左滑删除手势。
-                            // 仅内存态、不写云端快照：下次刷新会被真实数据覆盖，不污染单一数据源。
-                            // id 用 test- 前缀 + 时间戳保证唯一，避免与真实通知 id 冲突导致去重误伤。
-                            val testCard = NoticeRow(
-                                id = "test-${System.currentTimeMillis()}",
-                                title = n.title,
-                                body = n.body,
-                                level = n.level,
-                                created_at = n.created_at, task_id = n.task_id)
-                            notices = listOf(testCard) + notices.filterNot { it.id.startsWith("test-") }
-                            showResults = true
-                            jumpTab = -1      // 测试卡落在执行动态页（页0），不跳云端任务
-                            jumpReport = -1
-                            jumpToken++
-                    Toast.makeText(this@MainActivity, "已推送测试通知，执行动态页可见测试卡", Toast.LENGTH_SHORT).show()
-                }
+            when {
+                c.showGold -> GoldScreen(onBack = { c.closeGold() })
+                c.showLocalConfig -> com.example.butler.ui.LocalConfigScreen({ c.closeLocalConfig() })
+                c.showFinance -> FinanceScreen(onBack = { c.closeFinance() }, hoistedWebPool = reportWebHost.pool, hoistedFirstFrame = reportWebHost.financeFirstFrame)
+                // A331：覆盖层排在 categoryRoute 前，关闭后回原分类页。
+                c.showUpdate && c.updateInfo != null -> UpdateScreen(info = c.updateInfo!!, onClose = { c.closeUpdate() })
+                c.showCloudEdit -> CloudTaskEditScreen(
+                    editing = c.cloudEditing, allTasks = c.cloudTasks,
+                    onSave = { task -> c.saveCloudTask(task) },
+                    onCancel = { c.closeCloudEdit() }
+                )
+                c.showEdit -> TaskEditScreen(editing = c.editing, onSave = { task -> c.saveLocalTask(task) }, onCancel = { c.closeLocalEdit() })
+                c.categoryRoute != null -> CategoryRouteScreen(
+                    route = c.categoryRoute!!, localTasks = c.localTasks, updateInfo = c.updateInfo,
+                    onBack = { c.categoryRoute = null },
+                    onOpenResults = { c.openCategoryResults(1) },
+                    onOpenPage = { p -> c.openCategoryResults(p) },
+                    onOpenFinance = { c.openFinance() }, onOpenGold = { c.openGold() },
+                    onOpenAutoBook = { c.openAutoBookSettings() },
+                    onOpenLocalConfig = { c.openLocalConfig() },
+                    onOpenCloudTasks = { c.openCategoryCloudTasks() },
+                    onCheckUpdate = { c.checkUpdateNow() }, onOpenUpdate = { c.openUpdate() },
+                    onAddLocal = { c.openAddLocal() }, onEditLocal = { c.openEditLocal(it) },
+                    onDeleteLocal = { task -> c.deleteLocal(task) },
+                    onToggleLocal = { task -> c.toggleLocal(task) }
+                )
+                c.showResults -> ResultsScreen(
+                    tasks = c.cloudTasks, cloudReadError = c.cloudReadError, notices = c.notices, reports = c.reports, loading = c.loading,
+                    refreshingKeys = c.refreshingKeys, liveWeather = c.liveWeather, liveWeatherTick = c.liveWeatherTick,
+                    liveWeatherConsumedTick = c.liveWeatherConsumedTick, onLiveWeatherConsumed = { c.liveWeatherConsumedTick = it },
+                    initialReportTab = c.jumpReport, initialTab = c.jumpTab, jumpToken = c.jumpToken,
+                    hoistedPagerState = resultsPagerState, hoistedCloudListState = cloudListState,
+                    hoistedWebPool = reportWebHost.pool, hoistedFirstFrame = reportWebHost.reportFirstFrame,
+                    onBack = { c.backResults() },
+                    onReportRefresh = { key -> c.refreshReport(key) },
+                    onForceRefresh = { key -> c.forceRefreshFlight(key) },
+                    onDismissNotice = { row -> c.dismissNotice(row) },
+                    onClearNotices = { c.clearNotices() },
+                    onEditCloud = { c.openEditCloud(it) },
+                    onAddCloud = { c.openAddCloud() },
+                    onDeleteCloud = { task -> c.deleteCloudTask(task) },
+                    checkingUpdate = c.checkingUpdate,
+                    onTestNotice = { c.sendTestNotice() }
+                )
+                else -> HomeScreen(
+                    localTasks = c.localTasks,
+                    cloudTaskCount = c.cloudTasks.size,
+                    dataUpdatedAt = c.dataUpdatedAt,
+                    loading = c.loading,
+                    latestNotice = c.latestNotice,
+                    onOpenNotice = { n -> c.openNoticeCard(n) },
+                    onRefresh = { c.onHomeRefresh() },
+                    onOpenResults = { c.openResults() },
+                    onOpenFinance = { c.openFinance() },
+                    onOpenGold = { c.openGold() }, onOpenLocalConfig = { c.openLocalConfig() },
+                    onOpenCloudTasks = { c.openCloudTasks() },
+                    onAdd = { c.openAddLocal() },
+                    onEdit = { c.openEditLocal(it) },
+                    onDelete = { task -> c.deleteLocal(task) },
+                    onToggle = { task -> c.toggleLocal(task) },
+                    updateInfo = c.updateInfo,
+                    onOpenUpdate = { c.openUpdate() },
+                    onOpenCategory = { route -> c.openCategory(route) },
+                    onAddLocal = { c.openAddLocal() },
+                    onAddCloud = { c.openAddCloud() },
+                    onToggleTheme = onToggleTheme,
+                    scrollState = homeScroll
+                )
             }
-        }
-    )
-    else -> HomeScreen(
-                localTasks = localTasks,
-                cloudTaskCount = cloudTasks.size,
-                dataUpdatedAt = dataUpdatedAt,
-                loading = loading,
-                latestNotice = latestNotice,
-                onOpenNotice = { n ->
-                    val target = Notifier.targetForNotice(n.task_id, n.title).ifBlank { Notifier.TARGET_LOCAL_TASKS }
-                    if (target.isNotBlank()) {
-                        incomingNotice.value = IncomingNotice(n.title, n.body, n.created_at, target = target)
-                    }
-                },
-                onRefresh = {
-                    val gen = sync.gen
-                    sync.loadCloudData(
-                        onStart = { loading = true },
-                        onCache = { t, n, r -> applyCloud(t, n, r, gen) },
-                        onDone = { t, n, r -> applyCloud(t, n, r, gen) }
-                    )
-                },
-                // A186：提升态跨进出保留，入口必须显式回天气页；只置 jumpTab 不会切页（jumpToken=0 不滚动）。
-                onOpenResults = { jumpTab = -1; jumpReport = -1; resultsPagerState.requestScrollToPage(1); showResults = true; jumpToken++ },
-                onOpenFinance = { showFinance = true },
-                onOpenGold = { showGold = true }, onOpenLocalConfig = { showLocalConfig = true },
-                onOpenCloudTasks = { showResults = true; jumpTab = 2; jumpReport = -1; jumpToken++ },
-                onAdd = { editing = null; showEdit = true },
-                onEdit = { editing = it; showEdit = true },
-                onDelete = { task ->
-                    LocalTaskStore.delete(this@MainActivity, task.id)
-                    LocalReminder.cancel(this@MainActivity, task)
-                    localTasks = LocalTaskStore.load(this@MainActivity)
-                    lastDeleted = task   // 撤销条出现；点撤销则恢复并重排闹钟
-                },
-                onToggle = { task ->
-                    val updated = task.copy(enabled = !task.enabled)
-                    LocalTaskStore.upsert(this@MainActivity, updated)
-                    LocalReminder.rescheduleAll(this@MainActivity)
-                    localTasks = LocalTaskStore.load(this@MainActivity)
-                },
-                updateInfo = updateInfo,
-                onOpenUpdate = { showUpdate = true },
-                onOpenCategory = { categoryRoute = it; showResults = false; showFinance = false; showGold = false; showLocalConfig = false },
-                onAddLocal = { editing = null; showEdit = true },
-                onAddCloud = { cloudEditing = null; showCloudEdit = true },
-                onToggleTheme = onToggleTheme,
-                scrollState = homeScroll
-            )
-        }
-        // 删除后撤销条（方案A 左滑删除+撤销）：用 AlertDialog，不依赖 BoxScope。
-        lastDeleted?.let { deleted ->
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { lastDeleted = null },
-                title = { androidx.compose.material3.Text("已删除") },
-                text = { androidx.compose.material3.Text("「${deleted.name}」已删除，是否撤销？") },
-                confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = {
-                        LocalTaskStore.upsert(this@MainActivity, deleted)
-                        LocalReminder.rescheduleAll(this@MainActivity)
-                        localTasks = LocalTaskStore.load(this@MainActivity)
-                        lastDeleted = null
-                    }) { androidx.compose.material3.Text("撤销") }
-                },
-                dismissButton = {
-                    androidx.compose.material3.TextButton(onClick = { lastDeleted = null }) {
-                        androidx.compose.material3.Text("确定")
-                    }
-                }
-            )
-        }
-        // 首次启动的保活引导：叠加在任意页面上，点"去设置"跳系统应用详情。
-        if (showPushGuide) {
-            PushGuideDialog(
-                onGoSettings = {
-                    try {
-                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = android.net.Uri.parse("package:" + packageName)
-                        }
-                        startActivity(intent)
-                    } catch (_: Exception) {
-                        Toast.makeText(this@MainActivity, "请在系统设置中允许衡序自启动与通知", Toast.LENGTH_LONG).show()
-                    }
-                    Preferences.markPushGuideShown(this@MainActivity)
-                },
-                onDismiss = { Preferences.markPushGuideShown(this@MainActivity); showPushGuide = false }
-            )
-        }
-        // A200：系统剥离无障碍后前台醒目提示，一键跳系统无障碍设置（不静默失效）。
-        AutoBookA11yGuard(this@MainActivity, startupFlowDone.value && !showPushGuide, resumeSignal.value) {
-            try {
-                startActivity(accessibilitySettingsIntent())
-            } catch (_: Exception) {
-                Toast.makeText(this@MainActivity, "请前往系统设置 > 无障碍 > 衡序开启", Toast.LENGTH_LONG).show()
+            // 删除后撤销条（方案A 左滑删除+撤销）：用 AlertDialog，不依赖 BoxScope。
+            c.lastDeleted?.let { deleted ->
+                AlertDialog(
+                    onDismissRequest = { c.dismissUndoLocal() },
+                    title = { Text("已删除") },
+                    text = { Text("「${deleted.name}」已删除，是否撤销？") },
+                    confirmButton = { androidx.compose.material3.TextButton(onClick = { c.undoDeleteLocal() }) { Text("撤销") } },
+                    dismissButton = { androidx.compose.material3.TextButton(onClick = { c.dismissUndoLocal() }) { Text("确定") } }
+                )
             }
-        }
+            // 首次启动的保活引导：叠加在任意页面上，点"去设置"跳系统应用详情。
+            if (c.showPushGuide) {
+                PushGuideDialog(onGoSettings = { c.goPushGuideSettings() }, onDismiss = { c.dismissPushGuide() })
+            }
+            // A200：系统剥离无障碍后前台醒目提示，一键跳系统无障碍设置（不静默失效）。
+            AutoBookA11yGuard(this@MainActivity, startupFlowDone.value && !c.showPushGuide, resumeSignal.value) {
+                try { startActivity(accessibilitySettingsIntent()) }
+                catch (_: Exception) { Toast.makeText(this@MainActivity, "请前往系统设置 > 无障碍 > 衡序开启", Toast.LENGTH_LONG).show() }
+            }
         } // Box
     }
 }

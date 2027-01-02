@@ -37,7 +37,7 @@ def test_ui_parser_tests_are_synthetic_and_cover_failure_modes():
         assert forbidden not in t
 
 def test_mi_health_capture_reuses_single_accessibility_service_and_stays_isolated_read_only_local():
-    bridge=_s(H/"MiHealthReadService.kt");auto=_s(APP/"main/java/com/example/butler/autobook/AutoBookService.kt");cap=_s(H/"MiHealthUiReadCapture.kt");mf=_s(APP/"main/AndroidManifest.xml");ui=_s(APP/"main/java/com/example/butler/ui/WorkoutPlanScreen.kt")
+    bridge=_s(H/"MiHealthReadService.kt");auto=_s(APP/"main/java/com/example/butler/autobook/AutoBookService.kt");cap=_s(H/"MiHealthUiReadCapture.kt");mf=_s(APP/"main/AndroidManifest.xml");ui=_s(APP/"main/java/com/example/butler/ui/WorkoutPlanScreen.kt")+_s(APP/"main/java/com/example/butler/presentation/health/WorkoutPlanControllers.kt")
     # 用户2026-12-31要求合并两个无障碍开关：只保留AutoBookService，健康仅复用事件并先隔离返回。
     assert not (APP/"main/res/xml/mi_health_read_service.xml").exists()
     assert 'MiHealthReadService' not in mf and '.AutoBookService' in mf

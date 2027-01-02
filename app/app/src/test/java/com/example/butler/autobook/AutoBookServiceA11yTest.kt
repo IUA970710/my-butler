@@ -3,6 +3,7 @@ package com.example.butler.autobook
 import android.content.Context
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import com.example.butler.data.AssetStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -112,6 +113,31 @@ class AutoBookServiceA11yTest {
             assertTrue((raw("fastPayUntilMs") as Long) > System.currentTimeMillis())
             assertEquals(meituan, raw("fastPaySpentPkg"))
         } finally { disarm.invoke(svc, "已落账") }
+    }
+
+    @Test
+    fun elemeCandidateNeverSilentlyCommitsAndWaitsForUserConfirmation() {
+        ctx.getSharedPreferences("butler_autobook_v1", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("butler_assets_v1", Context.MODE_PRIVATE).edit().clear().commit()
+        AssetStore.save(ctx, listOf(AssetStore.Item("支付宝余额", 100.0, "虚拟账户")))
+        AutoBookStore.setManualAccounts(ctx, emptySet())
+        AutoBookStore.setEnabled(ctx, true)
+        AutoBookStore.setOverlayEnabled(ctx, true)
+        val svc = Robolectric.buildService(AutoBookService::class.java).create().get()
+        val resolved = AutoBookService::class.java.getDeclaredMethod("handleResolved", AutoTxn::class.java, String::class.java).apply { isAccessible = true }
+        val candidate = AutoTxn(
+            id = "ab_eleme_confirm_only", ts = System.currentTimeMillis(), packageName = "me.ele",
+            appName = "淘宝闪购（饿了么）", screen = "支付成功", kind = TxKind.EXPENSE, amount = 29.80,
+            merchant = "合成测试餐饮", category = "餐饮外卖", fromAccount = "支付宝余额", toAccount = "",
+            deltas = listOf(BalanceDelta("支付宝余额", -29.80)), confidence = 92,
+            dedupKey = "synthetic-eleme-confirm-only", evidence = "合成夹具：支付成功 | 实付 ¥29.80 | 支付方式 支付宝余额"
+        )
+        try {
+            // 此实例尚未连接服务，overlay=null：必须拒绝自动提交，不能把历史已支付详情静默扣账。
+            resolved.invoke(svc, candidate, null)
+            assertEquals("无确认通道不得改余额", 100.0, AssetStore.load(ctx).single().amount, 0.001)
+            assertTrue("无确认通道不得生成自动流水", AutoBookStore.loadTxns(ctx).isEmpty())
+        } finally { svc.onDestroy() }
     }
 
     @Test

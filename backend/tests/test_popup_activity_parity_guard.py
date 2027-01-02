@@ -27,12 +27,18 @@ POLL_WORKER = APP / "notify" / "PollWorker.kt"
 ALARM = APP / "notify" / "LocalAlarmReceiver.kt"
 STORE = APP / "data" / "LocalNoticeStore.kt"
 import _app_src
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 MAIN = APP / "MainActivity.kt"
 ALL_SRC = _app_src.activity_all()
 
 
 def _read(p: Path) -> str:
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 def test_cloud_popup_writes_local_notice_with_cloud_identity():
@@ -76,8 +82,9 @@ def test_merge_dedupes_by_id():
 
 def test_dismiss_removes_local_mirror_unconditionally():
     """本地镜像用云端 id（非 local- 前缀），删除不能只按前缀判断。"""
-    m = ALL_SRC
-    block = m.split("onDismissNotice", 1)[1].split("onClearNotices", 1)[0]
+    # A379 解耦：删除逻辑上提到 AppRootController.dismissNotice。
+    m = _app_src_mod.pres_all()
+    block = m[m.index("fun dismissNotice(row: NoticeRow)"):m.index("fun clearNotices()")]
     assert "LocalNoticeStore.remove" in block, "左滑删除必须同步删本地镜像"
     assert 'startsWith("local-")' not in block, \
         "删除不得再按 local- 前缀过滤，否则云端 id 的本地镜像删不掉、hidden 淘汰后复活"

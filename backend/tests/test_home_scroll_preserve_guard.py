@@ -1,3 +1,7 @@
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 # -*- coding: utf-8 -*-
 """首页滚动位置保持守卫（2026-12-10 用户真机反馈）。
 
@@ -29,7 +33,7 @@ def test_home_screen_accepts_external_scroll_state():
 
 
 def test_main_activity_holds_scroll_outside_when_branches():
-    src = MAIN.read_text(encoding="utf-8")
+    src = _app_src_mod.activity_all()
     assert "import androidx.compose.foundation.ScrollState" in src, "MainActivity 缺 ScrollState import"
     assert "val homeScroll = remember { ScrollState(0) }" in src, \
         "ScrollState 未在 AppRoot 持有"
@@ -52,7 +56,7 @@ CLOUD = ROOT / "app/app/src/main/java/com/example/butler/ui/ScreensCloud.kt"
 
 def test_cloud_task_page_states_hoisted_to_app_root():
     """云端任务页 Pager 页索引 + 列表滚动位置提升到 AppRoot，编辑返回不丢位置。"""
-    main = MAIN.read_text(encoding="utf-8")
+    main = _app_src_mod.activity_all()
     assert "val resultsPagerState = rememberPagerState(" in main, \
         "结果页 PagerState 未在 AppRoot 持有"
     assert "val cloudListState = rememberLazyListState()" in main, \

@@ -14,6 +14,10 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
 SCREENS = screens_src()
 import _app_src
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 MAIN = APP / "MainActivity.kt"
 ALL_SRC = _app_src.activity_all()
 PREFS = APP / "data" / "Preferences.kt"
@@ -89,6 +93,7 @@ def test_tab_switch_keeps_webview_pool_unchanged():
 
 def test_derived_values_are_cached():
     """首页 latestNotice 派生值需 remember，避免每次重组遍历通知列表。"""
-    src = _strip_comments(MAIN.read_text(encoding="utf-8"))
-    assert "val latestNotice = remember(notices)" in src, "latestNotice 未缓存"
-    assert "latestNotice = latestNotice" in src, "HomeScreen 未使用缓存的派生值"
+    src = _strip_comments(_app_src_mod.activity_all())
+    assert "val latestNotice get() = notices.maxByOrNull { it.created_at }" in src, \
+        "latestNotice 未在控制器统一派生"
+    assert "latestNotice = c.latestNotice" in src, "HomeScreen 未使用控制器派生的 latestNotice"

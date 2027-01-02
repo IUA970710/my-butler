@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import java.util.concurrent.atomic.AtomicBoolean
-import com.example.butler.data.CloudData
+import com.example.butler.presentation.report.ReportStatusPresenter
 import com.example.butler.data.CloudTask
 import com.example.butler.data.CloudTaskStore
 import com.example.butler.data.LocalTask
@@ -484,21 +484,19 @@ internal fun ReportPage(
     val label = REPORT_LABELS[REPORT_KEYS.indexOf(activeKey).coerceIn(0, 3)]
     // A47 报告来源可观测：刷新完成后重读来源/戳，降级（缓存/内置版）必须让用户看见。
     // 用 refreshingKeys/reports 作为触发 key，拉取完成后 state 更新即重组合。
-    var reportMetaState by remember { mutableStateOf(CloudData.reportMeta(activeKey)) }
+    val localCtx = LocalContext.current
+    val statusPresenter = remember { ReportStatusPresenter(localCtx) }
     // A271：渠道降级信号（机票页强制重抓按钮显示条件）。降级横幅在 HTML 内部，
     // Compose 层通过 CloudData 读缓存文件里的降级标记判定；只机票页关心。
-    var channelDegraded by remember { mutableStateOf(false) }
-    val localCtx = LocalContext.current
+
+
     // A272：去程页与返程页都显示。flight_both 一次 dispatch 并行重抓两程，
     // 两页报告同时更新（返程不再「重抓去程、返程不变」）。
     val isFlightPage = activeKey == "flight" || activeKey == "flight_return"
     // A47 补漏：file:// URI 不变时 reports Map 相同，单靠它做 key 会让降级横幅停在旧值。
     // metaEpoch 每次来源/戳变化都递增，确保横幅立刻刷新。
-    val metaEpoch = CloudData.metaEpoch()
-    LaunchedEffect(reports, refreshing, metaEpoch) {
-        reportMetaState = CloudData.reportMeta(activeKey)
-        channelDegraded = isFlightPage && CloudData.channelDegraded(localCtx, activeKey)
-    }
+    val metaEpoch = statusPresenter.metaEpoch
+    LaunchedEffect(reports, refreshing, metaEpoch) { statusPresenter.refresh(activeKey, isFlightPage) }
     // A266：真坐标配置已收敛到首页「本机真值设置」独立页，本页不再持有配置状态。
     // 阈值 dp 化：不同 density 设备手感一致（硬编码 px 在 mdpi=16dp、xxhdpi=5dp 差异过大）。
     val density = LocalDensity.current
@@ -591,14 +589,14 @@ internal fun ReportPage(
     Box(Modifier.fillMaxSize().then(swipeModifier)) {
         // A47：来源横幅只在降级时显示（云端最新不打扰）；红色警示告诉用户"看到的不是最新"。
         // 放在 Box 内顶部、pointerInput 之下，只 display 不 consume 触摸，手势路径零改变。
-        if (reportMetaState.source.contains("失败")) {
+        if (statusPresenter.reportMetaState.source.contains("失败")) {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
             ) {
                 Text(
-                    "⚠ ${reportMetaState.source}${if (reportMetaState.stamp.isNotBlank()) " · 数据戳 ${reportMetaState.stamp}" else ""} · 下拉重试或稍后自动恢复",
+                    "⚠ ${statusPresenter.reportMetaState.source}${if (statusPresenter.reportMetaState.stamp.isNotBlank()) " · 数据戳 ${statusPresenter.reportMetaState.stamp}" else ""} · 下拉重试或稍后自动恢复",
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -617,7 +615,7 @@ internal fun ReportPage(
         // 必须后于 ReportHost 声明：AndroidView/WebView 会盖住先声明的 Compose 元素（真机验证）。
         // 冷银描边按钮，沿用主按钮语言，不引入日盈青绿。点按走 MainActivity 的
         // 双保险避让 → dispatch --force → 轮询（B13 不发信、A119 不双写）。
-        if (channelDegraded && isFlightPage) {
+        if (statusPresenter.channelDegraded && isFlightPage) {
             ForceRefreshCard(refreshing = refreshing, onClick = onForceRefresh,
                 modifier = Modifier.align(Alignment.TopCenter))
         }

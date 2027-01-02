@@ -42,11 +42,14 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.butler.LocalAppDark
+import com.example.butler.presentation.health.FoodEditorController
+import com.example.butler.presentation.health.HealthNutritionController
+import com.example.butler.presentation.health.HealthNutritionDisplay
+import com.example.butler.presentation.health.SupplementEditorController
 import com.example.butler.health.DailyTargets
 import com.example.butler.health.DraftValidation
 import com.example.butler.health.FoodDraft
 import com.example.butler.health.FoodItem
-import com.example.butler.health.HealthDraftRules
 import com.example.butler.health.HealthStore
 import com.example.butler.health.HealthWriteResult
 import com.example.butler.health.SupplementDraft
@@ -62,19 +65,14 @@ fun HealthNutritionScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val dark = LocalAppDark.current
     val cs = MaterialTheme.colorScheme
-    var tab by rememberSaveable { mutableStateOf("food") }
-    var foods by remember { mutableStateOf(HealthStore.foodLibrary(ctx)) }
-    var supplements by remember { mutableStateOf(HealthStore.supplementLibrary(ctx)) }
-    var addingFood by remember { mutableStateOf(false) }
-    var editingFood by remember { mutableStateOf<FoodItem?>(null) }
-    var addingSupplement by remember { mutableStateOf(false) }
-    var editingSupplement by remember { mutableStateOf<SupplementItem?>(null) }
-    val initialTargets = remember { HealthStore.dailyTargets(ctx) }
-    var targetsDraft by remember { mutableStateOf(HealthDraftRules.targetsDraft(initialTargets)) }
-    var targetsAttempted by remember { mutableStateOf(false) }
-    var targetsNotice by remember { mutableStateOf(false) }
-    var targetsActionError by remember { mutableStateOf<String?>(null) }
-
+    val controller = remember { HealthNutritionController(ctx) }
+    val tab = controller.tab
+    val foods = controller.foods
+    val supplements = controller.supplements
+    val targetsDraft = controller.targetsDraft
+    val targetsAttempted = controller.targetsAttempted
+    val targetsNotice = controller.targetsNotice
+    val targetsActionError = controller.targetsActionError
     Box(Modifier.fillMaxSize()) {
         ThemeDecor(dark = dark, ink = cs.onSurface)
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -85,86 +83,35 @@ fun HealthNutritionScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(4.dp))
             Text("自己填的食物、补剂和每日目标线 · 仅存本机", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             Spacer(Modifier.height(14.dp))
-            LibraryTabs(tab, foods.size, supplements.size) { tab = it }
+            LibraryTabs(tab, foods.size, supplements.size) { controller.selectTab(it) }
             when (tab) {
                 "supplements" -> SupplementsTab(
                     supplements, dark, Modifier.weight(1f),
-                    onAdd = { editingSupplement = null; addingSupplement = true },
-                    onEdit = { editingSupplement = it; addingSupplement = false }
+                    onAdd = { controller.openAddSupplement() },
+                    onEdit = { controller.openEditSupplement(it) }
                 )
                 "targets" -> TargetsTab(
-                    targetsDraft, targetsAttempted, targetsNotice, targetsActionError,
-                    onDraftChange = {
-                        targetsDraft = it
-                        targetsNotice = false
-                        targetsActionError = null
-                    },
-                    onSave = {
-                        targetsAttempted = true
-                        targetsNotice = false
-                        targetsActionError = null
-                        val value = HealthDraftRules.validateTargets(targetsDraft).value
-                        if (value != null) {
-                            val result = HealthStore.saveNutritionTargets(ctx, value)
-                            if (result == HealthWriteResult.OK) {
-                                targetsDraft = HealthDraftRules.targetsDraft(HealthStore.dailyTargets(ctx))
-                                targetsAttempted = false
-                                targetsNotice = true
-                            } else {
-                                targetsActionError = HealthNutritionTokens.writeMessage(result, "达标线", "保存")
-                            }
-                        }
-                    },
+                    targetsDraft, controller.targetsErrors, targetsNotice, targetsActionError,
+                    onDraftChange = { controller.updateTargetsDraft(it) },
+                    onSave = { controller.saveTargets() },
                     modifier = Modifier.weight(1f)
                 )
                 else -> FoodsTab(
                     foods, dark, Modifier.weight(1f),
-                    onAdd = { editingFood = null; addingFood = true },
-                    onEdit = { editingFood = it; addingFood = false }
+                    onAdd = { controller.openAddFood() },
+                    onEdit = { controller.openEditFood(it) }
                 )
             }
         }
     }
 
-    if (addingFood || editingFood != null) {
-        val existing = editingFood
-        FoodEditorSheet(
-            existing = existing,
-            dark = dark,
-            onDismiss = { addingFood = false; editingFood = null },
-            onSave = { item ->
-                val result = HealthStore.saveFood(ctx, item)
-                if (result == HealthWriteResult.OK) foods = HealthStore.foodLibrary(ctx)
-                result
-            },
-            onDelete = if (existing != null) {
-                { item ->
-                    val result = HealthStore.removeFood(ctx, item.id)
-                    if (result == HealthWriteResult.OK) foods = HealthStore.foodLibrary(ctx)
-                    result
-                }
-            } else null
-        )
+    if (controller.addingFood || controller.editingFood != null) {
+        val editor = remember(controller.editingFood?.id, controller.addingFood) { controller.foodEditorFor(controller.editingFood) }
+        FoodEditorSheet(dark, editor)
     }
-    if (addingSupplement || editingSupplement != null) {
-        val existing = editingSupplement
-        SupplementEditorSheet(
-            existing = existing,
-            dark = dark,
-            onDismiss = { addingSupplement = false; editingSupplement = null },
-            onSave = { item ->
-                val result = HealthStore.saveSupplement(ctx, item)
-                if (result == HealthWriteResult.OK) supplements = HealthStore.supplementLibrary(ctx)
-                result
-            },
-            onDelete = if (existing != null) {
-                { item ->
-                    val result = HealthStore.removeSupplement(ctx, item.id)
-                    if (result == HealthWriteResult.OK) supplements = HealthStore.supplementLibrary(ctx)
-                    result
-                }
-            } else null
-        )
+    if (controller.addingSupplement || controller.editingSupplement != null) {
+        val editor = remember(controller.editingSupplement?.id, controller.addingSupplement) { controller.supplementEditorFor(controller.editingSupplement) }
+        SupplementEditorSheet(dark, editor)
     }
 }
 
@@ -287,7 +234,7 @@ private fun FoodCard(item: FoodItem, dark: Boolean, onEdit: (FoodItem) -> Unit) 
     val cs = MaterialTheme.colorScheme
     val pal = HealthNutritionTokens.palette(dark)
     val shape = RoundedCornerShape(13.dp)
-    val nums = HealthDraftRules.foodDraft(item)
+    val nums = HealthNutritionDisplay.foodNums(item)
     Column(
         Modifier.fillMaxWidth().clip(shape)
             .background(cs.surface.copy(alpha = if (dark) HomeCardTokens.CardSurfaceAlpha else HomeCardTokens.CardSurfaceAlphaLight), shape)
@@ -344,7 +291,7 @@ private fun SupplementCard(item: SupplementItem, dark: Boolean, onEdit: (Supplem
     val cs = MaterialTheme.colorScheme
     val pal = HealthNutritionTokens.palette(dark)
     val shape = RoundedCornerShape(13.dp)
-    val nums = HealthDraftRules.supplementDraft(item)
+    val nums = HealthNutritionDisplay.supplementNums(item)
     val unit = item.unit.trim()
     val detail = buildString {
         append("单次 ").append(nums.dosage)
@@ -379,14 +326,12 @@ private fun SupplementCard(item: SupplementItem, dark: Boolean, onEdit: (Supplem
 
 @Composable
 private fun TargetsTab(
-    draft: TargetsDraft, attempted: Boolean, notice: Boolean, actionError: String?,
+    draft: TargetsDraft, errors: Map<String, String>, notice: Boolean, actionError: String?,
     onDraftChange: (TargetsDraft) -> Unit, onSave: () -> Unit, modifier: Modifier
 ) {
     val cs = MaterialTheme.colorScheme
     val dark = LocalAppDark.current
     val pal = HealthNutritionTokens.palette(dark)
-    val validation = HealthDraftRules.validateTargets(draft)
-    val errors = if (attempted) validation.errors else emptyMap()
     Column(modifier.fillMaxWidth()) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 16.dp)) {
             SectionHeader("每日达标线", "四项 · 上下限自定")
@@ -661,22 +606,19 @@ internal fun EditorStatus(message: String?, isError: Boolean, pal: HealthNutriti
 }
 
 @Composable
-private fun FoodEditorSheet(
-    existing: FoodItem?, dark: Boolean, onDismiss: () -> Unit,
-    onSave: (FoodItem) -> HealthWriteResult, onDelete: ((FoodItem) -> HealthWriteResult)?
-) {
+private fun FoodEditorSheet(dark: Boolean, controller: FoodEditorController) {
     val cs = MaterialTheme.colorScheme
     val pal = HealthNutritionTokens.palette(dark)
-    var draft by remember(existing?.id) { mutableStateOf(existing?.let(HealthDraftRules::foodDraft) ?: FoodDraft()) }
-    var attempted by remember(existing?.id) { mutableStateOf(false) }
-    var actionError by remember(existing?.id) { mutableStateOf<String?>(null) }
-    var confirmDelete by remember(existing?.id) { mutableStateOf(false) }
-    val validation = HealthDraftRules.validateFood(draft, existing = existing, now = System.currentTimeMillis())
-    val errors = if (attempted) validation.errors else emptyMap()
-    val errorKeys = errors.keys
-
-    if (confirmDelete && existing != null && onDelete != null) {
-        HealthBottomSheet(onDismiss = onDismiss) {
+    val existing = controller.existing
+    val draft = controller.draft
+    val attempted = controller.attempted
+    val actionError = controller.actionError
+    val confirmDelete = controller.confirmDelete
+    val errors = controller.errors
+    val errorKeys = controller.errorKeys
+    val statusMessage = controller.statusMessage
+    if (confirmDelete && existing != null) {
+        HealthBottomSheet(onDismiss = { controller.dismiss() }) {
             SheetHandle(pal)
             Text("删除这个食物？", fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
             Spacer(Modifier.height(8.dp))
@@ -686,36 +628,19 @@ private fun FoodEditorSheet(
             EditorStatus(actionError, true, pal, cs)
             Spacer(Modifier.height(14.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                HealthOutlinedButton("取消", { confirmDelete = false; actionError = null }, Modifier.weight(1f).testTag("cancel_delete_food"))
-                HealthDangerButton("确认删除", {
-                    val result = onDelete(existing)
-                    if (result == HealthWriteResult.OK) onDismiss() else {
-                        actionError = HealthNutritionTokens.writeMessage(result, "食物库", "删除")
-                        confirmDelete = false
-                    }
-                }, Modifier.weight(1f).testTag("confirm_delete_food"))
+                HealthOutlinedButton("取消", { controller.cancelDelete() }, Modifier.weight(1f).testTag("cancel_delete_food"))
+                HealthDangerButton("确认删除", { controller.confirmDelete() }, Modifier.weight(1f).testTag("confirm_delete_food"))
             }
         }
         return
     }
-
-    val doSave = {
-        attempted = true
-        actionError = null
-        val item = validation.value
-        if (item != null) {
-            val result = onSave(item)
-            if (result == HealthWriteResult.OK) onDismiss()
-            else actionError = HealthNutritionTokens.writeMessage(result, "食物库", "保存")
-        }
-    }
-    HealthBottomSheet(onDismiss = onDismiss) {
+    HealthBottomSheet(onDismiss = { controller.dismiss() }) {
         SheetHandle(pal)
-        SheetHeader(if (existing == null) "新增食物" else "编辑食物", onDismiss)
+        SheetHeader(if (existing == null) "新增食物" else "编辑食物", { controller.dismiss() })
         Text("按你常吃的一份填写；保存只改本机食物库，不上传。", fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant)
         Spacer(Modifier.height(13.dp))
         Text("食物名称", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
-        HealthNameField(draft.name, { draft = draft.copy(name = it); actionError = null }, "例如：全麦面包（1 片）", Modifier.testTag("food_name"))
+        HealthNameField(draft.name, { controller.updateName(it) }, "例如：全麦面包（1 片）", Modifier.testTag("food_name"))
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("营养基准", fontSize = 11.5.sp, color = cs.onSurfaceVariant)
@@ -728,44 +653,40 @@ private fun FoodEditorSheet(
         val factsError = errorKeys.contains("facts")
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                HealthInputBox(draft.carb, { draft = draft.copy(carb = it); actionError = null }, "碳水", Modifier.weight(1f).testTag("food_carb"), unit = "g", dotColor = pal.carb, isError = errorKeys.contains("carb") || factsError)
-                HealthInputBox(draft.protein, { draft = draft.copy(protein = it); actionError = null }, "蛋白质", Modifier.weight(1f).testTag("food_protein"), unit = "g", dotColor = pal.protein, isError = errorKeys.contains("protein") || factsError)
+                HealthInputBox(draft.carb, { controller.updateCarb(it) }, "碳水", Modifier.weight(1f).testTag("food_carb"), unit = "g", dotColor = pal.carb, isError = errorKeys.contains("carb") || factsError)
+                HealthInputBox(draft.protein, { controller.updateProtein(it) }, "蛋白质", Modifier.weight(1f).testTag("food_protein"), unit = "g", dotColor = pal.protein, isError = errorKeys.contains("protein") || factsError)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                HealthInputBox(draft.fat, { draft = draft.copy(fat = it); actionError = null }, "脂肪", Modifier.weight(1f).testTag("food_fat"), unit = "g", dotColor = pal.fat, isError = errorKeys.contains("fat") || factsError)
-                HealthInputBox(draft.kcal, { draft = draft.copy(kcal = it); actionError = null }, "热量", Modifier.weight(1f).testTag("food_kcal"), unit = "kcal", dotColor = pal.kcal, isError = errorKeys.contains("kcal") || factsError)
+                HealthInputBox(draft.fat, { controller.updateFat(it) }, "脂肪", Modifier.weight(1f).testTag("food_fat"), unit = "g", dotColor = pal.fat, isError = errorKeys.contains("fat") || factsError)
+                HealthInputBox(draft.kcal, { controller.updateKcal(it) }, "热量", Modifier.weight(1f).testTag("food_kcal"), unit = "kcal", dotColor = pal.kcal, isError = errorKeys.contains("kcal") || factsError)
             }
         }
         Spacer(Modifier.height(9.dp))
-        val statusMessage = actionError ?: errors.values.firstOrNull() ?: if (validation.isValid) "✓ 四项数值有效 · 仅本机保存" else null
         EditorStatus(statusMessage, actionError != null || (attempted && errors.isNotEmpty()), pal, cs)
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            if (existing != null && onDelete != null) {
-                HealthDangerButton("删除", { confirmDelete = true; actionError = null }, Modifier.weight(0.76f).testTag("delete_food_button"))
+            if (existing != null) {
+                HealthDangerButton("删除", { controller.requestDelete() }, Modifier.weight(0.76f).testTag("delete_food_button"))
             }
-            HealthPrimaryButton("保存食物", doSave, Modifier.weight(if (existing == null) 1f else 1.24f).testTag("save_food_button"))
+            HealthPrimaryButton("保存食物", { controller.save() }, Modifier.weight(if (existing == null) 1f else 1.24f).testTag("save_food_button"))
         }
     }
 }
 
 @Composable
-private fun SupplementEditorSheet(
-    existing: SupplementItem?, dark: Boolean, onDismiss: () -> Unit,
-    onSave: (SupplementItem) -> HealthWriteResult, onDelete: ((SupplementItem) -> HealthWriteResult)?
-) {
+private fun SupplementEditorSheet(dark: Boolean, controller: SupplementEditorController) {
     val cs = MaterialTheme.colorScheme
     val pal = HealthNutritionTokens.palette(dark)
-    var draft by remember(existing?.id) { mutableStateOf(existing?.let(HealthDraftRules::supplementDraft) ?: SupplementDraft()) }
-    var attempted by remember(existing?.id) { mutableStateOf(false) }
-    var actionError by remember(existing?.id) { mutableStateOf<String?>(null) }
-    var confirmDelete by remember(existing?.id) { mutableStateOf(false) }
-    val validation = HealthDraftRules.validateSupplement(draft, existing = existing, now = System.currentTimeMillis())
-    val errors = if (attempted) validation.errors else emptyMap()
-    val errorKeys = errors.keys
-
-    if (confirmDelete && existing != null && onDelete != null) {
-        HealthBottomSheet(onDismiss = onDismiss) {
+    val existing = controller.existing
+    val draft = controller.draft
+    val attempted = controller.attempted
+    val actionError = controller.actionError
+    val confirmDelete = controller.confirmDelete
+    val errors = controller.errors
+    val errorKeys = controller.errorKeys
+    val statusMessage = controller.statusMessage
+    if (confirmDelete && existing != null) {
+        HealthBottomSheet(onDismiss = { controller.dismiss() }) {
             SheetHandle(pal)
             Text("删除这个补剂？", fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
             Spacer(Modifier.height(8.dp))
@@ -775,45 +696,28 @@ private fun SupplementEditorSheet(
             EditorStatus(actionError, true, pal, cs)
             Spacer(Modifier.height(14.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                HealthOutlinedButton("取消", { confirmDelete = false; actionError = null }, Modifier.weight(1f).testTag("cancel_delete_supplement"))
-                HealthDangerButton("确认删除", {
-                    val result = onDelete(existing)
-                    if (result == HealthWriteResult.OK) onDismiss() else {
-                        actionError = HealthNutritionTokens.writeMessage(result, "补剂库", "删除")
-                        confirmDelete = false
-                    }
-                }, Modifier.weight(1f).testTag("confirm_delete_supplement"))
+                HealthOutlinedButton("取消", { controller.cancelDelete() }, Modifier.weight(1f).testTag("cancel_delete_supplement"))
+                HealthDangerButton("确认删除", { controller.confirmDelete() }, Modifier.weight(1f).testTag("confirm_delete_supplement"))
             }
         }
         return
     }
-
-    val doSave = {
-        attempted = true
-        actionError = null
-        val item = validation.value
-        if (item != null) {
-            val result = onSave(item)
-            if (result == HealthWriteResult.OK) onDismiss()
-            else actionError = HealthNutritionTokens.writeMessage(result, "补剂库", "保存")
-        }
-    }
-    HealthBottomSheet(onDismiss = onDismiss) {
+    HealthBottomSheet(onDismiss = { controller.dismiss() }) {
         SheetHandle(pal)
-        SheetHeader(if (existing == null) "新增补剂" else "编辑补剂", onDismiss)
+        SheetHeader(if (existing == null) "新增补剂" else "编辑补剂", { controller.dismiss() })
         Text("只登记你自己正在吃的补剂；不判断品牌、不推荐剂量。", fontSize = 12.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant)
         Spacer(Modifier.height(13.dp))
         Text("补剂名称", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
-        HealthNameField(draft.name, { draft = draft.copy(name = it); actionError = null }, "例如：甘氨酸镁", Modifier.testTag("supplement_name"))
+        HealthNameField(draft.name, { controller.updateName(it) }, "例如：甘氨酸镁", Modifier.testTag("supplement_name"))
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Column(Modifier.weight(1.35f)) {
                 Text("单次剂量", fontSize = 11.5.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
-                HealthInputBox(draft.dosage, { draft = draft.copy(dosage = it); actionError = null }, "单次剂量", Modifier.fillMaxWidth().testTag("supplement_dosage"), isError = errorKeys.contains("dosage"), placeholder = "如 200", showLabel = false)
+                HealthInputBox(draft.dosage, { controller.updateDosage(it) }, "单次剂量", Modifier.fillMaxWidth().testTag("supplement_dosage"), isError = errorKeys.contains("dosage"), placeholder = "如 200", showLabel = false)
             }
             Column(Modifier.weight(1f)) {
                 Text("单位", fontSize = 11.5.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
-                HealthInputBox(draft.unit, { draft = draft.copy(unit = it); actionError = null }, "单位", Modifier.fillMaxWidth().testTag("supplement_unit"),
+                HealthInputBox(draft.unit, { controller.updateUnit(it) }, "单位", Modifier.fillMaxWidth().testTag("supplement_unit"),
                     placeholder = "如 mg / g / 粒", isError = errorKeys.contains("unit"), valueSize = 18.sp, keyboardType = KeyboardType.Text, showLabel = false)
             }
         }
@@ -821,35 +725,33 @@ private fun SupplementEditorSheet(
         Text("单位可自由填写，如 mg / μg / g / IU / 粒", fontSize = 10.8.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant.copy(alpha = 0.80f))
         Spacer(Modifier.height(11.dp))
         Text("每日目标 · 可选", fontSize = 11.5.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
-        HealthInputBox(draft.targetAmount, { draft = draft.copy(targetAmount = it); actionError = null }, "每日目标 · 可选",
+        HealthInputBox(draft.targetAmount, { controller.updateTargetAmount(it) }, "每日目标 · 可选",
             Modifier.fillMaxWidth().testTag("supplement_target"), unit = draft.unit.trim().ifBlank { null }, placeholder = "留空或 0 表示暂不设置",
             isError = errorKeys.contains("targetAmount"), minHeight = 58.dp, valueSize = 16.sp, showLabel = false)
         Spacer(Modifier.height(7.dp))
         Text("目标与单次使用同一单位；留空或 0 表示未设置，不按体重给建议。", fontSize = 10.8.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant.copy(alpha = 0.80f))
         Spacer(Modifier.height(11.dp))
         Text("多成分（可选 · 填写后替代上面的单成分）", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
-        BasicTextField(draft.components, { if (it.length <= 1200) { draft = draft.copy(components = it); actionError = null } },
+        BasicTextField(draft.components, { controller.updateComponents(it) },
             Modifier.fillMaxWidth().heightIn(min = 74.dp).background(cs.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(10.dp)).border(1.dp, if (errors.containsKey("components")) cs.error else pal.cardBorder, RoundedCornerShape(10.dp)).padding(10.dp).testTag("supplement_components"),
             textStyle = TextStyle(fontSize = 13.sp, color = cs.onSurface),
             decorationBox = { inner -> if (draft.components.isEmpty()) Text("甘氨酸镁|100|mg|300\n维生素B6|2|mg|", fontSize = 12.sp, color = cs.onSurfaceVariant) else inner() })
         Text("每行：成分名|单次剂量|单位|每日目标（目标可空）。一次打卡同时计入各成分；例如镁和B6可同属一个补剂。", fontSize = 10.8.sp, lineHeight = 16.sp, color = cs.onSurfaceVariant.copy(alpha = 0.80f), modifier = Modifier.padding(top = 5.dp))
         errors["components"]?.let { Text(it, fontSize = 11.5.sp, color = cs.error, modifier = Modifier.padding(start = 2.dp, top = 3.dp)) }
         Spacer(Modifier.height(9.dp))
-        val statusMessage = actionError ?: errors.values.firstOrNull() ?: if (validation.isValid) "✓ 剂量有效 · 仅本机保存" else null
         EditorStatus(statusMessage, actionError != null || (attempted && errors.isNotEmpty()), pal, cs)
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             when {
-                existing != null && onDelete != null -> {
-                    HealthDangerButton("删除", { confirmDelete = true; actionError = null }, Modifier.weight(0.76f).testTag("delete_supplement_button"))
-                    HealthPrimaryButton("保存补剂", doSave, Modifier.weight(1.24f).testTag("save_supplement_button"))
+                existing != null -> {
+                    HealthDangerButton("删除", { controller.requestDelete() }, Modifier.weight(0.76f).testTag("delete_supplement_button"))
+                    HealthPrimaryButton("保存补剂", { controller.save() }, Modifier.weight(1.24f).testTag("save_supplement_button"))
                 }
                 else -> {
-                    HealthOutlinedButton("取消", onDismiss, Modifier.weight(0.66f).testTag("cancel_supplement_button"))
-                    HealthPrimaryButton("保存补剂", doSave, Modifier.weight(1.34f).testTag("save_supplement_button"))
+                    HealthOutlinedButton("取消", { controller.dismiss() }, Modifier.weight(0.66f).testTag("cancel_supplement_button"))
+                    HealthPrimaryButton("保存补剂", { controller.save() }, Modifier.weight(1.34f).testTag("save_supplement_button"))
                 }
             }
         }
     }
 }
-

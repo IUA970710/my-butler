@@ -46,7 +46,7 @@ object AutoBookRules {
     )
 
     /** 「支付成功得2积分 / 支付成功可领红包」是积分营销文案，不是支付结果态。 */
-    private val PROMISE_RESULT_RX = Regex("""(?:支付|付款|交易|购买)(?:成功|完成)(?:得|可得|再得|享|送|领|赢)""")
+    private val PROMISE_RESULT_RX = Regex("""(?:支付|付款|交易|购买)(?:成功|完成)(?:可|再)?(?:得|享|送|领|赢|抽)""")
     /**
      * 权益待领取不是资金入账：京东订单列表「【返现金】您有一笔返现已到账,待领取」曾被当作收入。
      * 只忽略促销语义的到账句，不把整页判负（真实支付结果页也常带红包/抽奖宣传）。
@@ -103,6 +103,8 @@ object AutoBookRules {
         // 仅配快照规则会让美团月付付款只校准余额、不记消费流水。
         AppProfile("com.sankuai.meituan.takeoutnew", "美团外卖", listOf("支付成功", "订单已支付", "订单提交成功", "交易成功")),
         AppProfile("com.sankuai.meituan", "美团", listOf("支付成功", "订单已支付", "交易成功", "账单详情")),
+        // 真机淘宝闪购/饿了么共用 me.ele：ETA/OCR 早已支持，支付结果缺规则身份；历史已支付详情与刚支付文案重叠，Service 对该包只允许确认后落账。
+        AppProfile("me.ele", "淘宝闪购（饿了么）", listOf("支付成功", "付款成功", "支付完成", "订单已支付", "交易成功")),
         // 真机拼多多包名是 com.xunmeng.pinduoduo；旧值 com.pinduoduo 会导致整条链路被 profileFor 拒绝。
         AppProfile("com.xunmeng.pinduoduo", "拼多多", listOf("支付成功", "订单支付成功", "交易成功")),
         AppProfile("com.ss.android.ugc.aweme", "抖音", listOf("支付成功", "订单支付成功", "交易成功", "退款成功")),

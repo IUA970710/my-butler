@@ -11,6 +11,10 @@
 """
 from _screens_src import screens_src
 import pytest  # A46 守卫分层
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 pytestmark = pytest.mark.p2
 
 from pathlib import Path
@@ -27,7 +31,7 @@ def test_results_topbar_no_refresh_button():
     # 谁覆盖：本函数 test_results_topbar_no_refresh_button 一条同时扫 MainActivity 与 Screens
     # 自验：python tools/audit_selfcheck.py --pattern 'onReload' --glob '*.kt' → 生产代码中无残留实现（仅本注释留痕）
     s = SCREENS
-    assert 'onReload' not in MAIN.read_text(encoding='utf-8'), 'MainActivity 仍残留 onReload 实现'
+    assert 'onReload' not in _app_src_mod.activity_all(), 'MainActivity 仍残留 onReload 实现'
     assert 'onReload' not in s, 'Screens 仍残留 onReload'
     fn = s[s.index('fun ResultsScreen'):]
     fn = fn[:fn.index('\n@Composable')] if '\n@Composable' in fn else fn

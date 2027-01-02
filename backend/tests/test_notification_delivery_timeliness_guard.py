@@ -1,3 +1,7 @@
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 # -*- coding: utf-8 -*-
 """A106/A107 守卫：通知准点投递 + 弹窗后 UI 即时同步（2026-12-02 14:00 机票 P0）。
 
@@ -35,7 +39,9 @@ RECEIVER = NOTIFY / "CloudPollReceiver.kt"
 
 
 def _read(p: Path) -> str:
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 def _slots() -> list[str]:
@@ -117,7 +123,7 @@ def test_receiver_triggers_poll_and_reschedules():
 def test_alarm_rescheduled_on_boot_and_app_start():
     """开机 + APP 启动都要重排（关机后闹钟失效）。"""
     assert "CloudPollAlarm.rescheduleAll(context)" in _read(BOOT), "开机未重排闹钟"
-    assert "CloudPollAlarm.rescheduleAll(this@MainActivity)" in _read(MAIN), "APP 启动未重排闹钟"
+    assert "CloudPollAlarm.rescheduleAll(this@MainActivity)" in _app_src_mod.activity_all(), "APP 启动未重排闹钟"
     assert "android:name=\".notify.CloudPollReceiver\"" in _read(MANIFEST), "receiver 未在 Manifest 注册"
 
 
@@ -144,7 +150,7 @@ def test_bus_uses_non_throwing_tryemit():
 
 def test_main_collects_event_and_refreshes_activity_and_report():
     """UI 收到事件后：重算执行动态（resumeSignal）+ 定向刷新报告戳。"""
-    s = _read(MAIN)
+    s = _app_src_mod.activity_all()
     assert "NoticeEventBus.events.collect" in s, "MainActivity 必须收集投递事件"
     block = s.split("NoticeEventBus.events.collect", 1)[1].split("启动时静默检查新版本", 1)[0]
     assert "resumeSignal.value += 1" in block, "收到事件必须触发执行动态重算"
@@ -179,7 +185,8 @@ def test_fault_injection_missing_emit_detected():
 
 
 def test_fault_injection_missing_ui_recalc_detected():
-    broken = _read(MAIN).replace("resumeSignal.value += 1  // 触发上面 LaunchedEffect 重算合并本地镜像", "")
+    # A379 解耦：事件收集与 resumeSignal 递增上提到 AppRootController.collectNoticeEvents。
+    broken = _app_src_mod.activity_all().replace("resumeSignal.value += 1", "")
     block = broken.split("NoticeEventBus.events.collect", 1)[1].split("启动时静默检查新版本", 1)[0]
     assert "resumeSignal.value += 1" not in block
 

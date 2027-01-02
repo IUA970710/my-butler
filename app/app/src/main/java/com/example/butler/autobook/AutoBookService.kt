@@ -1365,11 +1365,17 @@ class AutoBookService : AccessibilityService() {
         }
     }
 
-    /** 落账或先确认：默认自动无感落账 + 悬浮回执；测试开关打开时弹确认卡片。 */
+    /** 落账或先确认：其它App默认自动无感落账；me.ele结果文案可能与历史已支付详情重叠，必须由用户确认本次支付后才写账。 */
     private fun handleResolved(txn: AutoTxn, holdOcrPkg: String? = null) {
         val useOverlay = AutoBookStore.overlayEnabled(this)
         val dText = deltaText(txn)
-        if (AutoBookStore.confirmBeforeCommit(this) && useOverlay) {
+        val requireElemeConfirm = txn.packageName == "me.ele"
+        // 无悬浮确认通道时宁可不记也不静默提交旧单；不能走下方原有自动兜底。
+        if (requireElemeConfirm && (!useOverlay || overlay == null)) {
+            trace("待用户确认记账", "me.ele 仅允许确认后记账，悬浮确认通道不可用")
+            return
+        }
+        if ((AutoBookStore.confirmBeforeCommit(this) || requireElemeConfirm) && useOverlay) {
             val now = System.currentTimeMillis()
             if (txn.dedupKey == pendingKey && now - pendingTs < 8_000L) return
             pendingKey = txn.dedupKey

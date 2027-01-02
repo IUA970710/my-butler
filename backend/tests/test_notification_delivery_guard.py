@@ -1,3 +1,7 @@
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 # -*- coding: utf-8 -*-
 """守卫：云端通知必须「投递成功才记账」，杜绝执行动态有、通知栏没有。
 
@@ -23,7 +27,7 @@ def test_shown_ledger_exists():
 
 def test_fetch_new_never_advances_watermark_before_delivery():
     src = REPO.read_text(encoding='utf-8')
-    i = src.index('suspend fun fetchNew()')
+    i = src.index('suspend fun fetchNew(')
     body = src[i:src.index('\n    /** 测试用', i)]
     assert 'setLastNoticeId' not in body, \
         'fetchNew 不得提前推进水位，否则投递失败会永久漏弹'
@@ -49,7 +53,7 @@ def test_poll_atomic_delivery_and_no_cancel():
 
 
 def test_foreground_resume_repolls():
-    src = MAIN.read_text(encoding='utf-8')
+    src = _app_src_mod.activity_all()
     i = src.index('override fun onResume()')
     seg = src[i:i + 400]
     assert 'PollWorker.triggerNow(this)' in seg, '回前台必须补拉一次'

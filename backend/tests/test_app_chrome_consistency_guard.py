@@ -10,6 +10,10 @@
 from pathlib import Path
 
 import pytest
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 UI = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "ui"
@@ -20,7 +24,9 @@ UPDATE = UI / "UpdateScreen.kt"
 
 
 def _s(p: Path) -> str:
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 # ---- 统一规格：唯一返回组件 ----

@@ -20,6 +20,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import _app_src as _app_src_mod
+
 ROOT = Path(__file__).resolve().parents[2]
 FLIGHT = ROOT / "backend" / "scripts" / "rebuild" / "flight"
 CONTRACT = FLIGHT / "force_refresh_contract.json"
@@ -357,12 +359,15 @@ def test_poll_interval_short_and_kotlin_matches_contract():
 
 
 def test_app_pulls_both_reports_after_force_refresh():
-    assert '"flight_return" to' in MAIN or '"flight_return" to b' in MAIN, \
+    # A379 解耦：两程拉回与空串保护上提到 AppRootController；
+    # MainActivity 只负责把当前页 key 传给控制器，行为口径须含 presentation。
+    app_src = _app_src_mod.read("MainActivity.kt")
+    fn = app_src[app_src.index("fun forceRefreshFlight("):app_src.index("// ---- 通知流 ----")]
+    assert 'pullUpdatedReports' in fn and '"flight" to f' in fn and '"flight_return" to b' in fn, \
         "重抓成功后必须同时拉回去程+返程报告上屏"
-    assert "forceRefreshFlight(this@MainActivity, key)" in MAIN, \
+    assert "onForceRefresh = { key -> c.forceRefreshFlight(key) }" in MAIN, \
         "MainActivity 须把当前页 key 传给强制重抓入口"
     # A88 不回归：重拉失败返回空串时禁止覆盖缓存（否则用户看到空白报告页）。
-    fn = MAIN[MAIN.index("onForceRefresh = { key ->"):]
     assert "if (f.isNotBlank()) reports" in fn and "if (b.isNotBlank()) reports" in fn, \
         "两程报告拉回必须各自做空串保护，禁止清空已有缓存"
 

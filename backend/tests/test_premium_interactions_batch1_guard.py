@@ -1,3 +1,7 @@
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 # -*- coding: utf-8 -*-
 """守卫 A232（第一批高级交互）：分层触觉 + 统一状态视图 + 列表动画 + 减少动效。
 
@@ -22,7 +26,9 @@ UI = APP / "ui"
 
 
 def _read(p: Path) -> str:
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 def test_haptics_layered_semantics_and_system_respect():
@@ -97,7 +103,7 @@ def test_reduced_motion_uses_compose_default_not_custom_injection():
 
 def test_line_budget_and_zero_new_dependency():
     """MainActivity 650 行门禁不破；零新依赖 / 无 desugaring / minSdk 未动。"""
-    main = _read(ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "MainActivity.kt")
+    main = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "MainActivity.kt").read_text(encoding="utf-8")
     assert len(main.splitlines()) <= 650, "MainActivity 超 650 行门禁"
     gradle = _read(ROOT / "app" / "app" / "build.gradle.kts")
     assert 'compose-bom:2024.09.02' in gradle, "BOM 被升级"

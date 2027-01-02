@@ -15,12 +15,16 @@ Kotlin 默认值。云端 6 个任务里 flight_* 4 个没有 kind、weather/etf
 """
 from _screens_src import screens_src
 from pathlib import Path
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 JAVA = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
 CTS = (JAVA / "data" / "CloudTaskStore.kt").read_text(encoding="utf-8")
 PREF = (JAVA / "data" / "Preferences.kt").read_text(encoding="utf-8")
-MAIN = (JAVA / "MainActivity.kt").read_text(encoding="utf-8")
+MAIN = _app_src_mod.read("MainActivity.kt")
 SCR = screens_src()
 
 

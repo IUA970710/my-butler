@@ -14,18 +14,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / 'app/app/src/main/java/com/example/butler'
-MAIN = (APP / 'MainActivity.kt').read_text(encoding='utf-8')
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
+MAIN = _app_src_mod.activity_all()
 NOTIFIER = (APP / 'notify/Notifier.kt').read_text(encoding='utf-8')
 HUB = (APP / 'ui/ScreensCategory.kt').read_text(encoding='utf-8')
 ALL_KT = '\n'.join(p.read_text(encoding='utf-8') for p in APP.rglob('*.kt'))
 
 
 def _card(src=MAIN):
-    return src[src.index('onOpenNotice = {'):src.index('onRefresh = {')]
+    # A379：首页通知卡点击逻辑已上提 AppRootController.openNoticeCard。
+    return src[src.index('fun openNoticeCard('):src.index('// ---- 报告刷新 ----')]
 
 
 def _effect(src=MAIN):
-    return src[src.index('LaunchedEffect(incomingNotice.value) {'):src.index('// 启动即加载')]
+    return src[src.index('fun handleIncomingNotice()'):src.index('fun maybeShowPushGuide()')]
 
 
 def _generic_branch(eff):
@@ -71,11 +76,12 @@ def test_effect_sends_generic_to_local_tasks_and_keeps_report_direct_chain():
     blank = eff[eff.index('} else if (d.target.isBlank()) {'):eff.index('} else {', eff.index('} else if (d.target.isBlank()) {'))]
     assert 'incomingNotice.value = null' in blank, '真正空target兜底仍须清空，不阻塞PushGuide'
     # 报告分支旧能力不回归。
-    for token in ('showResults = true', 'resultsPagerState.requestScrollToPage', 'jumpToken++', 'CloudData.loadReportHtml'):
+    for token in ('showResults = true', 'requestResultsPage(', 'jumpToken++', 'CloudData.loadReportHtml'):
         assert token in eff
+    assert 'resultsPagerState.requestScrollToPage(page)' in _app_src_mod.read('MainActivity.kt')
     when_pos = MAIN.index('when {', MAIN.index('Box(Modifier.fillMaxSize())'))
     assert 'incomingNotice.value?.target ==' not in MAIN[when_pos:when_pos+500], '通用提醒不再另开顶层独立页，应复用categoryRoute本地任务'
-    assert 'categoryRoute != null -> CategoryRouteScreen(' in MAIN
+    assert 'c.categoryRoute != null -> CategoryRouteScreen(' in MAIN
 
 
 def test_notifier_contract_new_and_old_pending_intents_route_to_local_tasks():
@@ -92,7 +98,7 @@ def test_notifier_contract_new_and_old_pending_intents_route_to_local_tasks():
                     'else -> ""'):
         assert mapping in NOTIFIER, f'旧报告target映射回归：{mapping}'
     eff = _effect()
-    assert 'resultsPagerState.requestScrollToPage' in eff and 'CloudData.loadReportHtml' in eff
+    assert 'requestResultsPage(' in eff and 'resultsPagerState.requestScrollToPage(page)' in _app_src_mod.read('MainActivity.kt') and 'CloudData.loadReportHtml' in eff
 
 
 def test_direct_local_tasks_back_returns_home_while_original_child_back_stays_local():
@@ -103,7 +109,7 @@ def test_direct_local_tasks_back_returns_home_while_original_child_back_stays_lo
     sig = HUB[HUB.index('fun CategoryRouteScreen('):HUB.index('// A331：')]
     assert 'LocalTasksScreen(localTasks, onBack,' in sig, '直接入口返回必须走顶层onBack，不能传只会清null的subBack'
     assert 'val subBack = { subRoute = null }' in HUB and 'LocalTasksScreen(localTasks, subBack' in HUB
-    assert len(MAIN.splitlines()) <= 650, 'MainActivity超650行硬上限'
+    assert len((APP / 'MainActivity.kt').read_text(encoding='utf-8').splitlines()) <= 650, 'MainActivity超650行硬上限'
 
 
 def test_fault_injection_old_swallow_or_wrong_page_turns_red():

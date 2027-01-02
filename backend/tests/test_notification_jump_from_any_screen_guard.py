@@ -1,3 +1,7 @@
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 # -*- coding: utf-8 -*-
 """A321：任意顶层页面点通知栏弹窗都必须直达对应报告页。
 
@@ -23,24 +27,20 @@ NOTIFIER = ROOT / "app/app/src/main/java/com/example/butler/notify/Notifier.kt"
 
 
 def _jump_block(main: str) -> str:
-    start = main.find("LaunchedEffect(incomingNotice.value)")
-    assert start >= 0, "找不到通知跳转 effect"
-    end = main.find("// 启动即加载", start)
-    assert end > start, "找不到通知跳转 effect 结束边界"
-    return main[start:end]
+    # A379：通知直达编排已上提 AppRootController.handleIncomingNotice，效果等价。
+    return _app_src_mod.approuter_effect()
 
 
 def _earlier_top_level_states(main: str) -> list[str]:
     """从顶层 when 分支动态取出所有排在 showResults 之前的独立页状态。"""
-    when_at = main.find("when {", main.find("fun AppRoot("))
-    assert when_at > 0, "找不到 AppRoot 顶层 when 分支"
-    results_at = main.find("showResults ->", when_at)
-    assert results_at > when_at, "顶层 when 缺 showResults 分支"
-    before = main[when_at:results_at]
+    before = _app_src_mod.approuter_when()
+    results_at = before.find("c.showResults ->")
+    assert results_at > 0, "顶层 when 缺 showResults 分支"
+    before = before[:results_at]
     states = []
-    for name, cond in (("showGold", "showGold ->"), ("showLocalConfig", "showLocalConfig ->"),
-                       ("showFinance", "showFinance ->"), ("showUpdate", "showUpdate &&"),
-                       ("showCloudEdit", "showCloudEdit ->"), ("showEdit", "showEdit ->")):
+    for name, cond in (("showGold", "c.showGold ->"), ("showLocalConfig", "c.showLocalConfig ->"),
+                       ("showFinance", "c.showFinance ->"), ("showUpdate", "c.showUpdate &&"),
+                       ("showCloudEdit", "c.showCloudEdit ->"), ("showEdit", "c.showEdit ->")):
         if cond in before:
             states.append(name)
     return states
@@ -59,7 +59,7 @@ def _assert_jump_closes_shadowing_screens(block: str, shadowing: list[str]) -> N
 
 
 def test_notification_jump_closes_every_shadowing_screen():
-    main = MAIN.read_text(encoding="utf-8")
+    main = _app_src_mod.activity_all()
     _assert_jump_closes_shadowing_screens(_jump_block(main), _earlier_top_level_states(main))
 
 
@@ -72,7 +72,7 @@ def test_flight_hit_abbreviated_title_still_maps_to_flight():
 
 def test_guard_fails_when_one_shadowing_screen_not_closed():
     """故障注入：漏关 showFinance，纯函数必须变红。"""
-    main = MAIN.read_text(encoding="utf-8")
+    main = _app_src_mod.activity_all()
     block = _jump_block(main)
     broken = block.replace("showFinance = false", "", 1)
     assert broken != block, "故障注入未生效：找不到 showFinance = false"
@@ -85,7 +85,7 @@ def test_guard_fails_when_one_shadowing_screen_not_closed():
 
 def test_guard_fails_when_reset_happens_after_show_results():
     """故障注入：清状态晚于 showResults=true，纯函数必须变红。"""
-    main = MAIN.read_text(encoding="utf-8")
+    main = _app_src_mod.activity_all()
     block = _jump_block(main)
     marker = "showResults = true"
     idx = block.find(marker)

@@ -1,3 +1,7 @@
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 """P0 事项提醒（方案A 时间流清单）守卫。
 
 背景：用户 2026-11-27 拍板方案A——按今天/即将到来分组、卡片显示提前量，
@@ -89,7 +93,7 @@ def test_ui_timeline_groups_and_advance_badge():
     for token in ('ReminderSchedule.MONTHLY_LAST', 'ReminderSchedule.YEARLY',
                   '提前几天提醒', '分类', '置顶'):
         assert token in edit, f"编辑页字段缺: {token}"
-    main = _read("MainActivity.kt")
+    main = _app_src_mod.read('MainActivity.kt')
     assert "撤销" in main and "lastDeleted" in main, "删除撤销条缺失"
     # AppRoot 必须用 Box 包住 when + dialog，否则 when 之后的代码不渲染（存量坑：pushGuide 曾不显示）
     root = main[main.index("private fun AppRoot("):]
@@ -133,7 +137,7 @@ def test_box_scope_no_bare_this():
     类型错误，故用文本守卫锁死：Box 块内出现裸 this(后跟 . 或 ,) 即失败。
     """
     import re
-    src = _read("MainActivity.kt")
+    src = _app_src_mod.read('MainActivity.kt')
     box_start = src.find("Box(Modifier.fillMaxSize())")
     assert box_start != -1, "AppRoot 的 Box 包裹缺失（dialog 不渲染的存量 bug 回归）"
     # 精确截取 Box 块：从 Box( 到其闭合标记 "} // Box"，避免扫到后面独立的

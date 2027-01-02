@@ -10,9 +10,12 @@
 """
 import json
 from pathlib import Path
+import _app_src
 
 ROOT = Path(__file__).resolve().parents[2]
-MAIN = (ROOT / "app/app/src/main/java/com/example/butler/MainActivity.kt").read_text(encoding="utf-8")
+# A379 解耦：MainActivity + presentation 控制器拼接为完整行为源；行数门禁只看原始 MainActivity。
+MAIN = _app_src.read("MainActivity.kt")
+MAIN_ONLY = (ROOT / "app/app/src/main/java/com/example/butler/MainActivity.kt").read_text(encoding="utf-8")
 RR = (ROOT / "app/app/src/main/java/com/example/butler/data/ReportRefresh.kt").read_text(encoding="utf-8")
 CONTRACT = json.loads((ROOT / "backend/scripts/rebuild/flight/force_refresh_contract.json").read_text(encoding="utf-8"))
 
@@ -61,7 +64,7 @@ def test_main_activity_uses_pull_flight_on_flight_key():
 
 
 def test_main_activity_line_gate():
-    assert len(MAIN.splitlines()) <= 650, "MainActivity 超 650 行门禁"
+    assert len(MAIN_ONLY.splitlines()) <= 650, "MainActivity 超 650 行门禁"
 
 
 # ---- A296（2026-12-20 用户实机：下拉显示"已是最新"但戳不动、状态不可见）----

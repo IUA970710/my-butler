@@ -12,6 +12,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 import _app_src
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 MAIN = _app_src.MAIN
 ALL = _app_src.activity_all()
 API = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "data" / "GitHubApi.kt"
@@ -23,23 +27,17 @@ def test_mutation_generation_declared():
 
 
 def test_save_and_delete_bump_generation():
-    src = MAIN.read_text(encoding="utf-8")
-    save_start = src.index("onSave = { task ->", src.index("showCloudEdit -> CloudTaskEditScreen"))
-    save_end = src.index("onCancel = { showCloudEdit = false }", save_start)
-    save = src[save_start:save_end]
+    src = _app_src_mod.read("presentation/app/AppRootController.kt")
+    save = src[src.index("fun saveCloudTask("):src.index("fun deleteCloudTask(")]
     assert "sync.bump()" in save, "新增/编辑云端任务必须递增代次"
 
-    del_start = src.index("onDeleteCloud = { task ->")
-    del_end = src.index("checkingUpdate =", del_start)
-    delete = src[del_start:del_end]
+    delete = src[src.index("fun deleteCloudTask("):src.index("// ---- 导航 ----")]
     assert "sync.bump()" in delete, "删除云端任务必须递增代次"
 
 
 def test_save_does_not_reload_cloud_over_ui():
-    src = MAIN.read_text(encoding="utf-8")
-    save_start = src.index("onSave = { task ->", src.index("showCloudEdit -> CloudTaskEditScreen"))
-    save_end = src.index("onCancel = { showCloudEdit = false }", save_start)
-    save = src[save_start:save_end]
+    src = _app_src_mod.read("presentation/app/AppRootController.kt")
+    save = src[src.index("fun saveCloudTask("):src.index("fun deleteCloudTask(")]
     assert "loadCloudData(" not in save, \
         "保存成功后禁止再 loadCloudData（GitHub 边缘缓存会用旧列表覆盖乐观更新）"
 
@@ -51,7 +49,7 @@ def test_mutations_update_local_snapshot():
 
 
 def test_inflight_load_cannot_overwrite_mutation():
-    src = MAIN.read_text(encoding="utf-8")
+    src = _app_src_mod.activity_all()
     assert "sync.gen == gen" in src, \
         "在途拉取回调必须校验代次，否则会撤销用户刚做的增删"
 

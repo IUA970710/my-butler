@@ -16,6 +16,10 @@ import re
 from pathlib import Path
 
 import pytest
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 UI = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "ui"
@@ -25,7 +29,9 @@ THEME = UI / "ReportTheme.kt"
 
 
 def _s(p: Path) -> str:
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 def _code(s: str) -> str:
@@ -35,8 +41,10 @@ def _code(s: str) -> str:
 
 # ---- 1. 横滑进投资净值零空档 ----
 def test_finance_report_prewarmed_from_local_cache():
-    s = _s(FINANCE)
-    assert "CloudData.cachedReportUri(ctx, \"finance\")" in s, \
+    # A379 解耦：本地缓存 URI 读取上提到 FinanceReportController。
+    report_ctrl = _app_src_mod.read('presentation/finance/FinanceReportController.kt')
+    s = _s(FINANCE) + report_ctrl
+    assert 'CloudData.cachedReportUri(context, "finance")' in s, \
         "必须以本地缓存 URI 作为首帧报告源，不能等网络"
     # A253：池提升到 AppRoot，预热走 activePool（生产=提升池，独立调用=本地池）
     assert "LaunchedEffect(Unit) { activePool.get(\"finance\", reportUri) }" in s, \
@@ -45,8 +53,8 @@ def test_finance_report_prewarmed_from_local_cache():
     assert "pool.get(\"finance\", \"\")" in s, \
         "attach 时只取视图，禁止再次 loadUrl 造成空档"
     # 旧根因：在报告页 LaunchedEffect 里等 loadReportHtml 才 loadUrl。
-    assert "val uri = withContext(Dispatchers.IO) { CloudData.loadReportHtml(ctx, \"finance\") }" \
-        not in s.split("private fun FinanceReportScreen")[1], \
+    assert "CloudData.loadReportHtml(" \
+        not in _s(FINANCE).split("private fun FinanceReportScreen")[1], \
         "报告页不得在组合时同步等云端网络"
 
 
@@ -71,11 +79,11 @@ def test_finance_refresh_is_pull_gesture_not_button():
 
 
 def test_finance_refresh_has_short_timeout_and_always_resets():
-    s = _s(FINANCE)
+    s = _s(FINANCE) + _app_src_mod.read('presentation/finance/FinanceReportController.kt')
     assert "withTimeoutOrNull(5_000L)" in s, "刷新必须 5s 硬超时，不能长时间转圈卡住"
-    assert "CloudData.cachedReportUri(ctx, \"finance\", degraded = true)" in s, \
+    assert 'CloudData.cachedReportUri(context, "finance", degraded = true)' in s, \
         "超时必须回退本地缓存并标记降级来源，旧内容不得被清空"
-    assert "if (!refreshing) {" in s, "刷新飞行中必须去重，防止连续下拉卡住"
+    assert "if (refreshing) return" in s, "刷新飞行中必须去重，防止连续下拉卡住"
     assert s.count("refreshing = false") >= 1, "刷新结束必须复位，否则 indicator 永久转圈"
 
 

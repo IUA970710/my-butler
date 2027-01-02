@@ -2,11 +2,15 @@
 """守卫：首页「云端任务」卡片点击直达云端任务页（2026-11-27 用户拍板）。"""
 from _screens_src import screens_src
 from pathlib import Path
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
 SCREENS = screens_src()
-MAIN = (APP / "MainActivity.kt").read_text(encoding="utf-8")
+MAIN = _app_src_mod.read("MainActivity.kt")
 
 
 def _home_segment():
@@ -38,11 +42,14 @@ def test_results_accepts_initial_tab():
 
 
 def test_main_wires_cloud_jump_and_reset():
-    assert "var jumpTab by remember { mutableStateOf(-1) }" in MAIN, "MainActivity 缺 jumpTab 状态"
-    assert "onOpenCloudTasks = { showResults = true; jumpTab = 2; jumpReport = -1; jumpToken++ }" in MAIN, \
+    ctrl = _app_src_mod.read("presentation/app/AppRootController.kt")
+    assert "var jumpTab by mutableStateOf(-1)" in ctrl, "AppRootController 缺 jumpTab 状态"
+    assert "fun openCloudTasks() { showResults = true; jumpTab = 2; jumpReport = -1; jumpToken++ }" in ctrl, \
         "首页卡片未把 jumpTab 设为 2（含 jumpToken 强制切页）"
-    assert "initialTab = jumpTab" in MAIN, "ResultsScreen 未接收 jumpTab"
-    assert "onBack = { showResults = false; jumpReport = -1; jumpTab = -1 }" in MAIN, \
+    assert "onOpenCloudTasks = { c.openCloudTasks() }" in MAIN, "首页卡片未接 openCloudTasks"
+    assert "initialTab = c.jumpTab" in MAIN, "ResultsScreen 未接收 jumpTab"
+    assert "fun backResults() { showResults = false; jumpReport = -1; jumpTab = -1 }" in ctrl, \
         "返回时必须重置 jumpTab，否则下次进结果页仍停在云端任务"
-    assert "jumpTab = -1                  // 通知跳转" in MAIN, \
+    assert "onBack = { c.backResults() }" in MAIN, "返回时必须接 backResults 重置 jumpTab"
+    assert "jumpTab = -1" in _app_src_mod.approuter_effect(), \
         "通知跳转必须清掉 jumpTab，避免和被点击的卡片跳转串味"

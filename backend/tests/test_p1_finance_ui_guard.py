@@ -8,6 +8,10 @@ import pathlib
 import re
 
 import pytest
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HTML = ROOT / "docs" / "design" / "P1财务统计_预览稿.html"
@@ -154,10 +158,13 @@ def test_asof_auto_updates_on_data_change():
     store = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
              / "data" / "AssetStore.kt").read_text(encoding="utf-8")
     scr = SCREEN.read_text(encoding="utf-8")
+    ctrl = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
+            / "presentation" / "finance" / "FinanceController.kt").read_text(encoding="utf-8")
     assert "fun today()" in store and "Asia/Shanghai" in store, "缺北京时间当天日期函数"
     # A128：改为 persist(next, AssetStore.today()) 统一写入，增删改仍自动刷新截止日。
-    assert "persist(" in scr and scr.count("AssetStore.today()") >= 3, "增删改未自动刷新截止日"
-    assert "BasicTextField(" in scr and "saveAsOf" in scr, "手动输入框被移除（不得锁死）"
+    assert "persist(" in ctrl and ctrl.count("AssetStore.today()") >= 3, "增删改未自动刷新截止日"
+    assert "BasicTextField(" in scr and "controller.updateAsOf(it)" in scr \
+        and "AssetStore.saveAsOf(ctx, v)" in ctrl, "手动输入框被移除（不得锁死）"
     assert "数据截至" in scr, "截止日标签丢失"
 
 
@@ -165,18 +172,17 @@ def test_check_update_entry_on_home():
     """检查更新入口挪到首页；HomeScreen 新参数须有默认值，零回归。"""
     home = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
             / "ui" / "ScreensHome.kt").read_text(encoding="utf-8")
-    main = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
-            / "MainActivity.kt").read_text(encoding="utf-8")
+    main = _app_src_mod.read("MainActivity.kt")
     hub = (ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
            / "ui" / "ScreensCategory.kt").read_text(encoding="utf-8")
     assert "onCheckUpdate: () -> Unit = {}" in home, "首页检查更新参数缺默认值（兼容旧调用）"
     assert 'Text("检查更新 ›"' not in home, "2026-12-23：首页不再显示检查更新"
     assert 'HubItem("更", "检查更新", "版本号与更新说明"' in hub, "检查更新须收敛到设置·本机大类"
-    assert "onCheckUpdate = { checkUpdateNow() }" in main, "大类入口未接回调"
+    assert "onCheckUpdate = { c.checkUpdateNow() }" in main, "大类入口未接回调"
     # A178：报告页顶栏检查更新已删，全 APP 只剩设置·本机大类一个业务入口。
-    results = main[main.index("showResults -> ResultsScreen("):main.index("else -> HomeScreen(")]
+    results = main[main.index("c.showResults -> ResultsScreen("):main.index("else -> HomeScreen(")]
     assert "onCheckUpdate" not in results, "报告页不得再接检查更新回调"
-    assert main.count("onCheckUpdate = { checkUpdateNow() }") == 1, "检查更新业务入口只能留一处"
+    assert main.count("onCheckUpdate = { c.checkUpdateNow() }") == 1, "检查更新业务入口只能留一处"
 
 
 # ---- 2026-12-08 第三轮真机反馈：字体逐字形一致 + 红圈多出的整框 ----

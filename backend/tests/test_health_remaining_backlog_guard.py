@@ -1,3 +1,7 @@
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 # -*- coding: utf-8 -*-
 """A378 剩余健康愿景待办的代码层守卫（本轮新增，不替代既有守卫）。
 
@@ -15,7 +19,9 @@ DOCS = ROOT / "docs"
 
 
 def _s(p):
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 def _code_only(src: str) -> str:
@@ -129,7 +135,7 @@ def test_supplement_delivered_confirm_reads_local_evidence_only():
 
 def test_band_data_never_drives_recovery_or_energy_conclusions():
     # P5 契约：恢复/消耗结论只能来自真实记录与用户自述，手环数据不得自动推断。
-    ui = _s(UI / "WorkoutPlanScreen.kt")
+    ui = (_s(UI / "WorkoutPlanScreen.kt") + _s(UI.parent / "presentation/health/WorkoutPlanControllers.kt"))
     for token in ("不自动读取训练/手环", "缺失不会补0，也不会单独据此发恢复提醒"):
         assert token in ui, f"训练页恢复自述缺「不由手环推断」诚实边界：{token}"
     rules = _s(HEALTH / "RecoveryCheckInRules.kt")
@@ -138,11 +144,11 @@ def test_band_data_never_drives_recovery_or_energy_conclusions():
 
 
 def test_new_capabilities_are_reachable_in_real_ui():
-    intake = _s(UI / "HealthIntakeScreen.kt")
+    intake = (_s(UI / "HealthIntakeScreen.kt") + _s(UI.parent / "presentation/health/HealthIntakeController.kt") + _s(UI.parent / "presentation/health/HealthIntakeEditorController.kt") + _s(UI.parent / "presentation/health/HealthBalancePresenter.kt"))
     for token in ("intake_balance_card", "intake_balance_bmr", "intake_balance_tdee", "intake_balance_net", "intake_balance_formula", "intake_balance_disclaimer"):
         assert token in intake, f"摄入总账缺每日净平衡卡入口：{token}"
     assert "WholeMealDecomposer.match(existing.order.dishNames) != null" in intake, "整单自动估算应含白名单分解回退入口"
-    workout = _s(UI / "WorkoutPlanScreen.kt")
+    workout = (_s(UI / "WorkoutPlanScreen.kt") + _s(UI.parent / "presentation/health/WorkoutPlanControllers.kt"))
     for token in ("workout_file_samples_summary_", "workout_file_samples_page_info_", "workout_file_samples_page_prev_", "workout_file_samples_page_next_", "workout_file_samples_row_"):
         assert token in workout, f"训练页缺逐点曲线分页/速度摘要入口：{token}"
     for token in ("workout_band_reference_card", "仅作参考"):
@@ -157,11 +163,11 @@ def test_quick_food_sheet_never_nests_a_second_vertical_scroll_inside_shared_bot
     IllegalStateException（只有食物库非空时才组合那层列表，所以空库时不崩）。
     这里锁两件事：共享弹层本体保持唯一滚动容器；自有食物弹层内容区不得再出现任何垂直滚动容器。
     """
-    shared = _s(UI / "HealthNutritionScreen.kt")
+    shared = (_s(UI / "HealthNutritionScreen.kt") + _s(UI.parent / "presentation/health/HealthNutritionControllers.kt"))
     seg = shared[shared.index("internal fun HealthBottomSheet("):]
     seg = seg[:seg.index("private tailrec fun Context.findActivity")]
     assert ".verticalScroll(rememberScrollState())" in _code_only(seg), "共享弹层自身应是唯一垂直滚动容器"
-    intake = _s(UI / "HealthIntakeScreen.kt")
+    intake = (_s(UI / "HealthIntakeScreen.kt") + _s(UI.parent / "presentation/health/HealthIntakeController.kt") + _s(UI.parent / "presentation/health/HealthIntakeEditorController.kt") + _s(UI.parent / "presentation/health/HealthBalancePresenter.kt"))
     start = intake.index("if (quickOpen) {")
     end = intake.index("return", start)
     body = _code_only(intake[start:end])

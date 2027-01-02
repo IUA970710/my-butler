@@ -18,6 +18,10 @@ ROOT = Path(__file__).resolve().parents[2]
 APP_SRC = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler"
 sys.path.insert(0, str(ROOT / "backend" / "scripts" / "shared"))
 import notice_width as nw  # noqa: E402
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 
 NOTICES = ROOT / "backend" / "data" / "notifications" / "notices.json"
 
@@ -119,7 +123,7 @@ def test_compressed_titles_still_fallback_to_flight():
 
 
 def test_all_three_entries_use_explicit_target():
-    _assert_entries_use_explicit(_read("MainActivity.kt"), _read("notify/PollWorker.kt"))
+    _assert_entries_use_explicit(_app_src_mod.read('MainActivity.kt'), _read("notify/PollWorker.kt"))
 
 
 def test_unknown_custom_task_falls_back_to_title():
@@ -169,7 +173,7 @@ def test_real_notices_survive_degrade_with_explicit_target():
 # ---------- 故障注入：断言必须能红 ----------
 
 def test_fault_injection_title_only_entries_detected():
-    main = _read("MainActivity.kt").replace(
+    main = _app_src_mod.read('MainActivity.kt').replace(
         "Notifier.targetForNotice(n.task_id, n.title)",
         "Notifier.targetForTitle(n.title)")
     try:

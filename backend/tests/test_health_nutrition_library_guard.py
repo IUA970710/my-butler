@@ -5,6 +5,11 @@
 HealthNutritionUiTest（真实 Compose 点击）。本守卫锁源码连接点、禁止预置/云端/提醒越界，并确认门禁携带新守卫。
 """
 from pathlib import Path
+import re
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = ROOT / "app/app/src/main/java/com/example/butler"
@@ -14,11 +19,13 @@ TESTS = ROOT / "app/app/src/test/java/com/example/butler"
 
 
 def _s(p: Path) -> str:
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 def test_hub_activates_only_completed_nutrition_and_intake_entries_with_local_subroutes():
-    hub = _s(UI / "ScreensCategory.kt")
+    hub = (_s(UI / "ScreensCategory.kt") + _s(MAIN / "presentation/health/HealthBodyController.kt"))
     assert 'HubItem("补", "食物 · 补剂 · 达标线", "自定三项 · 仅存本机", badge = "可用", highlight = true, onClick = onOpenNutrition)' in hub
     assert '"饮食资料库" -> HealthNutritionScreen(onBack = subBack)' in hub
     assert 'onOpenNutrition = { subRoute = "饮食资料库" }' in hub
@@ -36,7 +43,7 @@ def test_hub_activates_only_completed_nutrition_and_intake_entries_with_local_su
 
 
 def test_ui_uses_checked_existing_store_and_never_prepopulates_or_calls_network():
-    screen = _s(UI / "HealthNutritionScreen.kt")
+    screen = (_s(UI / "HealthNutritionScreen.kt") + _s(MAIN / "presentation/health/HealthNutritionControllers.kt"))
     rules = _s(HEALTH / "HealthDraftRules.kt")
     tokens = _s(UI / "HealthNutritionTokens.kt")
     for call in (
@@ -46,14 +53,14 @@ def test_ui_uses_checked_existing_store_and_never_prepopulates_or_calls_network(
     ):
         assert call in screen, f"UI 未接既有本机 HealthStore：{call}"
     # 真实首进来自本机空库；不写死示例 FoodItem/SupplementItem/DailyTargets。
-    assert "FoodItem(" not in screen and "SupplementItem(" not in screen and "DailyTargets(" not in screen
+    assert re.search(r"(?<![A-Za-z])FoodItem\(", screen) is None and re.search(r"(?<![A-Za-z])SupplementItem\(", screen) is None and "DailyTargets(" not in screen
     assert "mutableStateOf(HealthStore.foodLibrary(ctx))" in screen
     assert "mutableStateOf(HealthStore.supplementLibrary(ctx))" in screen
-    assert "HealthDraftRules.targetsDraft(initialTargets)" in screen
+    assert "HealthDraftRules.targetsDraft(HealthStore.dailyTargets(ctx))" in screen
     # 三页签 + 两个编辑弹层 + 删除二次确认 + 写盘失败不关闭表单 + 键盘可滚动。
     for token in ('"食物库 $foodCount"', '"补剂库 $supplementCount"', '"达标线"', "每日达标线",
                   "删除这个食物？", "删除这个补剂？", "确认删除", "删除后无法恢复",
-                  "HealthWriteResult.OK", "HealthNutritionTokens.writeMessage(result", "verticalScroll(rememberScrollState())",
+                  "HealthWriteResult.OK", "healthWriteMessage(result", "verticalScroll(rememberScrollState())",
                   # A375真机三轮实证：独立Dialog窗口的PAN/两种RESIZE均被Sogou盖住；改用同Activity覆盖层。
                   "BackHandler(enabled = true, onBack = onDismiss)", "Modifier.fillMaxSize().background(Color(0xAA040709)).imePadding()",
                   # 最终真机实证：同一Activity窗口打开弹层时切ADJUST_RESIZE、关闭还原原始mode；不得只靠PAN/独立窗。

@@ -126,6 +126,7 @@ def check_guards() -> bool:
         "tests/test_health_fit_import_guard.py",
         "tests/test_health_ui_read_rules_guard.py",
         "tests/test_health_remaining_backlog_guard.py",
+        "tests/test_presentation_architecture_guard.py",
         "tests/test_notification_jump_from_any_screen_guard.py",
         "tests/test_editor_preview_single_source_guard.py",
         "tests/test_notice_filter_guard.py",

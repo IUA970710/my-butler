@@ -1,3 +1,7 @@
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 # -*- coding: utf-8 -*-
 """守卫：2026-11-28 用户拍板的刷新分工。
 
@@ -52,8 +56,9 @@ def test_live_weather_config_is_local_only_and_city_placeholder():
     lc = APP / "ui" / "ScreensLocalConfig.kt"
     assert lc.exists(), "缺本机真值设置独立页 ScreensLocalConfig.kt"
     cfg_ui = lc.read_text(encoding="utf-8")
-    assert "LiveWeatherConfig.savePoints" in cfg_ui, "独立页缺 APP 内输入保存调用"
-    assert "LiveWeatherConfig.current" in cfg_ui, "独立页缺当前值预填（编辑态）"
+    cfg_ctrl = _app_src_mod.read("presentation/config/LocalConfigController.kt")
+    assert "LiveWeatherConfig.savePoints" in cfg_ctrl, "独立页缺 APP 内输入保存调用"
+    assert "LiveWeatherConfig.current" in cfg_ctrl, "独立页缺当前值预填（编辑态）"
     assert "OutlinedTextField" in cfg_ui, "独立页输入面板必须有输入框"
     assert "清除本机配置" in cfg_ui and "确认清除本机真值" in cfg_ui, \
         "独立页清除需二次确认（A266 用户拍板）"
@@ -153,9 +158,9 @@ def test_results_screen_receives_live_weather():
     assert "liveWeather:" in s, "ResultsScreen 缺 liveWeather 参数"
     assert "LaunchedEffect(liveWeatherTick)" in s, "实况注入必须由递增 tick 触发（非 data class 内容）"
     assert "LiveWeatherInject.inject" in s, "必须把实况注入到 weather WebView"
-    m = MAIN.read_text(encoding="utf-8")
-    assert "liveWeather = liveWeather" in m, "MainActivity 必须把实况状态传给 ResultsScreen"
-    assert "LiveWeather.fetch(this@MainActivity)" in m, "MainActivity 天气下拉必须传 Context 直抓"
+    m = _app_src_mod.activity_all()
+    assert "liveWeather = c.liveWeather" in m, "MainActivity 必须把实况状态传给 ResultsScreen"
+    assert "LiveWeather.fetch(activity)" in m, "MainActivity 天气下拉必须传 Context 直抓"
 
 
 def test_live_strip_only_on_pull_not_navigation():
@@ -167,11 +172,11 @@ def test_live_strip_only_on_pull_not_navigation():
     assert "onLiveWeatherConsumed(liveWeatherTick)" in s, \
         "注入后必须回写消费位，防重挂载重放同一 tick"
     assert "liveWeatherConsumedTick: Int = 0" in s, "ResultsScreen 缺消费位参数"
-    m = MAIN.read_text(encoding="utf-8")
+    m = _app_src_mod.activity_all()
     assert "liveWeatherTick++" in m, "每次下拉成功抓取必须递增 tick（第二次拉也要弹）"
-    assert "liveWeatherConsumedTick = liveWeatherConsumedTick" in m, \
+    assert "liveWeatherConsumedTick = c.liveWeatherConsumedTick" in m, \
         "MainActivity 必须传消费位给 ResultsScreen（提升态跨重组保留）"
-    assert "onLiveWeatherConsumed = { liveWeatherConsumedTick = it }" in m, \
+    assert "onLiveWeatherConsumed = { c.liveWeatherConsumedTick = it }" in m, \
         "消费位回写必须提升回 MainActivity，不能被 ResultsScreen 局部 remember 吞掉"
 
 

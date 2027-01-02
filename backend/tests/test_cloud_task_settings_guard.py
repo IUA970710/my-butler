@@ -1,3 +1,7 @@
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 # -*- coding: utf-8 -*-
 """守卫 A228/A229：新增/编辑/删除云端任务全链路设置完整性。
 
@@ -32,7 +36,7 @@ def test_save_and_delete_reschedule_alarm_immediately():
     assert "PollWorker.triggerNow(ctx)" in seg, \
         "save() 成功后未即时触发轮询"
     # 启动/开机仍各保一层重排（保 A93/A106 契约）
-    main = _read("MainActivity.kt")
+    main = _app_src_mod.read('MainActivity.kt')
     assert "CloudPollAlarm.rescheduleAll(this@MainActivity)" in main, \
         "APP 启动仍须重排闹钟"
 
@@ -44,14 +48,14 @@ def test_new_task_notice_title_is_persisted():
         "newFromPreset 未增加 notifyTitle 参数"
     assert store.count("notifyTitle.ifBlank") >= 4, \
         "各预设分支应以用户标题为准、留空回退默认（4 个预设）"
-    scr = _read("ui" + "/" + "ScreensCloud.kt")
+    scr = _read("ui" + "/" + "ScreensCloud.kt") + _app_src_mod.pres_all()
     assert "newFromPreset(preset, name.trim(), slot, enabled, notifyTitle.trim())" in scr, \
         "新建分支未把编辑页的 notifyTitle 传给 newFromPreset"
 
 
 def test_return_task_detection_uses_tags_not_id():
     """A229：返程识别必须走 tags(return)，覆盖 custom-xxx 新建返程。"""
-    scr = _read("ui" + "/" + "ScreensCloud.kt")
+    scr = _read("ui" + "/" + "ScreensCloud.kt") + _app_src_mod.pres_all()
     assert 'editing?.let { isReturn(it) }' in scr, \
         "编辑态返程识别未用 isReturn(tags)，custom-xxx 返程会被误判为去程"
     assert 'editing?.id == "flight_return"' not in scr or \

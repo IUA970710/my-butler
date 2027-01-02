@@ -43,9 +43,9 @@ def test_visible_notices_merges_local():
     assert "LocalNoticeStore.all" in s, "执行动态必须合并本地执行记录"
     assert "sortedByDescending { it.created_at }" in s, "云端+本地合并后按时间倒序"
     assert "cloudVisible + local" in s, "本地记录与云端可见通知合并"
-    # 本地记录仍要遵守 hidden id（左滑删除生效）
+    # 本地记录仍要遵守 hidden id（左滑删除生效；A316 同时过滤云端已消费镜像的本地残留）
     block = s[s.index("val local ="):s.index("return (cloudVisible + local)")]
-    assert "filterNot { it.id in hidden }" in block, "本地记录必须遵守 hidden id，否则删不掉"
+    assert "filterNot { it.id in hidden || it.id in consumedIds }" in block, +        "本地记录必须遵守 hidden id（并剔除已消费镜像），否则删不掉"
     # 前台实时刷新（用户 20:00 收通知、20:09 看执行动态的割裂场景）
     assert "resumeSignal.value +=" in s, "onResume 必须发信号刷新执行动态"
     assert 'filterNot { it.id.startsWith("local-") }' in s, "刷新时须剔除旧本地记录再并回，防重复"

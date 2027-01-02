@@ -41,8 +41,9 @@ def test_compose_dialogs_wait_for_startup_flow():
 
 def test_push_guide_waits_for_notice_jump():
     src = _read()
-    # PushGuide 条件里必须排除 incomingNotice（通知直达优先，避免并发弹窗）
-    seg = src[src.index("保活/通知引导弹窗"):]
+    # A379 解耦：PushGuide 条件上提到 AppRootController.maybeShowPushGuide，
+    # 必须排除 incomingNotice（通知直达优先，避免并发弹窗）。
+    seg = src[src.index("fun maybeShowPushGuide()"):]
     seg = seg[:seg.index("\n    }")]
     assert "incomingNotice.value == null" in seg, "通知跳转处理期间不弹 PushGuide"
 

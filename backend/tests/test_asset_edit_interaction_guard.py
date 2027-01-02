@@ -15,16 +15,23 @@ import re
 from pathlib import Path
 
 import pytest
+import sys as _sys
+import pathlib as _pathlib
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _app_src as _app_src_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 SCREEN = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "ui" / "ScreensFinance.kt"
 STORE = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "data" / "AssetStore.kt"
 RESULTS = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "ui" / "ScreensResults.kt"
 TOKENS = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "ui" / "FinanceTokens.kt"
+FINANCE_CTRL = ROOT / "app" / "app" / "src" / "main" / "java" / "com" / "example" / "butler" / "presentation" / "finance" / "FinanceController.kt"
 
 
 def _s(p: Path) -> str:
-    return p.read_text(encoding="utf-8")
+    if 'MainActivity.kt' in str(p):
+        return p.read_text(encoding='utf-8') + _app_src_mod.pres_all()
+    return p.read_text(encoding='utf-8')
 
 
 def _code(s: str) -> str:
@@ -34,7 +41,7 @@ def _code(s: str) -> str:
 
 # ---- 1. 三个旧按钮全删 ----
 def test_old_edit_mode_buttons_removed():
-    s = _code(_s(SCREEN))
+    s = _code((_s(SCREEN) + _s(FINANCE_CTRL)))
     for old in ("⋯ 编辑", "⋯ 完成", "编辑 / 删除", "完成编辑", "保存到本机", "AssetEditRow"):
         assert old not in s, "旧编辑模式按钮未删除：%s" % old
     assert "var editing by" not in s, "editing 编辑开关必须删除"
@@ -42,11 +49,11 @@ def test_old_edit_mode_buttons_removed():
 
 # ---- 2. 点金额弹数字键盘改值 ----
 def test_amount_click_opens_numeric_keypad():
-    s = _s(SCREEN)
+    s = (_s(SCREEN) + _s(FINANCE_CTRL))
     assert "editingAmount" in s and "AmountEditorDialog(" in s, "缺金额编辑弹层"
     # A129（2026-12-08）：热区从数字小 Box 升到整行 48dp，弹层提到 FinanceScreen 根层（Pager 外）。
-    assert "onEditAmount: (AssetStore.Item) -> Unit" in s, "明细行未接点击回调"
-    assert ".clickable { onEditAmount(item) }" in s, "整行未接点击事件"
+    assert "controller: FinanceController" in s and "editingAmount = item" in s, "明细行未接点击回调"
+    assert ".clickable { controller.editingAmount = item }" in s, "整行未接点击事件"
     assert "Modifier.fillMaxWidth().heightIn(min = 48.dp)" in s, "金额行热区不足 48dp"
     assert "bottomBorder(t.Acc)" not in s, "金额下的绿线必须删除（用户反馈多余）"
     # 弹层在根层渲染：AmountEditorDialog 调用必须出现在 AssetOverviewScreen 定义之前。
@@ -61,7 +68,7 @@ def test_amount_click_opens_numeric_keypad():
 
 def test_rename_and_delete_restored_in_dialog():
     """用户拍板：弹层里补回改名+删除，能力不丢失。"""
-    s = _s(SCREEN)
+    s = (_s(SCREEN) + _s(FINANCE_CTRL))
     assert "onRename:" in s and "onDelete:" in s, "弹层缺改名/删除回调"
     assert '"改名"' in s and '"删除此账户"' in s, "弹层缺改名/删除入口"
     assert "renameMode" in s, "改名子模式缺失"
@@ -69,7 +76,7 @@ def test_rename_and_delete_restored_in_dialog():
 
 # ---- 3. 确定即自动保存（删掉保存按钮后） ----
 def test_confirm_persists_immediately():
-    s = _s(SCREEN)
+    s = (_s(SCREEN) + _s(FINANCE_CTRL))
     assert "fun persist(" in s, "缺统一写入本机函数"
     assert "AssetStore.save(ctx, next)" in s and "AssetStore.saveAsOf(ctx, nextAsOf)" in s, \
         "确定后未写本机与截止日"
@@ -78,9 +85,9 @@ def test_confirm_persists_immediately():
 
 # ---- 4. 新增账户：选类别 + 自定义名称 ----
 def test_add_account_choose_group_and_custom_name():
-    s = _s(SCREEN)
+    s = (_s(SCREEN) + _s(FINANCE_CTRL))
     assert "AddAccountDialog(" in s, "缺新增账户弹层"
-    assert "AssetStore.GROUPS.forEach { g ->" in s, "类别未做成可选项"
+    assert "groups.forEach { g ->" in s and "val groups: List<String> get() = AssetStore.GROUPS" in s, "类别未做成可选项"
     assert "group = g" in s, "点击类别未生效"
     # 名称输入框可编辑且默认空（不再固定叫"新账户"）
     assert 'var name by remember { mutableStateOf("") }' in s, "名称默认值必须为空，不能固定「新账户」"
@@ -91,10 +98,11 @@ def test_add_account_choose_group_and_custom_name():
 # ---- 零回归 ----
 def test_asof_row_centered_and_borders_removed():
     """A143：数据截至整行居中(总资产数字与投资账户之间)、可编辑保留；净资产块下/数据截至下两条暗线删除。"""
-    s = _s(SCREEN)
+    s = (_s(SCREEN) + _s(FINANCE_CTRL))
     asof = s.split('Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)', 1)[1].split("for (group in", 1)[0]
     assert "horizontalArrangement = Arrangement.Center" in asof, "数据截至未居中"
-    assert "BasicTextField(" in asof and "onValueChange = onAsOfChange" in asof, "数据截至日期仍须可编辑"
+    assert "BasicTextField(" in asof and "onValueChange = { controller.updateAsOf(it) }" in asof, "数据截至日期仍须可编辑"
+    assert "fun updateAsOf(v: String)" in _s(FINANCE_CTRL) and "AssetStore.saveAsOf(ctx, v)" in _s(FINANCE_CTRL)
     # 两条暗线：净资产块 Column、数据截至 Row 都不得再挂 bottomBorder(t.Line)。
     netpad = s.split("horizontalAlignment = Alignment.CenterHorizontally", 1)[0]
     assert "bottomBorder(t.Line)" not in netpad, "净资产块下的暗线未删除"
@@ -102,7 +110,7 @@ def test_asof_row_centered_and_borders_removed():
 
 
 def test_finance_still_isolated_and_data_local():
-    s = _s(SCREEN)
+    s = (_s(SCREEN) + _s(FINANCE_CTRL))
     store = _s(STORE)
     assert "pageCount = { 5 }" not in s, "财务 2 页 Pager 不得混进结果页"
     assert "SharedPreferences" in store and "PREF" in store, "明细仍须只存本机（A6）"
@@ -112,7 +120,7 @@ def test_finance_still_isolated_and_data_local():
 # ---- 故障注入 ----
 def test_guard_fails_when_fixed_new_account_name_returns():
     with pytest.raises(AssertionError):
-        fake = _s(SCREEN)
+        fake = (_s(SCREEN) + _s(FINANCE_CTRL))
         assert 'AssetStore.Item("新账户"' not in fake
         fake = fake.replace('var name by remember { mutableStateOf("") }', 'var name by remember { mutableStateOf("新账户") }')
         assert 'var name by remember { mutableStateOf("") }' in fake
@@ -120,14 +128,14 @@ def test_guard_fails_when_fixed_new_account_name_returns():
 
 def test_guard_fails_when_save_button_returns():
     with pytest.raises(AssertionError):
-        fake = _code(_s(SCREEN)) + '\nFinanceButton("保存到本机") {}\n'
+        fake = _code((_s(SCREEN) + _s(FINANCE_CTRL))) + '\nFinanceButton("保存到本机") {}\n'
         assert "保存到本机" not in fake
 
 
 # ---- 5. A130：金额输入框——原始值 / 真光标 / 0 值占位 / 空值保持原值 ----
 def test_amount_editor_uses_raw_value_not_formatted_string():
     """根因守卫：编辑态不得把带千分位的展示串当可解析数值。"""
-    s = _s(SCREEN)
+    s = (_s(SCREEN) + _s(FINANCE_CTRL))
     assert "private fun plainAmount(v: Double): String" in s, "缺无千分位原始值生成"
     assert 'String.format(Locale.US, "%.2f", a)' in s, "原始值必须用 US locale 固定小数点"
     assert "private fun cleanAmountText(s: String): String" in s, "缺外部输入清洗"
@@ -144,7 +152,7 @@ def test_amount_editor_uses_raw_value_not_formatted_string():
 
 def test_amount_editor_has_real_cursor_without_thousands():
     """A145：取消千分位后编辑态直接显示原始值，仍保留真光标/可编辑。"""
-    s = _s(SCREEN)
+    s = (_s(SCREEN) + _s(FINANCE_CTRL))
     assert "ThousandsTransformation" not in s, "A145：千分位变换已取消，不得残留"
     assert "visualTransformation" not in s, "A145：输入框不得再挂任何视觉变换"
     # A148：光标渐变裁剪收进框内，显示段仍用主题绿 t.Acc（不再纯色 SolidColor）。
@@ -161,7 +169,7 @@ def test_amount_editor_has_real_cursor_without_thousands():
 
 def test_zero_placeholder_and_empty_confirm_keeps_original():
     """D2 推荐：0 值只显灰色占位；空/无效输入确定保持原值，真清零要显式输 0。"""
-    s = _s(SCREEN)
+    s = (_s(SCREEN) + _s(FINANCE_CTRL))
     assert "if (field.text.isEmpty())" in s, "0 值未用空输入+占位实现"
     assert 'FTxt("0", t.BigSp, t.Sub.copy(alpha = 0.55f), FontWeight.Bold,' in s, \
         "占位 0 必须是灰色且弹层内用绝对值字号（A135），不能是真实内容"
@@ -173,7 +181,7 @@ def test_zero_placeholder_and_empty_confirm_keeps_original():
 # ---- 6. A132：分组折叠状态持久化（本机，A6） ----
 def test_collapsed_groups_persist_locally():
     """折叠过的组再次进入仍是折叠；状态只存本机，不上云。"""
-    s = _s(SCREEN)
+    s = (_s(SCREEN) + _s(FINANCE_CTRL))
     store = _s(STORE)
     assert "private const val KEY_COLLAPSED" in store, "存储层缺折叠状态键"
     assert "fun loadCollapsed(ctx: Context): Set<String>" in store, "缺读回折叠状态"
@@ -187,7 +195,7 @@ def test_collapsed_groups_persist_locally():
 # ---- 7. A133：光标可见但系统键盘不弹（窗口 flag 动态切换） ----
 def test_system_keyboard_suppressed_in_amount_mode_only():
     """金额态禁系统键盘但保留光标；改名态放行打中文；切换/销毁清 flag 恢复全局。"""
-    s = _s(SCREEN)
+    s = (_s(SCREEN) + _s(FINANCE_CTRL))
     assert "android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM" in s, \
         "缺窗口级 FLAG_ALT_FOCUSABLE_IM——金额态必须从根上禁止系统键盘弹起"
     assert "filterIsInstance<android.app.Activity>().firstOrNull()?.window" in s, \
@@ -225,7 +233,7 @@ def test_editor_font_hierarchy_locked_in_tokens():
 
 def test_editor_sheet_bottom_anchored_and_height_locked():
     """贴底、最多 58% 屏高、行高与 v60 一致——不许竖起来遮全屏。"""
-    tok, scr = _s(TOKENS), _s(SCREEN)
+    tok, scr = _s(TOKENS), (_s(SCREEN) + _s(FINANCE_CTRL))
     assert "const val EDITOR_SHEET_MAX_H_FRACTION = 0.58f" in tok, "缺弹层限高令牌"
     assert "val EditorSheetAlign: Alignment = Alignment.BottomCenter" in tok, "弹层未锁贴底"
     assert "contentAlignment = t.EditorSheetAlign" in scr, "弹层未用贴底令牌"
@@ -247,7 +255,7 @@ def test_editor_sheet_bottom_anchored_and_height_locked():
 
 def test_editor_uses_hierarchy_tokens_not_hardcoded_fonts():
     """字号/字重必须走令牌，禁止散落裸 24sp/700 造成再次跑偏。"""
-    scr = _s(SCREEN)
+    scr = (_s(SCREEN) + _s(FINANCE_CTRL))
     for token in ("t.EditorTitleSp", "t.EditorKeySp", "t.EditorKeyWeight",
                   "t.EditorFnSp", "t.EditorFnWeight", "t.EditorConfirmSp", "t.EditorConfirmWeight"):
         assert token in scr, "弹层未用层级令牌：%s" % token
@@ -258,7 +266,7 @@ def test_editor_uses_hierarchy_tokens_not_hardcoded_fonts():
 
 def test_guard_fails_when_editor_grows_fullscreen():
     with pytest.raises(AssertionError):
-        fake = _s(SCREEN).replace("contentAlignment = t.EditorSheetAlign", "contentAlignment = Alignment.TopCenter")
+        fake = (_s(SCREEN) + _s(FINANCE_CTRL)).replace("contentAlignment = t.EditorSheetAlign", "contentAlignment = Alignment.TopCenter")
         assert "contentAlignment = t.EditorSheetAlign" in fake
 
 
@@ -270,7 +278,7 @@ def test_guard_fails_when_key_font_returns_bold():
 
 def test_guard_fails_when_formatted_string_returns():
     with pytest.raises(AssertionError):
-        fake = _s(SCREEN).replace(
+        fake = (_s(SCREEN) + _s(FINANCE_CTRL)).replace(
             "var field by remember(item) { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }",
             "var text by remember { mutableStateOf(t.money(kotlin.math.abs(item.amount))) }",
         )
@@ -294,7 +302,7 @@ def test_editor_sheet_colors_match_target_preview():
 
 def test_editor_uses_absolute_font_sizes_not_scaled():
     """A135 核心：弹层内字号必须绝对值（不走 fs 屏宽缩放），否则实机又比预览大 15%。"""
-    scr = _s(SCREEN)
+    scr = (_s(SCREEN) + _s(FINANCE_CTRL))
     editor = scr[scr.index("internal fun AmountInputRow("):scr.index("private fun AddAccountDialog(")]
     for bad in ("fs(t.EditorTitleSp)", "fs(t.BigSp)", "fs(t.EditorKeySp)",
                 "fs(t.EditorFnSp)", "fs(t.EditorConfirmSp)", "fs(size)"):
@@ -311,7 +319,7 @@ def test_editor_uses_absolute_font_sizes_not_scaled():
 
 def test_editor_key_has_border_and_sheet_uses_tokens():
     """数字键补 1px 描边环；底色/圆角/内边距全部走令牌，不散落裸值。"""
-    scr = _s(SCREEN)
+    scr = (_s(SCREEN) + _s(FINANCE_CTRL))
     editor = scr[scr.index("internal fun AmountInputRow("):scr.index("private fun AddAccountDialog(")]
     assert "t.EditorKeyBg" in editor and "t.EditorKeyBorder" in editor, "数字键未用底色/描边令牌"
     assert "t.EditorSheetBg" in editor and "t.EditorSheetRadius" in editor, "弹层未用底色/圆角令牌"
@@ -323,7 +331,7 @@ def test_editor_key_has_border_and_sheet_uses_tokens():
 def test_guard_fails_when_editor_font_scaling_returns():
     """故障注入：弹层字号若退回 fs 缩放必须红。"""
     with pytest.raises(AssertionError):
-        fake = _s(SCREEN).replace(
+        fake = (_s(SCREEN) + _s(FINANCE_CTRL)).replace(
             'FTxt("修改金额 · ${item.name}", t.EditorTitleSp',
             'FTxt("修改金额 · ${item.name}", fs(t.EditorTitleSp)',
         )
@@ -340,7 +348,7 @@ def test_guard_fails_when_key_border_removed():
 
 def test_delete_requires_confirmation():
     """A140：删除此账户必须二次确认——误触不得直接删。点删除只弹框，确认才 onDelete。"""
-    s = _s(SCREEN)
+    s = (_s(SCREEN) + _s(FINANCE_CTRL))
     # 删除按钮点击只置 confirmDelete 标志，不得直接 onDelete。
     del_btn = s.split('FinanceButton("删除此账户"', 1)[1].split("}", 1)[0]
     assert "confirmDelete = true" in del_btn, "删除按钮点击未走确认流程"
@@ -359,7 +367,7 @@ def test_delete_requires_confirmation():
 def test_guard_fails_when_delete_confirmation_removed():
     """故障注入：删除按钮退回直接 onDelete（A140 事故）必须红。"""
     with pytest.raises(AssertionError):
-        fake = _s(SCREEN).replace(
+        fake = (_s(SCREEN) + _s(FINANCE_CTRL)).replace(
             't.EditorFnSp, t.EditorFnWeight, t.EditorFnPadV, null, false, t.EditorFnTextOffsetY) { confirmDelete = true }',
             't.EditorFnSp, t.EditorFnWeight, t.EditorFnPadV, null, false, t.EditorFnTextOffsetY) { onDelete() }',
             1,
@@ -371,7 +379,7 @@ def test_guard_fails_when_delete_confirmation_removed():
 # ---- 10. A141：长按退格 1 秒清空目标金额（2026-12-08 用户截图红框）----
 def test_backspace_long_press_clears_amount():
     """短按删一位不变；长按 1s 清空输入（显示灰色占位 0），拖动/提前松手取消。"""
-    s, tok = _s(SCREEN), _s(TOKENS)
+    s, tok = (_s(SCREEN) + _s(FINANCE_CTRL)), _s(TOKENS)
     assert "val EditorLongPressClearMs = 1000L" in tok, "长按清空时长未固化为 1000ms 令牌"
     assert "onLongClick: (() -> Unit)? = null" in s, "FinanceButton 未支持长按回调"
     assert "val longClick by rememberUpdatedState(onLongClick)" in s, "长按回调未随重组更新"
@@ -390,5 +398,5 @@ def test_backspace_long_press_clears_amount():
 def test_guard_fails_when_backspace_long_press_disappears():
     """故障注入：去掉长按清空时长/退格回调必须红。"""
     with pytest.raises(AssertionError):
-        fake = _s(SCREEN).replace("delay(t.EditorLongPressClearMs)", "delay(100L)")
+        fake = (_s(SCREEN) + _s(FINANCE_CTRL)).replace("delay(t.EditorLongPressClearMs)", "delay(100L)")
         assert "delay(t.EditorLongPressClearMs)" in fake

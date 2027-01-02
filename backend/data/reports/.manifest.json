@@ -1,9 +1,9 @@
 {
-  "generated_at": "2027-01-02T11:39:17+08:00",
+  "generated_at": "2027-01-02T12:31:16+08:00",
   "files": {
     "weather.html": {
-      "sha256": "19332bbaac13d34511b75e2d78738e131356b8723dc7c011a9ce7b1cba6d6555",
-      "bytes": 50640,
+      "sha256": "b6bf2ee9730d8836f4fb2969b77f1fb2b8e24445bfae20813f41178ae9dddcd0",
+      "bytes": 50764,
       "data_date": "2026-12-09",
       "generators": {
         "backend/scripts/weather/build_report.py": "75ebdad6f78bfb4b18b3cf73ac0657563258acbd9da5110a7bf4961da3cf178b",
@@ -17,8 +17,8 @@
       "theme_tracked": true
     },
     "weather_plan.json": {
-      "sha256": "ab98435c05f353475ea486381eaa1a25685aaa08325260c5f81ef241047bef5c",
-      "bytes": 1066,
+      "sha256": "e15668f06ce6d9f7700ae62f70cb11752fcfd813fa968b855b9f6d1a00282c71",
+      "bytes": 1032,
       "data_date": "2027-01-02",
       "generators": {
         "backend/scripts/weather/build_report.py": "75ebdad6f78bfb4b18b3cf73ac0657563258acbd9da5110a7bf4961da3cf178b",

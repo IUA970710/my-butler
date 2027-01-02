@@ -2642,5 +2642,15 @@
     "level": "info",
     "created_at": "2027-01-02T08:35:55+08:00",
     "consumed": false
+  },
+  {
+    "id": "20270102123107-dcc35e42-custom-mxy6j68l",
+    "decision_id": "20270102123107-dcc35e42",
+    "task_id": "custom-mxy6j68l",
+    "title": "天气早报 · 01-02",
+    "body": "今日骑行适宜，最佳骑行窗口 14:30-16:00（15℃，体感 12℃）；通风 15:00-16:00；AQI 148。点通知看天气报告。",
+    "level": "info",
+    "created_at": "2027-01-02T12:31:16+08:00",
+    "consumed": false
   }
 ]

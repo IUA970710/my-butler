@@ -31,7 +31,10 @@ internal class CloudSync(private val ctx: Context, private val scope: CoroutineS
     internal fun cachedReports(degraded: Boolean = false): Map<String, String> = mapOf(
         "weather" to CloudData.cachedReportUri(ctx, "weather", degraded),
         "etf" to CloudData.cachedReportUri(ctx, "etf", degraded),
-        "flight" to CloudData.cachedReportUri(ctx, "flight", degraded)
+        "flight" to CloudData.cachedReportUri(ctx, "flight", degraded),
+        // A380 根治：机票页按当前启用任务在 flight / flight_return 间切换；返程报告必须和去程同批秒开/拉取，
+        // 漏掉此键会让返程任务永远落到 ReportPage 的「报告尚未生成」占位（缓存/内置资产均读不到）。
+        "flight_return" to CloudData.cachedReportUri(ctx, "flight_return", degraded)
     )
 
     /**
@@ -64,7 +67,7 @@ internal class CloudSync(private val ctx: Context, private val scope: CoroutineS
         return (cloudVisible + local).distinctBy { it.id }.sortedByDescending { it.created_at }
     }
 
-    /** 并行拉取云端数据与三份报告，全部在 IO 线程，避免点击卡顿。 */
+    /** 并行拉取云端数据与四份报告（天气/ETF/去程/返程），全部在 IO 线程，避免点击卡顿。 */
     fun loadCloudData(
         onStart: () -> Unit,
         onCache: (List<CloudTask>, List<NoticeRow>, Map<String, String>) -> Unit,
@@ -104,6 +107,7 @@ internal class CloudSync(private val ctx: Context, private val scope: CoroutineS
                         val w = report("weather")
                         val e = report("etf")
                         val f = report("flight")
+                        val fr = report("flight_return")
                         val fetchedTasks = t.await()
                         val cachedTasks = snap?.tasks ?: emptyList()
                         // load() 失败和云端合法空列表都返回 emptyList；只有带错误标记的失败才回退缓存，
@@ -115,7 +119,10 @@ internal class CloudSync(private val ctx: Context, private val scope: CoroutineS
                             is CloudResult.Success -> nr.data
                             is CloudResult.Failure -> snap?.notices ?: emptyList()
                         }
-                        val reports = mapOf("weather" to w.await(), "etf" to e.await(), "flight" to f.await())
+                        val reports = mapOf(
+                            "weather" to w.await(), "etf" to e.await(),
+                            "flight" to f.await(), "flight_return" to fr.await()
+                        )
                         if (gen == genAtStart) {
                             withContext(Dispatchers.IO) { CloudData.saveSnapshot(ctx, tasks, notices) }
                         }

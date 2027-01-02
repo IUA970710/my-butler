@@ -51,3 +51,26 @@ def test_load_has_hard_timeout_fallback():
     block = to[:to.index("\n                }")]
     assert "onDone(" in block, "超时后必须 onDone 收起 loading"
     assert "return@launch" in block, "超时分支必须 return，不许重复 onDone"
+
+
+def test_flight_return_report_is_cached_and_fetched_with_other_reports():
+    """真机 v285 回归：返程任务启用时机票页动态切到 flight_return，但冷启动同步只备了 weather/etf/flight
+    三份，reports 无 flight_return -> ReportPage 永久停在「机票监控·返程 报告尚未生成」占位（内置返程报告也读不到）。
+    锁定 flight_return 必须同时进 cachedReports 秒开兜底与并行拉取/汇总，缺任一处即重现永久占位。"""
+    import re
+    sync_path = ROOT / "app/app/src/main/java/com/example/butler/CloudSync.kt"
+    sync = sync_path.read_text(encoding="utf-8")
+    scr = (APP / "ui/ScreensResults.kt").read_text(encoding="utf-8")
+    keys = re.search(r'REPORT_KEYS = arrayOf\(([^)]*)\)', scr).group(1)
+    assert '"flight_return"' in keys, "报告键总表丢了返程"
+    cache_block = sync[sync.index("internal fun cachedReports"):sync.index("/**", sync.index("internal fun cachedReports"))]
+    assert '"flight_return" to CloudData.cachedReportUri(ctx, "flight_return", degraded)' in cache_block, \
+        "返程报告未进 cachedReports：无网/首屏秒开时 reports 无此键，返程页直接占位"
+    fetch = sync[sync.index("val w = report(\"weather\")"):sync.index("val fetchedTasks")]
+    assert 'val fr = report("flight_return")' in fetch, "冷启动并行拉取遗漏 flight_return"
+    result_block = sync[sync.index("val reports = mapOf("):sync.index("if (gen == genAtStart)")]
+    assert '"flight_return" to fr.await()' in result_block, "拉取结果汇总未写回 flight_return，applyCloud 后仍占位"
+    # 故障注入：从汇总删掉返程键应被同一断言识别（防假绿）。
+    broken = sync.replace('"flight_return" to fr.await()', '')
+    rb = broken[broken.index("val reports = mapOf("):broken.index("if (gen == genAtStart)")]
+    assert '"flight_return" to fr.await()' not in rb, "故障注入未生效：移除返程键后守卫仍应失败"

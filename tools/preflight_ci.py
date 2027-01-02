@@ -145,6 +145,7 @@ def check_guards() -> bool:
         "tests/test_gesture_module_guard.py",
         "tests/test_motion_refactor_batch1_guard.py",
         "tests/test_ui_refactor_feature_wiring_guard.py",
+        "tests/test_report_loading_guard.py",
         "tests/test_artifact_freshness.py",
         "tests/test_ci_quality_gates_guard.py",
     ]
